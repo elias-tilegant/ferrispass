@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::*;
 use crate::app::settings::{TextSize, ThemeChoice};
-use crate::keepass::merge::question::Thing;
+use crate::keepass::merge::question::{Question, Thing};
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::ds::{self, A11yPrefs, Appearance};
 use crate::ui::vm::main::tests::differences as asked;
@@ -26,6 +26,13 @@ fn undecided(cx: &mut TestAppContext) -> App {
     app
 }
 
+/// Two passwords of this entry.
+fn about(entry: &EntryKey) -> Question {
+    let mut question = asked::two_passwords();
+    question.thing = Thing::Entry(Uuid::parse_str(entry.as_str()).expect("an id"));
+    question
+}
+
 impl App {
     /// The other side has another password for this entry.
     pub(in crate::ui::windows::main) fn is_asked_about(
@@ -33,9 +40,7 @@ impl App {
         cx: &mut TestAppContext,
         entry: &EntryKey,
     ) {
-        let mut question = asked::two_passwords();
-        question.thing = Thing::Entry(Uuid::parse_str(entry.as_str()).expect("an id"));
-        self.is_asked(cx, vec![question], HashMap::new());
+        self.is_asked(cx, vec![about(entry)], HashMap::new());
     }
 
     fn page_asks_about(&self, cx: &mut TestAppContext) -> Option<String> {
@@ -107,6 +112,82 @@ fn the_verb_means_the_entry_that_was_there(cx: &mut TestAppContext) {
         .simulate_mouse_up(verb, MouseButton::Left, Modifiers::default());
     cx.run_until_parked();
     assert_eq!(app.apart(cx), None);
+}
+
+/// A sync brings the line or takes it away, and the main button is somewhere
+/// else then. A click that was on its way presses neither of them.
+#[gpui::test]
+fn a_line_that_comes_or_goes_takes_no_press(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.lock_screen_is_gone(cx);
+    let system = app.pick(cx, "NHD 200");
+    app.wait(cx, READ);
+    let before = app.at(cx, "fp-main-action").expect("the button");
+    app.is_asked_about(cx, &system);
+    let button = app.at(cx, "fp-main-action").expect("the button");
+    assert!(button.top() > before.bottom(), "it stands further down");
+    for name in ["fp-asked-verb", "fp-main-action"] {
+        app.click_on(cx, name);
+        assert_eq!((app.apart(cx), launches().len()), (None, 0), "{name}");
+    }
+
+    app.wait(cx, READ);
+    app.is_asked(cx, Vec::new(), HashMap::new());
+    assert!(app.at(cx, "fp-asked-verb").is_none());
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(launches().len(), 0, "the click was for what stood there");
+    app.wait(cx, READ);
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(launches().len(), 1);
+}
+
+/// The second half of a double click on the verb presses nothing on the page
+/// that came up under it. A key does not wait.
+#[gpui::test]
+fn a_double_click_on_the_verb_goes_one_step(cx: &mut TestAppContext) {
+    let app = undecided(cx);
+    let mail = app.pick(cx, "Mail");
+    app.wait(cx, READ);
+    app.click_on(cx, "fp-asked-verb");
+    assert_eq!(app.page_asks_about(cx).as_deref(), Some("Mail"));
+    let later = app.at(cx, "fp-quiet-verb").expect("“Later”").center();
+    app.wait(cx, Duration::from_millis(200));
+    app.click(cx, later);
+    assert_eq!(app.page_asks_about(cx).as_deref(), Some("Mail"));
+    app.wait(cx, READ);
+    app.click(cx, later);
+    assert_eq!((app.apart(cx), app.shown(cx)), (None, Some(mail)));
+}
+
+/// "Security" goes through all open vaults, and an entry on the page is always
+/// one of the vault that is shown. So are the questions the verb leads to. An
+/// entry of another vault can have the same id: one is a copy of the other.
+#[gpui::test]
+fn only_the_vault_that_is_shown_is_asked_about(cx: &mut TestAppContext) {
+    let weak = |title: &'static str, password: &'static str| {
+        vault(move |root| {
+            new(title).login("nora", password).add(root);
+        })
+    };
+    let app = open(cx, weak("Mail", "monkey14"));
+    let mail = app.id(cx, "Mail");
+    app.unlock_as_well(cx, "Second", weak("Radio", "dragon12"));
+    let radio = app.id(cx, "Radio");
+    let mut questions = vec![about(&mail), about(&radio)];
+    questions[1].name = "Radio".into();
+    app.is_asked(cx, questions, HashMap::new());
+
+    app.go_to_security(cx);
+    app.with(cx, |view, window, cx| view.pick(&mail, window, cx));
+    assert_eq!(app.vault_name(cx), "Work");
+    assert_eq!(app.shown(cx).as_ref(), Some(&mail));
+    assert!(app.at(cx, "fp-asked-what").is_none(), "nobody asks here");
+    app.with(cx, |view, window, cx| view.pick(&radio, window, cx));
+    assert_eq!(app.vault_name(cx), "Second");
+    app.wait(cx, READ);
+    app.click_on(cx, "fp-asked-verb");
+    assert!(matches!(app.apart(cx), Some(Apart::Differences(_))));
+    assert_eq!(app.page_asks_about(cx).as_deref(), Some("Radio"));
 }
 
 /// The line stands on the axis of the values, with its verb at their other

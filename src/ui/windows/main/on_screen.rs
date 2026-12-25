@@ -42,7 +42,7 @@ use gpui::{App, Context, SharedString, Window};
 use super::MainView;
 use super::decide::Decides;
 use super::menu::{MenuKind, Runs};
-use crate::ui::vm::main::differences::TheQuestion;
+use crate::ui::vm::main::differences::{TheQuestion, Undecided};
 use crate::ui::vm::main::{Does, EntryKey, Page, SidebarRow, Step, Subject, TheVersions};
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::security::MainAction;
@@ -99,10 +99,12 @@ pub(super) struct TheEntry {
     trash_is_off: bool,
 }
 
-/// What the two buttons at the top of a page do, and what they say.
+/// What the two buttons at the top of a page do, and what they say. With the
+/// line above them, whose verb is one more: when it comes or goes, they move.
 #[derive(Clone, PartialEq)]
 pub(super) struct TheButtons {
     entry: TheEntry,
+    undecided: Option<Undecided>,
     main: Option<(Does, SharedString)>,
     second: Option<(Does, SharedString)>,
     /// They are the answers to the question about a production system.
@@ -262,7 +264,9 @@ impl MainView {
             Some(page) => (page.action.as_ref(), page.second.as_ref()),
             None => (None, None),
         };
+        let undecided = page.entry().and_then(|page| page.undecided.clone());
         Some(TheButtons {
+            undecided,
             main: main.map(|action| (action.does, action.label.clone())),
             second: second.map(|action| (action.does, action.label.clone())),
             asks: self.vm.asks(),

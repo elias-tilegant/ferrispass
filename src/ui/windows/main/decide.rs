@@ -33,6 +33,7 @@ use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{Edge, EntryTile, FieldLine, LiveLine};
 use crate::ui::ds::icons::FpIcon;
+use crate::ui::vm::main::Page;
 use crate::ui::vm::main::differences::{DifferencePage, Value};
 use crate::ui::vm::panel::{PanelError, web_url};
 
@@ -391,6 +392,28 @@ impl MainView {
         let page = self.vm.difference();
         let mut answers = page.iter().flat_map(|page| &page.answers);
         answers.any(|answer| answer.side == side && answer.chosen)
+    }
+
+    /// "Look at it" on the page of an entry leads to its question.
+    pub(super) fn look_at_the_question(
+        &mut self,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let began = self.began(click, cx).at;
+        if !self.means_the_buttons(began, window, cx) {
+            return;
+        }
+        let entry = self.vm.page().and_then(Page::entry);
+        let undecided = entry.and_then(|page| page.undecided.as_ref());
+        let Some(thing) = undecided.map(|undecided| undecided.thing.clone()) else {
+            return;
+        };
+        self.open_differences(Some(&thing), window, cx);
+        if matches!(click, ClickEvent::Mouse(_)) {
+            self.noticed.rests.for_another_page();
+        }
     }
 
     /// The next question without an answer. The keyboard is on its row, and

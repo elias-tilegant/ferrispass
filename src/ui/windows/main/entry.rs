@@ -357,14 +357,7 @@ impl On<'_> {
 
     /// The other side has this entry differently, and the way to the question.
     fn undecided(&self, undecided: &Undecided) -> WhyAsked {
-        let looks = on(self.this, {
-            let (key, thing) = (self.page.key.clone(), undecided.thing.clone());
-            move |main, click: &ClickEvent, window, cx| {
-                if main.means_what_shows(click, &key, window, cx) {
-                    main.open_differences(Some(&thing), window, cx);
-                }
-            }
-        });
+        let looks = on(self.this, MainView::look_at_the_question);
         let (what, why) = (undecided.headline.clone(), undecided.says.clone());
         WhyAsked::new("main-asked", self.shape, what, why)
             .verb(QuietVerb::new("main-asked-verb", tr!("differences.entry.verb")).on_click(looks))
