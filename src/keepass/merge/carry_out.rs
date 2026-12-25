@@ -66,7 +66,13 @@ pub(super) fn entries(
             Some(Place::Same { .. }) | None => None,
         };
         match &entry.content {
-            None | Some(Content::ByTime(_)) => {}
+            None => {}
+            // Before the entry gets the time of its last move below, or the
+            // version that loses would have that one too.
+            Some(Content::ByTime(winner)) => {
+                archive_the_losing_version(ours, theirs, id, *winner, contents)?;
+                done.insert(id);
+            }
             Some(Content::Align { to, at }) => {
                 align(ours, theirs, id, *to, *at);
                 done.insert(id);

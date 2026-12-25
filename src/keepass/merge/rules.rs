@@ -13,6 +13,7 @@ mod answers;
 mod commands;
 mod contents;
 mod deletions;
+mod settled;
 mod together;
 
 fn at(minute: i64) -> NaiveDateTime {

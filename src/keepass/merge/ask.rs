@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::common::told;
 use super::decide::{Content, EntryPlan, Place, other_side, stays};
 use super::deleted::{Fate, Gone, Item};
-use super::parts::{Mix, Part, Parts, parts};
+use super::parts::{Mix, Part, Parts, differing, parts};
 use super::question::{
     Both, Deletion, Difference, Marks, Question, Setting, Shown, Text, Thing, What, Why, mark,
 };
@@ -273,7 +273,7 @@ pub(super) fn about_entry(
     plan: &EntryPlan,
     contents: &mut [Contents; 2],
 ) -> Option<Question> {
-    let (mix, asked, why) = match &plan.content {
+    let (mut mix, asked, why) = match &plan.content {
         Some(Content::Asked {
             mix, parts, why, ..
         }) => (mix.clone(), parts.clone(), Some(*why)),
@@ -290,6 +290,10 @@ pub(super) fn about_entry(
 
     let here = parts(ours, &mut contents[0]);
     let there = parts(theirs, &mut contents[1]);
+    if let Some(Content::ByTime(winner)) = &plan.content {
+        let every = differing(&here, &there).into_iter();
+        mix.picks = every.map(|part| (part.owned(), *winner)).collect();
+    }
     let sides = [ours, theirs];
     let mut marks = Marks::default();
     for (side, held, entry) in [(Side::Local, &here, ours), (Side::Remote, &there, theirs)] {
@@ -344,7 +348,19 @@ pub(super) fn about_entry(
         };
         settled.push((What::Folder, folder(from)));
     }
-    let every = here.keys().chain(there.keys()).map(|part| part.owned());
+    let is_kept = |part: &Part<&str>| {
+        let from = match mix.picks.get(&part.owned()) {
+            Some(Side::Remote) => &there,
+            _ => &here,
+        };
+        from.contains_key(part)
+    };
+    let every: BTreeSet<Part<&str>> = here.keys().chain(there.keys()).copied().collect();
+    let files = every
+        .iter()
+        .filter(|part| matches!(part, Part::Attachment(_)));
+    let files = files.filter(|part| is_kept(part)).count();
+    let every = every.iter().map(|part| part.owned());
     let every: BTreeSet<Part<String>> = every.collect();
     let is_asked: HashSet<What> = differences.iter().map(|one| one.what.clone()).collect();
     for (what, parts) in rows(every) {
@@ -359,6 +375,11 @@ pub(super) fn about_entry(
         };
         let shown = match &mix.tags {
             Some(tags) if what == What::Tags => Shown::Names(tags.clone()),
+            // Each side can have added one.
+            _ if what == What::Attachments => Shown::Attachments {
+                count: files,
+                differing: Vec::new(),
+            },
             _ => entry_row(from, &what, &[]),
         };
         if shown != Shown::NotSet {
