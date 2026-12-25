@@ -22,12 +22,12 @@ use gpui::SharedString;
 use super::Place;
 use super::folders::Naming;
 use super::index::Index;
-use super::update_hint::UpdateHint;
 use crate::app::read::{KnownVault, VaultStanding};
 use crate::app::{SyncQuestion, SyncStatus};
 use crate::i18n::fmt;
 use crate::ui::ds::components::main_window::neighbors;
 use crate::ui::vm::lock::shown_name;
+use crate::ui::vm::news::NewsLine;
 use crate::ui::vm::panel::vault_name;
 use crate::{tp, tr};
 
@@ -262,8 +262,8 @@ pub struct SidebarVm {
     pub sync: SyncState,
     /// The words of `sync`, or `None` where the foot has nothing to say.
     pub sync_text: Option<SharedString>,
-    /// The line about a new version of FerrisPass.
-    pub update: Option<UpdateHint>,
+    /// The line about a version of FerrisPass.
+    pub news: Option<NewsLine>,
 }
 
 /// What the row "Security" says.
@@ -459,7 +459,7 @@ pub(super) fn build(
         vault: shown,
         sync,
         sync_text: sync.text(),
-        update: None,
+        news: None,
     }
 }
 

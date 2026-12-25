@@ -87,9 +87,11 @@ impl MainView {
 
     /// Whether the head of the list or the page of the entry says that the
     /// last save failed. One place says it, and the foot of the sidebar does
-    /// where neither can: a vault without an entry has no list.
+    /// where neither can: a vault without an entry has no list, and the page
+    /// about a version stands in the place of both.
     pub(super) fn says_what_failed(&self, cx: &App) -> bool {
         self.vm.unsaved().is_some()
+            && !self.shows_news()
             && (self.vm.unsaved_beside_the_page().is_none()
                 || !self.starts() && matches!(self.says(cx), Some(Says::NotSaved(_))))
     }

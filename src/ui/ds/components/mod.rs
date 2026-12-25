@@ -48,6 +48,7 @@
 //! name; the sentence below a field is a node of its own. Ferris is
 //! decoration and writes no node at all.
 
+pub mod about;
 mod accessibility_id;
 pub mod action_bar;
 pub mod action_list;
@@ -62,6 +63,7 @@ pub(crate) mod fitted_text;
 mod focus_ring;
 pub(in crate::ui::ds) mod keycap;
 pub mod main_window;
+pub mod news;
 pub mod otp;
 pub mod result_list;
 pub mod row;

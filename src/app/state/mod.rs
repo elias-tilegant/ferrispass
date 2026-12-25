@@ -58,6 +58,7 @@ mod lock;
 mod master_password;
 mod merge_save;
 mod mutate;
+mod news;
 mod open;
 mod present;
 pub mod read;
@@ -332,6 +333,8 @@ pub struct AppState {
     /// The entry the new main window was asked to show and has not shown yet.
     /// It goes with the vault, like the choice above.
     show_request: Option<String>,
+    /// The page about a version that the main window is asked for.
+    asked_news: Option<crate::news::About>,
     /// The production systems somebody has said yes to since their vault was
     /// unlocked, in either window. It goes with the lock.
     confirmed: Confirmed,
@@ -426,6 +429,8 @@ pub struct AppState {
     update_status: UpdateStatus,
     /// The last look for updates that got an answer.
     last_update_look: Option<LastLook>,
+    /// The line about the version that runs, see `news`.
+    greeting: crate::news::Greeting,
     /// Release notes for the currently-running version, loaded from the
     /// post-update handoff file. Used by Settings → "View What's New" even
     /// after the one-shot startup overlay has been dismissed.
@@ -811,6 +816,7 @@ impl Default for AppState {
             vault: VaultStatus::default(),
             explicit_selection: None,
             show_request: None,
+            asked_news: None,
             confirmed: Confirmed::default(),
             active_vault_session_id: None,
             auto_type_cancellation: CancellationToken::new(),
@@ -835,6 +841,7 @@ impl Default for AppState {
             favicon_session: None,
             update_status: UpdateStatus::default(),
             last_update_look: None,
+            greeting: crate::news::Greeting::none(),
             whats_new_info: None,
             made_here: MadeHere::default(),
             held_elsewhere: Vec::new(),
@@ -1283,6 +1290,8 @@ pub enum Overlay {
     /// Release notes for the version that was just installed. Universal like
     /// Settings so it can appear on first launch before any vault is open.
     WhatsNew { info: UpdateInfo },
+    /// The page about a version, while no vault shows that it could be in.
+    News(crate::news::About),
     /// "About FerrisPass" modal - version, tagline, repo link. Universal
     /// like Settings so it's reachable from any vault state.
     About,

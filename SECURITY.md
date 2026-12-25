@@ -98,6 +98,8 @@ The two signatures cover different things and different routes. A DMG downloaded
 
 An update the running app installs is the other way round: the archive's minisign signature is checked before anything is unpacked, and the staged bundle is then checked for shape, not for an Apple signature. Gatekeeper checks the replacement on the next launch, so a bundle that is not properly signed fails then rather than at install time. Verifying it at install time is in the backlog.
 
+The signed manifest also carries what FerrisPass says about the last versions, and whether one of them closes a security hole. Only the manifest can make an update a "security update"; the release notes cannot. These words are text on a page and nothing else: the app takes no address, no command and no picture from them, leaves out what is too long or has invisible characters in it, and installs the update the same way whatever they say.
+
 So an attacker needs the minisign key to push an update the app installs, and Apple's signing infrastructure to get past Gatekeeper afterwards. Neither key alone gets a malicious build both installed and running.
 
 ## Unsafe code

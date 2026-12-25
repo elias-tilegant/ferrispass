@@ -20,6 +20,7 @@ use url::Url;
 
 use super::info::{UpdateError, UpdateInfo};
 use super::{MINISIGN_PUBLIC_KEY, UPDATE_ENDPOINT, UPDATE_SIGNATURE_ENDPOINT};
+use crate::news::Release;
 
 const MAX_MANIFEST_BYTES: u64 = 256 * 1024;
 const MAX_MANIFEST_SIGNATURE_BYTES: u64 = 16 * 1024;
@@ -89,6 +90,10 @@ struct ReleaseManifest {
     notes: Option<String>,
     #[serde(default)]
     pub_date: Option<String>,
+    /// The words of the last versions, see `crate::news`. Whatever stands
+    /// there, the rest of the manifest counts.
+    #[serde(default)]
+    news: serde_json::Value,
     platforms: HashMap<String, ReleasePlatform>,
 }
 
@@ -105,6 +110,7 @@ struct VerifiedRelease {
     version: Version,
     notes: String,
     pub_date: Option<String>,
+    news: Vec<Release>,
     platform: ReleasePlatform,
     candidate_id: String,
 }
@@ -142,6 +148,7 @@ impl VerifiedRelease {
             version,
             notes: manifest.notes.unwrap_or_default(),
             pub_date: manifest.pub_date,
+            news: crate::news::from_manifest(manifest.news),
             platform: ReleasePlatform {
                 signature: platform.signature.clone(),
                 url: platform.url.clone(),
@@ -158,6 +165,7 @@ impl VerifiedRelease {
             notes: self.notes.clone(),
             pub_date: self.pub_date.clone(),
             candidate_id: Some(self.candidate_id.clone()),
+            news: self.news.clone(),
         }
     }
 
@@ -444,6 +452,7 @@ mod tests {
             version: Version::parse("1.2.3").unwrap(),
             notes: "Security fixes".into(),
             pub_date: Some("2026-07-13T12:00:00Z".into()),
+            news: Vec::new(),
             platform: ReleasePlatform {
                 signature: "signed-payload".into(),
                 url: Url::parse("https://example.test/FerrisPass-1.2.3.app.tar.gz").unwrap(),
@@ -515,6 +524,59 @@ mod tests {
             UpdateError::VersionMismatch { expected, actual }
                 if expected == "1.2.2" && actual == "1.2.3"
         ));
+    }
+
+    /// The words are for reading. An update must not depend on them.
+    #[test]
+    fn whatever_is_said_about_a_version_it_can_be_installed() {
+        let manifest = |news: Option<serde_json::Value>| {
+            let mut manifest = serde_json::json!({
+                "version": "99.0.1",
+                "platforms": {
+                    target().expect("a platform"): {
+                        "signature": "signed-payload",
+                        "url": "https://example.test/FerrisPass.app.tar.gz",
+                        "format": "app",
+                        "size": 4,
+                    },
+                },
+            });
+            if let Some(news) = news {
+                manifest["news"] = news;
+            }
+            let bytes = serde_json::to_vec(&manifest).unwrap();
+            VerifiedRelease::parse(&bytes).expect("a release").info()
+        };
+        let row = |text: &str| {
+            let row = serde_json::json!({"label": {"en": "Files"}, "text": {"en": text}});
+            serde_json::json!([row])
+        };
+        for unreadable in [
+            serde_json::json!(null),
+            serde_json::json!("new things"),
+            serde_json::json!({"version": "99.0.1"}),
+            serde_json::json!([7, {"version": []}, [[[[]]]]]),
+        ] {
+            assert_eq!(manifest(Some(unreadable)).news, []);
+        }
+        assert!(!manifest(None).closes_a_hole());
+
+        let signed = manifest(Some(serde_json::json!([
+            {"version": "99.0.1", "rows": row("Files stay.")},
+            {"version": "99.0.0", "security": {}},
+            // It is not on offer, so nobody is told about it.
+            {"version": "99.0.2", "rows": row("Something else.")},
+        ])));
+        assert!(signed.closes_a_hole(), "the version in between does");
+        let brings = signed.brings(crate::news::Reader {
+            language: crate::i18n::Language::English,
+            vaults: &[],
+        });
+        let rows: Vec<&str> = brings.rows.iter().map(|row| row.text.as_str()).collect();
+        assert_eq!((brings.holes, rows), (1, vec!["Files stay."]));
+        // What is kept for the next start has none of it.
+        let kept = serde_json::to_value(&signed).unwrap();
+        assert_eq!(kept.get("news"), None);
     }
 
     #[test]

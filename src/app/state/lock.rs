@@ -173,6 +173,7 @@ impl AppState {
         self.vault = VaultStatus::Empty;
         self.active_vault_session_id = None;
         self.overlay = Overlay::None;
+        self.greeting.page_left();
         self.drop_file_conflict();
         self.merged_files.clear();
         self.save_status = SaveStatus::Idle;

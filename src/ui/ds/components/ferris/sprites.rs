@@ -141,6 +141,10 @@ sprites! {
     Pillow => "pillow", Metal, Some((0.0, 0.0, 400.0));
     PillowStripes => "pillow-stripes", Key, Some((0.0, 0.0, 400.0));
     Mug => "mug", Key, Some((0.0, 0.0, 300.0));
+    // His broom, gripped in the middle of its square.
+    BroomStick => "broom-stick", Quiet, Some((0.0, 0.0, 800.0));
+    BroomHead => "broom-head", Chest, Some((0.0, 0.0, 800.0));
+    BroomBand => "broom-band", Hollow, Some((0.0, 0.0, 800.0));
 }
 
 impl Sprite {
