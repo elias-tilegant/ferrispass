@@ -267,7 +267,8 @@ fn a_file_in_icloud_drive_is_already_on_the_other_macs() {
 }
 
 /// The file is in iCloud Drive on this Mac, and that is as far as it gets. Nothing
-/// says that it is on the other Macs, and no button that FerrisPass has helps.
+/// says that it is on the other Macs. What FerrisPass has not sent yet is not even
+/// there, so its button stays.
 #[test]
 fn a_full_icloud_is_not_up_to_date() {
     let itself = Facts {
@@ -275,10 +276,19 @@ fn a_full_icloud_is_not_up_to_date() {
         ..private()
     };
     let copy = |stage| synced(SyncProvider::ICloudDrive, stage);
-    for (mut facts, acts) in [
-        (itself, &[][..]),
-        (copy(SyncStage::UpToDate), &[Act::Disconnect]),
-        (copy(SyncStage::Ready), &[Act::Disconnect]),
+    let ahead = |stage| {
+        let mut facts = copy(stage);
+        sync_of(&mut facts).ahead = true;
+        facts
+    };
+    let acts = &[Act::Disconnect, Act::SyncNow][..];
+    let is_here = " Deine letzten Änderungen liegen nur auf diesem Mac.";
+    for (mut facts, acts, more) in [
+        (itself, &[][..], ""),
+        (copy(SyncStage::UpToDate), acts, ""),
+        (copy(SyncStage::Ready), acts, ""),
+        (ahead(SyncStage::UpToDate), acts, is_here),
+        (ahead(SyncStage::Ready), acts, is_here),
     ] {
         facts.icloud_is_full = true;
         let row = shown_in::with(Language::German, || sync_row(&facts));
@@ -286,11 +296,9 @@ fn a_full_icloud_is_not_up_to_date() {
             (&*row.name, row.sign),
             ("Nicht abgeglichen", Sign::Attention)
         );
-        assert_eq!(
-            about(&row),
-            "In iCloud ist kein Platz mehr, darum kommt der Tresor nicht auf deine anderen \
-             Geräte. Schaff dort Platz, dann lädt macOS ihn hoch."
-        );
+        let full = "In iCloud ist kein Platz mehr, darum kommt der Tresor nicht auf deine \
+                    anderen Geräte. Schaff dort Platz, dann lädt macOS ihn hoch.";
+        assert_eq!(about(&row), format!("{full}{more}"));
         assert_eq!(row.acts, acts);
         let often = facts.page().often.and_then(|often| often.about);
         assert!(!often.is_some_and(|about| about.contains("right away")));
@@ -1334,11 +1342,9 @@ fn check(facts: &Facts) {
         "it goes out right away as long as the sync does not rest",
     );
     let ahead = sync.is_some_and(|sync| sync.ahead);
-    let rests = matches!(stage, Some(SyncStage::UpToDate | SyncStage::Ready));
-    let is_held_up = facts.icloud_is_full && rests;
     same(
         has("on this Mac only"),
-        ahead && is_known && file && !moving && !is_held_up,
+        ahead && is_known && file && !moving,
         "changes that were not sent are said",
     );
     let is_good = page.sync.as_ref().is_some_and(|row| row.sign == Sign::Good);

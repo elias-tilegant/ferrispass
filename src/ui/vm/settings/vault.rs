@@ -574,7 +574,9 @@ impl Facts {
         let name = tr!("vault_settings.sync.none");
         if self.is_in_icloud_drive() {
             if self.icloud_is_full {
-                return no_room_in_icloud(&[]);
+                return Row::new(tr!("vault_settings.sync.failed"), &[])
+                    .sign(Sign::Attention)
+                    .about(no_room_in_icloud());
             }
             return Row::new(tr!("vault_settings.sync.by_icloud"), &[Act::HowElsewhere])
                 .about([tr!("vault_settings.sync.in_icloud")]);
@@ -632,9 +634,6 @@ impl Facts {
                 .sign(Sign::Attention)
                 .about([tr!("vault_settings.sync.unreadable")]);
         };
-        if self.icloud_is_full && has_worked(sync.stage) {
-            return no_room_in_icloud(&[Act::Disconnect]);
-        }
         let with = match place {
             SyncProvider::ICloudDrive => tr!("vault_settings.sync.icloud"),
             SyncProvider::SharePoint => tr!(
@@ -665,6 +664,15 @@ impl Facts {
         };
         let decision = || tr!("vault_settings.sync.decision");
         let (name, sign, about, act) = match sync.stage {
+            // What FerrisPass has sent waits in iCloud Drive on this Mac. The
+            // latest changes can still be on their way there. The line about them
+            // comes last, because macOS does not have them yet.
+            SyncStage::UpToDate | SyncStage::Ready if self.icloud_is_full => (
+                not_synced(),
+                Sign::Attention,
+                no_room_in_icloud().map(Some).to_vec(),
+                Some(Act::SyncNow),
+            ),
             SyncStage::UpToDate => {
                 let (name, sign) = self.up_to_date(sync);
                 (name, sign, vec![Some(with)], Some(Act::SyncNow))
@@ -829,7 +837,10 @@ impl Facts {
             offered.push(self.often);
             offered.sort_by_key(|seconds| seconds.unwrap_or(u64::MAX));
         }
-        let works = has_worked(stage) || stage == SyncStage::Running;
+        let works = matches!(
+            stage,
+            SyncStage::UpToDate | SyncStage::Ready | SyncStage::Running
+        );
         let works = works && !self.icloud_is_full;
         let waits_for_somebody = matches!(
             stage,
@@ -1041,20 +1052,12 @@ fn icons(icons: &VaultIcons) -> Row {
     row.result(result)
 }
 
-/// FerrisPass has nothing to do for it at the moment.
-fn has_worked(stage: SyncStage) -> bool {
-    matches!(stage, SyncStage::UpToDate | SyncStage::Ready)
-}
-
-/// It is in iCloud Drive on this Mac, and macOS does not get it to iCloud. Neither
-/// does another sync.
-fn no_room_in_icloud(acts: &[Act]) -> Row {
-    Row::new(tr!("vault_settings.sync.failed"), acts)
-        .sign(Sign::Attention)
-        .about([
-            tr!("vault_settings.sync.icloud_full"),
-            tr!("vault_settings.sync.icloud_room"),
-        ])
+/// It is in iCloud Drive on this Mac, and macOS does not get it to iCloud.
+fn no_room_in_icloud() -> [SharedString; 2] {
+    [
+        tr!("vault_settings.sync.icloud_full"),
+        tr!("vault_settings.sync.icloud_room"),
+    ]
 }
 
 fn is_full_for_the_copy_of(vault: &Path) -> bool {
