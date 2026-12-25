@@ -210,7 +210,7 @@ fn every_page_of_signing_in_again_is_whole() {
     assert_eq!(seen.len(), 11, "a page that no test sees");
 }
 
-const STAGES: [SyncStage; 11] = [
+const STAGES: [SyncStage; 14] = [
     SyncStage::UpToDate,
     SyncStage::Ready,
     SyncStage::Connecting,
@@ -221,6 +221,9 @@ const STAGES: [SyncStage; 11] = [
     SyncStage::Waiting,
     SyncStage::Failed(SyncFailure::Offline),
     SyncStage::Failed(SyncFailure::FileGone),
+    SyncStage::Failed(SyncFailure::NoAccess),
+    SyncStage::Failed(SyncFailure::MayNotChange),
+    SyncStage::Failed(SyncFailure::NoRoom),
     SyncStage::Failed(SyncFailure::Other),
 ];
 
@@ -407,6 +410,9 @@ fn up_to_date_is_said_only_when_it_is() {
         let never = [
             SyncStage::Question(SyncQuestion::OtherPassword),
             SyncStage::Failed(SyncFailure::FileGone),
+            SyncStage::Failed(SyncFailure::NoAccess),
+            SyncStage::Failed(SyncFailure::MayNotChange),
+            SyncStage::Failed(SyncFailure::NoRoom),
         ];
         if never.contains(&stage) {
             assert_eq!(acts, [Act::Settings, Act::Done], "{stage:?}");

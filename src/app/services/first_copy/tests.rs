@@ -383,8 +383,8 @@ fn a_file_with_the_name_stays_and_a_second_copy_gets_the_next_one(cx: &mut TestA
     app.end();
 }
 
-/// Whenever somebody cancels, there is no copy and no sync afterwards. A folder
-/// that was made for it can stay, without anything in it.
+/// Whenever somebody cancels, there is no copy and no sync afterwards, and no
+/// folder that was made for it.
 #[gpui::test]
 fn whoever_cancels_has_everything_as_it_was(cx: &mut TestAppContext) {
     for at in ["before it is made", "once it is there", "at the first sync"] {
@@ -401,8 +401,7 @@ fn whoever_cancels_has_everything_as_it_was(cx: &mut TestAppContext) {
         app.service().update(cx, |service, cx| service.cancel(cx));
         cx.run_until_parked();
         assert_eq!(app.settings(), None, "{at}");
-        let left = fs::read_dir(app.in_drive(""));
-        assert_eq!(left.map_or(0, Iterator::count), 0, "{at}");
+        assert!(!app.in_drive("").exists(), "{at}");
         assert!(fs::read(app.vault()).unwrap() == before, "{at}");
         assert!(!app.syncs(cx), "{at}");
         assert_eq!(app.notice(cx), "", "{at}");
@@ -412,6 +411,45 @@ fn whoever_cancels_has_everything_as_it_was(cx: &mut TestAppContext) {
         assert_eq!(app.page(cx), Page::Done, "{at}");
         app.end();
     }
+}
+
+/// Only the folder that was made for this very copy goes, and only while nothing
+/// else is in it.
+#[gpui::test]
+fn a_folder_that_somebody_has_stays(cx: &mut TestAppContext) {
+    for (was_there, then) in [(true, None), (false, Some("Notes.txt"))] {
+        let app = bench("folder", cx);
+        if was_there {
+            fs::create_dir(app.in_drive("")).unwrap();
+        }
+        app.to_icloud(cx);
+        app.create_until_it_is_there(cx);
+        if let Some(theirs) = then {
+            fs::write(app.in_drive(theirs), "theirs").unwrap();
+        }
+        app.cancel(cx);
+        cx.run_until_parked();
+        assert_eq!(app.settings(), None, "{then:?}");
+        let left = fs::read_dir(app.in_drive("")).expect("the folder");
+        assert_eq!(left.count(), usize::from(then.is_some()), "{then:?}");
+        app.end();
+    }
+    // A second copy did not make the folder of the first one, which was kept.
+    let mut app = bench("folder", cx);
+    app.to_icloud(cx);
+    app.create_until_it_is_there(cx);
+    cx.run_until_parked();
+    app.disconnect(cx);
+    cx.run_until_parked();
+    fs::remove_file(app.in_drive("Haus.kdbx")).unwrap();
+    app.open(cx);
+    app.to_icloud(cx);
+    app.create_until_it_is_there(cx);
+    app.cancel(cx);
+    cx.run_until_parked();
+    assert!(!app.in_drive("Haus.kdbx").exists());
+    assert!(app.in_drive("").exists());
+    app.end();
 }
 
 /// Somebody else has it by then. So it stays, and so does the sync.

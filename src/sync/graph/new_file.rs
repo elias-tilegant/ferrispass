@@ -156,7 +156,7 @@ pub fn take_back(file: &NewFile, token: &AccessToken) -> Result<(), GraphError> 
 /// The two refusals that Microsoft documents. Anything else is just an error.
 fn not_made(error: GraphError) -> NotMade {
     match &error {
-        GraphError::Status { status: 507, .. } => NotMade::NoRoom,
+        full if full.is_no_room() => NotMade::NoRoom,
         GraphError::Status {
             status: 409,
             code: Some(code),

@@ -68,6 +68,10 @@ pub enum ServiceError {
     /// to the file.
     #[error("{0} cannot open the file of this vault in SharePoint or OneDrive")]
     FileRefused(String),
+    /// Only the upload was refused. Nobody has asked whether the account can
+    /// read the file.
+    #[error("the account is not allowed to change the file of this vault: {0}")]
+    MayNotChange(#[source] GraphError),
     #[error("the sync settings of this vault have changed meanwhile. Try again.")]
     SettingsChanged,
     #[error("remote vault response did not identify the downloaded revision")]
@@ -291,12 +295,13 @@ pub fn prepare_icloud_connect(
 /// Publish an already-open local vault to a brand-new iCloud Drive path.
 /// The local vault remains the working copy. If config persistence fails,
 /// remove only the remote whose bytes still match this publication.
-/// [`take_back_from_icloud`] undoes it.
+/// [`take_back_from_icloud`] undoes it, but not the folder. That one is returned
+/// if it was made for the copy.
 pub fn publish_icloud_binding(
     local_path: &Path,
     remote_path: &Path,
     local_bytes: &Arc<Vec<u8>>,
-) -> Result<SyncConfig, NotCopied> {
+) -> Result<(SyncConfig, Option<PathBuf>), NotCopied> {
     let has_none = |found: Option<SyncConfig>| match found {
         Some(_) => Err(already_configured(local_path)),
         None => Ok(()),
@@ -322,10 +327,15 @@ pub fn publish_icloud_binding(
     })
     .unwrap_or_else(|reason| Err(ConfigError::from(reason).into()));
     let Err(why) = tied else {
-        return Ok(config);
+        return Ok((config, remote.new_folder));
     };
     Err(match take_back_the_file(&config, &[]) {
-        Ok(()) => why.into(),
+        Ok(()) => {
+            if let Some(folder) = remote.new_folder {
+                icloud::remove_if_empty(&folder);
+            }
+            why.into()
+        }
         Err(_) => copy_stays(&config, why),
     })
 }
@@ -927,7 +937,11 @@ pub fn upload_after_save(
         local_bytes,
         Some(&config.last_etag),
         token,
-    )?;
+    )
+    .map_err(|error| match error.is_no_permission() {
+        true => ServiceError::MayNotChange(error),
+        false => error.into(),
+    })?;
     match outcome {
         UploadOutcome::Ok { new_etag, item } => Ok(UploadAfterSave::Synced {
             new_etag,
@@ -1270,7 +1284,8 @@ mod tests {
 
         fn publish(&self) -> Result<SyncConfig, NotCopied> {
             let bytes = Arc::new(fs::read(self.vault()).unwrap());
-            publish_icloud_binding(&self.vault(), Path::new("/drive/Haus.kdbx"), &bytes)
+            let there = Path::new("/drive/Haus.kdbx");
+            publish_icloud_binding(&self.vault(), there, &bytes).map(|(made, _)| made)
         }
 
         fn settings(&self) -> Option<SyncConfig> {
@@ -1379,6 +1394,30 @@ mod tests {
         assert_eq!(app.settings(), Some(theirs));
         assert!(app.cloud.copy().is_empty(), "nothing leads to it");
         config::delete(&app.vault()).unwrap();
+    }
+
+    /// The same with a folder that was made for it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_folder_for_a_copy_that_comes_too_late_goes_with_it() {
+        let mac = tempfile::tempdir().unwrap();
+        let (vault, drive) = (mac.path().join("Haus.kdbx"), mac.path().join("drive"));
+        fs::write(&vault, "ours").unwrap();
+        fs::create_dir(&drive).unwrap();
+        icloud::fake_drive::add(&drive);
+        let theirs = SyncConfig::new_icloud(
+            vault.clone(),
+            "/drive/theirs.kdbx".into(),
+            "theirs".into(),
+            "theirs".into(),
+        );
+        icloud::fake_drive::once_it_is_written(move |_| config::save(&theirs).unwrap());
+        let there = drive.join("FerrisPass/Haus.kdbx");
+        let bytes = Arc::new(b"ours".to_vec());
+        let error = publish_icloud_binding(&vault, &there, &bytes).unwrap_err();
+        assert!(matches!(error, NotCopied::Before(_)));
+        assert_eq!(fs::read_dir(&drive).unwrap().count(), 0);
+        config::delete(&vault).unwrap();
     }
 
     /// A place that has a record is free only for the vault the record is

@@ -47,6 +47,8 @@ fn private() -> Facts {
         folder: "Documents".into(),
         file_is_there: true,
         in_icloud: false,
+        icloud_is_full: false,
+        other_sync: None,
         sheet_is_for_icloud: false,
         open: Some(open()),
         key_file_is_there: false,
@@ -131,6 +133,9 @@ fn stages() -> Vec<SyncStage> {
         SyncStage::Waiting,
         SyncStage::Failed(SyncFailure::Offline),
         SyncStage::Failed(SyncFailure::FileGone),
+        SyncStage::Failed(SyncFailure::NoAccess),
+        SyncStage::Failed(SyncFailure::MayNotChange),
+        SyncStage::Failed(SyncFailure::NoRoom),
         SyncStage::Failed(SyncFailure::Other),
     ]
 }
@@ -261,6 +266,113 @@ fn a_file_in_icloud_drive_is_already_on_the_other_macs() {
     let row = sync_row(&gone);
     assert_eq!(row.name, "FerrisPass does not sync this vault");
     assert_eq!(row.acts, []);
+}
+
+/// The file is in iCloud Drive on this Mac, and that is as far as it gets. Nothing
+/// says that it is on the other Macs. What FerrisPass has not sent yet is not even
+/// there, so its button stays.
+#[test]
+fn a_full_icloud_is_not_up_to_date() {
+    let itself = Facts {
+        in_icloud: true,
+        ..private()
+    };
+    let copy = |stage| synced(SyncProvider::ICloudDrive, stage);
+    let ahead = |stage| {
+        let mut facts = copy(stage);
+        sync_of(&mut facts).ahead = true;
+        facts
+    };
+    let acts = &[Act::Disconnect, Act::SyncNow][..];
+    let is_here = " Deine letzten Änderungen liegen nur auf diesem Mac.";
+    for (mut facts, acts, more) in [
+        (itself, &[][..], ""),
+        (copy(SyncStage::UpToDate), acts, ""),
+        (copy(SyncStage::Ready), acts, ""),
+        (ahead(SyncStage::UpToDate), acts, is_here),
+        (ahead(SyncStage::Ready), acts, is_here),
+    ] {
+        facts.icloud_is_full = true;
+        let row = shown_in::with(Language::German, || sync_row(&facts));
+        assert_eq!(
+            (&*row.name, row.sign),
+            ("Nicht abgeglichen", Sign::Attention)
+        );
+        let full = "In iCloud ist kein Platz mehr, darum kommt der Tresor nicht auf deine \
+                    anderen Geräte. Schaff dort Platz, dann lädt macOS ihn hoch.";
+        assert_eq!(about(&row), format!("{full}{more}"));
+        assert_eq!(row.acts, acts);
+        let often = facts.page().often.and_then(|often| often.about);
+        assert!(!often.is_some_and(|about| about.contains("right away")));
+    }
+    // What FerrisPass has to say itself comes first.
+    let mut facts = copy(SyncStage::Failed(SyncFailure::FileGone));
+    let before = sync_row(&facts);
+    facts.icloud_is_full = true;
+    assert_eq!(sync_row(&facts), before);
+}
+
+/// macOS is asked about the file it has: the vault itself, or its copy.
+#[gpui::test]
+fn a_full_icloud_is_asked_about_the_file_that_is_there(cx: &mut gpui::TestAppContext) {
+    use crate::sync::config::{self, SyncConfig};
+    use crate::ui::windows::panel::tests::run_in_own_home;
+    let name = "a_full_icloud_is_asked_about_the_file_that_is_there";
+    if !run_in_own_home(module_path!(), name) {
+        return;
+    }
+    cx.update(crate::app::services::settings::keep_in_memory);
+    let folder = tempfile::tempdir().expect("a folder");
+    let at = |path: &str| folder.path().join(path);
+    std::fs::create_dir(at("drive")).expect("a folder");
+    for file in ["drive/itself", "drive/copy", "synced", "library", "alone"] {
+        std::fs::write(at(file), "").expect("a file");
+    }
+    icloud::fake_drive::add(&at("drive"));
+    let mut settings = SyncConfig::new_icloud(
+        at("synced"),
+        at("drive/copy"),
+        "not a bookmark".into(),
+        "etag".into(),
+    );
+    config::save(&settings).expect("they are written");
+    (settings.local_path, settings.provider) = (at("library"), SyncProvider::SharePoint);
+    config::save(&settings).expect("they are written");
+    let state = cx.update(|cx| gpui::AppContext::new(cx, |_| AppState::default()));
+    let full = |cx: &mut gpui::TestAppContext| {
+        ["drive/itself", "synced", "library", "alone"]
+            .map(|vault| cx.update(|cx| Facts::read(&at(vault), &state, cx).icloud_is_full))
+    };
+    assert_eq!(full(cx), [false; 4]);
+    icloud::fake_drive::fills_up();
+    assert_eq!(full(cx), [true, true, false, false]);
+}
+
+/// The same with Dropbox and the like. FerrisPass is no second one beside it.
+#[test]
+fn a_file_that_another_program_syncs_has_nothing_to_set_up() {
+    let row = |who| {
+        let facts = Facts {
+            other_sync: Some(who),
+            ..private()
+        };
+        shown_in::with(Language::German, || sync_row(&facts))
+    };
+    let known = row(OtherSync::Of("Dropbox"));
+    assert_eq!(known.name, "Dropbox gleicht diesen Tresor ab");
+    let unknown = row(OtherSync::Unknown);
+    assert_eq!(
+        unknown.name,
+        "Ein anderes Programm gleicht diesen Tresor ab"
+    );
+    for row in [known, unknown] {
+        assert_eq!(row.acts, []);
+        assert!(about(&row).ends_with("Hier musst du nichts einrichten."));
+    }
+    // FerrisPass syncs it all the same, and somebody can end that.
+    let mut facts = synced(SyncProvider::SharePoint, SyncStage::UpToDate);
+    facts.other_sync = Some(OtherSync::Unknown);
+    assert_eq!(sync_row(&facts).acts, [Act::Disconnect, Act::SyncNow]);
 }
 
 /// The window for it can lie behind this one.
@@ -414,9 +526,10 @@ fn each_state_of_the_sync_has_the_button_that_helps() {
         let sign = match stage {
             SyncStage::UpToDate => Sign::Good,
             SyncStage::Conflict | SyncStage::Question(SyncQuestion::Cost { .. }) => Sign::Decision,
-            SyncStage::SignInNeeded
-            | SyncStage::Question(SyncQuestion::OtherPassword)
-            | SyncStage::Failed(SyncFailure::FileGone | SyncFailure::Other) => Sign::Attention,
+            SyncStage::SignInNeeded | SyncStage::Question(SyncQuestion::OtherPassword) => {
+                Sign::Attention
+            }
+            SyncStage::Failed(why) if why != SyncFailure::Offline => Sign::Attention,
             _ => Sign::None,
         };
         assert_eq!(row.sign, sign, "{stage:?}");
@@ -481,6 +594,29 @@ fn the_state_of_the_sync_reads_like_the_design() {
             "Die Datei liegt nicht mehr in iCloud Drive. Dein Tresor ist noch auf diesem Mac. \
              Trenne den Abgleich und richte ihn dann neu ein.",
         ),
+        (
+            SharePoint,
+            SyncStage::Failed(SyncFailure::NoAccess),
+            "Nicht abgeglichen",
+            "anna@example.invalid kommt an die Datei in SharePoint nicht heran. \
+             Gehört sie jemand anderem, bitte dort um Zugriff. \
+             Gleiche danach noch einmal ab.",
+        ),
+        (
+            SharePoint,
+            SyncStage::Failed(SyncFailure::MayNotChange),
+            "Nicht abgeglichen",
+            "anna@example.invalid darf die Datei in SharePoint nicht ändern. \
+             Die Person, der sie gehört, kann sie dir zum Bearbeiten freigeben. \
+             Gleiche danach noch einmal ab.",
+        ),
+        (
+            SharePoint,
+            SyncStage::Failed(SyncFailure::NoRoom),
+            "Nicht abgeglichen",
+            "SharePoint ist voll. Schaff dort Platz, leer zum Beispiel den Papierkorb, \
+             und gleiche dann noch einmal ab.",
+        ),
     ];
     for (place, stage, name, about) in cases {
         assert_eq!(shown(place, stage), (name.into(), about.into()));
@@ -503,6 +639,27 @@ fn a_copy_that_is_gone_is_not_the_vault() {
         format!("{gone} Your vault is still on this Mac. Disconnect, then set sync up again.")
     );
     assert_eq!(said(false), gone);
+}
+
+/// "They then only arrive when you save or sync yourself" is no promise for a sync
+/// that cannot work.
+#[test]
+fn nothing_arrives_by_hand_while_the_sync_is_refused() {
+    let promised = |stage| {
+        let mut facts = synced(SyncProvider::SharePoint, stage);
+        facts.often = None;
+        let often = facts.page().often.expect("a row").about;
+        often.is_some_and(|about| about.contains("sync yourself"))
+    };
+    assert!(promised(SyncStage::UpToDate));
+    for why in [
+        SyncFailure::FileGone,
+        SyncFailure::NoAccess,
+        SyncFailure::MayNotChange,
+        SyncFailure::NoRoom,
+    ] {
+        assert!(!promised(SyncStage::Failed(why)), "{why:?}");
+    }
 }
 
 /// The question about two versions has one name everywhere. The one about the
@@ -761,6 +918,11 @@ fn the_step_for_a_new_password_says_who_else_needs_it() {
         ..private()
     };
     assert_eq!(in_icloud.new_password_elsewhere(), Some(devices.into()));
+    let in_another = Facts {
+        other_sync: Some(OtherSync::Unknown),
+        ..private()
+    };
+    assert_eq!(in_another.new_password_elsewhere(), Some(devices.into()));
     let facts = synced(SyncProvider::SharePoint, SyncStage::UpToDate);
     let copy = "With the next sync the copy in SharePoint gets it too.";
     assert_eq!(
@@ -1023,9 +1185,18 @@ fn every_vault(mut look: impl FnMut(&Facts)) {
                                     SignIn::NeededBy(names(1)),
                                     SignIn::NeededBy(names(3)),
                                 ];
+                                let in_icloud = pick(number, &BOTH);
                                 look(&Facts {
                                     file_is_there,
-                                    in_icloud: pick(number, &BOTH),
+                                    in_icloud,
+                                    icloud_is_full: match place {
+                                        Some(SyncProvider::SharePoint) => false,
+                                        Some(SyncProvider::ICloudDrive) => pick(number, &BOTH),
+                                        None => in_icloud && file_is_there && pick(number, &BOTH),
+                                    },
+                                    // Nobody can see whose folder it was.
+                                    other_sync: (file_is_there && pick(number, &BOTH))
+                                        .then_some(OtherSync::Of("Dropbox")),
                                     sheet_is_for_icloud: pick(number, &BOTH),
                                     open,
                                     key_file_is_there: key_file == Some(true),
@@ -1094,12 +1265,15 @@ fn leads_somewhere(act: Act, facts: &Facts) -> bool {
         Act::ShowFile => facts.file_is_there,
         Act::SetUpSync => {
             let is_free = sync.is_none() && !facts.in_icloud && !facts.is_being_set_up;
-            is_free && facts.file_is_there
+            is_free && facts.other_sync.is_none() && facts.file_is_there
         }
         // Also if the file is gone by now: the window says so.
-        Act::ShowTheWindow => sync.is_none() && !facts.in_icloud && facts.is_being_set_up,
+        Act::ShowTheWindow => {
+            let by_others = facts.in_icloud || facts.other_sync.is_some();
+            sync.is_none() && !by_others && facts.is_being_set_up
+        }
         Act::HowElsewhere => {
-            let is_there = facts.in_icloud && facts.file_is_there;
+            let is_there = facts.in_icloud && facts.file_is_there && !facts.icloud_is_full;
             facts.place.is_some() || (sync.is_none() && is_there)
         }
         Act::SyncNow => facts.place.is_some() && stage != Some(gone),
@@ -1152,7 +1326,7 @@ fn check(facts: &Facts) {
     let is_known = sync.is_some_and(|sync| sync.place.is_some());
     same(
         has("right away"),
-        goes_out && is_known && file && facts.often.is_some(),
+        goes_out && is_known && file && facts.often.is_some() && !facts.icloud_is_full,
         "it goes out right away as long as the sync does not rest",
     );
     let ahead = sync.is_some_and(|sync| sync.ahead);
@@ -1168,7 +1342,11 @@ fn check(facts: &Facts) {
     });
     same(
         is_good,
-        stage == Some(SyncStage::UpToDate) && is_known && !ahead && is_from_today,
+        stage == Some(SyncStage::UpToDate)
+            && is_known
+            && !ahead
+            && is_from_today
+            && !facts.icloud_is_full,
         "good is only what was synced today, with everything in it",
     );
     same(has("Up to date"), is_good, "and only that is up to date");

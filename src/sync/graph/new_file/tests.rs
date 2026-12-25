@@ -505,6 +505,10 @@ fn it_goes_into_no_other_folder() {
     there.has_folder.set(false);
     there.is_odd(2, Odd::Refused(507));
     assert!(matches!(makes("ours"), Err(NotMade::NoRoom)));
+    // Whatever the number is, the code says it.
+    let code = Some("quotaLimitReached".into());
+    let full = not_made(GraphError::Status { status: 403, code });
+    assert!(matches!(full, NotMade::NoRoom));
     // Another device has just made it.
     let (there, _server) = one_drive();
     there.has_folder.set(false);

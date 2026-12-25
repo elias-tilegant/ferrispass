@@ -54,8 +54,9 @@ mod system {
         if let Some(mtm) = MainThreadMarker::new() {
             for window in NSApplication::sharedApplication(mtm).windows().iter() {
                 // gpui-pre-macos 0.3.8 registers GPUIWindow and GPUIPanel
-                // separately, and only the quick access panel is a GPUIPanel.
-                // Recheck this when updating GPUI.
+                // separately. A GPUIPanel is the quick access panel or the
+                // display after typing, which cannot hide either. Recheck
+                // this when updating GPUI.
                 if super::is_instance_of(&window, c"GPUIPanel") {
                     window.setCanHide(false);
                 }

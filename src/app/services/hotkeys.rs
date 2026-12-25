@@ -376,13 +376,20 @@ fn handle(events: Vec<GlobalHotKeyEvent>, cx: &mut App) {
                 }
             }
             Shortcut::AutoType => {
+                use crate::ui::vm::hud::{Said, Why};
+                use crate::ui::windows::{hud, panel};
                 // The typing would go to the panel, which has the keyboard.
-                if crate::ui::windows::panel::is_open(cx) {
-                    continue;
-                }
-                if let Some(shell) = crate::app::with_shared_shell(cx, |_, cx| cx.entity()) {
+                let why = if panel::is_open(cx) {
+                    Why::QuickAccessIsOpen
+                } else if let Some(shell) = crate::app::with_shared_shell(cx, |_, cx| cx.entity()) {
                     AppShell::dispatch_global_auto_type(shell, cx);
-                }
+                    continue;
+                } else {
+                    // Only the first start goes without the main window.
+                    Why::NotSetUp
+                };
+                let run = hud::begin(cx);
+                hud::say(run, Said::Not(why), cx);
             }
         }
     }

@@ -232,7 +232,7 @@ impl AboutView {
                 }
             }),
             cx.observe_global_in::<DsTokens>(window, |view, window, cx| view.fit(window, cx)),
-            input::count_key_presses(window, cx),
+            input::follow(window, cx),
         ];
         let content = Content::of(Page::About, None).expect("the first page is always there");
         let mut view = Self {

@@ -57,7 +57,7 @@ mod words;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use accounts::{SignedOut, signed_out};
+pub use accounts::{SignedOut, asks_for_an_account, name_of_the_list, signed_out};
 pub use apart::Apart;
 pub use clock::{Reveal, RevealBy, SHOWN_BY_BUTTON, SHOWN_BY_KEY, Step, UNDO, Undo};
 pub use detail::{

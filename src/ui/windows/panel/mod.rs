@@ -75,6 +75,7 @@ use crate::platform::activation;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
 use crate::ui::vm::panel::{Hint, MEMORY, PanelVm};
+use crate::ui::windows::hud;
 
 pub mod locked;
 mod parts;
@@ -200,6 +201,8 @@ pub(crate) fn open_with_hint(hint: Option<Hint>, cx: &mut App) {
     let Some((vm, state)) = panel(cx) else {
         return;
     };
+    // Most of what the display after typing says asks for this panel.
+    hud::put_away(cx);
     // A run that counts down or types stops here, before the panel takes
     // the keyboard. `cancel` returns once no key of the run can still go
     // out; the typer looks at it before every character.

@@ -902,6 +902,13 @@ impl MainView {
         self.set_news(Some(words.into()), None, cx);
     }
 
+    /// `words` are no longer true. Something newer in their place stays.
+    pub(crate) fn says_no_longer(&mut self, words: &SharedString, cx: &mut Context<Self>) {
+        if self.news.as_ref() == Some(words) {
+            self.set_news(None, None, cx);
+        }
+    }
+
     /// A vault without an entry has no list whose head could say the news, so
     /// the slip does, for as long as the head would.
     fn answer_on_the_slip(&mut self, cx: &mut Context<Self>) {
