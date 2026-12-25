@@ -61,7 +61,7 @@ const NAMES: &[&str] = &[
 
 /// What a string is handed to that shows it to nobody, or compares it.
 const NOT_FOR_PEOPLE: &str = r"(?x)
-    \b(?:tr|tp|trace|debug|info|warn|error|eprintln|anyhow|panic|unreachable
+    \b(?:trace|debug|info|warn|error|eprintln|anyhow|panic|unreachable
         |(?:debug_)?assert(?:_eq|_ne)?|matches|prints)\s*!\s*\(
     |\b(?:expect|note_failure|contains|starts_with|ends_with|strip_prefix
         |strip_suffix|eq_ignore_ascii_case|debug_struct|debug_tuple
@@ -305,6 +305,7 @@ fn the_scan_finds_words_and_nothing_else() {
             let name = format!("{} {}", "OneDrive", "Num 0");
             match error {
                 Error::Gone => tr!("save.gone", name = "a name").into(),
+                Error::Open => tr!("save.open", what = "Your vault").into(),
                 Error::Locked => "Locked".into(),
                 _ => format!("It did not work: {error}"),
             }
@@ -335,12 +336,13 @@ fn the_scan_finds_words_and_nothing_else() {
         found,
         [
             (2, "\"Open website\"".to_owned()),
-            (11, "\"Locked\"".to_owned()),
-            (12, "\"It did not wo".to_owned()),
-            (18, "\"{error}\"".to_owned()),
-            (20, "\"The vault is ".to_owned()),
-            (24, "\"This Mac\"".to_owned()),
-            (31, "r#\"the \"very\" ".to_owned()),
+            (11, "\"Your vault\"".to_owned()),
+            (12, "\"Locked\"".to_owned()),
+            (13, "\"It did not wo".to_owned()),
+            (19, "\"{error}\"".to_owned()),
+            (21, "\"The vault is ".to_owned()),
+            (25, "\"This Mac\"".to_owned()),
+            (32, "r#\"the \"very\" ".to_owned()),
         ]
     );
 }

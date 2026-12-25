@@ -564,7 +564,7 @@ fn a_file_that_nobody_waits_for_any_more_is_named(cx: &mut TestAppContext) {
         ),
         (
             Language::German,
-            "„Gone.kdbx“ kam nicht aus iCloud Drive an. Versuch es noch einmal.",
+            "„Gone.kdbx“ ließ sich nicht aus iCloud Drive laden. Versuch es noch einmal.",
         ),
     ] {
         let state = mine_behind_another(cx);
