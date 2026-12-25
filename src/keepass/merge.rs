@@ -434,8 +434,9 @@ pub fn compare(local: &Database, remote: &Database, known: &Known) -> ConflictRe
     let mut judge = Judge {
         known,
         contents: Default::default(),
+        can_be_live: live_folders([local, remote]),
     };
-    let [is_live_here, is_live_there] = [local, remote].map(live_folders);
+    let [is_live_here, is_live_there] = [local, remote].map(|db| live_folders([db]));
     let mut plan = Plan::default();
     let mut questions = Vec::new();
     let mut conflicts = Vec::new();
@@ -3317,22 +3318,21 @@ fn archive_the_losing_version(
 /// The folders that are nowhere below the recycle bin. Testing the direct
 /// parent only was not enough: deleting a group moves its entries one level
 /// deeper, and those raised conflicts the user could not find anywhere in the
-/// UI.
-fn live_folders(db: &Database) -> HashSet<GroupId> {
-    let bin = db.recycle_bin().map(|bin| bin.id());
+/// UI. Of two sides: those that are so on one of them, or in a folder that is.
+/// A trash the other side has as a folder like any other counts as one.
+fn live_folders<const N: usize>(sides: [&Database; N]) -> HashSet<GroupId> {
+    let bins = sides.map(|db| db.recycle_bin().map(|bin| bin.id()));
     let mut live = HashSet::new();
-    let mut next = vec![db.root().id()];
+    let mut next: Vec<GroupId> = sides.iter().map(|db| db.root().id()).collect();
     while let Some(id) = next.pop() {
-        if Some(id) == bin {
-            continue;
+        let folders = sides.iter().zip(&bins);
+        let folders = folders.filter_map(|(db, bin)| Some((db.group(id)?, *bin == Some(id))));
+        let folders: Vec<_> = folders.collect();
+        if folders.iter().any(|(_, is_bin)| !is_bin) && live.insert(id) {
+            for (folder, _) in &folders {
+                next.extend(folder.groups().map(|below| below.id()));
+            }
         }
-        live.insert(id);
-        let folder = db.group(id);
-        next.extend(
-            folder
-                .iter()
-                .flat_map(|folder| folder.groups().map(|below| below.id())),
-        );
     }
     live
 }
@@ -4223,7 +4223,7 @@ mod tests {
     }
 
     fn live_titles(db: &Database) -> Vec<String> {
-        let live = live_folders(db);
+        let live = live_folders([db]);
         let entries = db.iter_all_entries();
         let entries = entries.filter(|entry| live.contains(&entry.parent().id()));
         let titles = entries.map(|entry| entry.get(fields::TITLE).unwrap_or_default().to_string());

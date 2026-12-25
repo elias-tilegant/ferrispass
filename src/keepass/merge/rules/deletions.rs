@@ -168,12 +168,6 @@ fn invented_notes_cost_nothing() {
     assert_eq!(notes_that_it_has_stayed(&merged, id), times);
 }
 
-fn relocate_folder(db: &mut Database, id: GroupId, minute: i64, to: GroupId) {
-    let mut folder = db.group_mut(id).expect("the folder");
-    folder.move_to(to).expect("the move");
-    folder.times.location_changed = Some(at(minute));
-}
-
 /// The place of an entry is the folder it is in, and where that one is. Two
 /// devices have the folder in the trash. One deletes the entry there, and the
 /// other one takes the folder out.
@@ -667,6 +661,10 @@ fn a_deletion_with_a_time_far_ahead_and_no_record_is_asked_about() {
     assert!(merged.entry(id).is_none(), "it was known at the exchange");
 }
 
+fn only_entry(db: &Database) -> EntryId {
+    db.iter_all_entries().next().expect("an entry").id()
+}
+
 /// As KeePassXC does it: only the move has a time.
 fn only_move(db: &mut Database, id: EntryId, minute: i64, to: GroupId) {
     let mut entry = db.entry_mut(id).expect("the entry");
@@ -712,5 +710,180 @@ fn a_password_that_stands_before_what_the_deletion_knew_counts() {
         delete_for_good(&mut theirs, id, 4);
         let is_asked = !diff(&ours, &theirs).questions().is_empty();
         assert!(is_asked, "has an earlier version: {has_earlier}");
+    }
+}
+
+/// Two devices have a folder in the trash. One of them deletes an entry in it,
+/// and the other one takes the folder out. Whoever is asked about the folder,
+/// because its times do not say which move was last, is asked about the entry
+/// as well.
+#[test]
+fn an_entry_does_not_go_while_its_folder_is_asked_about() {
+    for (thrown_away, taken_out) in [
+        (Some(4), Some(4)),
+        (Some(FAR_AHEAD), Some(6)),
+        (None, Some(6)),
+        (Some(4), None),
+        (Some(4), Some(6)),
+    ] {
+        let (mut base, id) = vault();
+        let (bin, root, work) = (trash(&base), base.root().id(), folder(&base, "Work"));
+        let move_to = |db: &mut Database, minute: Option<i64>, to| {
+            relocate_folder(db, work, 0, to);
+            let mut folder = db.group_mut(work).expect("the folder");
+            folder.times.location_changed = minute.map(at);
+        };
+        move_to(&mut base, thrown_away, bin);
+        let (mut ours, mut gone) = (base.clone(), base);
+        move_to(&mut ours, taken_out, root);
+        delete_for_good(&mut gone, id, 8);
+        let when = format!("{thrown_away:?}, {taken_out:?}");
+        let report = diff(&ours, &gone);
+        let mut questions = report.questions().iter();
+        let about_it = questions.find(|question| question.thing == Thing::Entry(id.uuid()));
+        assert!(about_it.is_some_and(|it| it.deleted.is_some()), "{when}");
+        let merged = answered(&ours, &gone, &NOBODY_KNOWS(), Side::Local);
+        assert_eq!(merged.entry(id).expect("it").parent().id(), work);
+        assert!(live_folders([&merged]).contains(&work), "{when}");
+    }
+}
+
+/// Somebody has kept a folder that was deleted elsewhere. The record of that
+/// deletion stays, and says nothing about what is deleted later. Neither if the
+/// folder has been moved since, whatever the clock said that has deleted it.
+#[test]
+fn a_folder_somebody_has_kept_is_not_gone_for_good() {
+    for (depth, deleted) in [(1, 10), (2, 10), (1, FAR_AHEAD)] {
+        let (mut base, _) = vault();
+        let (bin, root, work) = (trash(&base), base.root().id(), folder(&base, "Work"));
+        let live = base.root_mut().add_group().id();
+        let mut thrown_away = work;
+        if depth == 2 {
+            thrown_away = base.root_mut().add_group().id();
+            relocate_folder(&mut base, work, 0, thrown_away);
+        }
+        let mut gone = base.clone();
+        relocate_folder(&mut base, thrown_away, 15, live);
+        set(&mut base, only_entry(&gone), 16, fields::NOTES, "a note");
+        delete_folder_for_good(&mut gone, work, deleted);
+        let mut kept = {
+            let _clock = At::minute(20);
+            answered(&base, &gone, &NOBODY_KNOWS(), Side::Local)
+        };
+        let mut folder = kept.group_mut(work).expect("somebody has kept it");
+        let mut entry = folder.add_entry();
+        entry.set_protected(fields::PASSWORD, "new");
+        entry.times.last_modification = Some(at(30));
+        entry.times.location_changed = Some(at(30));
+        let id = entry.id();
+        relocate_folder(&mut kept, thrown_away, 40, bin);
+        let (mut ours, mut gone) = (kept.clone(), kept);
+        relocate_folder(&mut ours, thrown_away, 45, root);
+        delete_for_good(&mut gone, id, 46);
+        let question = asked(&ours, &gone, &NOBODY_KNOWS());
+        assert_eq!(question.thing, Thing::Entry(id.uuid()));
+        assert!(question.deleted.is_some_and(|deletion| deletion.is_moved));
+    }
+}
+
+/// A folder with two entries is deleted for good. One of them was changed here,
+/// and somebody keeps it, so the folder stays as well. Nobody is asked about the
+/// other one after that.
+#[test]
+fn what_went_with_a_folder_stays_gone_if_the_folder_is_kept_for_something_else() {
+    let (mut base, id) = vault();
+    let work = folder(&base, "Work");
+    let mut folder = base.group_mut(work).expect("the folder");
+    let mut other = folder.add_entry();
+    other.set_protected(fields::PASSWORD, "other");
+    other.times.last_modification = Some(at(0));
+    other.times.location_changed = Some(at(0));
+    let other = other.id();
+    let (mut ours, mut gone) = (base.clone(), base);
+    set(&mut ours, id, 5, fields::PASSWORD, "second");
+    let bin = trash(&gone);
+    relocate_folder(&mut gone, work, 6, bin);
+    delete_folder_for_good(&mut gone, work, 8);
+    assert_eq!(
+        asked(&ours, &gone, &NOBODY_KNOWS()).thing,
+        Thing::Entry(id.uuid())
+    );
+    let kept = answered(&ours, &gone, &NOBODY_KNOWS(), Side::Local);
+    assert!(kept.entry(id).is_some() && kept.entry(other).is_none());
+    for before in [&ours, &gone] {
+        assert_eq!(diff(before, &kept).questions(), []);
+        assert_eq!(diff(&kept, before).questions(), []);
+    }
+}
+
+/// Thrown away by a clock that is ahead, and moved by another device after
+/// that. The trash has the later time, so the first one leaves the entry there.
+/// The deletion knows the other place, but it does not say which came last.
+#[test]
+fn a_place_from_before_a_clock_ahead_is_not_known() {
+    let (mut ours, id) = vault();
+    let (bin, root) = (trash(&ours), ours.root().id());
+    relocate(&mut ours, id, 5, root);
+    let mut gone = ours.clone();
+    relocate(&mut gone, id, FAR_AHEAD, bin);
+    for (emptied, now) in [(8, 20), (FAR_AHEAD + 2, 20), (8, 2 * FAR_AHEAD)] {
+        let _clock = At::minute(now);
+        let mut gone = gone.clone();
+        delete_for_good(&mut gone, id, emptied);
+        let question = asked(&ours, &gone, &NOBODY_KNOWS());
+        assert!(question.deleted.is_some_and(|deletion| deletion.is_moved));
+    }
+}
+
+/// The deletion names only versions of a clock that was ahead. That one of now
+/// is older than all of them does not mean that it had to make room.
+#[test]
+fn a_clock_ahead_does_not_make_a_password_look_pushed_out() {
+    let (mut base, id) = vault();
+    let mut entry = base.entry_mut(id).expect("it");
+    entry.times.last_modification = Some(at(FAR_AHEAD));
+    drop(entry);
+    let (mut ours, mut gone) = (base.clone(), base);
+    set(&mut ours, id, 16, fields::PASSWORD, "for two minutes");
+    set(&mut ours, id, 18, fields::PASSWORD, "first");
+    // As a merge with another device puts them in order.
+    let mut entry = ours.entry_mut(id).expect("it");
+    let mut versions = entry.history.take().expect("some").get_entries().clone();
+    versions.sort_by_key(|version| version.times.last_modification);
+    entry.history = Some(history::history_of(versions));
+    drop(entry);
+    set(&mut gone, id, FAR_AHEAD + 5, fields::NOTES, "a note");
+    delete_for_good(&mut gone, id, FAR_AHEAD + 10);
+    let question = asked(&ours, &gone, &NOBODY_KNOWS());
+    let deletion = question.deleted.expect("a deletion");
+    assert_eq!((deletion.is_changed, deletion.is_moved), (true, false));
+}
+
+/// Somebody was asked about a folder that a clock ahead has thrown away, and has
+/// kept it where it is. That holds on the Mac with that clock too. An entry
+/// that was deleted there in the trash does not go without a word.
+#[test]
+fn an_entry_does_not_go_if_an_answer_has_kept_its_folder() {
+    let (mut ours, id) = vault();
+    let (bin, work) = (trash(&ours), folder(&ours, "Work"));
+    let live = ours.root_mut().add_group().id();
+    let mut gone = ours.clone();
+    relocate_folder(&mut gone, work, 2_000, bin);
+    relocate_folder(&mut ours, work, 3, live);
+    let kept = {
+        let _clock = At::minute(10);
+        answered(&ours, &gone, &NOBODY_KNOWS(), Side::Local)
+    };
+    delete_for_good(&mut gone, id, 2_005);
+    for now in [20, 2_010] {
+        let _clock = At::minute(now);
+        let question = asked(&kept, &gone, &NOBODY_KNOWS());
+        assert_eq!(question.thing, Thing::Entry(id.uuid()));
+        assert!(question.deleted.is_some_and(|deletion| deletion.is_moved));
+        for (one, two) in [(&kept, &gone), (&gone, &kept)] {
+            let merged = answered(one, two, &NOBODY_KNOWS(), Side::Local);
+            let above = merged.group(work).expect("it").parent().map(|it| it.id());
+            assert_eq!(above, Some(live), "{now}");
+        }
     }
 }

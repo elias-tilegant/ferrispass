@@ -15,6 +15,7 @@ mod contents;
 mod deletions;
 mod settled;
 mod together;
+mod trash;
 
 fn at(minute: i64) -> NaiveDateTime {
     static START: std::sync::OnceLock<NaiveDateTime> = std::sync::OnceLock::new();
@@ -84,6 +85,12 @@ fn relocate(db: &mut Database, id: EntryId, minute: i64, to: GroupId) {
     entry.previous_parent_group = Some(from);
     entry.times.last_modification = Some(at(minute));
     entry.times.location_changed = Some(at(minute));
+}
+
+fn relocate_folder(db: &mut Database, id: GroupId, minute: i64, to: GroupId) {
+    let mut folder = db.group_mut(id).expect("the folder");
+    folder.move_to(to).expect("the move");
+    folder.times.location_changed = Some(at(minute));
 }
 
 fn trash(db: &Database) -> GroupId {

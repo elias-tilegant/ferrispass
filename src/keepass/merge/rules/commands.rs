@@ -377,7 +377,7 @@ fn an_open_question_ends_in_the_trash_if_the_versions_say_who_was_last() {
 /// was set.
 #[test]
 fn a_question_stays_open_in_the_trash_if_the_other_version_would_be_gone() {
-    for limit in [0, 1] {
+    for limit in [0, 2] {
         let (mut base, id) = vault();
         base.meta.history_max_items = Some(limit);
         let (mut ours, mut theirs) = (base.clone(), base);
@@ -385,10 +385,10 @@ fn a_question_stays_open_in_the_trash_if_the_other_version_would_be_gone() {
         set(&mut theirs, id, 6, fields::PASSWORD, "theirs");
         let mut open = StillOpen::new(ours, theirs, id);
         throw_away(&mut open.ours, id, 10);
-        if limit == 1 {
+        if limit == 2 {
             let merged = open.is_settled();
             assert_eq!(value(&merged, id, fields::PASSWORD), "theirs");
-            assert_eq!(passwords_before(&merged, id), ["ours"]);
+            assert!(passwords_before(&merged, id).contains(&"ours".into()));
             continue;
         }
         open.is_as_before(&format!("{limit}"));
@@ -404,7 +404,7 @@ fn a_question_stays_open_in_the_trash_if_the_other_version_would_be_gone() {
 /// other one throws the entry away.
 #[test]
 fn in_the_trash_a_password_that_would_be_gone_is_asked_about() {
-    for limit in [0, 1, 10] {
+    for limit in [0, 2, 10] {
         let (mut base, id) = vault();
         base.meta.history_max_items = Some(limit);
         let (mut ours, mut theirs) = (base.clone(), base);

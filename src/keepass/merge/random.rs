@@ -187,26 +187,26 @@ enum Rare {
 /// cases. A seed tells the same story every time, so these are counted and not
 /// guessed. More than that is a failure, and in the usual run none at all as well.
 const RARE_ONES: [(Rare, u64, u64); 22] = [
-    (Rare::WrongClock, 1, 42),
+    (Rare::WrongClock, 1, 38),
     (Rare::AskedByWrongClock, 4, 151),
     (Rare::LostByAThird, 1, 2),
     (Rare::LostInOneSecond, 1, 17),
     (Rare::LostWith095, 1, 28),
     (Rare::LostBy095, 1, 14),
-    (Rare::SettledBy095, 1, 69),
-    (Rare::NewTime, 15, 494),
-    (Rare::BroughtBack, 1, 47),
-    (Rare::OneSecond, 1, 107),
-    (Rare::InBetween, 1, 61),
-    (Rare::AskedAgain, 1, 3),
-    (Rare::AskedAsItSaid, 2, 239),
-    (Rare::SixthAnswer, 1, 11),
-    (Rare::AskedLater, 14, 443),
-    (Rare::NeverAtRest, 1, 40),
-    (Rare::NotTheSame, 1, 11),
-    (Rare::NoteByTime, 26, 1535),
-    (Rare::InTheTrash, 23, 1242),
-    (Rare::PushedOut, 1, 21),
+    (Rare::SettledBy095, 1, 68),
+    (Rare::NewTime, 14, 417),
+    (Rare::BroughtBack, 1, 48),
+    (Rare::OneSecond, 1, 98),
+    (Rare::InBetween, 1, 59),
+    (Rare::AskedAgain, 1, 2),
+    (Rare::AskedAsItSaid, 2, 245),
+    (Rare::SixthAnswer, 1, 14),
+    (Rare::AskedLater, 14, 446),
+    (Rare::NeverAtRest, 1, 36),
+    (Rare::NotTheSame, 1, 10),
+    (Rare::NoteByTime, 26, 1522),
+    (Rare::InTheTrash, 22, 1046),
+    (Rare::PushedOut, 1, 18),
     (Rare::Invented, 1, 24),
     (Rare::LostByInvented, 1, 9),
 ];
@@ -218,7 +218,9 @@ const NOT_UNDERSTOOD: [u64; 2] = [7733, 13218];
 /// Part of the usual run next to the first 300. Each kind that does not come up
 /// there has a story here, so that its reason is shown every time. Without the
 /// rule about a deletion that knows of another folder 3056 fails.
-const ALSO: [u64; 11] = [415, 427, 659, 765, 1265, 1277, 1600, 2740, 3056, 3341, 8125];
+const ALSO: [u64; 11] = [
+    415, 427, 659, 765, 1265, 1277, 1600, 3056, 3341, 8125, 10308,
+];
 
 const PIN: &str = "PIN";
 const SECRETS: [&str; 2] = [fields::PASSWORD, PIN];
@@ -379,6 +381,8 @@ struct World {
     passed_over: RefCell<HashSet<(EntryId, &'static str, String)>>,
     /// What 0.9.5 has replaced by its time and asked nobody about.
     passed_over_by_0_9_5: RefCell<HashSet<(EntryId, &'static str, String)>>,
+    /// The same with what it has put on top.
+    put_over_by_0_9_5: RefCell<HashSet<(EntryId, &'static str, [String; 2])>>,
     /// The fields with an older value for a reason that was proven, with that
     /// value and the later one.
     older_is_known: RefCell<HashSet<(EntryId, &'static str, [String; 2])>>,
@@ -528,6 +532,7 @@ impl World {
             older_is_known: RefCell::default(),
             passed_over: RefCell::default(),
             passed_over_by_0_9_5: RefCell::default(),
+            put_over_by_0_9_5: RefCell::default(),
             unwritten: Vec::new(),
             just_answered: BTreeMap::new(),
             forget_together: HashSet::new(),
@@ -754,11 +759,7 @@ impl World {
         entry.times.location_changed = Some(now);
     }
 
-    /// By a clock that is right. A folder has no earlier versions, so against
-    /// a move that is dated a day ahead every answer is undone by the Mac that
-    /// made it, until that day has come.
     fn relocate_folder(&mut self, mac: usize, id: GroupId, to: GroupId, previous: Option<GroupId>) {
-        let ahead = std::mem::take(&mut self.copies[mac].ahead);
         let folder = self.copies[mac].db.group(id).expect("the folder");
         let times = [
             folder.times.last_modification,
@@ -770,7 +771,6 @@ impl World {
         folder.previous_parent_group = previous;
         folder.times.last_modification = Some(now);
         folder.times.location_changed = Some(now);
-        self.copies[mac].ahead = ahead;
     }
 
     fn entries(&self, mac: usize, in_trash: bool) -> Vec<EntryId> {
@@ -1159,6 +1159,16 @@ impl World {
             over.borrow().contains(&(id, field, value.clone()))
         };
         if self.is_rare(Rare::LostWith095, lost_before(&self.passed_over_by_0_9_5)) {
+            return true;
+        }
+        // It only stood there because 0.9.5 had put it over the other one.
+        let other = before.sides[1 - of_loser].entry(id);
+        let stands = other.and_then(|entry| entry.get(field).map(str::to_string));
+        let was_put_back = {
+            let both = [stands.unwrap_or_default(), value.clone()];
+            self.put_over_by_0_9_5.borrow().contains(&(id, field, both))
+        };
+        if self.is_rare(Rare::LostWith095, was_put_back) {
             return true;
         }
         if self.is_rare(Rare::PushedOut, lost_before(&self.passed_over)) {
@@ -2000,6 +2010,11 @@ impl World {
                         **it != value && !is_older
                     });
                     if let Some((lost, _)) = lost {
+                        if by_0_9_5 {
+                            let both = [lost.to_string(), value.clone()];
+                            let mut put_over = self.put_over_by_0_9_5.borrow_mut();
+                            put_over.insert((id, field, both));
+                        }
                         let mut over = if by_0_9_5 {
                             self.passed_over_by_0_9_5.borrow_mut()
                         } else {

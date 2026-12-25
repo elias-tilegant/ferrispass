@@ -23,6 +23,7 @@ use uuid::Uuid;
 
 use super::answered::{Answer, Answered, Given, seconds};
 use super::common::told;
+use super::decide::who_has_the_place;
 use super::parts::parts;
 use super::question::{Known, Thing};
 use super::{Contents, MAX_CLOCK_SKEW, Side, is_future_dated};
@@ -114,17 +115,22 @@ impl Record {
         version != 0 && (self.version == version || self.knew.contains(&version))
     }
 
-    /// A move of the second in which a version was made is another thing.
-    fn knew_move(&self, time: i64) -> bool {
-        time != 0 && (self.moved == time || self.places.contains(&time))
+    /// A clock was ahead that has dated this. So something of an earlier time can
+    /// have come later.
+    fn is_ahead(&self, time: i64) -> bool {
+        let at = DateTime::from_timestamp(time, 0).map(|at| at.naive_utc());
+        time > self.at || at.is_some_and(is_future_dated)
     }
 
-    /// A folder has no earlier versions, so the order has to do. By a clock that
-    /// was ahead it says nothing: a rescue since then has an earlier time.
+    /// A move of the second in which a version was made is another thing.
+    fn knew_move(&self, time: i64) -> bool {
+        let is_before = self.places.contains(&time) && !self.is_ahead(self.moved);
+        time != 0 && (self.moved == time || is_before)
+    }
+
+    /// A folder has no earlier versions, so the order has to do.
     fn knew_folder(&self, moved: i64) -> bool {
-        let thrown_away = DateTime::from_timestamp(self.moved, 0).map(|at| at.naive_utc());
-        let is_ahead = self.moved > self.at || thrown_away.is_some_and(is_future_dated);
-        self.moved == moved || moved < self.moved && !is_ahead
+        self.moved == moved || moved < self.moved && !self.is_ahead(self.moved)
     }
 
     /// Words this version does not know are left out, so that a later one can
@@ -612,7 +618,7 @@ impl Search<'_> {
             is_as_deleted
                 && match record.thrown {
                     Some(Thrown::Itself) => true,
-                    Some(Thrown::WithItsFolder) => !self.is_folder_gone(above),
+                    Some(Thrown::WithItsFolder) => !self.is_folder_gone(above, record.at),
                     None => false,
                 }
         });
@@ -627,31 +633,43 @@ impl Search<'_> {
         !is_out && moved.is_none_or(|at| knew(time) || is_before(at))
     }
 
-    /// Whether this folder is deleted there or in the trash, and nobody has
-    /// taken it out here since. If it was kept for something else in it, its
-    /// record still says so.
-    fn is_folder_gone(&self, folder: GroupId) -> bool {
-        self.other.deleted_objects.contains_key(&folder.uuid())
-            || self.deleted.contains_key(&folder.uuid())
-            || self.other.group(folder).is_some()
-                && thrown_away(self.other, folder).is_some()
-                && !self.is_taken_out(folder)
+    /// Whether the folder an entry was in when it was deleted is deleted too, or
+    /// in the trash there and nobody can have taken it out here since.
+    ///
+    /// If it was deleted and somebody has kept it for something else in it, the
+    /// record still says so. That does not count for an entry that was deleted
+    /// later, or if the folder has been moved here since.
+    fn is_folder_gone(&self, folder: GroupId, at: i64) -> bool {
+        let records = self.deleted.get(&folder.uuid());
+        if self.other.group(folder).is_none() {
+            let deleted = &self.other.deleted_objects;
+            return records.is_some() || deleted.contains_key(&folder.uuid());
+        }
+        let here = self.holder.group(folder);
+        let moved = here.map_or(0, |here| seconds(told(here.times.location_changed)));
+        let mut records = records.into_iter().flatten();
+        records.any(|record| record.at >= at && record.knew_folder(moved))
+            || thrown_away(self.other, folder).is_some() && !self.can_be_taken_out(folder)
     }
 
-    /// Whether this folder, or one it is in, was moved here after it was moved
-    /// there.
-    fn is_taken_out(&self, folder: GroupId) -> bool {
-        let moved = |folder: &GroupRef<'_>| told(folder.times.location_changed);
+    /// Whether this folder, or one it is in, is in another place here than
+    /// there, and is not going to be where it is there.
+    fn can_be_taken_out(&self, folder: GroupId) -> bool {
+        let above = |folder: &GroupRef<'_>| folder.parent().map(|above| above.id());
         let mut next = Some(folder);
-        while let Some(id) = next {
-            let Some(here) = self.holder.group(id) else {
-                return false;
+        while let Some(here) = next.and_then(|id| self.holder.group(id)) {
+            next = above(&here);
+            let Some(there) = self.other.group(here.id()) else {
+                continue;
             };
-            let there = self.other.group(id);
-            if there.is_some_and(|there| moved(&here) > moved(&there)) {
+            let sides = match self.on {
+                Side::Remote => [&here, &there],
+                Side::Local => [&there, &here],
+            };
+            let open = self.known.open_about(&Thing::Folder(here.id().uuid()));
+            if above(&there) != next && who_has_the_place(sides, open.place) != Some(self.on) {
                 return true;
             }
-            next = here.parent().map(|above| above.id());
         }
         false
     }
@@ -663,16 +681,21 @@ struct Records<'r> {
     last: &'r Record,
 }
 
-impl Records<'_> {
+impl<'r> Records<'r> {
     fn knew(&self, version: NaiveDateTime) -> bool {
         let version = seconds(Some(version));
         self.every.iter().any(|record| record.knew(version))
     }
 
     /// Whether the limit of the vault can have taken this version away there
-    /// before the deletion: it is older than all that were left.
+    /// before the deletion: it is older than all that were left. Those of a
+    /// clock that was ahead do not say that.
     fn can_have_dropped(&self, version: Option<NaiveDateTime>) -> bool {
-        let mut knew = self.every.iter().flat_map(|record| &record.knew).peekable();
+        let knew = |record: &'r Record| {
+            let knew = record.knew.iter();
+            knew.filter(|time| !record.is_ahead(**time))
+        };
+        let mut knew = self.every.iter().flat_map(|record| knew(record)).peekable();
         let version = version.map(|version| seconds(Some(version)));
         knew.peek().is_some() && version.is_some_and(|version| knew.all(|knew| version < *knew))
     }

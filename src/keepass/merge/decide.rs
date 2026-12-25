@@ -7,7 +7,7 @@
 //! times only where those say nothing.
 
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use chrono::{NaiveDateTime, TimeDelta};
 use keepass::db::{EntryId, EntryRef, GroupId, GroupRef, Times};
@@ -124,6 +124,8 @@ impl EntryPlan {
 pub(super) struct Judge<'k> {
     pub known: &'k Known,
     pub contents: [Contents; 2],
+    /// The folders that can end up outside the trash.
+    pub can_be_live: HashSet<GroupId>,
 }
 
 impl Judge<'_> {
@@ -138,7 +140,7 @@ impl Judge<'_> {
     ) -> EntryPlan {
         let open = self.known.open_about(&Thing::Entry(ours.id().uuid()));
         let place = place(ours, theirs, is_live, open.place);
-        let is_live = !ends_in_trash(ours, theirs, is_live, place.as_ref());
+        let is_live = !self.ends_in_trash(ours, theirs, place.as_ref());
         EntryPlan {
             id: ours.id(),
             content: self.content(ours, theirs, is_live, place.is_some()),
@@ -242,9 +244,11 @@ impl Judge<'_> {
             // Nobody is asked in the trash about a password if the versions say
             // which one was set later, whoever has thrown the entry away, and if
             // the other one stays among them.
+            let is_told = lines.have_one_in_common();
             let mix = weighed.by_what_came_later(|part| {
                 let by_the_entry = Some(lead).filter(|_| !secret(part));
-                lines.got_later(part).or(by_the_entry)
+                let later = is_told.then(|| lines.got_later(part)).flatten();
+                later.or(by_the_entry)
             });
             let mix = mix.filter(|mix| {
                 [Side::Local, Side::Remote].into_iter().all(|side| {
@@ -284,6 +288,29 @@ impl Judge<'_> {
 }
 
 impl Judge<'_> {
+    /// Whether an entry is in the trash after the merge. Not while somebody
+    /// still has to say where it belongs. And not if it is going to be in a
+    /// folder that only one side has thrown away: that one can come back.
+    fn ends_in_trash(
+        &self,
+        ours: &EntryRef<'_>,
+        theirs: &EntryRef<'_>,
+        place: Option<&Place>,
+    ) -> bool {
+        let entries = [ours, theirs];
+        let winner = match place {
+            Some(Place::Asked(_)) => return false,
+            Some(Place::Settled { winner, .. }) => Some(*winner),
+            // The library goes by the later move, if there are two folders.
+            _ => claimed_later(entries.map(|entry| told(entry.times.location_changed))),
+        };
+        let folder = match winner {
+            Some(Side::Remote) => theirs.parent().id(),
+            _ => ours.parent().id(),
+        };
+        !self.can_be_live.contains(&folder)
+    }
+
     /// The side that has been changed since the two copies were last the same,
     /// if only one has. If this one has not, what the other one holds was made
     /// of it, whatever its clock said.
@@ -547,31 +574,6 @@ fn folder_differs(ours: &EntryRef<'_>, theirs: &EntryRef<'_>) -> bool {
     ours.parent().id() != theirs.parent().id()
 }
 
-/// Whether an entry is in the trash after the merge. Not while somebody still
-/// has to say where it belongs. And not if it is in a folder only one side has
-/// thrown away: that one can come back.
-fn ends_in_trash(
-    ours: &EntryRef<'_>,
-    theirs: &EntryRef<'_>,
-    is_live: [bool; 2],
-    place: Option<&Place>,
-) -> bool {
-    let winner = match place {
-        Some(Place::Asked(_)) => return false,
-        Some(Place::Settled { winner, .. }) => Some(*winner),
-        // The library goes by the later move.
-        None if folder_differs(ours, theirs) => {
-            claimed_later([ours, theirs].map(|entry| told(entry.times.location_changed)))
-        }
-        _ => None,
-    };
-    match winner {
-        Some(Side::Local) => !is_live[0],
-        Some(Side::Remote) => !is_live[1],
-        None => is_live == [false; 2],
-    }
-}
-
 /// Where the entry is, by the clock of its own that a move has.
 fn place(
     ours: &EntryRef<'_>,
@@ -650,6 +652,16 @@ pub(super) fn place_of_folder(
     }
     let is_told = timestamp_winner(times[0], times[1]).is_some();
     (is_open || !is_told).then(|| Err(Why::of(times, is_open)))
+}
+
+/// The side that has a folder where it is going to be, or nothing if somebody
+/// has to say it.
+pub(super) fn who_has_the_place([ours, theirs]: [&GroupRef<'_>; 2], is_open: bool) -> Option<Side> {
+    match place_of_folder(ours, theirs, is_open) {
+        Some(Ok(plan)) => Some(plan.winner),
+        Some(Err(_)) => None,
+        None => claimed_later([ours, theirs].map(|folder| told(folder.times.location_changed))),
+    }
 }
 
 impl Why {

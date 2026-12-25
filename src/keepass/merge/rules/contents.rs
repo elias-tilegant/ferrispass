@@ -552,12 +552,16 @@ fn in_the_trash_the_password_that_was_set_later_stands() {
 fn in_the_trash_a_password_nobody_can_date_is_asked_about() {
     let (base, id) = vault();
     let bin = trash(&base);
-    let two = || {
-        let (mut ours, mut theirs) = (base.clone(), base.clone());
-        set(&mut theirs, id, 5, fields::PASSWORD, "theirs");
-        set(&mut ours, id, 10, fields::PASSWORD, "ours");
+    let theirs_at = |minute| {
+        let mut theirs = base.clone();
+        set(&mut theirs, id, minute, fields::PASSWORD, "theirs");
         relocate(&mut theirs, id, 12, bin);
-        (ours, theirs)
+        theirs
+    };
+    let two = || {
+        let mut ours = base.clone();
+        set(&mut ours, id, 10, fields::PASSWORD, "ours");
+        (ours, theirs_at(5))
     };
     let is_asked = |ours: &Database, theirs: &Database| {
         let question = asked(ours, theirs, &NOBODY_KNOWS());
@@ -585,6 +589,11 @@ fn in_the_trash_a_password_nobody_can_date_is_asked_about() {
         drop(entry);
         is_asked(&ours, &theirs);
     }
+    // A clock was set back after ours: it can be older than its time.
+    let (mut ours, theirs) = (base.clone(), theirs_at(11));
+    set(&mut ours, id, 15, fields::PASSWORD, "ours");
+    set(&mut ours, id, 10, fields::NOTES, "a note");
+    is_asked(&ours, &theirs);
     // Theirs was taken back in between, before ours or after it.
     let (ours, mut theirs) = two();
     set(&mut theirs, id, 13, fields::PASSWORD, "another");

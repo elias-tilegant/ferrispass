@@ -176,10 +176,12 @@ impl<'l, 'c> Line<'l, 'c> {
 
     /// The first and the last time at which this side can have got what it holds
     /// in a part now. There can be others between them, by a merge or because
-    /// somebody has taken it back. The first one is missing if the oldest
-    /// version has it already.
+    /// somebody has taken it back.
+    ///
+    /// The first one is missing if it is an answer: what somebody has kept was
+    /// there before.
     fn got(&mut self, part: Part<&'l str>) -> Option<[Option<NaiveDateTime>; 2]> {
-        if self.times.contains(&0) || !self.times.is_sorted() {
+        if !self.times.is_sorted() {
             return None;
         }
         let now = self.held(self.now(), part);
@@ -190,8 +192,9 @@ impl<'l, 'c> Line<'l, 'c> {
         let first = (0..last)
             .find(|at| self.held(*at, part) == now)
             .unwrap_or(last);
-        let time = |at: usize| self.versions[at].times.last_modification;
-        Some([time(first).filter(|_| first > 0), time(last)])
+        let is_an_answer = self.answered.choices(self.times[first]).next().is_some();
+        let time = |at: usize| told(self.versions[at].times.last_modification);
+        Some([time(first).filter(|_| !is_an_answer), time(last)])
     }
 }
 
@@ -452,6 +455,19 @@ impl<'l> Lines<'l, '_> {
         Some(Story {
             ahead,
             had: from_here.held.clone().filter(|_| is_one),
+        })
+    }
+
+    /// Whether the two lists have a version in common. The limit of the vault
+    /// drops the oldest first, so nothing that came after that one is missing.
+    /// Of several of one second only the first one counts.
+    pub(super) fn have_one_in_common(&mut self) -> bool {
+        let [ours, theirs] = &mut self.0;
+        (0..ours.versions.len()).any(|here| {
+            let time = ours.times[here];
+            let first = |line: &Line<'l, '_>| line.by_time.get(&time)?.first().copied();
+            let there = first(theirs).filter(|_| first(ours) == Some(here));
+            there.is_some_and(|there| ours.parts(here) == theirs.parts(there))
         })
     }
 
