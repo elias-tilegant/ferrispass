@@ -165,7 +165,6 @@ fn an_answer_about_a_time_to_come_is_the_last_word(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_answer_is_written_or_discarded_behind_the_lock(cx: &mut TestAppContext) {
     let app = bench(cx);
-    let mut discarded = 0;
     for (discard, step) in [false, true]
         .into_iter()
         .flat_map(|discard| (0..STEPS).map(move |step| (discard, step)))
@@ -187,8 +186,10 @@ fn an_answer_is_written_or_discarded_behind_the_lock(cx: &mut TestAppContext) {
             assert!(state.saves_in_flight.is_empty(), "{when}");
             assert!(state.deferred_lock_sessions.is_empty(), "{when}");
         });
+        // Later on it depends on the order of the tasks whether the write has
+        // begun, but before the first of them it has not.
+        assert!(gone || !discard || step > 0, "nothing to discard: {when}");
         if gone {
-            discarded += 1;
             assert_eq!(file.read(), theirs, "{when}");
         } else {
             assert_ne!(file.read(), theirs, "{when}");
@@ -196,7 +197,6 @@ fn an_answer_is_written_or_discarded_behind_the_lock(cx: &mut TestAppContext) {
         file.has_the_answer(Side::Remote, &when);
         assert!(titles(&file.saved()).contains("Papers"), "{when}");
     }
-    assert!(discarded > 1, "there was nothing to discard");
 }
 
 /// The other program writes the file again while the question is up, and now
