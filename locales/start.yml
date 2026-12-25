@@ -486,7 +486,7 @@ start:
       de: „%{file}“ ist kein Tresor. Die Datei muss auf .kdbx enden.
     not_fetched:
       en: The file did not arrive from iCloud Drive. Try again.
-      de: Die Datei ließ sich nicht aus iCloud Drive laden. Versuch es noch einmal.
+      de: iCloud Drive hat die Datei nicht geliefert. Versuch es noch einmal.
     # From anywhere else.
     not_reached:
       en: FerrisPass can’t reach the file. Try again.
@@ -688,7 +688,7 @@ start:
     # Somebody has gone on to another vault while the file was on its way.
     not_fetched:
       en: “%{file}” did not arrive from iCloud Drive. Try again.
-      de: „%{file}“ ließ sich nicht aus iCloud Drive laden. Versuch es noch einmal.
+      de: iCloud Drive hat „%{file}“ nicht geliefert. Versuch es noch einmal.
   # The one hint, next to the first entry of a new vault.
   first_entry:
     saved:
