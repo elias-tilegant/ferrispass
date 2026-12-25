@@ -43,12 +43,6 @@ glossary:
     master:
       en: Master password
       de: Master-Passwort
-    team:
-      en: Team password
-      de: Team-Passwort
-    saved_team:
-      en: Saved team password
-      de: Gemerktes Team-Passwort
   favorite:
     en: Favorite
     de: Favorit

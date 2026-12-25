@@ -57,7 +57,7 @@ const POST_UNLOCK_GRACE: Duration = Duration::from_secs(5);
 pub enum LockReason {
     /// The lock button in the main window.
     Click,
-    /// Cmd+L in the main window, or Lock Vault in the app menu.
+    /// Cmd+L in the main window, or Lock Everything in the app menu.
     Key,
     /// Lock everything in the menu bar item or the quick access panel.
     Menu,

@@ -1668,7 +1668,10 @@ impl World {
         let is_last = plain.password() == password && keeps_the_last;
         if is_last || was_there {
             let is_there = versions.contains(&password);
-            assert!(is_there, "not in {} versions", versions.len());
+            assert!(
+                is_there,
+                "what a save has replaced is not among the earlier versions"
+            );
         }
     }
 

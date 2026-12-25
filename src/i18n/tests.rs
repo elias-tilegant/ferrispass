@@ -1386,6 +1386,37 @@ fn exact_word(word: &str) -> Regex {
     Regex::new(&format!(r"\b{}\b", regex::escape(word))).expect("word pattern")
 }
 
+/// Whether the quotation marks of a text are the ones of its language: “x” in
+/// English and „x“ in German. A name stands in them, also one that is filled
+/// in, or it runs into the sentence.
+fn quotes_as_in(language: Language, text: &str) -> bool {
+    let (opens, closes, foreign) = match language {
+        Language::English => ('“', '”', '„'),
+        Language::German => ('„', '“', '”'),
+    };
+    let mut open = false;
+    for mark in text.chars() {
+        if mark == '"' || mark == foreign || (mark == opens && open) || (mark == closes && !open) {
+            return false;
+        }
+        open = mark == opens || (open && mark != closes);
+    }
+    let single = Regex::new(r"(^|[\s(])['‘‚]\S|['‘‚]%\{").expect("quotation marks");
+    !open && !single.is_match(text)
+}
+
+/// Whether a vault, an entry, a folder and a file that a sentence names are in
+/// quotation marks. A title, a button and a row can be the name alone.
+fn names_stand_out(text: &str) -> bool {
+    let count = |pattern| {
+        let pattern = Regex::new(pattern).expect("the names");
+        pattern.find_iter(text).count()
+    };
+    !text.ends_with('.')
+        || count(r"%\{(vault|entry|folder|file)\}")
+            == count(r"[“„]%\{(vault|entry|folder|file)\}[”“]")
+}
+
 impl Linter {
     fn new(file: &GlossaryFile) -> Self {
         let style = &file.style;
@@ -1463,6 +1494,13 @@ impl Linter {
 
         if text.contains(['\u{2013}', '\u{2014}']) {
             found.push("long dash, use a hyphen or a new sentence".to_string());
+        }
+        if !quotes_as_in(language, text) {
+            found.push("a name stands in “x” in English and in „x“ in German".to_string());
+        } else if !names_stand_out(text) {
+            found.push("a name in a sentence stands in quotation marks".to_string());
+        } else if text.contains('\'') {
+            found.push("an apostrophe is ’, as curved as the quotation marks".to_string());
         }
         if text.contains('!') && matches_any(&self.no_exclamation, key) {
             found.push("no exclamation mark in this kind of text".to_string());
@@ -1599,7 +1637,7 @@ fn the_glossary_rules_fire_in_both_languages() {
     fires(de, "lock.x", "Öffne den Team-Tresor", "phrase rule");
     fires(de, "lock.x", "Mit Touch ID öffnen", "phrase rule");
     fires(en, "lock.x", "Open the team vault", "phrase rule");
-    fires(en, "lock.x", "Your vault won't open.", "phrase rule");
+    fires(en, "lock.x", "Your vault won’t open.", "phrase rule");
     passes(de, "action.open_vault_file.label", "Tresor-Datei öffnen");
     passes(en, "quick.footer.x", "Open website");
 
@@ -1624,6 +1662,101 @@ fn the_glossary_rules_fire_in_both_languages() {
     fires(de, "lock.x", "Fehler: Datei fehlt", "\"Fehler:\"");
     fires(en, "lock.x", "Saved. Error: file missing", "\"Error:\"");
 
+    // One word for one thing.
+    fires(de, "sync.x", "Synchronisierung läuft", "\"Synchronisier\"");
+    fires(en, "sync.x", "Synchronizing now", "\"synchroni\"");
+    fires(de, "save.x", "Eine Sicherungskopie", "\"Sicherungskopie\"");
+    fires(en, "save.x", "A back-up of it", "\"back-up\"");
+    passes(de, "save.x", "Ein Backup und eine Kopie sichern");
+    fires(de, "editor.x", "Benutzername fehlt", "\"Benutzername\"");
+    fires(en, "editor.x", "The username is missing", "\"username\"");
+    fires(de, "editor.x", "Zwei Anhänge", "\"Anhäng\"");
+    fires(en, "editor.x", "Two attachments", "\"attach\"");
+    passes(en, "save.two_versions.field.attachments", "Attachments");
+    for text in [
+        "Speichern",
+        "Der Tresor ist gespeichert.",
+        "Noch nicht abgespeichert",
+    ] {
+        fires(de, "save.x", text, "phrase rule");
+    }
+    passes(de, "save.x", "Gesichert. Der Speicherort ist voll.");
+    passes(de, "lock.touch_id.stores", "Speichert es im Schlüsselbund.");
+    fires(de, "security.x", "Passwort wechseln", "phrase rule");
+    fires(de, "security.x", "Wechsle dein Passwort", "phrase rule");
+    fires(
+        de,
+        "security.x",
+        "Das Passwort wurde gewechselt.",
+        "phrase rule",
+    );
+    passes(
+        de,
+        "security.x",
+        "Wechsle das Fenster. Ändere das Passwort.",
+    );
+    fires(de, "typing.x", "In einer anderen App", "phrase rule");
+    passes(de, "typing.x", "In einem anderen Programm");
+    passes(en, "typing.x", "In another app");
+    fires(en, "trash.x", "Delete it for good", "phrase rule");
+    fires(en, "trash.x", "It is in the Trash.", "phrase rule");
+    passes(en, "trash.x", "It is in the trash.");
+    passes(en, "menu.edit.entry_to_trash", "Move Entry to Trash");
+    fires(de, "start.x", "Frag deine Firma", "phrase rule");
+    fires(en, "start.x", "Ask your company", "phrase rule");
+
+    // A button says what it does, without an answer in front.
+    fires(de, "trash.x", "Ja, löschen", "phrase rule");
+    fires(de, "trash.x", "Nein, behalten", "phrase rule");
+    fires(en, "trash.x", "Yes, delete", "phrase rule");
+    fires(en, "trash.x", "No, keep it", "phrase rule");
+    passes(en, "trash.x", "No entries yet");
+    passes(de, "trash.x", "Jahr und Monat");
+
+    // Names stand in the quotation marks of the language.
+    passes(
+        en,
+        "save.x",
+        "“%{vault}” isn’t saved. The others’ copies are.",
+    );
+    passes(
+        de,
+        "save.x",
+        "„%{vault}“ ist nicht gesichert, „A“ und „B“ schon.",
+    );
+    // Outside of a sentence a name can stand for itself.
+    passes(en, "save.x", "%{vault} in %{folder}");
+    for text in [
+        "'%{vault}' is saved.",
+        "‘%{vault}’ is saved.",
+        "Saved 'Work' now",
+        "\"%{vault}\" is saved.",
+        "„%{vault}“ is saved.",
+        "“%{vault} is saved.",
+        "%{vault}” is saved.",
+        "%{vault} is saved.",
+        "“%{entry}” is in %{folder} now.",
+    ] {
+        fires(en, "save.x", text, "stands in");
+    }
+    for text in [
+        "'%{vault}' ist gesichert.",
+        "‚%{vault}‘ ist gesichert.",
+        "\"%{vault}\" ist gesichert.",
+        "“%{vault}” ist gesichert.",
+        "„%{vault}” ist gesichert.",
+        "„%{vault} ist gesichert.",
+        "Das betrifft alle in %{vault}.",
+    ] {
+        fires(de, "save.x", text, "stands in");
+    }
+
+    // An apostrophe goes with them.
+    for text in ["FerrisPass can't read it", "the others' copies"] {
+        fires(en, "save.x", text, "apostrophe");
+    }
+    fires(de, "save.x", "Wie geht's?", "apostrophe");
+
     // Capitals only from the list; identifiers come as placeholders.
     fires(en, "quick.x", "NHP is down", "\"NHP\"");
     fires(de, "quick.x", "NHP ist weg", "\"NHP\"");
@@ -1641,7 +1774,7 @@ fn the_glossary_rules_fire_in_both_languages() {
     passes(
         de,
         "msg.x",
-        "Die Datei, ihr Name und wer sie gespeichert hat.",
+        "Die Datei, ihr Name und wer sie gesichert hat.",
     );
 
     // No long dashes, in either language.
@@ -1681,18 +1814,49 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 21] = [
+const MEANT_ALIKE: [&[&str]; 38] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
-    // window's button and its line do not.
-    &["main.action.sign_in", "quick.footer.sap_login"],
+    // window's button and its line do not. After a question it is "anyway".
+    &[
+        "main.action.sign_in",
+        "main.action.sign_in_confirmed",
+        "quick.footer.sap_login",
+    ],
     // The question before a folder goes for good is one for an empty folder and
     // another for one with something in it.
     &["main.folder.delete_forever", "main.folder.delete_with_all"],
-    // The editor names whatever is missing, the sign-in only the number.
-    &["editor.check.missing", "msg.sap_missing_sysnr"],
-    // A file and a key, and what each should have been.
-    &["editor.check.no_key", "lock.error.not_a_vault"],
+    // Several things are missing, or one.
+    &["editor.check.missing", "editor.check.missing_one"],
+    // The name that is there twice, where there is room for it.
+    &["editor.field_name.twice", "refused.same_name_twice"],
+    // What macOS does not allow yet: to write there, and to type into others.
+    &["save.why.not_allowed", "typing.needs_permission"],
+    // What was copied, to see and to hear.
+    &["main.head.copied_field", "main.head.copied_says"],
+    // The folder to change is in the trash, or the one to put something into.
+    &["main.folder.restore_first", "refused.folder_in_trash"],
+    // A folder that is gone, and one that was asked for a place.
+    &["refused.no_folder", "start.place.error.folder_missing"],
+    // One vault from a link, or all there are.
+    &["join.looking.for_the_link", "join.looking.for_the_list"],
+    // What the account may not do.
+    &["join.no_access.file", "join.no_access.may_not_search"],
+    // What is missing in an entry: a value to copy, a page to open.
+    &["quick.error.nothing_to_copy", "quick.error.website_failed"],
+    // FerrisPass did not type, or stopped, each with its own reason.
+    &["typing.order_not_understood", "typing.quick_access_is_open"],
+    &["typing.stopped", "typing.stopped_by"],
+    // What a vault loses that is no longer shown, one thing or two.
+    &[
+        "vault_settings.remove.both",
+        "vault_settings.remove.touch_id",
+    ],
+    // Where the password is, and that it is about to be another one.
+    &[
+        "vault_settings.touch_id.changing",
+        "vault_settings.touch_id.turned_on",
+    ],
     // A place inside a sentence, and a line of its own.
     &["start.where", "vault_settings.file.folder"],
     // A password that was changed elsewhere too is kept, any other value not.
@@ -1712,6 +1876,15 @@ const MEANT_ALIKE: [&[&str]; 21] = [
     // A shared vault is joined under one name everywhere, and in a menu an
     // ellipsis follows it.
     &["action.add_sharepoint.label", "join.link.title"],
+    // One command, which English writes with capitals in the menus at the top
+    // of the screen.
+    &["action.type_elsewhere.label", "menu.edit.type_elsewhere"],
+    // First that nothing gets lost, then what helps.
+    &["save.next.missing", "save.next.no_vault"],
+    // One way out of both. Behind it another password waits in the second.
+    &["save.next.changed_elsewhere", "save.next.other_key"],
+    // The same news, with what follows from it.
+    &["lock.not_saved", "save.quit_loses"],
     // Until the answers are saved: they can be changed, and an entry shows the
     // side it had.
     &[
@@ -1734,8 +1907,17 @@ const MEANT_ALIKE: [&[&str]; 21] = [
     // What is in the file by now: another password, or another copy of the
     // vault.
     &["differences.entry.file.password", "save.why.second_name"],
-    // Which of two values is newer, and which password works.
-    &["differences.at_once.which_works", "differences.why"],
+    // What nobody can know: which of two values is newer, which password works,
+    // and which ones were changed in a vault without earlier versions.
+    &[
+        "after_leave.step.entries.no_versions",
+        "differences.at_once.which_works",
+        "differences.why",
+    ],
+    // Deleted in the file, which is a question, or before it could be typed.
+    &["differences.entry.file.deleted", "typing.entry_gone"],
+    // Without a trash: what becomes of an entry, and why nothing goes there.
+    &["differences.fate", "refused.no_trash"],
     // What becomes of one entry, and that each of many keeps its own.
     &["differences.at_once.stays", "differences.fate"],
     // How many entries, and which vault.
@@ -1761,10 +1943,14 @@ const SAME_OPENING: usize = 4;
 
 /// One message in several forms, of which a page shows the one that fits. To
 /// the rule they are one text, as the two forms of a plural are.
-const FORMS: [&str; 5] = [
+const FORMS: [&str; 9] = [
     "differences.fate",
     "differences.saved",
     "differences.why",
+    "quick.error.nothing_to_copy",
+    "refused.top_level",
+    "refused.trash",
+    "start.reach.menu_bar",
     "start.ready.vault",
     "start.where",
 ];
@@ -1834,16 +2020,26 @@ fn msg_unique() {
             ));
         }
     }
+    let mut still_alike = BTreeSet::new();
     for language in Language::ALL {
         for duplicate in near_duplicates(&catalogue(language)) {
             // Only the pair alone: a third text that opens like them counts.
             let meant = MEANT_ALIKE
                 .iter()
-                .any(|pair| duplicate.starts_with(&format!("{} start alike", pair.join(" and "))));
-            if meant {
+                .find(|pair| duplicate.starts_with(&format!("{} start alike", pair.join(" and "))));
+            if let Some(pair) = meant {
+                still_alike.insert(*pair);
                 continue;
             }
             problems.push(format!("{}: {duplicate}", language.code()));
+        }
+    }
+    for pair in MEANT_ALIKE {
+        if !still_alike.contains(pair) {
+            problems.push(format!(
+                "{}: no longer start alike; take them off the list",
+                pair.join(" and ")
+            ));
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
@@ -1983,7 +2179,7 @@ fn the_panel_names_what_it_searches_and_where_vaults_are_switched() {
         ),
         (
             "quick.footer.other_vaults",
-            "Other vaults aren't searched",
+            "Other vaults aren’t searched",
             "Andere Tresore werden nicht durchsucht",
         ),
     ] {
@@ -2001,18 +2197,30 @@ const RENDER_CODE: &[&str] = &[
     "src/ui/windows",
     "src/ui/legacy/screens/not_saved.rs",
     "src/ui/legacy/screens/unlock.rs",
+    "src/ui/widgets/secret_input.rs",
+    // The menus at the top of the screen.
+    "src/app/actions.rs",
 ];
 
 /// Keycap glyphs, which are the same in every language.
 const KEYCAP_GLYPHS: &str = "⌘⌥⌃⇧⏎↩⎋⌫⌦⇥⇞⇟↖↘→←↑↓␣";
 
-/// String literals handed straight to `.child(` or `aria_label(`, with their
+/// What puts a text on the screen or lets VoiceOver say it.
+const SHOWS_A_TEXT: [&str; 5] = [
+    ".child(",
+    "aria_label(",
+    "Menu::new(",
+    "MenuItem::action(",
+    "MenuItem::os_action(",
+];
+
+/// String literals handed straight to one of [`SHOWS_A_TEXT`], with their
 /// line.
 fn render_literals(source: &str) -> Vec<(usize, String)> {
     let chars: Vec<char> = source.chars().collect();
     let parts = classify(&chars);
     let mut found = Vec::new();
-    for needle in [".child(", "aria_label("] {
+    for needle in SHOWS_A_TEXT {
         let needle: Vec<char> = needle.chars().collect();
         for (start, part) in parts.iter().enumerate() {
             if *part != Part::Code
@@ -2038,13 +2246,14 @@ fn render_literals(source: &str) -> Vec<(usize, String)> {
     found
 }
 
-/// Whether a literal in render code is allowed: keycaps (`⌘N`, `⇧⌘C`) and
-/// identifiers from the capitals list (`PRD`).
+/// Whether a literal in render code is allowed: keycaps (`⌘N`, `⇧⌘C`),
+/// identifiers from the capitals list (`PRD`), the name of the app, and no
+/// text at all, which a context menu is called.
 fn allowed_in_render_code(literal: &str, capitals: &BTreeSet<String>) -> bool {
     let text = literal
         .trim_start_matches(['r', 'b', 'c', '#'])
         .trim_matches(['"', '#']);
-    if capitals.contains(text) {
+    if capitals.contains(text) || matches!(text, "FerrisPass" | "") {
         return true;
     }
     let rest: Vec<char> = text
@@ -2097,6 +2306,12 @@ fn the_render_scan_finds_literal_texts() {
             // .child("in a comment")
             .aria_label("Copy password")
             .my_aria_label("not this one")
+        Menu::new("FerrisPass").items([
+            MenuItem::action("New Entry", NewEntry),
+            MenuItem::os_action(tr!("menu.edit.cut"), Cut, OsAction::Cut),
+            MenuItem::os_action("Cut", Cut, OsAction::Cut),
+        ]);
+        Menu::new("File");
     "##;
     assert_eq!(
         render_literal_problems("f.rs", source, &capitals),
@@ -2104,6 +2319,9 @@ fn the_render_scan_finds_literal_texts() {
             "f.rs:3: \"Open website\" belongs in locales/, use tr!",
             "f.rs:4: r#\"Copy\"# belongs in locales/, use tr!",
             "f.rs:10: \"Copy password\" belongs in locales/, use tr!",
+            "f.rs:13: \"New Entry\" belongs in locales/, use tr!",
+            "f.rs:15: \"Cut\" belongs in locales/, use tr!",
+            "f.rs:17: \"File\" belongs in locales/, use tr!",
         ]
     );
 }

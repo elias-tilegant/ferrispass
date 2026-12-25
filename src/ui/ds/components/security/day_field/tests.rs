@@ -86,7 +86,7 @@ fn days(
                     day: day.get(),
                     today: date(2026, 12, 23),
                     text: "Choose the day".into(),
-                    note: "Only the day is kept.".into(),
+                    note: "FerrisPass remembers only the day.".into(),
                     remove: "Remove the day".into(),
                 },
             ))
@@ -623,7 +623,7 @@ fn a_log_does_not_say_which_day() {
         day: Some(day),
         today: date(2026, 12, 23),
         text: "30 November".into(),
-        note: "Only the day is kept.".into(),
+        note: "FerrisPass remembers only the day.".into(),
         remove: "Remove the day".into(),
     };
     for text in [

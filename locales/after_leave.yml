@@ -13,7 +13,7 @@ after_leave:
     en: When someone leaves
     de: Wenn jemand geht
   why:
-    en: Whoever had access knows the passwords of that time.
+    en: Anyone who had access knows the passwords from back then.
     de: Wer Zugriff hatte, kennt die Passwörter von damals.
   back:
     en: Back
@@ -29,8 +29,8 @@ after_leave:
       en: Remove the day
       de: Tag entfernen
     kept:
-      en: Only the day is kept.
-      de: Gemerkt wird nur der Tag.
+      en: FerrisPass remembers only the day.
+      de: FerrisPass merkt sich nur den Tag.
     # The file on this Mac could not be written.
     not_kept:
       en: The day could not be kept.
@@ -53,7 +53,7 @@ after_leave:
     # No entry has a password of its own.
     none:
       en: No passwords to change
-      de: Keine Passwörter zu wechseln
+      de: Keine Passwörter zu ändern
     no_day:
       en: No day chosen yet
       de: Noch kein Tag gewählt
@@ -65,26 +65,26 @@ after_leave:
       en: Still the old password
       de: Noch das alte Passwort
     unknown:
-      en: Not known whether new
-      de: Nicht bekannt, ob neu
+      en: Can’t tell if changed
+      de: Nicht bekannt, ob geändert
     new:
-      en: New since %{day}
-      de: Neu seit dem %{day}
+      en: Changed since %{day}
+      de: Geändert seit dem %{day}
   step:
     access:
       title:
-        en: Take away access
-        de: Zugriff wegnehmen
+        en: Remove access
+        de: Zugriff entziehen
       why:
-        en: End the sharing of the file in SharePoint.
-        de: Die Freigabe der Datei in SharePoint beenden.
+        en: In SharePoint, stop sharing the file with this person.
+        de: Gib die Datei in SharePoint nicht mehr für diese Person frei.
       open:
         en: Open in SharePoint
         de: In SharePoint öffnen
     team_password:
       title:
-        en: Change the team password
-        de: Team-Passwort ändern
+        en: Change the vault’s master password
+        de: Master-Passwort des Tresors ändern
       why:
         en: Afterwards everyone who stays needs the new one.
         de: Danach brauchen alle, die bleiben, das neue.
@@ -97,40 +97,40 @@ after_leave:
     entries:
       title:
         en: Change the passwords of the entries
-        de: Passwörter der Einträge wechseln
+        de: Passwörter der Einträge ändern
       choose_first:
         en: Choose the last day. The list then shows what is still the same.
         de: Wähl den letzten Tag. Dann steht links, was seitdem noch gleich ist.
       progress:
         one:
-          en: "%{count} of %{all} is new since then. The list shows what is left."
-          de: "%{count} von %{all} ist seitdem neu. Links steht, was noch fehlt."
+          en: "%{count} of %{all} has been changed since then. The list shows what is left."
+          de: "%{count} von %{all} wurde seitdem geändert. Links steht, was noch fehlt."
         other:
-          en: "%{count} of %{all} are new since then. The list shows what is left."
-          de: "%{count} von %{all} sind seitdem neu. Links steht, was noch fehlt."
+          en: "%{count} of %{all} have been changed since then. The list shows what is left."
+          de: "%{count} von %{all} wurden seitdem geändert. Links steht, was noch fehlt."
       none:
         en: No entry in this vault has a password of its own.
         de: Kein Eintrag in diesem Tresor hat ein eigenes Passwort.
       # In a vault that keeps no earlier versions. "group" is the heading that
       # the entries with a change stand under.
       no_versions:
-        en: "FerrisPass can’t tell which are new, because this vault keeps no earlier versions. What was changed since then is under “%{group}”."
-        de: "Welche neu sind, kann FerrisPass nicht sehen, denn dieser Tresor behält keine früheren Versionen. Was seitdem geändert wurde, steht unter „%{group}“."
+        en: "FerrisPass can’t tell which passwords were changed, because this vault keeps no earlier versions. Entries with any change since then are under “%{group}”."
+        de: "Welche Passwörter geändert wurden, kann FerrisPass nicht sehen, denn dieser Tresor behält keine früheren Versionen. Einträge, an denen seitdem etwas geändert wurde, stehen unter „%{group}“."
       # What VoiceOver reads for the bar.
       bar:
         en: "%{new} of %{all}"
         de: "%{new} von %{all}"
       done:
         one:
-          en: The one entry is new since %{day}.
-          de: Der eine Eintrag ist neu seit dem %{day}.
+          en: The one password has been changed since %{day}.
+          de: Das eine Passwort wurde seit dem %{day} geändert.
         other:
-          en: All %{count} new since %{day}.
-          de: Alle %{count} neu seit dem %{day}.
+          en: All %{count} passwords have been changed since %{day}.
+          de: Alle %{count} Passwörter wurden seit dem %{day} geändert.
     versions:
       title:
-        en: Earlier versions in SharePoint
-        de: Frühere Versionen in SharePoint
+        en: Version history in SharePoint
+        de: Versionsverlauf in SharePoint
       why:
-        en: They still open with the old team password, and so does every copy someone already has.
-        de: Sie öffnen sich weiter mit dem alten Team-Passwort, so wie jede Kopie, die schon jemand hat.
+        en: The older files there still open with the old master password, and so does every copy someone already has.
+        de: Die älteren Dateien dort lassen sich weiter mit dem alten Master-Passwort öffnen, genau wie jede Kopie, die schon jemand hat.

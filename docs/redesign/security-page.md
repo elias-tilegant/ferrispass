@@ -98,7 +98,7 @@ The row "Security" stands at the foot of the sidebar, with the number of entries
 
 "Hide notice" is in both menus of the entry, the "…" of the page and the one of the right mouse button, and only where the entry has a notice. A hidden one has a check mark there, and the same command shows it again. "Sign in" stands in the menu without a key here. When someone leaves, an entry with an old or unknown password has the same two steps under the name of its group, and one with a new password is an ordinary page.
 
-"Change…" at the step "Change the team password" opens the settings on the page of the vault, where the master password is changed. The step is done as soon as the file has the new one. The step "Take away access" has no button yet: FerrisPass does not know the address of the file in the browser. "Type in" beside "Sign in" waits for typing from a button.
+"Change…" at the step "Change the vault’s master password" opens the settings on the page of the vault, where the master password is changed. The step is done as soon as the file has the new one. The step "Take away access" has no button yet: FerrisPass does not know the address of the file in the browser. "Type in" beside "Sign in" waits for typing from a button.
 
 ## What is built when
 

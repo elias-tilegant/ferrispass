@@ -159,8 +159,8 @@ fn the_overview_reads_as_sentences(cx: &mut TestAppContext) {
                 .verb(verb("unlock", "Unlock…")),
             )
             .child(
-                MarkedRow::new("done", shape, RowMark::Done, "Team password", "Changed.")
-                    .says("Step 2 of 4, done, Team password"),
+                MarkedRow::new("done", shape, RowMark::Done, "Master password", "Changed.")
+                    .says("Step 2 of 4, done, Master password"),
             )
             .child(ThinBar::new("bar", 42, 171, "42 of 171"))
             .child(SideNote::new("not", shape, "Not checked", "Stolen ones."))
@@ -178,7 +178,7 @@ fn the_overview_reads_as_sentences(cx: &mut TestAppContext) {
             "Label: Reused, 1. It opens the others too.",
             "Label: Family is locked. Its entries are not checked.",
             "Button: Unlock…",
-            "Label: Step 2 of 4, done, Team password. Changed.",
+            "Label: Step 2 of 4, done, Master password. Changed.",
             "ProgressIndicator: 42 of 171",
             "Label: Not checked. Stolen ones.",
         ],
@@ -210,8 +210,8 @@ fn a_bar_neither_hides_a_start_nor_claims_the_end(cx: &mut TestAppContext) {
 /// other and not in each other.
 #[gpui::test]
 fn the_words_stand_on_the_axis_in_every_shape(cx: &mut TestAppContext) {
-    let long = "Passwörter der Einträge wechseln, die noch aus der Zeit davor sind";
-    let why = "Sie öffnen sich weiter mit dem alten Team-Passwort, so wie jede Kopie.";
+    let long = "Passwörter der Einträge ändern, die noch aus der Zeit davor sind";
+    let why = "Die älteren Dateien dort lassen sich weiter mit dem alten Master-Passwort öffnen.";
     for width in [300., 340., 360., 520., 521., 600., 628., 700.] {
         for text_size in [TextSize::Standard, TextSize::Large].map(text_size_points) {
             let shape = EntryShape::for_width(px(width), px(text_size));

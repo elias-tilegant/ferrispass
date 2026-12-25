@@ -348,7 +348,7 @@ fn shortcuts() -> Vec<OptionRow> {
     );
     let again = say(
         "Es gilt weiter ⌃⌥⌘P. Esc bricht ab.",
-        "⌃⌥⌘P still applies. Esc cancels.",
+        "⌃⌥⌘P is still your shortcut. Esc cancels.",
     );
     let holds =
         recorder("r-holds", RecorderShows::Keys(whole.clone())).on_remove(remove(), |_, _, _| {});

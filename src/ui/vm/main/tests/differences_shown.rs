@@ -81,7 +81,7 @@ fn a_copy_gets_the_value_of_its_side() {
     let named = SIDES.map(|side| name(What::Password, side));
     let expected = ["Password from this Mac", "Password from iCloud Drive"];
     assert_eq!(named, expected.map(|name| Some(name.to_string())));
-    assert_eq!(name(What::User, Side::Local).as_deref(), Some("User"));
+    assert_eq!(name(What::User, Side::Local).as_deref(), Some("User name"));
     assert_eq!(name(What::Notes, Side::Local), None);
 
     let page = asks(vec![settings(false)]);

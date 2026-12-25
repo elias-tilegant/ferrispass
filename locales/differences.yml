@@ -41,8 +41,8 @@ differences:
   # Under the list.
   waits:
     cloud:
-      en: Until you decide, %{vault} does not sync.
-      de: Bis du entscheidest, gleicht %{vault} nicht ab.
+      en: Until you decide, “%{vault}” does not sync.
+      de: Bis du entscheidest, gleicht „%{vault}“ nicht ab.
     file:
       en: Until you decide, your changes are not in the file.
       de: Bis du entscheidest, stehen deine Änderungen nicht in der Datei.
@@ -300,25 +300,25 @@ differences:
       en: On both sides the last change is dated in the future.
       de: Auf beiden Seiten ist die letzte Änderung in die Zukunft datiert.
     cannot_tell_password:
-      en: FerrisPass can't tell which one is newer.
+      en: FerrisPass can’t tell which one is newer.
       de: Welches neuer ist, weiß FerrisPass nicht.
     cannot_tell_number:
-      en: FerrisPass can't tell which number is newer.
+      en: FerrisPass can’t tell which number is newer.
       de: Welche Zahl neuer ist, weiß FerrisPass nicht.
     cannot_tell:
-      en: FerrisPass can't tell which is newer.
+      en: FerrisPass can’t tell which is newer.
       de: Was neuer ist, weiß FerrisPass nicht.
     cannot_tell_folder:
-      en: FerrisPass can't tell which came last.
+      en: FerrisPass can’t tell which came last.
       de: Was zuletzt war, weiß FerrisPass nicht.
     later:
       en: The later one need not be the right one.
       de: Das spätere muss nicht das richtige sein.
     deleted:
-      en: "%{on_first} it was deleted for good %{when}."
+      en: "%{on_first} it was deleted forever %{when}."
       de: "%{on_first} %{when} endgültig gelöscht."
     changed_and_deleted:
-      en: "Changed %{on} %{when}, deleted for good %{on_there} %{when_there}."
+      en: "Changed %{on} %{when}, deleted forever %{on_there} %{when_there}."
       de: "Geändert %{on} %{when}, %{on_there} %{when_there} endgültig gelöscht."
     same_count:
       en: Both sides have the same number, but not the same files.
@@ -370,6 +370,13 @@ differences:
     versions_each:
       en: "%{count} per entry"
       de: "%{count} je Eintrag"
+    files:
+      one:
+        en: "%{count} file"
+        de: "%{count} Datei"
+      other:
+        en: "%{count} files"
+        de: "%{count} Dateien"
     file:
       en: "%{name} (%{size})"
       de: "%{name} (%{size})"
@@ -392,8 +399,12 @@ differences:
       en: Trash
       de: Papierkorb
     trash_folder:
-      en: Folder of the Trash
+      en: Folder of the trash
       de: Ordner des Papierkorbs
+    # The user that a new entry begins with.
+    default_user:
+      en: User name for new entries
+      de: Benutzer für neue Einträge
     # Which of an entry's fields stand behind dots.
     hidden_fields:
       en: Hidden fields
@@ -442,7 +453,7 @@ differences:
       de: Kopier eins und melde dich damit an.
     ask_the_team:
       en: Ask the team who changed the password.
-      de: Frag im Team, wer das Passwort gewechselt hat.
+      de: Frag im Team, wer das Passwort geändert hat.
     sap_locks:
       en: After several wrong attempts SAP locks the user.
       de: Nach mehreren falschen Versuchen sperrt SAP den Benutzer.
@@ -459,8 +470,8 @@ differences:
       en: Which name should stay?
       de: Welcher Name soll bleiben?
     attachments:
-      en: Which attachments should stay?
-      de: Welche Anhänge sollen bleiben?
+      en: Which files should stay?
+      de: Welche Dateien sollen bleiben?
     number:
       en: Which number should apply?
       de: Welche Zahl soll gelten?
@@ -509,10 +520,10 @@ differences:
       en: Keep the folder
       de: Ordner behalten
     to_trash:
-      en: Move it to the Trash
+      en: Move it to the trash
       de: In den Papierkorb legen
     delete:
-      en: Delete it for good
+      en: Delete it forever
       de: Endgültig löschen
     # What VoiceOver reads for an answer.
     says_password:
@@ -527,34 +538,34 @@ differences:
   # Under the answers: what becomes of the side nobody takes.
   fate:
     stays:
-      en: The other one stays under Earlier versions.
-      de: Das andere bleibt unter Frühere Versionen.
+      en: The other one stays under “Earlier versions”.
+      de: Das andere bleibt unter „Frühere Versionen“.
     stay:
-      en: The others stay under Earlier versions.
-      de: Die anderen bleiben unter Frühere Versionen.
+      en: The others stay under “Earlier versions”.
+      de: Die anderen bleiben unter „Frühere Versionen“.
     stays_from:
-      en: The one %{from} stays under Earlier versions.
-      de: Das %{from} bleibt unter Frühere Versionen.
+      en: The one %{from} stays under “Earlier versions”.
+      de: Das %{from} bleibt unter „Frühere Versionen“.
     stay_from:
-      en: Those %{from} stay under Earlier versions.
-      de: Die %{from} bleiben unter Frühere Versionen.
+      en: Those %{from} stay under “Earlier versions”.
+      de: Die %{from} bleiben unter „Frühere Versionen“.
     gone:
-      en: What you don't take is gone afterwards.
+      en: What you don’t take is gone afterwards.
       de: Was du nicht nimmst, ist danach weg.
     gone_too_few:
-      en: "What you don't take is gone afterwards: this vault keeps too few earlier versions."
+      en: "What you don’t take is gone afterwards: this vault keeps too few earlier versions."
       de: "Was du nicht nimmst, ist danach weg: Dieser Tresor hebt zu wenige frühere Versionen auf."
     # One side stays among the earlier versions, and this one would not.
     gone_from_too_few:
-      en: "What comes %{from} is gone if you don't take it: this vault keeps too few earlier versions."
+      en: "What comes %{from} is gone if you don’t take it: this vault keeps too few earlier versions."
       de: "Was %{from} kommt, ist weg, wenn du es nicht nimmst: Dieser Tresor hebt zu wenige frühere Versionen auf."
     folder_goes:
       en: The other folder is not kept.
       de: Der andere Ordner wird nicht aufgehoben.
     # The same in one sentence, where only the folder is not kept.
     stay_but_folder:
-      en: The other details stay under Earlier versions, the other folder does not.
-      de: Die anderen Angaben bleiben unter Frühere Versionen, der andere Ordner nicht.
+      en: The other details stay under “Earlier versions”, the other folder does not.
+      de: Die anderen Angaben bleiben unter „Frühere Versionen“, der andere Ordner nicht.
     oldest_go:
       en: With %{count}, FerrisPass deletes the oldest versions of an entry that has more.
       de: Bei %{count} löscht FerrisPass die ältesten Versionen, wenn ein Eintrag mehr hat.
@@ -562,10 +573,10 @@ differences:
       en: You can move it at any time.
       de: Verschieben kannst du ihn jederzeit.
     from_the_trash:
-      en: You can bring it back from the Trash.
+      en: You can bring it back from the trash.
       de: Aus dem Papierkorb kannst du ihn zurückholen.
     no_trash:
-      en: This vault has no Trash, so it is gone then.
+      en: This vault has no trash, so it is gone then.
       de: Dieser Tresor hat keinen Papierkorb, deshalb ist er dann weg.
     # Before the others, as long as a part of the page was not on the screen.
     look_first:
@@ -577,8 +588,8 @@ differences:
       en: Your click saves it.
       de: Mit dem Klick wird gesichert.
     at_once_for:
-      en: Your click saves it, for everyone in %{vault}.
-      de: Mit dem Klick wird gesichert, für alle in %{vault}.
+      en: Your click saves it, for everyone in “%{vault}”.
+      de: Mit dem Klick wird gesichert, für alle in „%{vault}“.
     after_the_last:
       en: It is saved after the last answer.
       de: Gesichert wird nach der letzten Antwort.
@@ -586,8 +597,8 @@ differences:
       en: With this answer FerrisPass saves all %{count}.
       de: Mit dieser Antwort sichert FerrisPass alle %{count}.
     all_for:
-      en: With this answer FerrisPass saves all %{count}, for everyone in %{vault}.
-      de: Mit dieser Antwort sichert FerrisPass alle %{count}, für alle in %{vault}.
+      en: With this answer FerrisPass saves all %{count}, for everyone in “%{vault}”.
+      de: Mit dieser Antwort sichert FerrisPass alle %{count}, für alle in „%{vault}“.
   # One answer for all entries that are still open.
   at_once:
     verb:
@@ -609,10 +620,10 @@ differences:
         de: Passwörter
     which_works:
       one:
-        en: FerrisPass can't tell which one works.
+        en: FerrisPass can’t tell which one works.
         de: Welches davon funktioniert, weiß FerrisPass nicht.
       other:
-        en: FerrisPass can't tell which ones work.
+        en: FerrisPass can’t tell which ones work.
         de: Welche davon funktionieren, weiß FerrisPass nicht.
     secrets:
       one:
@@ -649,17 +660,17 @@ differences:
       en: Stays open
       de: Bleibt offen
     folder_open:
-      en: The folder %{name}. Folders have no earlier versions, so FerrisPass asks about it on its own.
-      de: Der Ordner %{name}. Für Ordner gibt es keine frühere Version, deshalb fragt FerrisPass ihn einzeln.
+      en: The folder “%{name}”. Folders have no earlier versions, so FerrisPass asks about it on its own.
+      de: Der Ordner „%{name}“. Für Ordner gibt es keine frühere Version, deshalb fragt FerrisPass ihn einzeln.
     others_open:
-      en: "%{names}. Not everything you don't take there stays under Earlier versions, so FerrisPass asks separately."
-      de: "%{names}. Dort bleibt nicht alles, was du nicht nimmst, unter Frühere Versionen. Deshalb fragt FerrisPass einzeln."
+      en: "%{names}. Not everything you don’t take there stays under “Earlier versions”, so FerrisPass asks separately."
+      de: "%{names}. Dort bleibt nicht alles, was du nicht nimmst, unter „Frühere Versionen“. Deshalb fragt FerrisPass einzeln."
     answer:
       en: All %{count} %{from}
       de: Alle %{count} %{from}
     stays:
-      en: What you don't take stays with its entry under Earlier versions.
-      de: Was du nicht nimmst, bleibt beim Eintrag unter Frühere Versionen.
+      en: What you don’t take stays with its entry under “Earlier versions”.
+      de: Was du nicht nimmst, bleibt beim Eintrag unter „Frühere Versionen“.
     until_then:
       en: "%{saved} Until then you can change all of them."
       de: "%{saved} Bis dahin kannst du alles ändern."

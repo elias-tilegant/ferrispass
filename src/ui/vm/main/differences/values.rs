@@ -47,7 +47,7 @@ pub(super) fn name(what: &What, thing: &Thing) -> SharedString {
         What::Expires => tr!("versions.part.expires"),
         What::Tags => tr!("editor.label.tags"),
         What::Own(key) => label_elsewhere(key),
-        What::Attachments => tr!("save.two_versions.field.attachments"),
+        What::Attachments => tr!("versions.part.files"),
         What::Icon => tr!("versions.part.icon"),
         What::TypingOn => tr!("save.two_versions.field.auto_type"),
         What::TypingSequence => tr!("save.two_versions.field.auto_type_sequence"),
@@ -60,7 +60,7 @@ pub(super) fn name(what: &What, thing: &Thing) -> SharedString {
         What::Searchable => tr!("save.two_versions.field.searchable"),
         What::OtherPrograms => tr!("differences.field.other_programs"),
         What::Description => tr!("save.two_versions.field.description"),
-        What::DefaultUser => tr!("save.two_versions.field.default_username"),
+        What::DefaultUser => tr!("differences.field.default_user"),
         What::TrashOn => tr!("differences.field.trash"),
         What::TrashFolder => tr!("differences.field.trash_folder"),
         What::TemplatesFolder => tr!("save.two_versions.field.templates"),
@@ -212,7 +212,7 @@ fn attachments(count: usize, differing: &[(String, usize)]) -> SharedString {
     if differing.is_empty() {
         return match count {
             0 => tr!("differences.value.not_there"),
-            count => tp!("save.two_versions.value.attachments", count),
+            count => tp!("differences.value.files", count),
         };
     }
     let files = differing.iter().map(|(name, bytes)| {

@@ -74,7 +74,7 @@ fn the_page_says_what_one_answer_is_about() {
     assert_eq!(window.meant(), ["Buchladen", "NHP 100", "NHP 100"]);
     assert_eq!(
         window.kinds(),
-        ["3 Passwords: FerrisPass can't tell which ones work."]
+        ["3 Passwords: FerrisPass can’t tell which ones work."]
     );
     let page = window.all().expect("the page");
     assert_eq!(
@@ -85,8 +85,8 @@ fn the_page_says_what_one_answer_is_about() {
     assert_eq!(
         page.stays_open.as_deref(),
         Some(
-            "Filme, Mail, Haushalt and 1 more. Not everything you don't take there stays under \
-              Earlier versions, so FerrisPass asks separately."
+            "Filme, Mail, Haushalt and 1 more. Not everything you don’t take there stays under \
+              “Earlier versions”, so FerrisPass asks separately."
         )
     );
     let answers = page.answers.each_ref();
@@ -96,7 +96,7 @@ fn the_page_says_what_one_answer_is_about() {
     );
     assert_eq!(
         page.fate.join(" "),
-        "What you don't take stays with its entry under Earlier versions. It is saved after the \
+        "What you don’t take stays with its entry under “Earlier versions”. It is saved after the \
          last answer. Until then you can change all of them."
     );
 }
@@ -131,7 +131,7 @@ fn the_last_answer_is_said_to_be_the_last() {
     assert_eq!(page.stays_open, None);
     assert_eq!(
         page.fate.join(" "),
-        "What you don't take stays with its entry under Earlier versions. With this answer \
+        "What you don’t take stays with its entry under “Earlier versions”. With this answer \
          FerrisPass saves all 2."
     );
     let mut folder = a_folder(|folder, side| folder.name = side.into());
@@ -142,7 +142,7 @@ fn the_last_answer_is_said_to_be_the_last() {
     let why = page.stays_open.as_deref().expect("the folder");
     assert_eq!(
         why,
-        "The folder here. Folders have no earlier versions, so FerrisPass asks about it on its own."
+        "The folder “here”. Folders have no earlier versions, so FerrisPass asks about it on its own."
     );
     // Of a folder one side has deleted something else is asked.
     folder.deleted = one_of_each().1[1].deleted;
@@ -152,7 +152,7 @@ fn the_last_answer_is_said_to_be_the_last() {
     window.asks_about_all();
     let page = window.all().expect("the page");
     let why = page.stays_open.as_deref().expect("the folder");
-    assert!(why.starts_with("here. Not everything you don't take"));
+    assert!(why.starts_with("here. Not everything you don’t take"));
 }
 
 /// A password, another secret and everything else are counted apart, each
@@ -175,24 +175,24 @@ fn the_kinds_are_counted_apart() {
     assert_eq!(
         of(&[&password, &both, &pin, &user_and_notes, &user]),
         [
-            "2 Passwords: FerrisPass can't tell which ones work.",
+            "2 Passwords: FerrisPass can’t tell which ones work.",
             "1 other secret: PIN.",
-            "2 other details: User and Notes.",
+            "2 other details: User name and Notes.",
         ]
     );
     assert_eq!(of(&[&pin, &pin]), ["2 Secrets: PIN."]);
-    assert_eq!(of(&[&user, &user]), ["2 Details: User."]);
+    assert_eq!(of(&[&user, &user]), ["2 Details: User name."]);
     // What most of them have comes first.
     let notes = details(&["notes"]);
     assert_eq!(
         of(&[&user_and_notes, &notes]),
-        ["2 Details: Notes and User."]
+        ["2 Details: Notes and User name."]
     );
     assert_eq!(
         of(&[&password, &user]),
         [
-            "1 Password: FerrisPass can't tell which one works.",
-            "1 other detail: User.",
+            "1 Password: FerrisPass can’t tell which one works.",
+            "1 other detail: User name.",
         ]
     );
 }

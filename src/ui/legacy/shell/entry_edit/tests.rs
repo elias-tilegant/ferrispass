@@ -456,7 +456,7 @@ fn a_move_elsewhere_is_said_after_the_save(cx: &mut TestAppContext) {
         };
         assert_eq!(
             shell.saved_message(&done, cx).as_deref(),
-            Some("Saved. The entry was moved elsewhere and is in 'Personal' now.")
+            Some("Saved. The entry was moved in the meantime and is in “Personal” now.")
         );
         assert_eq!(shell.saved_message(&EditDone::default(), cx), None);
         let brought_back = EditDone {
@@ -466,7 +466,7 @@ fn a_move_elsewhere_is_said_after_the_save(cx: &mut TestAppContext) {
         };
         assert_eq!(
             shell.saved_message(&brought_back, cx).as_deref(),
-            Some("Saved. The entry is out of the Trash and in 'Work'.")
+            Some("Saved. The entry is out of the trash and in “Work”.")
         );
         let moved = EditDone {
             brought_back: false,
@@ -996,7 +996,7 @@ fn an_extra_field_needs_a_name_of_its_own(cx: &mut TestAppContext) {
     assert!(app.editor_is_open(cx), "the typed text is still there");
     assert!(
         app.error(cx)
-            .is_some_and(|error| error.contains("'Password'"))
+            .is_some_and(|error| error.contains("“Password”"))
     );
     assert_eq!(app.fields(cx).password.as_str(), "first");
 
@@ -1004,7 +1004,7 @@ fn an_extra_field_needs_a_name_of_its_own(cx: &mut TestAppContext) {
     app.added_row(cx, " PIN", "2");
     app.save(cx);
     assert!(app.editor_is_open(cx));
-    assert!(app.error(cx).is_some_and(|error| error.contains("'PIN'")));
+    assert!(app.error(cx).is_some_and(|error| error.contains("“PIN”")));
     app.typed_row(cx, " PIN", "PIN 2", "2");
     app.save(cx);
     assert!(!app.editor_is_open(cx));
@@ -1020,7 +1020,7 @@ fn an_extra_field_needs_a_name_of_its_own(cx: &mut TestAppContext) {
     app.typed(cx, EntryField::Title, "New");
     app.added_row(cx, "otp", "typed here");
     app.save(cx);
-    assert!(app.error(cx).is_some_and(|error| error.contains("'otp'")));
+    assert!(app.error(cx).is_some_and(|error| error.contains("“otp”")));
 }
 
 #[gpui::test]

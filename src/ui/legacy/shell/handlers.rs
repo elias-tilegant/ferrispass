@@ -580,7 +580,8 @@ impl AppShell {
         let (next, text_size) = (settings.theme.next(), settings.text_size);
         crate::ui::ds::apply_choice(next, text_size, Some(window), cx);
         self.update_settings(|settings| settings.theme = next, cx);
-        window.push_notification(format!("Theme: {}", next.label()), cx);
+        let look = crate::ui::vm::settings::general::look_name(next);
+        window.push_notification(tr!("app_settings.look.now", look = look), cx);
     }
 
     pub(super) fn on_action_save_vault(

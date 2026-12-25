@@ -224,7 +224,7 @@ fn without_an_organization_nobody_is_sent_to_the_it() {
         let mut join = at_the_code(join);
         join.browser_says_no();
         let page = german(|| blocked_page(&join));
-        assert_eq!(page.title, "Microsoft hat abgelehnt");
+        assert_eq!(page.title, "Microsoft hat die Anmeldung abgelehnt");
         assert!(matches!(page.way, WayOn::Try(rows) if rows.len() == 3));
     }
 }
@@ -238,7 +238,9 @@ fn a_missing_access_names_the_site_if_there_is_one() {
     };
     let site = refused(at_the_code(with_link(TEAM)));
     assert!(site.text.contains("„Beratung“"));
-    assert_eq!(site.organization.unwrap(), "nordhafen.sharepoint.com");
+    assert_eq!(site.title, "Hier fehlt dir der Zugriff");
+    let host = "nordhafen.sharepoint.com".into();
+    assert_eq!(site.organization, Some(host));
     let file = refused(at_the_code(with_link(PRIVATE)));
     let said = "Dieses Konto darf die Datei nicht öffnen.";
     assert!(file.text.starts_with(said) && file.organization.is_none());
@@ -248,12 +250,13 @@ fn a_missing_access_names_the_site_if_there_is_one() {
     join.back();
     join.no_link();
     let search = refused(at_the_code(join));
-    assert!(
-        search
-            .text
-            .starts_with("Dieses Konto darf nicht nach Dateien suchen.")
-    );
+    assert!(search.text.contains("nicht nach Dateien suchen"));
+    assert_eq!(search.title, "Dieses Konto darf nicht suchen");
     assert_eq!(search.organization, None);
+    assert_eq!(
+        [site, file, search].map(|page| page.needs_a_link),
+        [false, false, true]
+    );
 }
 
 #[test]
@@ -493,7 +496,7 @@ fn texts(join: &Join, now: DateTime<Local>) -> Texts {
         }
         Page::NoAccess => {
             let page = no_access_page(join).unwrap();
-            texts.say([page.text, tr!("join.no_access.other_account")]);
+            texts.say([page.title, page.text, tr!("join.no_access.other_account")]);
             texts.show([page.account]).show(page.organization);
         }
         Page::Nothing => {
@@ -545,7 +548,7 @@ fn check(join: &Join) {
         }
     }
     if on(Page::Blocked) {
-        assert_eq!(said("The IT can help"), has_organization, "{}", about());
+        assert_eq!(said("IT can help here"), has_organization, "{}", about());
         assert_eq!(said("Only the browser says why"), !has_organization);
     }
     // The person who shares it, only if there is a link.
@@ -554,7 +557,7 @@ fn check(join: &Join) {
         let asks_somebody = said("to share it") || said("to add you");
         assert_eq!(asks_somebody, join.refusal() == to_open, "{}", about());
         assert_eq!(
-            said("Searching for files is not allowed"),
+            said("can’t look for files with this account"),
             join.refusal() == to_search
         );
     }

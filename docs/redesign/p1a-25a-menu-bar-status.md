@@ -29,19 +29,19 @@ macOS does not tell an app that something else was copied. So a copy that stays 
 
 The image is set only when the step or the lock changes. A vault that changes in between does not measure the level again, so two redraws of the countdown are never less than a second apart. With 5 seconds, some steps fall between two looks and are not drawn.
 
-The follower decides nothing about the copy. It reads `countdown` and `copy_is_current`, and "Clear copy now" calls `clear_owned`.
+The follower decides nothing about the copy. It reads `countdown` and `copy_is_current`, and "Clear clipboard now" calls `clear_owned`.
 
 ## The menu
 
 | Row | Shown | German |
 |---|---|---|
 | 2 vaults open, or All vaults locked | always, cannot be picked | 2 Tresore offen, Alle Tresore gesperrt |
-| Synced 3 minutes ago | where a vault syncs and was synced since the start, cannot be picked | Abgeglichen vor 3 Minuten |
+| Synced 3 minutes ago | where a vault syncs and was synced since the start, cannot be picked | Vor 3 Minuten abgeglichen |
 | Last sync failed | in place of the time, while the last sync of a vault did not work | Letzter Abgleich fehlgeschlagen |
 | Sync is waiting for you | in place of both, while a vault waits for a sign-in or an answer | Der Abgleich wartet auf dich |
 | Quick Access, Open FerrisPass | always | Schnellzugriff, FerrisPass öffnen |
 | Sync now | where a vault syncs, grey while everything is locked | Jetzt abgleichen |
-| Clear copy now (7 seconds left) | while a copy of ours is on the clipboard | Kopie jetzt löschen (noch 7 Sekunden) |
+| Clear clipboard now (7 seconds left) | while a copy of ours is on the clipboard | Zwischenablage jetzt leeren (noch 7 Sekunden) |
 | Lock everything | while a vault is unlocked | Alles sperren |
 | Settings, Quit | always | Einstellungen, Beenden |
 
@@ -63,7 +63,7 @@ A check in the background never asks anything. If it meets a conflict, or a clou
 
 While everything is locked, the row is there and grey if one of the vaults opened recently has a sync set up. The follower looks for the file with the sync settings and does not read it. The grey row gives its reason when the pointer rests on it: "Unlock a vault to sync".
 
-**Clear copy now** does not wait for the auto-lock check the other commands go through. It shows nothing and takes no input, and it works without a main window. If another app has copied something since the menu opened, that stays.
+**Clear clipboard now** does not wait for the auto-lock check the other commands go through. It shows nothing and takes no input, and it works without a main window. If another app has copied something since the menu opened, that stays.
 
 Both are commands in the table (`app.sync_now`, `app.clear_copy`, see [p1a-03-action-registry.md](p1a-03-action-registry.md)). The table cannot know whether a vault syncs or a copy is there, so the menu leaves the row out itself.
 
@@ -75,8 +75,8 @@ The item has a name and a value for assistive technology, and never a title.
 |---|---|---|
 | Everything locked | FerrisPass, locked | |
 | Unlocked, no copy | FerrisPass, unlocked | |
-| A copy that is cleared later | FerrisPass, copy on the clipboard | 7 seconds left |
-| A copy that stays | FerrisPass, copy on the clipboard | |
+| A copy that is cleared later | FerrisPass, something copied is on the clipboard | 7 seconds left |
+| A copy that stays | FerrisPass, something copied is on the clipboard | |
 
 The name comes with the image, as before. The value is set on the button. A change of the value, or of the image under the same name, makes AppKit post no accessibility notification, so VoiceOver has nothing to announce as the seconds go by. This was measured in a small program with a status bar button of its own, by counting the calls of `NSAccessibilityPostNotification`: none for four new values and five new images, one for a call made by hand as a check. Read through the accessibility API, that button gives the name as its description and the value as its value.
 
@@ -121,7 +121,7 @@ These rules were taken out one at a time, and each time a test failed:
 | Give the button its name as a title, or the item a variable width | `the_item_never_has_a_title` |
 | Announce a new value | `a_new_value_is_never_announced` |
 | Leave the status lines enabled | `the_menu_is_built_as_it_opens_and_its_lines_cannot_be_picked` |
-| Let "Clear copy now" wait for the auto-lock check | `clear_copy_now_needs_no_window` |
+| Let "Clear clipboard now" wait for the auto-lock check | `clear_copy_now_needs_no_window` |
 | Offer "Sync now" where nothing syncs, or enable it while locked | `a_vault_without_sync_and_an_empty_clipboard_leave_nothing_behind`, `the_lines_follow_the_vaults` |
 | Give the newest of several sync times, or keep quiet about the sync of a parked vault | `the_overview_gives_the_time_that_holds_for_every_vault`, `observers_hear_about_a_parked_vault_too` |
 | Make all steps equally high | `every_step_of_the_level_fills_the_shell_further` |
@@ -133,7 +133,7 @@ These rules were taken out one at a time, and each time a test failed:
 
 - A question that only comes up during the sync does not take the screen from the app in front. It is put off, as in a check in the background, the line in the menu says that the sync waits, and the next "Sync now" brings the window forward. The conflict screen never opens in a hidden window, where it would hold up the background syncs of every vault.
 - When the main window comes forward for a vault that is not in view, it does not say which vault waits. While another vault can sync, it does not come forward for the waiting one at all; the line in the menu says that one waits.
-- When another app copies something, the row "Clear copy now" can stand in a menu opened within the same second. Picking it then clears nothing.
+- When another app copies something, the row "Clear clipboard now" can stand in a menu opened within the same second. Picking it then clears nothing.
 - "Synced ... ago" counts from this start of the app. A vault that was synced yesterday and has not been since has no line.
 - The English line says "vaults open", where every other text says that a vault is unlocked. The glossary allows it for this one line.
 - The reason for the grey "Sync now" is a tooltip.
@@ -145,6 +145,6 @@ Use a test vault, and set "Clear clipboard after copy" to 30 seconds.
 1. With a browser in front, copy a password from Quick Access. The shell fills and runs down in eight steps while the browser stays in front. Compare the steps on a light, a dark and a tinted menu bar, on a display with 2x and one with 1x.
 2. Copy again, then copy a word in the browser. The keyhole is back within a second.
 3. Set it to "Never" and copy. The shell is full and stays full. Copy a word in the browser: the keyhole is back.
-4. Right-click while a copy runs. Read the lines, check that they cannot be picked, and choose "Clear copy now". Paste in the browser: nothing comes.
+4. Right-click while a copy runs. Read the lines, check that they cannot be picked, and choose "Clear clipboard now". Paste in the browser: nothing comes.
 5. With a vault that syncs, choose "Sync now" and open the menu again: "Synced just now". Lock everything: the row is grey, and resting on it gives the reason.
 6. Turn VoiceOver on, copy a password and move to the item (Control-Option-M twice). It reads the name and then the seconds. Stay on it for five seconds: it says nothing by itself.

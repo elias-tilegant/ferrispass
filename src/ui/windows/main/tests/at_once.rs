@@ -326,7 +326,7 @@ fn the_list_says_what_waits(cx: &mut TestAppContext) {
         all.find(|value| value.starts_with("Until you decide"))
     };
     let vault = app.view.read_with(cx, |view, _| view.vault_name());
-    let waits = format!("Until you decide, {vault} does not sync.");
+    let waits = format!("Until you decide, “{vault}” does not sync.");
     assert_eq!(says(cx), Some(waits));
     let (list, foot) = (app.at(cx, "fp-entry-list"), app.at(cx, "fp-list-foot"));
     let (list, foot) = (list.expect("the list"), foot.expect("the sentence"));

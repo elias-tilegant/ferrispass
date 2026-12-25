@@ -43,7 +43,7 @@ const NARROW_ROOM: f32 = 40.;
 const NARROW_TOP: f32 = dimension::SPACE_6;
 
 /// How wide the button is in a tight entry, in points. The yes to a production
-/// system, "Ja, in NHP 100 anmelden", is longer than the label it takes the
+/// system, "Trotzdem in NHP 100 anmelden", is longer than the label it takes the
 /// place of, and it is not cut. "Abbrechen" still fits beside it.
 const TIGHT_WIDTH: f32 = 250.;
 
@@ -775,7 +775,7 @@ mod tests {
     fn the_question_has_its_room(cx: &mut TestAppContext) {
         for width in [312., 340., 360., 520., 521., 600., 628., 700.] {
             let cx = drawn(cx, width, |shape| {
-                MainAction::new("act", shape, "Ja, in NHP 100 anmelden")
+                MainAction::new("act", shape, "Trotzdem in NHP 100 anmelden")
                     .state(confirms())
                     .second(QuietVerb::new("no", "Abbrechen"))
             });

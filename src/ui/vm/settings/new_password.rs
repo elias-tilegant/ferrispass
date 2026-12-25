@@ -325,7 +325,7 @@ mod tests {
             failed(SaveTrouble::BothChanged, true),
             format!("{both} Try again once the vault is unlocked.")
         );
-        let other = "Not saved. The file's password or key file was changed elsewhere.";
+        let other = "Not saved. The file’s password or key file was changed elsewhere.";
         assert_eq!(
             failed(SaveTrouble::OtherKey, false),
             format!(
