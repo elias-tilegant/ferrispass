@@ -32,6 +32,8 @@ pub struct Began<Open> {
 pub struct Presses<Open> {
     key: Option<Began<Open>>,
     mouse: Option<Began<Open>>,
+    /// The window has asked for another press.
+    asked_again: bool,
 }
 
 impl<Open> Default for Presses<Open> {
@@ -39,6 +41,7 @@ impl<Open> Default for Presses<Open> {
         Self {
             key: None,
             mouse: None,
+            asked_again: false,
         }
     }
 }
@@ -56,18 +59,25 @@ impl<Open: Copy> Presses<Open> {
     }
 
     /// The mouse went down at `now`, with `open` over the window. Only the
-    /// left button makes a click. A double click is one press: its second
-    /// half is meant for what was there at the first.
+    /// left button makes a click. A double click is one press and began with
+    /// its first half: the second is meant for what was there then.
     pub fn mouse_down(&mut self, event: &MouseDownEvent, now: Instant, open: Option<Open>) {
         if event.button != MouseButton::Left {
             return;
         }
-        let first_half = self.mouse.filter(|_| event.click_count > 1);
+        let is_answer = std::mem::take(&mut self.asked_again);
+        let first_half = (self.mouse).filter(|_| event.click_count > 1 && !is_answer);
         self.mouse = Some(Began {
-            at: now,
+            at: first_half.map_or(now, |began| began.at),
             by_key: false,
             over: open.or(first_half.and_then(|began| began.over)),
         });
+    }
+
+    /// The last press came too early, and the window says so and asks for
+    /// another. That one is no second half, however fast it comes.
+    pub fn ask_again(&mut self) {
+        self.asked_again = true;
     }
 
     /// How `click`, which comes at `now`, began. For VoiceOver's press nothing
@@ -145,16 +155,29 @@ mod tests {
     }
 
     /// The first half of a double click closed the menu, and the second half
-    /// is no press of what stands there now. A click of its own is one.
+    /// is no press of what stands there now. It answers no question either that
+    /// came up between the two. A click of its own does both.
     #[test]
     fn the_second_half_of_a_double_click_goes_on_with_the_first() {
-        let now = Instant::now();
+        let first = Instant::now();
+        let now = first + Duration::from_millis(400);
         let mut presses = Presses::default();
-        presses.mouse_down(&down(1), now, Some(Menu));
-        presses.mouse_down(&down(2), now, None);
-        assert_eq!(presses.began(&mouse(), now).over, Some(Menu));
+        presses.mouse_down(&down(1), first, Some(Menu));
+        for more in [2, 3] {
+            presses.mouse_down(&down(more), now, None);
+            let began = presses.began(&mouse(), now);
+            assert_eq!((began.at, began.over), (first, Some(Menu)));
+        }
         presses.mouse_down(&down(1), now, None);
-        assert_eq!(presses.began(&mouse(), now).over, None);
+        let began = presses.began(&mouse(), now);
+        assert_eq!((began.at, began.over), (now, None));
+
+        let later = now + Duration::from_millis(400);
+        presses.ask_again();
+        presses.mouse_down(&down(2), later, None);
+        assert_eq!(presses.began(&mouse(), later).at, later);
+        presses.mouse_down(&down(3), later + Duration::from_millis(400), None);
+        assert_eq!(presses.began(&mouse(), later).at, later, "only that one");
         let right = MouseDownEvent {
             button: MouseButton::Right,
             ..down(1)
