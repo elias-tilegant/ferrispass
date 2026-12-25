@@ -107,6 +107,7 @@ impl MainView {
     ) {
         let began = self.began(click, cx).at;
         if !self.means_the_answers(began, window, cx) {
+            self.back_to_the_list(click, window, cx);
             return;
         }
         self.vm.answer_all(side);

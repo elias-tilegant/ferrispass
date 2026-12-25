@@ -353,6 +353,8 @@ impl MainView {
             _ => self.means_the_question(began, window, cx),
         };
         if !is_meant {
+            // The keyboard stays on nothing that has not been pressed.
+            self.back_to_the_list(click, window, cx);
             return;
         }
         match press {
@@ -446,6 +448,7 @@ impl MainView {
         // form over it. "Back" and "Later" stand in the same place.
         let began = self.began(click, cx).at;
         if !self.means_the_question(began, window, cx) {
+            self.back_to_the_list(click, window, cx);
             return;
         }
         self.go_back(window, cx);

@@ -127,6 +127,26 @@ fn a_double_click_goes_only_one_step(cx: &mut TestAppContext) {
     assert_eq!(app.apart(cx), None, "it goes back to what was there");
 }
 
+/// A click that comes too early does nothing, and it does not leave the
+/// keyboard on what was clicked: Return would press that a moment later.
+#[gpui::test]
+fn a_click_that_comes_too_early_leaves_the_keyboard_in_the_list(cx: &mut TestAppContext) {
+    let app = asks(cx, many(1));
+    let too_early = |cx: &mut TestAppContext, part| {
+        app.click_on(cx, part);
+        assert!(app.list_has_the_keys(cx), "{part}");
+        assert_eq!(app.has_answers(cx), 0, "{part}");
+    };
+    too_early(cx, "fp-main-action");
+    assert!(app.is_before_all(cx));
+    app.keys(cx, "down");
+    too_early(cx, "fp-answer-0");
+    app.is_asked(cx, many(0), HashMap::new());
+    app.with(cx, |view, window, cx| view.ask_about_all(window, cx));
+    too_early(cx, "fp-answer-0");
+    assert!(app.asks_about_all(cx));
+}
+
 /// Without a password the verb leads to the page for all of them, and back is
 /// the way it came. The keyboard goes along.
 #[gpui::test]
