@@ -27,7 +27,7 @@ pub use folders::{Folder, FolderList};
 pub use kind::EditKind;
 pub use layout::{Addition, REMOTE_APPS, Slot};
 pub use month::month_text;
-pub use password::{PasswordRules, roll, rolled_text, rule_kinds, strength_word, typed_text};
+pub use password::{PasswordRules, guess_words, roll, rolled_text, rule_kinds, typed_text};
 pub use session::{EditSession, FormField};
 pub(in crate::app) use step::open_step;
 pub use step::{AfterRoll, OpenStep};

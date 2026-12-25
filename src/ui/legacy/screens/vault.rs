@@ -38,6 +38,8 @@ use crate::ui::widgets::password::strength_card;
 use crate::ui::widgets::update_chip;
 
 pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
+    #[cfg(test)]
+    super::drawn::note("vault");
     let state = shell.state().read(cx);
     let summary = state.summary();
     let save_status = state.save_status().clone();

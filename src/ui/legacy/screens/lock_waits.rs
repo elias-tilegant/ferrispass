@@ -28,7 +28,7 @@ pub fn render(
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> AnyElement {
-    let place = place(window);
+    let place = place(None, window);
     let figure = Ferris::asleep().after(shell.ride()).width(place.figure);
     let names = screen.names();
     let names = names.as_ref().map(|(names, paths)| (names, paths));
@@ -64,8 +64,14 @@ pub fn render(
         }
     };
     let quiet = back.or_else(|| screen.facts.offers_to_discard().then(|| ask_to_discard(cx)));
+    // Such as why FerrisPass does not quit yet.
+    let answer = shell.answer_on_the_lock_screen().map(|words| {
+        let said = ("locked-answer", NoteTone::Attention, words);
+        said_below([said], cx)
+    });
     let content = content(&place, figure, heading)
         .child(action)
+        .children(answer)
         .child(div().flex_none().h(u(dimension::SPACE_16)))
         .id("locked-content")
         .overflow_y_scroll();

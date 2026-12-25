@@ -20,7 +20,7 @@ use crate::app::AppState;
 use crate::app::connect::copy::{Ask, Cloud, FirstCopy, Page};
 use crate::app::start::places::Places;
 use crate::app::start::{Folders, Place};
-use crate::app::state::{Copied, CopyNumber, FirstSync, Made};
+use crate::app::state::{Copied, CopyNumber, FirstSync, Made, about_the_copy, where_it_is};
 use crate::sync::auth::AccessToken;
 use crate::sync::graph::new_file::NotMade;
 use crate::sync::service::NotCopied;
@@ -332,7 +332,11 @@ fn say_late(
     };
     let says = match copied {
         Copied::Not(NotCopied::CopyStays { place, .. }) => {
-            crate::tr!("vault_settings.connect.left", vault = name, place = place)
+            let lies = where_it_is(&place);
+            let says = crate::tr!("vault_settings.connect.left", vault = name, place = lies);
+            state.leave_notice(says, about_the_copy(&place));
+            cx.notify();
+            return;
         }
         Copied::Not(NotCopied::NotMade(NotMade::NobodyKnows)) => crate::tr!(
             "vault_settings.connect.maybe_there",

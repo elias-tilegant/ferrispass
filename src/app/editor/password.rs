@@ -3,13 +3,15 @@
 
 use std::collections::BTreeMap;
 
+use gpui::SharedString;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use zeroize::Zeroizing;
 
 use super::EditKind;
-use crate::domain::Strength;
+use crate::app::health::reads_like_a_code;
 use crate::i18n::{Language, current_language};
-use crate::keepass::password_rule::{PasswordRule, RuleKind, WordLanguage, typed_is_weak};
+use crate::keepass::password_rule::{PasswordRule, RuleKind, WordLanguage};
+use crate::keepass::{EntryDraft, Guess, is_reference};
 use crate::{tp, tr};
 
 /// The rules an entry of this kind offers, in the order of the list. The first
@@ -80,19 +82,20 @@ impl<'de> Deserialize<'de> for PasswordRules {
     }
 }
 
-/// How strong a password is, in one word.
-pub fn strength_word(strength: Strength) -> String {
-    match strength {
-        Strength::Weak => tr!("editor.password.weak"),
-        Strength::Fair => tr!("editor.password.medium"),
-        Strength::Strong => tr!("editor.password.strong"),
+/// How hard a password is to guess, in the words that the form, the page of an
+/// entry and "Security" share.
+pub fn guess_words(guess: Guess) -> SharedString {
+    match guess {
+        Guess::Easy => tr!("security.reason.guessable.name"),
+        Guess::CouldBeHarder => tr!("editor.password.could_be_harder"),
+        Guess::Hard => tr!("editor.password.hard"),
     }
-    .to_string()
 }
 
-/// What stands under the field after a password was rolled by `rule`.
-pub fn rolled_text(rule: PasswordRule) -> String {
-    let strength = strength_word(rule.strength());
+/// What stands under the field after `password` was rolled by `rule`.
+pub fn rolled_text(rule: PasswordRule, password: &str) -> String {
+    let guess = Guess::of(password);
+    let strength = guess_words(guess);
     let length = rule.length();
     let text = match rule.kind() {
         RuleKind::Mixed => tp!("editor.password.mixed", length, strength = strength),
@@ -101,26 +104,36 @@ pub fn rolled_text(rule: PasswordRule) -> String {
         RuleKind::Words => tp!("editor.password.words", length, strength = strength),
         RuleKind::Digits => tp!("editor.password.digits", length, strength = strength),
     };
-    if rule.kind() == RuleKind::Digits && rule.strength() == Strength::Weak {
-        // The one weak password that has its place: a PIN.
+    if rule.kind() == RuleKind::Digits && guess == Guess::Easy {
+        // The one that has its place: a PIN.
         return tr!("editor.password.few_tries", what = text).to_string();
     }
     text.to_string()
 }
 
 /// What stands under the field for a password that was typed or pasted: how
-/// long it is, and that it is weak when it is. `about` is what else stands in
-/// the entry. `None` for an empty field.
-pub fn typed_text(password: &str, about: &[&str]) -> Option<String> {
+/// hard it is to guess and how long it is. The PIN of a card and the code of a
+/// door are as long as they may be, so nobody hears that they are short.
+/// `None` for an empty field, and for a reference to the password of another
+/// entry: how hard that one is to guess stands there.
+pub fn typed_text(kind: EditKind, fields: &EntryDraft) -> Option<String> {
+    let password = fields.password.as_str();
     let length = password.chars().count();
-    if length == 0 {
+    if length == 0 || is_reference(password) {
         return None;
     }
-    let text = if typed_is_weak(password, about) {
-        let strength = strength_word(Strength::Weak);
-        tp!("editor.password.characters", length, strength = strength)
-    } else {
+    let is_a_code = match kind {
+        EditKind::Card => true,
+        EditKind::Login | EditKind::Note => {
+            reads_like_a_code(password, &fields.username, &fields.url)
+        }
+        EditKind::Wifi | EditKind::Sap | EditKind::Server | EditKind::Remote => false,
+    };
+    let text = if is_a_code {
         tp!("editor.password.length", length)
+    } else {
+        let strength = guess_words(Guess::of(password));
+        tp!("editor.password.characters", length, strength = strength)
     };
     Some(text.to_string())
 }
@@ -234,53 +247,97 @@ mod tests {
 
     #[test]
     fn a_rolled_password_says_what_it_is() {
-        let says = |rule: PasswordRule| (rolled_text(rule), german(|| rolled_text(rule)));
+        let says = |kind, password: &str| {
+            let rule = PasswordRule::new(kind).with_length(match kind {
+                RuleKind::Words => password.split('-').count(),
+                _ => password.len(),
+            });
+            let german = german(|| rolled_text(rule, password));
+            (rolled_text(rule, password), german)
+        };
         let both = |en: &str, de: &str| (en.to_string(), de.to_string());
         assert_eq!(
-            says(PasswordRule::new(RuleKind::Mixed)),
+            says(RuleKind::Mixed, "vT4-hq9_Rw7mLc2+Zx8d"),
             both(
-                "Strong, 20 characters, mixed.",
-                "Stark, 20 Zeichen, gemischt."
+                "Hard to guess, 20 characters, mixed.",
+                "Schwer zu erraten, 20 Zeichen, gemischt."
             )
         );
         assert_eq!(
-            says(PasswordRule::new(RuleKind::SapGui)),
-            both("Strong, 16 characters.", "Stark, 16 Zeichen.")
-        );
-        assert_eq!(
-            says(PasswordRule::new(RuleKind::EasyToType)),
+            says(RuleKind::SapGui, "vT4-hq9_Rw7mLc2+"),
             both(
-                "Strong, 16 characters, easy to type.",
-                "Stark, 16 Zeichen, abtippbar."
+                "Hard to guess, 16 characters.",
+                "Schwer zu erraten, 16 Zeichen."
             )
         );
         assert_eq!(
-            says(PasswordRule::new(RuleKind::Words).with_length(5)),
-            both("Medium, 5 words.", "Mittel, 5 Wörter.")
-        );
-        assert_eq!(
-            says(PasswordRule::new(RuleKind::Digits)),
+            says(RuleKind::EasyToType, "vt4hq9rw7mlc2zx8"),
             both(
-                "Weak, 6 digits. Enough only where a few wrong tries lock the account.",
-                "Schwach, 6 Ziffern. Das reicht nur, wo nach wenigen falschen Versuchen gesperrt wird."
+                "Hard to guess, 16 characters, easy to type.",
+                "Schwer zu erraten, 16 Zeichen, leicht zu tippen."
             )
         );
         assert_eq!(
-            says(PasswordRule::new(RuleKind::Digits).with_length(20)),
-            both("Strong, 20 digits.", "Stark, 20 Ziffern.")
+            says(RuleKind::Words, "garden-lamp-copper-window-seven"),
+            both("Hard to guess, 5 words.", "Schwer zu erraten, 5 Wörter.")
+        );
+        assert_eq!(
+            says(RuleKind::Digits, "724916"),
+            both(
+                "Easy to guess, 6 digits. Enough only where a few wrong tries lock the account.",
+                "Leicht zu erraten, 6 Ziffern. Das reicht nur, wo nach wenigen falschen Versuchen gesperrt wird."
+            )
+        );
+        assert_eq!(
+            says(RuleKind::Digits, "72491605831194730286"),
+            both(
+                "Hard to guess, 20 digits.",
+                "Schwer zu erraten, 20 Ziffern."
+            )
+        );
+    }
+
+    /// Whoever typed it hears the same as from "Security", whatever else is in
+    /// the entry.
+    #[test]
+    fn a_typed_password_is_judged_like_any_other() {
+        let typed = |kind, password: &str, user: &str| {
+            let fields = EntryDraft {
+                username: user.into(),
+                password: Zeroizing::new(password.into()),
+                ..EntryDraft::default()
+            };
+            typed_text(kind, &fields)
+        };
+        let login = |password| typed(EditKind::Login, password, "nora");
+        assert_eq!(login(""), None);
+        let of_another = "{REF:P@I:46C9B1FFBD4ABC4BBB260C6190BAD20C}";
+        assert_eq!(login(of_another), None, "no password of its own");
+        assert_eq!(login("a").as_deref(), Some("Easy to guess, 1 character."));
+        let easy = german(|| login("sommer2026"));
+        assert_eq!(easy.as_deref(), Some("Leicht zu erraten, 10 Zeichen."));
+        let long = "vT4-hq9_Rw7mLc2+Zx8d";
+        assert_eq!(
+            login(long).as_deref(),
+            Some("Hard to guess, 20 characters.")
+        );
+        assert_eq!(
+            login("7249").as_deref(),
+            Some("Easy to guess, 4 characters.")
         );
     }
 
     #[test]
-    fn a_typed_password_is_never_praised() {
-        assert_eq!(typed_text("", &[]), None);
-        assert_eq!(typed_text("a", &[]).as_deref(), Some("Weak, 1 character."));
-        let weak = german(|| typed_text("nora2026", &["Nora"]));
-        assert_eq!(weak.as_deref(), Some("Schwach, 8 Zeichen."));
-        let long = "vT4-hq9_Rw7mLc2+Zx8d";
-        assert_eq!(typed_text(long, &[]).as_deref(), Some("20 characters."));
-        let long = german(|| typed_text(long, &[]));
-        assert_eq!(long.as_deref(), Some("20 Zeichen."));
+    fn a_pin_is_not_called_short() {
+        for kind in EditKind::ALL {
+            let fields = EntryDraft {
+                password: Zeroizing::new("7249".into()),
+                ..EntryDraft::default()
+            };
+            let says = typed_text(kind, &fields).expect("four digits");
+            let is_a_code = matches!(kind, EditKind::Card | EditKind::Login | EditKind::Note);
+            assert_eq!(says == "4 characters.", is_a_code, "{kind:?}");
+        }
     }
 
     #[test]

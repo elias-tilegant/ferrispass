@@ -107,7 +107,7 @@ pub fn open_beside_the_new_window(cx: &mut App) -> bool {
 
 /// It happens a moment later: this is asked for in the menu, while a window is
 /// busy with that.
-fn open(cx: &mut App) {
+pub(crate) fn open(cx: &mut App) {
     cx.defer(|cx| {
         if let Some(there) = cx.try_global::<AboutWindow>().map(|open| open.0) {
             let came = there.update(cx, |_, window, _| window.activate_window());

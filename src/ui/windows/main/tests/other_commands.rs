@@ -202,8 +202,9 @@ fn the_foot_closes_the_list_it_has_opened(cx: &mut TestAppContext) {
         assert_eq!(app.row_menu_is_open(cx), is_open);
     }
     // Under a dialog it does nothing, with one account as with two.
-    app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+    app.state.update(cx, |state, cx| {
+        state.open_overlay(Overlay::VaultSwitcher, cx)
+    });
     cx.run_until_parked();
     for (number, account) in ["office", "nora"].into_iter().enumerate() {
         belongs_to("Work", Some(account));

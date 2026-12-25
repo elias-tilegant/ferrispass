@@ -245,8 +245,9 @@ fn a_dialog_closes_the_menu_and_hides_the_password(cx: &mut TestAppContext) {
     app.with(cx, |view, window, cx| {
         view.toggle_menu(menu::MenuKind::Entry, &ClickEvent::default(), window, cx);
     });
-    app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+    app.state.update(cx, |state, cx| {
+        state.open_overlay(Overlay::VaultSwitcher, cx)
+    });
     cx.run_until_parked();
     let (menu, secret) = app.view.read_with(cx, |view, cx| {
         let now = cx.background_executor().now();

@@ -22,6 +22,8 @@ use crate::sync::icloud::fake_drive;
 use crate::ui::windows::panel::tests::open_app_without_a_window;
 
 mod another;
+#[cfg(target_os = "macos")]
+mod fetched;
 mod places;
 
 /// The settings, as far as the last page knows them.

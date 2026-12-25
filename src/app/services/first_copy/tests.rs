@@ -10,7 +10,7 @@ use gpui::TestAppContext;
 use super::*;
 use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::share_state_for_test;
-use crate::app::state::{Overlay, VaultStatus};
+use crate::app::state::{About, Overlay, VaultStatus};
 use crate::sync::config::{self, AccountId, SyncConfig, SyncProvider};
 use crate::sync::http::fake::{self, Asked, Serving};
 use crate::sync::icloud::fake_drive;
@@ -545,8 +545,12 @@ fn a_notice_says_where_a_copy_is_that_stays(cx: &mut TestAppContext) {
     }
     app.cancel(cx);
     cx.run_until_parked();
-    let is_named = app.notice(cx).contains(&*there.to_string_lossy());
-    assert!(is_named);
+    let about = app.state.read_with(cx, |state, _| {
+        state.notice().map(|(notice, _)| notice.about.clone())
+    });
+    assert_eq!(about, Some(About::File(there)), "the button shows it");
+    let says = app.notice(cx);
+    assert!(says.contains("in the folder “FerrisPass”"), "{says}");
     assert!(app.settings().is_none());
     app.end();
 }
@@ -745,7 +749,10 @@ fn a_copy_on_its_way_to_onedrive_goes_on_without_the_window(cx: &mut TestAppCont
         cx.run_until_parked();
         let is_made = receives == 201;
         assert_eq!(app.settings().is_some(), is_made);
-        assert_eq!(app.notice(cx).contains("has no copy in OneDrive"), !is_made);
+        assert_eq!(
+            app.notice(cx).contains("was not copied to OneDrive"),
+            !is_made
+        );
         if is_locked {
             app.unlock(cx);
         }
@@ -937,7 +944,8 @@ fn a_vault_that_was_disconnected_is_not_tied_to_a_late_copy(cx: &mut TestAppCont
     cx.run_until_parked();
     assert_eq!(app.settings(), None);
     assert!(!app.is_tied(cx));
-    assert!(app.notice(cx).contains("https://web/"));
+    let says = app.notice(cx);
+    assert!(says.contains("It is in OneDrive.") && !says.contains("https"));
     assert!(app.keychain.entries().is_empty());
     app.end();
 }
@@ -1039,7 +1047,7 @@ fn a_copy_without_a_sign_in_is_not_forgotten(cx: &mut TestAppContext) {
             "{meanwhile}"
         );
         assert_eq!(app.settings().is_none(), is_disconnected, "{meanwhile}");
-        let says_where = app.notice(cx).contains("https://web/");
+        let says_where = app.notice(cx).contains("It is in OneDrive");
         assert_eq!(says_where, is_disconnected, "{meanwhile}");
         app.end();
     }

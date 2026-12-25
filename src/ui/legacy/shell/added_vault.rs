@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use super::*;
+use crate::app::About;
 use crate::app::start::purpose::Way;
 use crate::tr;
 use crate::ui::windows::start;
@@ -16,9 +17,8 @@ impl AppShell {
 
     /// Opens the window that makes or joins one more vault. Nothing changes in
     /// this one, so an entry that is not saved yet may wait.
-    pub(super) fn add_a_vault(&mut self, way: Way, cx: &mut Context<Self>) {
-        // Only the vault that waits for its save matters then.
-        if self.waiting_lock(cx).is_some() {
+    pub(super) fn add_a_vault(&mut self, way: Way, window: &mut Window, cx: &mut Context<Self>) {
+        if self.the_save_comes_first(window, cx) {
             return;
         }
         self.state.update(cx, |state, cx| {
@@ -27,6 +27,21 @@ impl AppShell {
             }
         });
         start::open_another(self.state.clone(), way, cx);
+    }
+
+    /// Opens the same window for `file` if that has to come from iCloud Drive
+    /// first. This one goes to the vault once it is unlocked there.
+    pub(super) fn fetches(&mut self, file: &Path, cx: &mut Context<Self>) -> bool {
+        if !self.has_the_new_window() || self.state.read(cx).opens_through(file).is_some() {
+            return false;
+        }
+        self.state.update(cx, |state, cx| {
+            if *state.overlay() == Overlay::VaultSwitcher {
+                state.close_overlay(cx);
+            }
+        });
+        start::open_file(self.state.clone(), file.to_path_buf(), cx);
+        true
     }
 
     /// The window for one more vault is done with `vault`, and this one goes
@@ -40,7 +55,10 @@ impl AppShell {
     ) {
         if self.is_in_the_middle_of_something(cx) {
             if let Some(notice) = self.how_to_get_to(&vault, cx) {
-                window.push_notification(notice, cx);
+                self.state.update(cx, |state, cx| {
+                    state.leave_notice(notice, About::Waits(vault));
+                    cx.notify();
+                });
             }
             return;
         }

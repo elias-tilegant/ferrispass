@@ -677,6 +677,11 @@ start:
     waits:
       en: “%{vault}” is ready. Press ⌘O to go to it.
       de: „%{vault}“ ist fertig. Mit ⌘O wechselst du dorthin.
+    # A file from iCloud Drive needs the window that has the pages for another
+    # one in it. The main window says this.
+    is_busy:
+      en: “%{file}” was not opened, because you have not finished in the other window yet. Go on there or close it, then open the file again.
+      de: „%{file}“ wurde nicht geöffnet, weil du im anderen Fenster noch nicht fertig bist. Mach dort weiter oder schließ es, und öffne die Datei dann noch einmal.
     is_here:
       en: “%{vault}” is already on this Mac. Press ⌘O to find it.
       de: „%{vault}“ ist schon auf diesem Mac. Mit ⌘O findest du ihn.

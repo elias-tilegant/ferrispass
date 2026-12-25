@@ -271,6 +271,7 @@ impl AppState {
     /// are intentionally swallowed - the next successful open will retry,
     /// and we don't want a transient disk error to surface as a UI toast.
     pub(super) fn push_recent(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.vault_is_settled(&path);
         recents::push_front_in(&mut self.recents, path, recents::MAX_RECENTS);
         self.save_recents(cx);
     }

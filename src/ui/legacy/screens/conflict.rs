@@ -34,6 +34,8 @@ use crate::ui::widgets::interaction::Interaction as _;
 use crate::{tp, tr};
 
 pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
+    #[cfg(test)]
+    super::drawn::note("conflict");
     // The conflict overlay outlives the `Conflict(state)` sync-status it
     // was opened for: clicking "Apply resolution" flips the status to
     // `Syncing` while the merged file is being uploaded (~500 ms KDF +
@@ -78,6 +80,8 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
 
 /// The question about a file that another program has changed.
 pub fn render_file(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
+    #[cfg(test)]
+    super::drawn::note("file_conflict");
     let Some(conflict) = shell.state().read(cx).file_conflict() else {
         return div().into_any_element();
     };
