@@ -10,7 +10,7 @@ use gpui_component::Root;
 
 use super::{About, ConnectView};
 use crate::app::services::lock;
-use crate::app::{AppState, with_shared_state};
+use crate::app::{AppState, VaultStatus, with_shared_state};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::windows::start;
@@ -61,6 +61,10 @@ pub(crate) fn open(about: About, vault: PathBuf, cx: &mut App) {
 }
 
 fn open_now(about: About, vault: PathBuf, locks: u64, cx: &mut App) {
+    // Only signing in again goes on without the vault being open.
+    if about != About::SignInAgain && (lock::locks(cx) != locks || is_locking(cx)) {
+        return;
+    }
     if let Some(open) = cx.try_global::<ConnectWindow>() {
         let (handle, view) = (open.handle, open.view.clone());
         let came = handle.update(cx, |_, window, cx| {
@@ -71,10 +75,6 @@ fn open_now(about: About, vault: PathBuf, locks: u64, cx: &mut App) {
             cx.activate(true);
             return;
         }
-    }
-    // Only signing in again goes on without the vault being open.
-    if about != About::SignInAgain && lock::locks(cx) != locks {
-        return;
     }
     let Some(state) = with_shared_state(cx, |_, cx| cx.entity()) else {
         return;
@@ -98,8 +98,15 @@ fn open_now(about: About, vault: PathBuf, locks: u64, cx: &mut App) {
     if let Ok(opened) = opened {
         let _ = opened.update(cx, |_, window, _| window.activate_window());
         cx.activate(true);
-        tell_the_others(cx);
     }
+}
+
+/// Whether a vault is about to be locked and waits for its save.
+fn is_locking(cx: &mut App) -> bool {
+    let waits = with_shared_state(cx, |state, _| {
+        matches!(state.vault_status(), VaultStatus::LockedPendingSave)
+    });
+    waits == Some(true)
 }
 
 /// The settings say whether this window is there.
@@ -148,13 +155,18 @@ fn in_front(cx: &mut App, f: impl FnOnce(&mut Window, &mut App)) -> bool {
 }
 
 /// Closes the window from inside, a moment later: its view is not free now.
-pub(super) fn close(window: &Window, cx: &mut App) {
+/// `begun` is the number of what it is there for. If it is there for something
+/// else by then, it stays.
+pub(super) fn close(begun: u64, window: &Window, cx: &mut App) {
     let handle = window.window_handle();
     cx.defer(move |cx| {
-        let is_this_one = cx.try_global::<ConnectWindow>().map(|open| open.handle) == Some(handle);
-        if is_this_one {
-            let_go(cx);
+        let open = cx.try_global::<ConnectWindow>();
+        let open = open.filter(|open| open.handle == handle);
+        let view = open.and_then(|open| open.view.upgrade());
+        if view.is_none_or(|view| view.read(cx).begun != begun) {
+            return;
         }
+        let_go(cx);
         let _ = handle.update(cx, |_, window, _| window.remove_window());
     });
 }

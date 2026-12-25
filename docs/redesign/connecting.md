@@ -17,11 +17,13 @@ It looks like the window of the first start and is made of the same parts. The n
 - It opens over the window in front, and whatever led to it stays open behind it.
 - Closing it is "Cancel" where that stands on the page. ⌘W, Escape and the red button do the same. None of them locks anything.
 - A lock closes it, except while somebody signs in again. That needs nothing of the vault.
-- Return presses the button with the keycap. It counts only 0.6 seconds after the page has come, so that a Return for the page before makes no copy. Where the choice is somebody's own, no button has the keycap. The digits and the arrows choose.
+- The last pages say where the copy is. They go when that is no longer so: the vault was disconnected or has another copy by now. A copy that was moved in iCloud Drive is still the same. For a vault that leaves the list the window closes too, unless somebody is just signing in.
+- Some pages come by themselves, such as the one after the browser, and "Create the copy" then stands where "Copy the code" was. So nothing that is pressed in the first 0.3 seconds of such a page counts. A page is also a new one when its main button does something else.
+- Return presses the button with the keycap. It counts only 0.6 seconds after the page has come, whatever led there. Where the choice is somebody's own, no button has the keycap. The digits and the arrows choose.
 - The browser opens once for each press that says so, and only for an https address. The code is on the clipboard by then, and ⌘C copies it again. It is no secret: it is good for a few minutes, and only together with an account.
 - While FerrisPass asks Microsoft whether an account is still signed in, the page before stays for 0.3 seconds. The one that says so would only flash up.
 
-It opens from the row about the sync in the settings, from "Sign-in needed" at the foot of the sidebar, from the menu of a vault that is signed out, and with ⌘R while the sign-in is missing. If vaults of several accounts are signed out, the foot asks which one is meant. A vault that is not in front has the sign as well.
+It opens from the row about the sync in the settings, from "Sign-in needed" at the foot of the sidebar, from the menu of a vault that is signed out, and with ⌘R while the sign-in is missing. If vaults of several accounts are signed out, the foot asks which one is meant. That list goes when there are other accounts to sign in with than when it was opened. A vault that is not in front has the sign as well.
 
 ## The steps
 
@@ -66,7 +68,7 @@ If the last part was sent and no answer comes, or an odd one, the file can be th
 | the settings | The copy is there, and the vault is tied to it |
 | `NameIsTaken` | The file with that name is as it was |
 | `NoRoom` | OneDrive is full, and nothing was made |
-| `FolderIsTaken` | "FerrisPass" is a file there, or a shortcut to a folder of somebody else. Nothing was made, and trying again does not help |
+| `FolderIsTaken` | "FerrisPass" is a file there, or a shortcut to a folder of somebody else. Nothing was made. Trying again helps once what is there has another name |
 | `NameNotAllowed`, `NoContent` | OneDrive takes no such name, or the vault file is empty. Nothing was sent |
 | `Nothing` | Nothing was made |
 | `NobodyKnows` | The last part was sent, no answer came and nobody could look. The page has to say that the file may be in OneDrive. If it is, the next try finds the name taken |

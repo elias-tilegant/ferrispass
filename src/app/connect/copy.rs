@@ -374,7 +374,12 @@ impl FirstCopy {
         let is_there = matches!(self.page, Page::Late);
         let can_try = matches!(
             self.page,
-            Page::NoRoom | Page::NoAccess | Page::Offline | Page::Failed | Page::MayBeThere
+            Page::NoRoom
+                | Page::FolderTaken
+                | Page::NoAccess
+                | Page::Offline
+                | Page::Failed
+                | Page::MayBeThere
         );
         if is_there {
             self.ask(Page::Syncing, Ask::Sync)

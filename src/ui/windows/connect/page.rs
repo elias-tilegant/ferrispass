@@ -126,7 +126,9 @@ impl ConnectView {
             false => main.label,
         };
         let is_calm = act.is_none() || !main.has_return || !window.is_window_active();
-        let action = MainAction::new("connect-main", EntryShape::default(), label).calm(is_calm);
+        // A press that began on the button of another page is none on this one.
+        let id = act.map_or("connect-waits".into(), name_of);
+        let action = MainAction::new(id, EntryShape::default(), label).calm(is_calm);
         action.on_click(cx.listener(move |view, _, window, cx| {
             if let Some(act) = act {
                 view.run(act, window, cx);

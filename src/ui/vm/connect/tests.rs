@@ -25,6 +25,8 @@ fn facts() -> Facts {
     Facts {
         name: "Haus".into(),
         file: "/Users/n/FerrisPass/Haus.kdbx".into(),
+        is_listed: true,
+        in_icloud: false,
         is_open: true,
         has_password: true,
         key_file: None,
@@ -229,7 +231,32 @@ fn a_page_that_can_be_cancelled_says_so() {
         let runs = matches!(at, CopyPage::Making | CopyPage::Syncing);
         let cancels = at == CopyPage::Where || runs && copy.can_cancel();
         assert_eq!(way_out == Some(WayOut::Cancel), cancels, "{at:?}");
+        // What it does with the copy is said only where it can be done.
+        let says = german(|| texts(&of_a_copy(&copy, &facts())));
+        let takes_it_back = says.has("räumt FerrisPass die neue Kopie wieder weg");
+        assert_eq!(takes_it_back, runs && copy.can_cancel(), "{at:?}");
+        assert_eq!(
+            says.has("macht das trotzdem fertig"),
+            runs && !copy.can_cancel()
+        );
     }
+}
+
+/// The page says when the copy was made. Every sync after it has a time of its
+/// own.
+#[test]
+fn the_time_on_the_last_page_is_the_one_of_the_first_sync() {
+    let copies = copy_steps::every_page("Haus");
+    let mut done = copies.iter().filter(|copy| copy.page() == CopyPage::Done);
+    let done = done.find(|copy| copy.cloud() == Cloud::OneDrive).unwrap();
+    let facts = syncs(SyncProvider::SharePoint, ONE_DRIVE, SyncStage::UpToDate);
+    let first = now() - chrono::Duration::minutes(7);
+    let shown = copy::Shown {
+        synced_at: Some(first),
+        ..Default::default()
+    };
+    let says = german(|| texts(&copy::page(done, &facts, shown, SystemTime::now())));
+    assert!(says.has(&fmt::time(&first)) && !says.has(&fmt::time(&now())));
 }
 
 #[test]
@@ -356,12 +383,24 @@ fn up_to_date_is_said_only_when_it_is() {
             stage == SyncStage::UpToDate,
             "{stage:?}"
         );
-        // Trying again is offered where it can help.
-        let tries = page().acts().contains(&Act::TryAgain);
-        assert_eq!(
-            tries,
-            matches!(stage, SyncStage::Failed(_) | SyncStage::Question(_))
-        );
+        // The check stands between two files that are the same.
+        if let Stage::Route(route) = page().stage {
+            let is_checked = route.first == Leg::Connected;
+            assert_eq!(is_checked, stage == SyncStage::UpToDate, "{stage:?}");
+        }
+        // Trying again is offered where it can help. Where it cannot, the settings
+        // of the vault say what does.
+        let acts = page().acts();
+        let can_help = [SyncFailure::Offline, SyncFailure::Other];
+        let can_help = can_help.map(SyncStage::Failed).contains(&stage);
+        assert_eq!(acts.contains(&Act::TryAgain), can_help, "{stage:?}");
+        let never = [
+            SyncStage::Question(SyncQuestion::OtherPassword),
+            SyncStage::Failed(SyncFailure::FileGone),
+        ];
+        if never.contains(&stage) {
+            assert_eq!(acts, [Act::Settings, Act::Done], "{stage:?}");
+        }
     }
     let locked = Facts {
         is_open: false,
@@ -370,6 +409,106 @@ fn up_to_date_is_said_only_when_it_is() {
     let page = of_again(done, &locked);
     assert!(matches!(page.stage, Stage::Asleep));
     assert_eq!(page.acts(), [Act::Unlock, Act::Done]);
+}
+
+/// Nobody can read the settings any more, or not yet. Then the pages have what
+/// somebody has signed in for, and leave out what nobody knows.
+#[test]
+fn an_unknown_place_is_not_an_empty_name() {
+    let steps = again_steps::every_page("n.weiss@nordhafen.example");
+    for stage in [SyncStage::UpToDate, SyncStage::Ready, SyncStage::Waiting] {
+        let facts = Facts {
+            settings: None,
+            ..syncs(SyncProvider::SharePoint, LIBRARY, stage)
+        };
+        for again in &steps {
+            let shown = again::Shown {
+                was_ahead: true,
+                ..Default::default()
+            };
+            let page = || again::page(again, &facts, shown, SystemTime::now());
+            whole(&[], || texts(&page()));
+            let place = match page().stage {
+                Stage::Route(route) => route.place,
+                _ => continue,
+            };
+            let knows = again.settings().map(place_of);
+            assert_eq!(place, knows, "{:?}", again.page());
+            if again.page() == AgainPage::Done && stage == SyncStage::UpToDate {
+                let says = german(|| texts(&page()));
+                assert!(says.has("Änderungen liegen jetzt auch in SharePoint"));
+                let account = page().blocks.into_iter().find_map(|block| match block {
+                    Block::Facts(facts) => facts.into_iter().next(),
+                    _ => None,
+                });
+                let account = account.expect("the account").says;
+                assert_eq!(account, "n.weiss@nordhafen.example");
+            }
+        }
+    }
+    let nobody_knows = Again::new("/v.kdbx".into());
+    let page = || of_again(&nobody_knows, &facts());
+    whole(&[], || texts(&page()));
+    assert!(!matches!(page().stage, Stage::Route(route) if route.place.is_some()));
+}
+
+/// The settings of the vault are read while a page is drawn, and nobody who writes
+/// them holds that up. What cannot be read is as it was the last time.
+#[test]
+fn the_facts_wait_for_nobody() {
+    use crate::sync::{config, lock};
+    let folder = tempfile::tempdir().unwrap();
+    let vault = folder.path().join("Haus.kdbx");
+    let state = AppState::default();
+    let read = |known: Option<&SyncConfig>| Facts::read(&vault, &[], known, &state).settings;
+    config::save(&SyncConfig {
+        local_path: vault.clone(),
+        ..settings(SyncProvider::SharePoint, LIBRARY)
+    })
+    .unwrap();
+    let before = lock::holds();
+    let there = read(None);
+    assert_eq!(
+        there.as_ref().map(|it| it.remote_url.as_str()),
+        Some(LIBRARY)
+    );
+    assert_eq!(lock::holds(), before);
+    std::fs::write(config::config_path_for(&vault).unwrap(), "{").unwrap();
+    assert!(read(None).is_none());
+    let kept = read(there.as_ref());
+    assert_eq!(kept.map(|it| it.remote_url).as_deref(), Some(LIBRARY));
+    config::delete(&vault).unwrap();
+    assert!(read(there.as_ref()).is_none(), "there are none any more");
+}
+
+/// "In iCloud Drive itself" is said of a file that is there.
+#[test]
+fn a_vault_without_a_copy_is_not_in_icloud_drive_by_itself() {
+    let folder = tempfile::tempdir().unwrap();
+    crate::sync::icloud::fake_drive::add(folder.path());
+    let state = AppState::default();
+    let vault = folder.path().join("Haus.kdbx");
+    let read = || Facts::read(&vault, &[], None, &state);
+    assert_eq!((read().in_icloud, read().tie()), (false, Tie::Nothing));
+    std::fs::write(&vault, "").unwrap();
+    assert_eq!((read().in_icloud, read().tie()), (true, Tie::ItsOwnFile));
+
+    let page = || elsewhere::page(&facts());
+    holds(&page(), true);
+    whole(&[], || texts(&page()));
+    let has_steps = |page: Page| page.blocks.iter().any(|it| matches!(it, Block::Steps(_)));
+    assert!(!has_steps(page()));
+    assert!(!german(|| texts(&page())).has(ICLOUD));
+    assert_eq!(page().acts(), [Act::Done]);
+}
+
+/// A copy that somebody moves in iCloud Drive is the one it was.
+#[test]
+fn a_tie_does_not_go_by_the_path() {
+    let tie = |provider, address| syncs(provider, address, SyncStage::UpToDate).tie();
+    let here = tie(SyncProvider::ICloudDrive, "/drive/FerrisPass/Haus.kdbx");
+    assert_eq!(here, tie(SyncProvider::ICloudDrive, "/drive/Haus.kdbx"));
+    assert_ne!(here, tie(SyncProvider::SharePoint, ONE_DRIVE));
 }
 
 #[test]
@@ -394,8 +533,12 @@ fn what_only_this_mac_has_is_said() {
 #[test]
 fn another_mac_needs_what_opens_the_vault() {
     let up_to_date = SyncStage::UpToDate;
+    let in_icloud = Facts {
+        in_icloud: true,
+        ..facts()
+    };
     let all = [
-        (facts(), 4),
+        (in_icloud, 4),
         (
             syncs(
                 SyncProvider::ICloudDrive,
@@ -512,6 +655,15 @@ fn a_refusal_speaks_of_the_account_only_if_there_is_a_copy() {
         .find(|again| again.page() == AgainPage::Blocked);
     let refused = refused.expect("a refusal");
     assert!(german(|| texts(&of_again(refused, &facts()))).has(says));
+    // The text for the IT leads back to the page it belongs to.
+    for (asks_the_it, way_out) in [(false, WayOut::Cancel), (true, WayOut::Back)] {
+        let shown = again::Shown {
+            asks_the_it,
+            ..Default::default()
+        };
+        let page = again::page(refused, &facts(), shown, SystemTime::now());
+        assert_eq!(page.way_out, Some(way_out));
+    }
 }
 
 #[test]

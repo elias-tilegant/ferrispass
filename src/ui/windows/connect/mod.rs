@@ -21,6 +21,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+use chrono::{DateTime, Local};
 use gpui::{
     AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role,
@@ -38,10 +39,12 @@ use crate::app::services::sign_in_again::SignInAgain;
 use crate::app::start::Folders;
 use crate::app::start::join::Code;
 use crate::platform::finder;
+use crate::sync::config::SyncConfig;
 use crate::ui::ds::{ActiveTokens as _, DsTokens};
-use crate::ui::vm::connect::{self as vm, Act, Block, Facts, Page, WayOut};
+use crate::ui::vm::connect::{self as vm, Act, Block, Facts, Page, Tie, WayOut};
 use crate::ui::vm::panel::web_url;
-use crate::ui::windows::settings::with_the_vault_shown;
+use crate::ui::vm::question::QUESTION_RESTS;
+use crate::ui::windows::settings::{self, with_the_vault_shown};
 use crate::ui::windows::{input, main};
 
 mod page;
@@ -104,14 +107,28 @@ pub struct ConnectView {
     steps: Steps,
     _follows: Option<Subscription>,
     at: At,
+    /// Goes up each time the window begins something else.
+    begun: u64,
     /// Goes up with each page, so that an answer of a dialog finds its own.
     visit: u64,
-    /// When the page came, on GPUI's clock.
+    /// When the page came, on GPUI's clock, or when its main button began to do
+    /// something else.
     came: Instant,
+    /// Nobody pressed anything here for that.
+    came_by_itself: bool,
+    /// What the main button does.
+    does: Option<Act>,
     /// The key that led to this page may still be down.
     is_new: bool,
     /// Read from files, so not for every frame. `None` when something changed.
     facts: Option<Facts>,
+    /// How the vault syncs, the last time somebody could read that.
+    known: Option<SyncConfig>,
+    /// What the page talks about: whether the vault is on the list, and what
+    /// takes it to other Macs.
+    about: (bool, Tie),
+    /// When the first sync has worked, for the page that says so.
+    synced_at: Option<DateTime<Local>>,
     icloud_is_on: bool,
     /// Something had not reached the copy when somebody began to sign in.
     was_ahead: bool,
@@ -123,6 +140,8 @@ pub struct ConnectView {
     opens_browser: bool,
     /// What says "Copied" while this runs.
     copied: Option<(Act, Task<()>)>,
+    /// The dialog for a folder is open.
+    chooses: bool,
     clock: Option<Task<()>>,
     /// The window's own focus, where nothing on the page has it.
     focus: FocusHandle,
@@ -146,7 +165,9 @@ impl ConnectView {
         let locks = lock::install(&state, cx);
         let ways = [cx.focus_handle(), cx.focus_handle()];
         let mut subscriptions = vec![
-            cx.observe_in(&state, window, |view, _, _, cx| view.look_again(cx)),
+            cx.observe_in(&state, window, |view, _, window, cx| {
+                view.look_again(window, cx);
+            }),
             cx.subscribe_in(&locks, window, |view, _, _: &Locked, window, cx| {
                 view.locked(window, cx);
             }),
@@ -180,16 +201,23 @@ impl ConnectView {
             steps: Steps::Elsewhere,
             _follows: None,
             at: At::Elsewhere,
+            begun: 0,
             visit: 0,
             came: cx.background_executor().now(),
+            came_by_itself: true,
+            does: None,
             is_new: true,
             facts: None,
+            known: None,
+            about: (false, Tie::Nothing),
+            synced_at: None,
             icloud_is_on: Folders::here().icloud_is_on(),
             was_ahead: false,
             asks_the_it: false,
             quiet: None,
             opens_browser: false,
             copied: None,
+            chooses: false,
             clock: None,
             focus: cx.focus_handle(),
             ways,
@@ -197,15 +225,17 @@ impl ConnectView {
             fits: cx.ds().text_size,
             _subscriptions: subscriptions,
         };
-        view.begin(about, window, cx);
+        view.begin(about, false, window, cx);
         view
     }
 
     /// The first page of what the window is for, for the vault it is about.
-    fn begin(&mut self, about: About, window: &mut Window, cx: &mut Context<Self>) {
+    /// `by_press`: a button of this window led to it.
+    fn begin(&mut self, about: About, by_press: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.leaves(cx);
         let (state, vault) = (self.state.clone(), self.vault.clone());
-        self.facts = None;
+        self.begun += 1;
+        self.known = None;
         (self.steps, self._follows) = match about {
             About::Copy => {
                 let copy = cx.new(|cx| CopyService::new(state, vault, cx));
@@ -228,7 +258,9 @@ impl ConnectView {
             About::Elsewhere => (Steps::Elsewhere, None),
         };
         self.at = self.at_now(cx);
-        self.page_changed(window, cx);
+        self.page_changed(by_press, window, cx);
+        // The settings say for which vault this window is there.
+        self.state.update(cx, |_, cx| cx.notify());
         cx.notify();
     }
 
@@ -254,7 +286,7 @@ impl ConnectView {
             return;
         }
         self.vault = vault.to_path_buf();
-        self.begin(about, window, cx);
+        self.begin(about, false, window, cx);
     }
 
     fn is_busy(&self) -> bool {
@@ -292,24 +324,35 @@ impl ConnectView {
         }
     }
 
+    /// The steps have changed by themselves.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.turn(false, window, cx);
+    }
+
+    /// Turns to the page the steps are at. One whose main button does something
+    /// else by now is another page to somebody who is about to press it.
+    fn turn(&mut self, by_press: bool, window: &mut Window, cx: &mut Context<Self>) {
         let at = self.at_now(cx);
         if at != self.at {
             self.at = at;
-            self.page_changed(window, cx);
+            self.page_changed(by_press, window, cx);
+        } else if self.main_act(cx) != self.does {
+            self.page_came(by_press, cx);
         }
         self.browser_follows(cx);
         cx.notify();
     }
 
-    fn page_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn page_changed(&mut self, by_press: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.visit += 1;
-        self.came = cx.background_executor().now();
-        self.is_new = true;
         self.asks_the_it = false;
         self.copied = None;
         self.points_at = None;
         self.facts = None;
+        let facts = self.facts(cx);
+        self.about = (facts.is_listed, facts.tie());
+        self.synced_at = facts.sync.as_ref().and_then(|sync| sync.last);
+        self.facts = Some(facts);
         self.quiet = (self.at == At::Copy(CopyPage::Known)).then(|| {
             cx.spawn(async move |view, cx| {
                 cx.background_executor().timer(SOON).await;
@@ -319,13 +362,50 @@ impl ConnectView {
                 });
             })
         });
+        self.page_came(by_press, cx);
         window.focus(&self.focus, cx);
     }
 
-    /// Something in the app has changed.
-    fn look_again(&mut self, cx: &mut Context<Self>) {
+    fn page_came(&mut self, by_press: bool, cx: &mut Context<Self>) {
+        self.does = self.main_act(cx);
+        self.came = cx.background_executor().now();
+        self.came_by_itself = !by_press;
+        self.is_new = true;
+    }
+
+    fn main_act(&mut self, cx: &mut Context<Self>) -> Option<Act> {
+        self.page(None, cx).main.and_then(|main| main.act)
+    }
+
+    /// Whether the page came by itself a moment ago. Whatever is pressed now was
+    /// meant for the one before.
+    fn rests(&self, cx: &Context<Self>) -> bool {
+        let now = cx.background_executor().now();
+        self.came_by_itself && now.saturating_duration_since(self.came) < QUESTION_RESTS
+    }
+
+    /// Something in the app has changed. Once the vault is no longer tied to what
+    /// the last pages talk about, they are not true any more, and for a vault that
+    /// is no longer on the list there is nothing to do here.
+    fn look_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.facts = None;
-        cx.notify();
+        let facts = self.facts(cx);
+        let about = (facts.is_listed, facts.tie());
+        self.facts = Some(facts);
+        let is_last = matches!(
+            self.at,
+            At::Elsewhere | At::Copy(CopyPage::Done) | At::Again(AgainPage::Done)
+        );
+        let is_gone = self.about.0 && !about.0;
+        if is_last && about != self.about || is_gone && !self.is_busy() {
+            self.close(window, cx);
+            return;
+        }
+        self.turn(false, window, cx);
+    }
+
+    fn close(&self, window: &Window, cx: &mut Context<Self>) {
+        window::close(self.begun, window, cx);
     }
 
     /// The window is in front again. Somebody can have been in the System
@@ -342,8 +422,8 @@ impl ConnectView {
     /// The pages are about a vault that is open. Signing in again is not.
     fn locked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.steps {
-            Steps::Copy(_) | Steps::Elsewhere => window::close(window, cx),
-            Steps::Again(_) => self.look_again(cx),
+            Steps::Copy(_) | Steps::Elsewhere => self.close(window, cx),
+            Steps::Again(_) => self.look_again(window, cx),
         }
     }
 
@@ -354,18 +434,24 @@ impl ConnectView {
         }
     }
 
+    /// What is known of the vault. Whoever takes it puts it back.
+    fn facts(&mut self, cx: &Context<Self>) -> Facts {
+        if let Some(facts) = self.facts.take() {
+            return facts;
+        }
+        let others = match &self.steps {
+            Steps::Again(again) => again.read(cx).again().others().to_vec(),
+            _ => Vec::new(),
+        };
+        let known = self.known.as_ref();
+        let facts = Facts::read(&self.vault, &others, known, self.state.read(cx));
+        self.known.clone_from(&facts.settings);
+        facts
+    }
+
     /// What the window says now. `points_at` is the way somebody points at.
     fn page(&mut self, points_at: Option<Act>, cx: &mut Context<Self>) -> Page {
-        let facts = match self.facts.take() {
-            Some(facts) => facts,
-            None => {
-                let others = match &self.steps {
-                    Steps::Again(again) => again.read(cx).again().others().to_vec(),
-                    _ => Vec::new(),
-                };
-                Facts::read(&self.vault, &others, self.state.read(cx))
-            }
-        };
+        let facts = self.facts(cx);
         let now = SystemTime::now();
         let page = match &self.steps {
             Steps::Copy(copy) => {
@@ -374,6 +460,7 @@ impl ConnectView {
                     points_at,
                     asks_the_it: self.asks_the_it,
                     has_just_asked: self.quiet.is_some(),
+                    synced_at: self.synced_at,
                 };
                 vm::copy::page(copy.read(cx).copy(), &facts, shown, now)
             }
@@ -411,7 +498,7 @@ impl ConnectView {
     /// Carries out `act`, if it still stands on the page.
     fn run(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
         let page = self.page(None, cx);
-        if !page.acts().contains(&act) || self.quiet.is_some() {
+        if !page.acts().contains(&act) || self.quiet.is_some() || self.rests(cx) {
             return;
         }
         match act {
@@ -450,10 +537,7 @@ impl ConnectView {
                     false
                 });
             }
-            Act::AskTheIt => {
-                self.asks_the_it = true;
-                cx.notify();
-            }
+            Act::AskTheIt => self.asks_the_it = true,
             Act::CopyLetter => {
                 let letter = page.blocks.iter().find_map(|block| match block {
                     Block::Letter(letter) => Some(letter.to_copy()),
@@ -476,7 +560,7 @@ impl ConnectView {
                 });
             }),
             Act::TryAgain => self.try_again(cx),
-            Act::SignInForIt => self.begin(About::SignInAgain, window, cx),
+            Act::SignInForIt => self.begin(About::SignInAgain, true, window, cx),
             Act::ShowTheCopy => {
                 if let Some(file) = self.file_there(cx) {
                     finder::show(&file, cx);
@@ -488,10 +572,15 @@ impl ConnectView {
             }
             Act::Unlock => {
                 with_the_vault_shown(&self.vault, cx, |_| {});
-                window::close(window, cx);
+                self.close(window, cx);
             }
-            Act::Done => window::close(window, cx),
+            Act::Settings => {
+                settings::open(Some(settings::Place::Vault(self.vault.clone())), cx);
+                self.close(window, cx);
+            }
+            Act::Done => self.close(window, cx),
         }
+        self.turn(true, window, cx);
     }
 
     fn try_again(&mut self, cx: &mut Context<Self>) {
@@ -501,6 +590,7 @@ impl ConnectView {
                 let vault = self.vault.clone();
                 self.state
                     .update(cx, |state, cx| state.sync_now_for_path(&vault, cx));
+                self.facts = None;
             }
             At::Again(_) => self.again_act(cx, Again::once_more),
             _ => self.copy_act(cx, |copy, cx| copy.act(cx, FirstCopy::once_more)),
@@ -519,15 +609,16 @@ impl ConnectView {
 
     /// Escape, and the button in the first line.
     fn goes_out(&mut self, way: WayOut, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page(None, cx).way_out != Some(way) || self.rests(cx) {
+            return;
+        }
         match way {
             // A text for somebody else is part of the page before it.
-            WayOut::Back if self.asks_the_it => {
-                self.asks_the_it = false;
-                cx.notify();
-            }
+            WayOut::Back if self.asks_the_it => self.asks_the_it = false,
             WayOut::Back => self.back(cx),
-            WayOut::Cancel => window::close(window, cx),
+            WayOut::Cancel => self.close(window, cx),
         }
+        self.turn(true, window, cx);
     }
 
     // The code and the browser.
@@ -609,11 +700,15 @@ impl ConnectView {
 
     // Files.
 
-    /// The save dialog of macOS, at the folder the page names.
+    /// The save dialog of macOS, at the folder the page names. There is one at a
+    /// time, since nobody can say which of two answers counts.
     fn choose_a_folder(&mut self, cx: &mut Context<Self>) {
         let Steps::Copy(copy) = &self.steps else {
             return;
         };
+        if std::mem::replace(&mut self.chooses, true) {
+            return;
+        }
         let copy = copy.read(cx).copy();
         let folder = copy.folder().filter(|folder| folder.is_dir());
         let folder = match folder {
@@ -623,11 +718,12 @@ impl ConnectView {
         let file = cx.prompt_for_new_path(&folder, Some(copy.first_name()));
         let visit = self.visit;
         cx.spawn(async move |view, cx| {
-            let Ok(Ok(Some(file))) = file.await else {
-                return;
-            };
+            let file = file.await;
             let _ = view.update(cx, |view, cx| {
-                if view.visit == visit {
+                view.chooses = false;
+                if view.visit == visit
+                    && let Ok(Ok(Some(file))) = file
+                {
                     view.copy_act(cx, |copy, cx| copy.elsewhere(&file, cx));
                 }
             });

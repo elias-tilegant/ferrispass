@@ -75,6 +75,8 @@ fn facts(at: At, key_file: bool) -> Facts {
     Facts {
         name: LONG.into(),
         file: format!("/Users/n/{LONG}/{LONG}.kdbx").into(),
+        is_listed: true,
+        in_icloud: false,
         is_open: true,
         has_password: true,
         key_file: key_file.then(|| format!("/Users/n/{LONG}.keyx").into()),

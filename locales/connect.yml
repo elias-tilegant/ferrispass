@@ -458,9 +458,20 @@ connect:
       main_window:
         en: The sign-in worked. The sync needs a decision from you in the main window.
         de: Die Anmeldung hat geklappt. Für den Abgleich braucht FerrisPass im Hauptfenster deine Entscheidung.
+      # A password, a key file or both. The settings of the vault know which.
+      other_password:
+        en: The sign-in worked. The copy has another password or key file than the vault here. The settings of the vault say what helps.
+        de: Die Anmeldung hat geklappt. Die Kopie hat ein anderes Passwort oder eine andere Schlüsseldatei als der Tresor hier. Was hilft, steht in den Einstellungen des Tresors.
+      file_gone:
+        en: The sign-in worked. The copy is no longer there, though. The settings of the vault say what helps.
+        de: Die Anmeldung hat geklappt. Die Kopie liegt aber nicht mehr dort. Was hilft, steht in den Einstellungen des Tresors.
       locked:
         en: "The sign-in worked.\nUnlock the vault to go on here."
         de: "Die Anmeldung hat geklappt.\nEntsperr den Tresor, dann geht es hier weiter."
+    # Their page for this vault, in a window of its own.
+    settings:
+      en: Show settings…
+      de: Einstellungen zeigen …
     refused:
       en: Microsoft has turned the new sign-in down again.
       de: Microsoft hat die neue Anmeldung gleich wieder abgelehnt.

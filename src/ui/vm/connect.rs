@@ -85,10 +85,10 @@ impl Route {
         })
     }
 
-    /// Between this Mac and the place alone.
-    fn back_to(place: SharedString, first: Leg) -> Stage {
+    /// Between this Mac and the place alone, if anybody knows it.
+    fn back_to(place: Option<SharedString>, first: Leg) -> Stage {
         Stage::Route(Self {
-            place: Some(place),
+            place,
             is_there: true,
             first,
             second: None,
@@ -249,6 +249,8 @@ pub enum Act {
     ShowTheCopy,
     CopyLink,
     Unlock,
+    /// The page of the vault there says what helps.
+    Settings,
     Done,
 }
 
@@ -376,6 +378,10 @@ pub struct Facts {
     pub name: SharedString,
     /// The file on this Mac.
     pub file: PathBuf,
+    /// It is on the list of the vaults.
+    pub is_listed: bool,
+    /// The file itself is in iCloud Drive.
+    pub in_icloud: bool,
     pub is_open: bool,
     pub has_password: bool,
     pub key_file: Option<PathBuf>,
@@ -389,23 +395,45 @@ pub struct Facts {
     pub now: DateTime<Local>,
 }
 
+/// What takes a vault to other Macs. A copy that somebody moves in iCloud Drive is
+/// still the same one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Tie {
+    Copy(SyncProvider, String, String),
+    /// The vault is in iCloud Drive itself.
+    ItsOwnFile,
+    Nothing,
+}
+
 impl Facts {
     /// Reads files, so not for every frame. `others` have the same sign-in.
-    pub fn read(vault: &Path, others: &[PathBuf], state: &AppState) -> Self {
+    /// `known` are the settings from the last time: they count if nobody can read
+    /// them now. They are replaced as a whole, so this waits for nobody who writes
+    /// them.
+    pub fn read(
+        vault: &Path,
+        others: &[PathBuf],
+        known: Option<&SyncConfig>,
+        state: &AppState,
+    ) -> Self {
         let open = state.unlocked_vault(vault);
+        let size = std::fs::metadata(vault).ok().map(|file| file.len());
+        let settings = crate::sync::config::load_unlocked(vault);
         Self {
             name: state.name_in_the_list(vault),
             file: vault.to_path_buf(),
+            is_listed: state.known_vaults().iter().any(|it| it.path == vault),
+            in_icloud: size.is_some() && crate::sync::icloud::is_icloud_item(vault),
             is_open: open.is_some(),
             has_password: open.as_ref().is_none_or(|open| open.has_password),
             key_file: open.as_ref().and_then(|open| open.key_file.clone()),
             sync: open.and_then(|open| open.sync),
-            settings: crate::sync::config::load(vault).ok().flatten(),
+            settings: settings.unwrap_or_else(|_| known.cloned()),
             others: others
                 .iter()
                 .map(|vault| state.name_in_the_list(vault))
                 .collect(),
-            size: std::fs::metadata(vault).ok().map(|file| file.len()),
+            size,
             now: Local::now(),
         }
     }
@@ -419,9 +447,17 @@ impl Facts {
         }
     }
 
-    /// Where the copy is, in a word.
-    pub fn place(&self) -> SharedString {
-        self.settings.as_ref().map(place_of).unwrap_or_default()
+    /// What a page about the way to other Macs talks about.
+    pub fn tie(&self) -> Tie {
+        match &self.settings {
+            Some(settings) => Tie::Copy(
+                settings.provider,
+                settings.drive_id.clone(),
+                settings.item_id.clone(),
+            ),
+            None if self.in_icloud => Tie::ItsOwnFile,
+            None => Tie::Nothing,
+        }
     }
 
     /// The address of the copy, if FerrisPass on another Mac can join with it.

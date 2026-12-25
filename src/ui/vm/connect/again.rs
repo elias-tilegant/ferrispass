@@ -9,11 +9,12 @@ use gpui::SharedString;
 
 use super::{
     Act, Block, Fact, Facts, Leg, Page, Route, Stage, blocked_page, code_page, expired_page,
-    try_again,
+    place_of, try_again,
 };
 use crate::app::connect::again::{Again, Page as At};
 use crate::app::{SyncFailure, SyncQuestion, SyncStage};
 use crate::i18n::fmt;
+use crate::sync::config::SyncConfig;
 use crate::tr;
 use crate::ui::vm::panel::display_untrusted;
 use crate::ui::vm::settings::vault::when;
@@ -31,12 +32,20 @@ pub fn page(again: &Again, facts: &Facts, shown: Shown, now: SystemTime) -> Page
     let page = page_at(again, facts, shown, now);
     match again.page() {
         At::Done | At::NotSynced => page,
+        // The text for the IT is part of the page before it.
+        At::Blocked if shown.asks_the_it => page.back(),
         _ => page.cancel(),
     }
 }
 
+/// Where the copy is. None if nobody can read how the vault syncs.
+fn place(settings: Option<&SyncConfig>) -> Option<SharedString> {
+    settings.map(place_of)
+}
+
 fn page_at(again: &Again, facts: &Facts, shown: Shown, now: SystemTime) -> Page {
-    let account = again.settings().map(|it| it.account_email.as_str());
+    let settings = again.settings().or(facts.settings.as_ref());
+    let account = settings.map(|it| it.account_email.as_str());
     match again.page() {
         At::Wait => begins("".into(), account, facts).waits(),
         At::Code => {
@@ -50,17 +59,17 @@ fn page_at(again: &Again, facts: &Facts, shown: Shown, now: SystemTime) -> Page 
         },
         At::Expired => expired_page(),
         At::Offline => {
-            let page = cut(facts, tr!("connect.offline.title"))
+            let page = cut(settings, tr!("connect.offline.title"))
                 .lead(tr!("connect.offline.text"))
                 .block(Block::Facts(until_then(account, facts)));
             try_again(page)
         }
-        At::Other => other(again, account, facts),
-        At::Blocked => blocked_page(again.refusal(), again.settings(), shown.asks_the_it),
+        At::Other => other(again, settings, facts),
+        At::Blocked => blocked_page(again.refusal(), settings, shown.asks_the_it),
         At::NoAccess => {
             let file = Fact::new(tr!("connect.no_access.file"), facts.name.clone())
                 .second(tr!("connect.no_access.ask"));
-            cut(facts, tr!("join.no_access.title"))
+            cut(settings, tr!("join.no_access.title"))
                 .lead(tr!("connect.no_access.vault"))
                 .block(Block::Facts(
                     account_line(account).into_iter().chain([file]).collect(),
@@ -71,14 +80,15 @@ fn page_at(again: &Again, facts: &Facts, shown: Shown, now: SystemTime) -> Page 
             .lead(tr!("connect.again.nothing_to_do.text", vault = facts.name))
             .main(Act::Done, tr!("connect.done.close")),
         At::Failed => {
-            try_again(cut(facts, tr!("connect.failed.title")).lead(tr!("connect.failed.sign_in")))
+            let page = cut(settings, tr!("connect.failed.title"));
+            try_again(page.lead(tr!("connect.failed.sign_in")))
         }
-        At::Done => done(facts, shown),
+        At::Done => done(settings, facts, shown),
     }
 }
 
-fn cut(facts: &Facts, title: SharedString) -> Page {
-    Page::new(Route::back_to(facts.place(), Leg::Interrupted), title).wrong()
+fn cut(settings: Option<&SyncConfig>, title: SharedString) -> Page {
+    Page::new(Route::back_to(place(settings), Leg::Interrupted), title).wrong()
 }
 
 fn account_line(account: Option<&str>) -> Option<Fact> {
@@ -119,15 +129,16 @@ fn until_then(account: Option<&str>, facts: &Facts) -> Vec<Fact> {
         .collect()
 }
 
-fn other(again: &Again, account: Option<&str>, facts: &Facts) -> Page {
+fn other(again: &Again, settings: Option<&SyncConfig>, facts: &Facts) -> Page {
     let just_now = display_untrusted(again.other().unwrap_or_default());
-    let before = account.map(display_untrusted).unwrap_or_default();
+    let before = settings.map(|it| display_untrusted(&it.account_email));
+    let before = before.unwrap_or_default();
     let is_the_same = before.eq_ignore_ascii_case(&just_now);
     let accounts = vec![
         Fact::new(tr!("connect.again.other.before"), before),
         Fact::new(tr!("connect.again.other.just_now"), just_now),
     ];
-    cut(facts, tr!("connect.again.other.title"))
+    cut(settings, tr!("connect.again.other.title"))
         .lead(tr!("connect.again.other.text", vault = facts.name))
         .block(Block::Facts(accounts))
         .block(Block::Small(match is_the_same {
@@ -138,7 +149,7 @@ fn other(again: &Again, account: Option<&str>, facts: &Facts) -> Page {
 }
 
 /// The sign-in is stored. What comes now depends on the vault.
-fn done(facts: &Facts, shown: Shown) -> Page {
+fn done(settings: Option<&SyncConfig>, facts: &Facts, shown: Shown) -> Page {
     if !facts.is_open {
         return Page::new(Stage::Asleep, tr!("connect.again.locked.title"))
             .lead(tr!("connect.again.worked.locked"))
@@ -151,10 +162,16 @@ fn done(facts: &Facts, shown: Shown) -> Page {
         return Page::new(Stage::Low, signed_in).main(Act::Done, tr!("connect.done.close"));
     };
     let close = |page: Page| page.main(Act::Done, tr!("connect.done.close"));
-    let connected = |title| Page::new(Route::back_to(facts.place(), Leg::Connected), title);
+    // The check is for two files that are the same.
+    let not_yet = || {
+        Page::new(
+            Route::back_to(place(settings), Leg::Plain),
+            signed_in.clone(),
+        )
+    };
     let stopped = |says| {
         let page = Page::new(
-            Route::back_to(facts.place(), Leg::Interrupted),
+            Route::back_to(place(settings), Leg::Interrupted),
             signed_in.clone(),
         );
         page.lead(says).wrong()
@@ -162,35 +179,42 @@ fn done(facts: &Facts, shown: Shown) -> Page {
     match sync.stage {
         SyncStage::UpToDate => {
             let time = fmt::time(&sync.last.unwrap_or(facts.now));
-            let says = match shown.was_ahead && !sync.ahead {
-                true => tr!(
+            let place = place(settings);
+            let says = match place.clone().filter(|_| shown.was_ahead && !sync.ahead) {
+                Some(place) => tr!(
                     "connect.again.up_to_date.with_changes",
                     time = time,
-                    place = facts.place()
+                    place = place
                 ),
-                false => tr!("connect.again.up_to_date.text", time = time),
+                None => tr!("connect.again.up_to_date.text", time = time),
             };
-            let account = facts.settings.as_ref().map(|it| it.account_email.as_str());
+            let account = settings.map(|it| it.account_email.as_str());
             let account = account_line(account).into_iter().collect();
-            close(
-                connected(tr!("connect.again.up_to_date.title"))
-                    .lead(says)
-                    .block(Block::Facts(account)),
-            )
+            let stage = Route::back_to(place, Leg::Connected);
+            let page = Page::new(stage, tr!("connect.again.up_to_date.title"));
+            close(page.lead(says).block(Block::Facts(account)))
         }
         SyncStage::Connecting | SyncStage::Running => {
             let steps = vec![
                 tr!("connect.again.signing_in"),
                 tr!("connect.again.syncing"),
             ];
-            Page::new(Route::back_to(facts.place(), Leg::Runs), signed_in)
+            Page::new(Route::back_to(place(settings), Leg::Runs), signed_in)
                 .lead(tr!("connect.again.goes_on"))
                 .block(Block::Doing(steps, 1))
         }
-        SyncStage::Ready => close(connected(signed_in)),
-        SyncStage::Waiting => close(connected(signed_in).lead(tr!("save.sync_waits"))),
-        SyncStage::Conflict | SyncStage::Question(_) if needs_the_main_window(sync.stage) => {
-            close(connected(signed_in).lead(tr!("connect.again.worked.main_window")))
+        SyncStage::Ready => close(not_yet()),
+        SyncStage::Waiting => close(not_yet().lead(tr!("save.sync_waits"))),
+        // Another try would only find the same again. The settings of the vault
+        // have the words for both, and what helps.
+        SyncStage::Question(SyncQuestion::OtherPassword) => {
+            to_the_settings(stopped(tr!("connect.again.worked.other_password")))
+        }
+        SyncStage::Failed(SyncFailure::FileGone) => {
+            to_the_settings(stopped(tr!("connect.again.worked.file_gone")))
+        }
+        SyncStage::Conflict | SyncStage::Question(_) => {
+            close(not_yet().lead(tr!("connect.again.worked.main_window")))
         }
         SyncStage::SignInNeeded => stopped(tr!("connect.again.refused"))
             .main(Act::SignInForIt, tr!("join.blocked.sign_in_again"))
@@ -199,14 +223,14 @@ fn done(facts: &Facts, shown: Shown) -> Page {
             try_again(stopped(tr!("connect.again.worked.offline")))
                 .other(Act::Done, tr!("connect.late.later"))
         }
-        SyncStage::Failed(_) | SyncStage::Conflict | SyncStage::Question(_) => {
+        SyncStage::Failed(SyncFailure::Other) => {
             try_again(stopped(tr!("connect.again.worked.not_synced")))
                 .other(Act::Done, tr!("connect.late.later"))
         }
     }
 }
 
-/// The settings have the words for a copy with another password.
-fn needs_the_main_window(stage: SyncStage) -> bool {
-    !matches!(stage, SyncStage::Question(SyncQuestion::OtherPassword))
+fn to_the_settings(page: Page) -> Page {
+    page.main(Act::Settings, tr!("connect.again.settings"))
+        .other(Act::Done, tr!("connect.late.later"))
 }

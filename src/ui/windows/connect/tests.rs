@@ -9,7 +9,10 @@ use gpui::{
 };
 
 mod any_order;
+mod buttons;
+mod gone;
 mod room;
+mod turning;
 
 use super::*;
 use crate::app::actions;
@@ -40,9 +43,11 @@ fn haus(test: &str, cx: &mut TestAppContext) -> copies::Bench {
     app
 }
 
+/// Asks for the window and waits until somebody can have read what it says.
 fn ask_for(about: About, vault: PathBuf, cx: &mut TestAppContext) {
     cx.update(|cx| open(about, vault, cx));
     cx.run_until_parked();
+    read(cx);
 }
 
 fn handle(cx: &mut TestAppContext) -> Option<AnyWindowHandle> {
@@ -82,7 +87,7 @@ fn press(cx: &mut TestAppContext, keys: &str) {
     cx.run_until_parked();
 }
 
-/// Until a Return counts on a page that has just come.
+/// Until a page that has just come takes a press, and also a Return.
 fn read(cx: &mut TestAppContext) {
     cx.executor().advance_clock(TOO_SOON);
     cx.run_until_parked();
@@ -221,6 +226,7 @@ fn the_digits_and_the_arrows_choose(cx: &mut TestAppContext) {
     see(cx).simulate_event(KeyUpEvent { keystroke });
     cx.run_until_parked();
     assert_eq!(at(cx), At::Copy(CopyPage::SignIn), "the one with the ring");
+    read(cx);
     press(cx, "escape");
     assert_eq!(at(cx), At::Copy(CopyPage::Where));
     press(cx, "1");
@@ -356,6 +362,7 @@ fn only_a_safe_address_opens(cx: &mut TestAppContext) {
             service.update(cx, |service, cx| service.show_for_test(copy, cx));
         });
         assert_eq!(at(cx), At::Copy(CopyPage::Code));
+        read(cx);
         with(cx, |view, window, cx| {
             view.run(Act::ToTheBrowser, window, cx);
         });
@@ -409,6 +416,7 @@ fn a_copy_in_icloud_drive(cx: &mut TestAppContext) {
     press(cx, "enter");
     assert_eq!(at(cx), At::Copy(CopyPage::Done));
     assert_eq!(fs::read(&there).unwrap(), fs::read(app.vault()).unwrap());
+    read(cx);
     finder::shown::take();
     with(cx, |view, window, cx| {
         view.run(Act::ShowTheCopy, window, cx)
@@ -435,7 +443,7 @@ fn closing_it_takes_a_copy_back(cx: &mut TestAppContext) {
     press(cx, "1");
     with(cx, |view, window, cx| {
         view.run(Act::Create, window, cx);
-        window::close(window, cx);
+        view.close(window, cx);
     });
     assert_eq!(handle(cx), None);
     assert!(!there.exists() && app.settings().is_none());

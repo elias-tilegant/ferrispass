@@ -24,7 +24,8 @@ pub enum Place {
     Microsoft { is_own: bool },
 }
 
-/// The page for a vault that has a copy, or that is in iCloud Drive itself.
+/// The page for a vault that has a copy, or that is in iCloud Drive itself. The
+/// window closes once neither is so.
 pub fn page(facts: &Facts) -> Page {
     let settings = facts.settings.as_ref();
     let (place, name, says) = match settings.map(|settings| settings.provider) {
@@ -41,11 +42,16 @@ pub fn page(facts: &Facts) -> Page {
             let place = Place::Microsoft { is_own };
             (place, name, tr!("connect.elsewhere.text"))
         }
-        None => (
+        None if facts.in_icloud => (
             Place::ICloudDrive(facts.file.clone()),
             ICLOUD.into(),
             tr!("connect.elsewhere.itself"),
         ),
+        None => {
+            return Page::new(Stage::Low, tr!("connect.elsewhere.title"))
+                .lead(tr!("vault_settings.sync.none"))
+                .main(Act::Done, tr!("connect.done.close"));
+        }
     };
     let stage = match facts.needs() {
         // Five steps, and the stage makes room for them.

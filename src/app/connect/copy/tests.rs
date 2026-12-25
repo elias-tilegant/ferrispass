@@ -40,10 +40,15 @@ fn in_onedrive() -> FirstCopy {
 /// A copy at every page, in both clouds where the page has them. The vault and
 /// the account are called `name`.
 pub(crate) fn every_page(name: &str) -> Vec<FirstCopy> {
+    every_page_of(Path::new(&format!("/Users/n/{name}.kdbx")), name)
+}
+
+/// The same for the vault at `vault`.
+pub(crate) fn every_page_of(vault: &Path, name: &str) -> Vec<FirstCopy> {
     type Step<'a> = &'a dyn Fn(&mut FirstCopy);
     let mut all = Vec::new();
     let mut at = |steps: &[Step]| {
-        let mut copy = FirstCopy::new(format!("/Users/n/{name}.kdbx").into());
+        let mut copy = FirstCopy::new(vault.to_path_buf());
         steps.iter().for_each(|step| step(&mut copy));
         all.push(copy);
     };
@@ -96,6 +101,7 @@ pub(crate) fn every_page(name: &str) -> Vec<FirstCopy> {
     at(&[icloud, &|copy| {
         copy.elsewhere(Path::new("/Users/n/Haus.kdbx"), false)
     }]);
+    at(&[icloud, create, &|copy| copy.made(), &|copy| copy.in_use()]);
     for kind in [io::ErrorKind::StorageFull, io::ErrorKind::PermissionDenied] {
         at(&[icloud, create, &|copy| copy.not_made(&io_error(kind), None)]);
     }
@@ -308,8 +314,12 @@ fn what_went_wrong_has_a_page_of_its_own() {
             Page::NoRoom,
             Some(Ask::Make),
         ),
-        // The same would come again.
-        (NotMade::FolderIsTaken.into(), Page::FolderTaken, None),
+        // Once what is there has another name.
+        (
+            NotMade::FolderIsTaken.into(),
+            Page::FolderTaken,
+            Some(Ask::Make),
+        ),
         (status(403), Page::NoAccess, Some(Ask::Make)),
         // The account has no OneDrive.
         (status(404), Page::NoAccess, Some(Ask::Make)),
@@ -468,8 +478,8 @@ proptest! {
                 _ => None,
             };
             if ask == Some(Ask::Make) {
-                let can = matches!(before, Page::Plan | Page::NoRoom | Page::NoAccess
-                    | Page::Offline | Page::Failed | Page::MayBeThere);
+                let can = matches!(before, Page::Plan | Page::NoRoom | Page::FolderTaken
+                    | Page::NoAccess | Page::Offline | Page::Failed | Page::MayBeThere);
                 prop_assert!(can, "{before:?}");
                 prop_assert!(copy.cloud() == Cloud::ICloudDrive || copy.account().is_some());
                 prop_assert!(copy.cloud() == Cloud::OneDrive || copy.folder().is_some());

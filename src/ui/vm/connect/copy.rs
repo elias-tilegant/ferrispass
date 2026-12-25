@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::time::SystemTime;
 
+use chrono::{DateTime, Local};
 use gpui::SharedString;
 
 use super::elsewhere::{self, Place};
@@ -28,6 +29,8 @@ pub struct Shown {
     /// Microsoft was asked a moment ago whether somebody is still signed in.
     /// The page that says so would only flash up, so the one before stays.
     pub has_just_asked: bool,
+    /// When the first sync has worked.
+    pub synced_at: Option<DateTime<Local>>,
 }
 
 pub fn page(copy: &FirstCopy, facts: &Facts, shown: Shown, now: SystemTime) -> Page {
@@ -61,7 +64,7 @@ fn page_at(copy: &FirstCopy, facts: &Facts, shown: Shown, now: SystemTime) -> Pa
         At::Making => doing(copy, 0),
         At::Syncing => doing(copy, 1),
         At::Done if in_icloud => in_icloud_drive(copy, facts),
-        At::Done => in_onedrive(copy, facts),
+        At::Done => in_onedrive(copy, facts, shown),
         At::Late => late(copy, facts),
         At::NotSignedIn => not_signed_in(copy),
         At::Taken => taken(copy),
@@ -240,17 +243,18 @@ fn doing(copy: &FirstCopy, done: usize) -> Page {
         tr!("connect.doing.copy", place = place(copy)),
         tr!("connect.doing.sync"),
     ];
-    let page = Page::new(stage, tr!("connect.doing.title"));
-    match copy.cloud() {
-        Cloud::ICloudDrive => page
-            .lead(tr!("connect.doing.a_moment"))
-            .block(Block::Doing(steps, done))
-            .block(Block::Small(tr!("connect.doing.cancel"))),
-        Cloud::OneDrive => page
-            .lead(tr!("connect.doing.depends"))
-            .block(Block::Doing(steps, done))
-            .block(Block::Small(tr!("connect.doing.goes_on"))),
-    }
+    let lead = match copy.cloud() {
+        Cloud::ICloudDrive => tr!("connect.doing.a_moment"),
+        Cloud::OneDrive => tr!("connect.doing.depends"),
+    };
+    let without_the_window = match copy.can_cancel() {
+        true => tr!("connect.doing.cancel"),
+        false => tr!("connect.doing.goes_on"),
+    };
+    Page::new(stage, tr!("connect.doing.title"))
+        .lead(lead)
+        .block(Block::Doing(steps, done))
+        .block(Block::Small(without_the_window))
 }
 
 /// With a key file there is one more step, and the stage makes room for it.
@@ -272,9 +276,8 @@ fn in_icloud_drive(copy: &FirstCopy, facts: &Facts) -> Page {
         .other(Act::ShowTheCopy, tr!("vault_settings.file.show"))
 }
 
-fn in_onedrive(copy: &FirstCopy, facts: &Facts) -> Page {
-    let last = facts.sync.as_ref().and_then(|sync| sync.last);
-    let time = fmt::time(&last.unwrap_or(facts.now));
+fn in_onedrive(copy: &FirstCopy, facts: &Facts, shown: Shown) -> Page {
+    let time = fmt::time(&shown.synced_at.unwrap_or(facts.now));
     let steps = elsewhere::steps(&Place::Microsoft { is_own: true }, facts);
     Page::new(
         done_stage(copy, facts),
