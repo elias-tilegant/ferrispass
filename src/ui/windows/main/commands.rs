@@ -24,10 +24,12 @@
 
 use std::any::TypeId;
 use std::cell::RefCell;
+use std::rc::Rc;
+use std::slice;
 
 use gpui::{
     Action, App, Context, Div, Entity, InteractiveElement as _, KeyContext, KeyDownEvent,
-    SharedString, Window,
+    Keystroke, SharedString, Window,
 };
 
 use gpui_component::input;
@@ -59,18 +61,23 @@ pub(super) enum Then {
 /// The commands nobody listens for now. The old window has the same ones on the
 /// same element, for a selection of its own.
 #[derive(Default)]
-pub struct LeftOut(Vec<TypeId>);
+pub struct LeftOut {
+    commands: Vec<TypeId>,
+    /// Those of them that would do something if an entry was shown.
+    pub(super) for_want_of_an_entry: Rc<Vec<TypeId>>,
+}
 
 impl LeftOut {
     pub fn has<A: Action>(&self) -> bool {
-        self.0.contains(&TypeId::of::<A>())
+        self.commands.contains(&TypeId::of::<A>())
     }
 }
 
 /// The view, and what a command about an entry or a folder can mean in the
 /// frame that is drawn now. macOS offers a command of the menu bar as long as
 /// somebody listens for it. So nobody listens for one that would do nothing,
-/// and no item there offers what its key refuses.
+/// and no item there offers what its key refuses. The key itself still comes,
+/// and says so if all it wants is an entry ([`MainView::wants_an_entry_by_key`]).
 struct Frame {
     main: Entity<MainView>,
     /// An entry is on the screen, for what works wherever the keyboard is.
@@ -126,8 +133,14 @@ impl Frame {
         }
     }
 
-    fn leaves_out<A: Action>(&self) {
-        self.left_out.borrow_mut().0.push(TypeId::of::<A>());
+    /// Nobody listens for `A`. `for_want_of_an_entry`: with one it would do
+    /// something.
+    fn leaves_out<A: Action>(&self, for_want_of_an_entry: bool) {
+        let left_out = &mut *self.left_out.borrow_mut();
+        left_out.commands.push(TypeId::of::<A>());
+        if for_want_of_an_entry {
+            Rc::make_mut(&mut left_out.for_want_of_an_entry).push(TypeId::of::<A>());
+        }
     }
 }
 
@@ -330,16 +343,31 @@ pub fn commands(root: Div, view: &Entity<MainView>, window: &Window, cx: &App) -
         on_the_entry(root, view, hands_over)
     };
 
+    // A key comes here once no command took it.
+    let left_out = view.left_out.take();
+    let wanting = left_out.for_want_of_an_entry.clone();
     let types = view.main.clone();
     let root = root.on_key_down(move |press: &KeyDownEvent, window, cx| {
+        let wants = is_a_key_of(&wanting, &press.keystroke, window, cx);
         let taken = types.update(cx, |main, cx| {
             main.keys_are_free(window) && main.type_into_search(press, window, cx)
+                || wants && main.wants_an_entry_by_key(window, cx)
         });
         if taken {
             cx.stop_propagation();
         }
     });
-    (root, view.left_out.take())
+    (root, left_out)
+}
+
+/// Whether `key` is bound to one of `commands` where the keyboard is.
+pub(super) fn is_a_key_of(commands: &[TypeId], key: &Keystroke, window: &Window, cx: &App) -> bool {
+    let keymap = cx.key_bindings();
+    let keymap = keymap.borrow();
+    let (bound, _) = keymap.bindings_for_input(slice::from_ref(key), &window.context_stack());
+    bound
+        .iter()
+        .any(|binding| commands.contains(&binding.action().as_any().type_id()))
 }
 
 /// A command of the window. It is about the window and not about a menu that
@@ -368,7 +396,7 @@ fn on_the_entry<A: Action>(
     run: impl Fn(&mut MainView, &A, &mut Window, &mut Context<MainView>) -> Then + 'static,
 ) -> Div {
     if !view.entry {
-        view.leaves_out::<A>();
+        view.leaves_out::<A>(true);
         return root;
     }
     on(root, view, run)
@@ -427,7 +455,10 @@ fn on_the_keys<A: Action>(
     run: impl Fn(&mut MainView, TheKeys, &mut Window, &mut Context<MainView>) -> Then + 'static,
 ) -> Div {
     if !view.at_the_keys::<A>() {
-        view.leaves_out::<A>();
+        // After ⌘⌫ on the last entry the head of the list offers the way back.
+        // The next press must not put a sentence in its place.
+        let deletes = TypeId::of::<A>() == TypeId::of::<DeleteEntry>();
+        view.leaves_out::<A>(view.keys == TheKeys::Entry && !deletes);
         return root;
     }
     in_menus(root, view, move |main, _: &A, window, cx| {
@@ -661,13 +692,31 @@ impl MainView {
         None
     }
 
+    /// The key of a command that nobody listens for, because no entry is shown.
+    /// Whether it is used up: then the head of the list says why nothing
+    /// happened. macOS offers a key that is not used up to the menu bar, where
+    /// the command is gray, and beeps.
+    fn wants_an_entry_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.catch_up(window, cx);
+        if !self.means_no_entry(cx.background_executor().now(), cx) {
+            return false;
+        }
+        if !key_repeat::is_a_repeat() {
+            self.put_away(window, cx);
+            self.say(tr!("main.action.select_first"), cx);
+        }
+        true
+    }
+
     /// ⌘E on the page. A folder in the trash has a name to edit too, once it
     /// is back.
     fn edit_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
-        let is_meant = self.means_the_entry(now, window, cx);
+        if !self.means_the_entry(now, window, cx) {
+            return;
+        }
         let folder = self.vm.page().and_then(Page::folder);
-        if is_meant && folder.is_some_and(|folder| folder.in_trash) {
+        if folder.is_some_and(|folder| folder.in_trash) {
             self.say(tr!("main.folder.restore_first"), cx);
             return;
         }

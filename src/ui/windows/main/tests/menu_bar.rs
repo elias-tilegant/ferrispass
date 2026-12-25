@@ -44,7 +44,7 @@ impl App {
     }
 
     #[track_caller]
-    fn has(&self, cx: &mut TestAppContext, groups: &[&[&str]], when: &str) {
+    pub(super) fn has(&self, cx: &mut TestAppContext, groups: &[&[&str]], when: &str) {
         assert_eq!(self.offered(cx), groups.concat(), "{when}");
     }
 }
