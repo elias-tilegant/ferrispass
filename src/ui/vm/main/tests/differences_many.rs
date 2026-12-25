@@ -679,6 +679,18 @@ fn it_says_no_secret() {
     }
 }
 
+/// What a page is made of holds the name of the next entry and of the vault.
+#[test]
+fn a_verb_that_goes_on_does_not_print_a_name() {
+    let mut window = window_with(some(3, &two_passwords(), "Buchladen"));
+    window.answers(Side::Local);
+    let page = window.vm.difference().expect("the question");
+    let next = page.next.as_ref().expect("more to answer");
+    assert_eq!(next.label, "Continue with Buchladen 0001");
+    let printed = format!("{next:?} {:?}", window.vm);
+    assert!(!printed.contains("Buchladen"));
+}
+
 /// Which of the made-up questions a place holds, and whether it has an answer.
 fn a_question() -> impl Strategy<Value = (usize, bool)> {
     (0..7_usize, prop::bool::weighted(0.2))

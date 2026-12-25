@@ -64,7 +64,7 @@ pub enum After {
 }
 
 /// What a page says besides what the question holds.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Around {
     pub other: Other,
     pub now: DateTime<Local>,
@@ -82,7 +82,7 @@ pub struct Around {
 }
 
 /// What to go on with.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Next {
     pub to: GoesTo,
     /// "Continue with Photo album".
@@ -1034,6 +1034,16 @@ impl std::fmt::Debug for DifferencePage {
             .field("left_out", &self.left_out)
             .field("once", &self.once.len())
             .field("loses", &self.look_first.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Only where it leads: the label has the name of an entry in it.
+impl std::fmt::Debug for Next {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Next")
+            .field("to", &self.to)
             .finish_non_exhaustive()
     }
 }
