@@ -705,7 +705,6 @@ fn a_held_file_takes_the_place_of_the_page(cx: &mut TestAppContext) {
     assert_eq!(values, ["Let go. Team.kdbx"], "{heard:?}");
 }
 
-/// A name that is a part of another word is not what stands out.
 /// In a step and in a fact the last word takes the one before it along. A name
 /// stays as somebody wrote it.
 #[gpui::test]
@@ -736,6 +735,7 @@ fn the_last_word_of_a_step_and_of_a_fact_is_not_alone(cx: &mut TestAppContext) {
     assert_eq!(lines(cx, "Move 3 plants into their place", false), 3.);
 }
 
+/// A name that is a part of another word is not what stands out.
 #[test]
 fn the_name_that_stands_out_is_the_quoted_one() {
     let found = |text: &str, name: &str| find(text, name).map(|at| at.start);
