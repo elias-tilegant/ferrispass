@@ -188,7 +188,7 @@ impl AppState {
     /// the same account. A locked one finds it when it is unlocked.
     ///
     /// Somebody can have disconnected the vault since then, or connected it with
-    /// another file.
+    /// another file or account.
     pub(crate) fn signed_in_again(
         &mut self,
         signed_in: SyncConfig,
@@ -198,18 +198,19 @@ impl AppState {
         use crate::sync::config;
         self.sign_ins += 1;
         let vault = signed_in.local_path.clone();
-        let mut has_another_file = false;
+        let mut is_of_another = false;
         // Whatever it does at this moment: the next upload writes the settings
         // that are in memory, and the sign-in under the address can be gone.
         self.with_sync_binding_mut_for(&vault, |binding| {
             let known = &mut binding.config;
-            // The account can have got another address.
-            let with_its_address = SyncConfig {
-                account_email: known.account_email.clone(),
-                ..signed_in.clone()
-            };
-            has_another_file = !config::same_relationship(known, &with_its_address);
-            if !has_another_file {
+            let mut expected = signed_in.clone();
+            if known.account_id.is_some() && signed_in.account_id.is_some() {
+                // The ids say whose it is, and the account can have got another
+                // address.
+                expected.account_email.clone_from(&known.account_email);
+            }
+            is_of_another = !config::same_relationship(known, &expected);
+            if !is_of_another {
                 // What a sync has noted since then stays.
                 known.account_id.clone_from(&signed_in.account_id);
                 known.account_email.clone_from(&signed_in.account_email);
@@ -219,7 +220,7 @@ impl AppState {
             }
         });
         let waits = self.waits_for_a_sign_in(&vault);
-        if let Some(session) = waits.filter(|_| !has_another_file) {
+        if let Some(session) = waits.filter(|_| !is_of_another) {
             self.sync_now_for_path_inner(&vault, session, true, None, cx);
         }
         let others = cx.background_spawn(async move { config::others_of_the_account(&signed_in) });

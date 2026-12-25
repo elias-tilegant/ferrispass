@@ -689,25 +689,34 @@ fn a_new_sign_in_is_known_to_a_vault_that_does_not_wait_for_it(cx: &mut TestAppC
     };
     let signed_in = SyncConfig {
         account_id: AccountId::new("me"),
-        account_email: "me@now.invalid".into(),
         tenant: Some("nordhafen.onmicrosoft.com".into()),
         authenticated_at: Some(7),
         last_etag: "older".into(),
+        ..before.clone()
+    };
+    let now = SyncConfig {
+        last_etag: before.last_etag.clone(),
+        ..signed_in.clone()
+    };
+    // The account has got a new address meanwhile, which only the id says.
+    let had_another_address = SyncConfig {
+        account_id: signed_in.account_id.clone(),
+        account_email: "me@long-ago.invalid".into(),
         ..before.clone()
     };
     let another = SyncConfig {
         account_id: AccountId::new("another"),
         ..before.clone()
     };
+    let perhaps_another = SyncConfig {
+        account_email: "somebody@before.invalid".into(),
+        ..before.clone()
+    };
     for (known, expected) in [
-        (
-            &before,
-            SyncConfig {
-                last_etag: before.last_etag.clone(),
-                ..signed_in.clone()
-            },
-        ),
+        (&before, now.clone()),
+        (&had_another_address, now),
         (&another, another.clone()),
+        (&perhaps_another, perhaps_another.clone()),
     ] {
         let state = mine_behind_another(cx);
         state.update(cx, |state, cx| {
@@ -794,15 +803,14 @@ fn a_refusal_that_was_on_its_way_counts_for_nothing(cx: &mut TestAppContext) {
 }
 
 /// The merged vault is written before it is sent, and somebody signs in again
-/// while that takes its time. What is sent then began with the old sign-in.
+/// while that takes its time. What is sent then goes with the new sign-in, and
+/// nobody asks with the old one.
 #[gpui::test(iterations = 8)]
 fn a_new_sign_in_counts_while_a_merge_is_written(cx: &mut TestAppContext) {
     let vault = Synced::new("while-it-is-written");
     let state = vault.open(SyncStatus::Idle, cx);
     let place = &vault.settings.local_path;
     vault.microsoft.refuses.set(true);
-    let nobody = Some(Waker::noop().clone());
-    vault.microsoft.waits_for_that.set(nobody);
     state.update(cx, |state, cx| {
         let session = state.sync_session_for(place).expect("open");
         let (theirs, etag) = (vault.from_before.clone(), "same".to_owned());
@@ -815,12 +823,16 @@ fn a_new_sign_in_counts_while_a_merge_is_written(cx: &mut TestAppContext) {
         assert!(cx.executor().tick(), "nothing was written");
     }
     state.update(cx, |state, cx| {
-        state.signed_in_again(vault.settings.clone(), run_out(), cx);
+        let token = AccessToken {
+            expires_at: std::time::SystemTime::now() + std::time::Duration::from_secs(3600),
+            ..run_out()
+        };
+        state.signed_in_again(vault.settings.clone(), token, cx);
     });
-    assert!(is_written(cx) && !vault.microsoft.has_refused.get());
+    assert!(is_written(cx), "somebody signs in before that is done");
     cx.run_until_parked();
-    assert!(vault.microsoft.has_refused.get());
     assert_eq!(vault.status(&state, cx), "Synced");
+    assert!(vault.microsoft.refuses.get(), "it was not asked");
 }
 
 /// Somebody disconnects the vault from Terminal while it is being restored, and

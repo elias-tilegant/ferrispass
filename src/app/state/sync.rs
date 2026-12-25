@@ -892,13 +892,9 @@ impl AppState {
         if !self.sync_session_is_current(target, session) {
             return;
         }
-        // Pull config + token from whichever slot owns `target` right now.
-        let (config, token) = match self.snapshot_sync_inputs_for_session(target, session.vault) {
-            Some(inputs) => inputs,
-            None => return,
-        };
-        // Somebody can sign in again while the merged vault is being written.
-        let sign_ins = self.sign_ins;
+        if !self.has_sync_binding_for(target) {
+            return;
+        }
 
         let local_path = target.to_path_buf();
 
@@ -1130,20 +1126,22 @@ impl AppState {
             // them in memory would leave the two disagreeing. Sending them is
             // a different matter, and the relationship they belong to may
             // have ended while the save was running.
-            let still_bound = this
-                .update(cx, |state, _| {
-                    state.sync_session_is_current(&callback_path, session)
-                })
-                .unwrap_or(false);
-            if !still_bound {
+            //
+            // Settings and token as they are now: somebody can have signed in
+            // again while the merged vault was being written.
+            let inputs = this.update(cx, |state, _| {
+                let still_bound = state.sync_session_is_current(&callback_path, session);
+                let inputs = still_bound.then(|| state.snapshot_sync_inputs(&callback_path));
+                Some((inputs.flatten()?, state.sign_ins))
+            });
+            let Ok(Some(((mut task_config, token), sign_ins))) = inputs else {
                 return;
-            }
+            };
 
             // Phase 2: token refresh + upload. If anything in here fails,
             // the in-memory state is already aligned with disk (from phase
             // 1), so the user can dismiss the Failed status and keep
             // working without losing the merge.
-            let mut task_config = config.clone();
             task_config.last_etag = if_match;
             let network_task = cx.background_spawn(async move {
                 let token = crate::sync::service::ensure_provider_ready(&task_config, token)?;
