@@ -30,7 +30,7 @@ It looks like the page of the entry: its title and icon of then, the same lines 
 
 While an entry is edited the form stands in the place of its page, and the number that leads here is not there. No key leads here either. A new entry can begin over the list or over a version, with "+" or Command-N. Whoever gives it up is back where they were, and after a save the new entry shows.
 
-An edit can still wait for its file when a version comes back. Without the edit the entry then holds what the version holds, and that is what is left when the edit is given up. If only a try to save has made that version, no file has it: it is still the edit, and only the picture and the other parts that no editor changes come back without it too. The random test of the editor's core brings versions back at any time (`src/keepass/document/editing/random.rs`).
+An edit can still wait for its file when a version comes back. Without the edit the entry then holds what the version holds, and that is what is left when the edit is given up. If only a try to save has made that version, no file has it: it is still the edit. Its picture comes back without the edit as well, and that is no mistake: no editor changes a picture, so it is no part of the edit. The random test of the editor's core brings versions back at any time (`src/keepass/document/editing/random.rs`).
 
 ## Bringing it back
 
