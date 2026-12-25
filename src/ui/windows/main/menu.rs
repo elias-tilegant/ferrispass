@@ -11,6 +11,7 @@
 //! only in there.
 
 use std::ops::Range;
+use std::path::PathBuf;
 use std::time::Instant;
 
 use gpui::{
@@ -25,7 +26,7 @@ use super::on_screen::TheKeys;
 use super::{MainView, on};
 use crate::app::actions::{
     AddSharePointVault, CreateVault, DuplicateEntry, EditEntry, LockVault, MoveEntryToGroup,
-    OpenVault, PerformAutoTypeForSelected, SyncNow,
+    OpenReconnect, OpenVault, PerformAutoTypeForSelected, SyncNow,
 };
 use crate::app::registry::CommandId;
 use crate::platform::key_repeat;
@@ -34,13 +35,19 @@ use crate::ui::ds::components::Shortcut;
 use crate::ui::ds::components::main_window::{DRAWN_WHOLE, brought_into_view, rows_to_draw};
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
-use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
-use crate::ui::vm::main::{Does, EntryKey, FieldId, MenuCommand, Narrow, PressedBy, Subject};
+use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, tabular_figures, u};
+use crate::ui::vm::main::{
+    Does, EntryKey, FieldId, MenuCommand, Narrow, PressedBy, SignedOut, Subject, signed_out,
+};
 use crate::ui::vm::question::QUESTION_RESTS;
+use crate::ui::windows::connect::{self, About};
 use crate::{tp, tr};
 
 /// How wide a menu is, in points.
 pub(super) const WIDTH: f32 = 240.;
+
+/// The same of the list of accounts.
+const ACCOUNTS: f32 = 300.;
 
 /// The room for a check mark in front of the rows, and what it takes with the
 /// gap after it.
@@ -78,6 +85,8 @@ pub(super) struct RowMenu {
     /// Where the keyboard was in the sidebar or the search. It goes back
     /// there, and to the list from everywhere else.
     came_from: Option<FocusHandle>,
+    /// What [`Subject::Accounts`] has to choose from.
+    accounts: Vec<SignedOut>,
 }
 
 /// What a row does.
@@ -85,10 +94,14 @@ pub(super) struct RowMenu {
 pub(super) enum Runs {
     Show(Option<Narrow>),
     Command(CommandId),
+    /// Somebody signs in again for this vault, and all others of its account.
+    SignIn(PathBuf),
 }
 
 pub(super) struct MenuRow {
     pub label: SharedString,
+    /// A second line.
+    about: Option<SharedString>,
     pub runs: Runs,
     /// The keys that do the same.
     keys: Option<&'static str>,
@@ -102,11 +115,26 @@ impl From<MenuCommand> for MenuRow {
     fn from(command: MenuCommand) -> Self {
         Self {
             label: command.label,
+            about: None,
             runs: Runs::Command(command.id),
             keys: command.keys,
             count: None,
             chosen: command.chosen,
             apart: command.apart,
+        }
+    }
+}
+
+impl From<&SignedOut> for MenuRow {
+    fn from(account: &SignedOut) -> Self {
+        Self {
+            label: account.account.clone(),
+            about: Some(account.vaults.clone()),
+            runs: Runs::SignIn(account.vault.clone()),
+            keys: None,
+            count: None,
+            chosen: None,
+            apart: false,
         }
     }
 }
@@ -132,6 +160,7 @@ impl MainView {
                     .chain(more)
                     .map(|(choice, apart)| MenuRow {
                         label: choice.word.clone(),
+                        about: None,
                         runs: Runs::Show(choice.to.clone()),
                         keys: None,
                         count: Some(choice.count),
@@ -142,6 +171,9 @@ impl MainView {
             }
             MenuKind::Entry => self.vm.more_commands(),
             MenuKind::Row => match &self.row_menu {
+                Some(menu) if menu.about == Subject::Accounts => {
+                    return menu.accounts.iter().map(MenuRow::from).collect();
+                }
                 Some(menu) => self.vm.commands_of(&menu.about),
                 None => Vec::new(),
             },
@@ -235,10 +267,23 @@ impl MainView {
         if self.vm.commands_of(&about).is_empty() {
             return;
         }
+        self.hang_row_menu(about, Vec::new(), hangs, at, window, cx);
+    }
+
+    fn hang_row_menu(
+        &mut self,
+        about: Subject,
+        accounts: Vec<SignedOut>,
+        hangs: Point<Pixels>,
+        at: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.row_menu = Some(RowMenu {
             about,
             hangs,
             came_from: self.comes_from(window, cx),
+            accounts,
         });
         self.begin_menu(OpenMenu {
             kind: MenuKind::Row,
@@ -248,6 +293,34 @@ impl MainView {
         window.focus(&self.menu_focus, cx);
         self.menu_changed(MenuKind::Row, cx);
         self.draw_sidebar(cx);
+    }
+
+    /// The foot of the sidebar was pressed while a sign-in is missing. With one
+    /// account there is only one thing to do, and that is for the vault that is
+    /// shown. With several of them the foot cannot know which one is meant.
+    pub(super) fn sign_in_at_the_foot(
+        &mut self,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.began(click, cx).over == Some(MenuKind::Row) {
+            return;
+        }
+        let accounts = signed_out(self.state.read(cx));
+        if accounts.len() < 2 {
+            window.dispatch_action(Box::new(OpenReconnect), cx);
+            return;
+        }
+        if self.is_covered(cx) {
+            return;
+        }
+        self.put_away(window, cx);
+        self.catch_up(window, cx);
+        let foot = self.sidebar_pane.read(cx).foot_at.get();
+        let hangs = foot.map_or_else(|| click.position(), |foot| foot.origin);
+        let first = matches!(click, ClickEvent::Keyboard(_)).then_some(0);
+        self.hang_row_menu(Subject::Accounts, accounts, hangs, first, window, cx);
     }
 
     /// The plus over the vaults was pressed. Its menu hangs below it.
@@ -439,6 +512,7 @@ impl MainView {
                 let about = about.unwrap_or(Subject::Shown);
                 self.run_command(id, &about, began, window, cx);
             }
+            Some(Runs::SignIn(vault)) => connect::open(About::SignInAgain, vault, cx),
             None => {}
         }
     }
@@ -482,10 +556,12 @@ impl MainView {
                 CommandId::VAULT_SHOW | CommandId::VAULT_UNLOCK => {
                     self.open_vault(path.clone(), window, cx);
                 }
+                CommandId::VAULT_SIGN_IN => connect::open(About::SignInAgain, path.clone(), cx),
                 CommandId::VAULT_SYNC => window.dispatch_action(Box::new(SyncNow), cx),
                 CommandId::APP_LOCK_ALL => window.dispatch_action(Box::new(LockVault), cx),
                 _ => {}
             },
+            Subject::Accounts => {}
         }
     }
 
@@ -540,7 +616,12 @@ impl MainView {
     ) -> Option<AnyElement> {
         let menu = self.row_menu.as_ref()?;
         let drawn = drawn(self, MenuKind::Row, this, window, cx)?;
+        let above = menu.about == Subject::Accounts;
         let hung = anchored()
+            .when(above, |this| {
+                this.anchor(Anchor::BottomLeft)
+                    .offset(point(px(0.), px(-dimension::SPACE_4)))
+            })
             .position(menu.hangs)
             .snap_to_window_with_margin(px(dimension::SPACE_8))
             .child(drawn);
@@ -566,8 +647,11 @@ fn drawn(
         MenuKind::Entry => tr!("main.tools.more"),
         MenuKind::Row => {
             let about = main.row_menu.as_ref().map(|menu| &menu.about);
-            let about = about.and_then(|about| main.vm.name_of(about));
-            tr!("main.menu.about", name = about.unwrap_or_default())
+            let name = about.and_then(|about| main.vm.name_of(about));
+            match (about, name) {
+                (Some(Subject::Accounts), Some(name)) => name,
+                (_, name) => tr!("main.menu.about", name = name.unwrap_or_default()),
+            }
         }
     };
     let head = main.vm.list().map(|list| &list.head);
@@ -575,7 +659,12 @@ fn drawn(
         (MenuKind::Kinds, Some(head)) => head.more_left_out,
         _ => 0,
     };
-    let rows = MenuRows { rows, left_out };
+    let accounts = kind == MenuKind::Row && main.has_its_menu(&Subject::Accounts);
+    let rows = MenuRows {
+        rows,
+        left_out,
+        accounts,
+    };
     Some(list(name, rows, open, main, this.clone(), window, cx))
 }
 
@@ -584,6 +673,8 @@ struct MenuRows {
     rows: Vec<MenuRow>,
     /// How many tags there are that have no row.
     left_out: usize,
+    /// They are accounts, which takes a question over them and a sentence below.
+    accounts: bool,
 }
 
 /// How far a menu with these rows is scrolled down in the next frame. It can
@@ -680,7 +771,11 @@ pub(super) fn with_menu(
 
 fn list(
     name: SharedString,
-    MenuRows { rows, left_out }: MenuRows,
+    MenuRows {
+        rows,
+        left_out,
+        accounts,
+    }: MenuRows,
     open: OpenMenu,
     main: &MainView,
     this: WeakEntity<MainView>,
@@ -706,6 +801,8 @@ fn list(
     // The commands are longer than the kinds and keep the room they have.
     let room = if marks && kind != MenuKind::Kinds {
         MARKED
+    } else if accounts {
+        ACCOUNTS - WIDTH
     } else {
         0.
     };
@@ -715,7 +812,18 @@ fn list(
         let room = div().flex_none().h(row_height(window) * rows as f32);
         (rows > 0).then(|| room.into_any_element())
     };
+    let line = |id: &'static str, style: TextStyle, words: SharedString| {
+        div()
+            .debug_selector(move || id.into())
+            .flex_none()
+            .p(u(dimension::SPACE_8))
+            .text_style(style)
+            .text_color(colors.text_secondary.hsla)
+            .child(words)
+            .into_any_element()
+    };
     let mut content: Vec<AnyElement> = Vec::new();
+    content.extend(accounts.then(|| line("fp-accounts-head", TextStyle::Caption, name.clone())));
     let mut next = 0;
     for (at, row) in rows.into_iter().enumerate() {
         if !pieces.iter().any(|piece| piece.contains(&at)) {
@@ -727,14 +835,12 @@ fn list(
     }
     content.extend(not_drawn(of - next));
     content.extend((left_out > 0).then(|| {
-        div()
-            .debug_selector(|| "fp-main-menu-left-out".into())
-            .flex_none()
-            .p(u(dimension::SPACE_8))
-            .text_style(TextStyle::Caption)
-            .text_color(colors.text_secondary.hsla)
-            .child(tp!("main.kind.more_tags", left_out))
-            .into_any_element()
+        let words = tp!("main.kind.more_tags", left_out);
+        line("fp-main-menu-left-out", TextStyle::Caption, words)
+    }));
+    content.extend(accounts.then(|| {
+        let words = tr!("main.accounts.enough");
+        line("fp-accounts-foot", TextStyle::Caption, words)
     }));
     div()
         .id("main-menu")
@@ -780,9 +886,10 @@ fn menu_row(
             .my(u(dimension::SPACE_6))
             .bg(colors.border_separator.hsla)
     });
-    let label = match row.count {
-        Some(count) => SharedString::from(format!("{}, {count}", row.label)),
-        None => row.label.clone(),
+    let label = match (row.count, &row.about) {
+        (Some(count), _) => SharedString::from(format!("{}, {count}", row.label)),
+        (None, Some(about)) => SharedString::from(format!("{}, {about}", row.label)),
+        (None, None) => row.label.clone(),
     };
     let keys = row
         .keys
@@ -805,7 +912,10 @@ fn menu_row(
         .flex()
         .items_center()
         .gap(u(dimension::SPACE_8))
-        .h(u(dimension::HEIGHT_ACTION))
+        .h(u(match row.about {
+            Some(_) => dimension::HEIGHT_FIELD_ROW,
+            None => dimension::HEIGHT_ACTION,
+        }))
         .px(u(dimension::SPACE_8))
         .rounded(px(dimension::RADIUS_SM))
         .cursor_pointer()
@@ -846,7 +956,25 @@ fn menu_row(
                 glyph(FpIcon::Check, IconSize::Standard16).text_color(colors.text_primary.hsla)
             })))
         })
-        .child(div().flex_1().min_w(px(0.)).child(row.label.clone()))
+        .child(match row.about {
+            None => div().flex_1().min_w(px(0.)).child(row.label.clone()),
+            Some(about) => div()
+                .flex_1()
+                .min_w(px(0.))
+                .child(
+                    div()
+                        .font_weight(MEDIUM)
+                        .truncate()
+                        .child(row.label.clone()),
+                )
+                .child(
+                    div()
+                        .text_style(TextStyle::Callout)
+                        .text_color(colors.text_secondary.hsla)
+                        .truncate()
+                        .child(about),
+                ),
+        })
         // As beside every other verb of this window.
         .children(keys.map(|keys| {
             div()

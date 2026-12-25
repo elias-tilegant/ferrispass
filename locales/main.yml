@@ -387,6 +387,14 @@ main:
       en: Open
       de: Öffnen
   # The menu behind the three dots.
+  # Over the foot of the sidebar, if vaults of several accounts are signed out.
+  accounts:
+    which:
+      en: With which account?
+      de: Mit welchem Konto?
+    enough:
+      en: Signing in once is enough for all vaults of that account.
+      de: Eine Anmeldung gilt für alle Tresore dieses Kontos.
   menu:
     # What VoiceOver reads for the menu of a row: an entry, a folder or a
     # vault by its name.

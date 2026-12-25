@@ -218,6 +218,7 @@ fn every_command_has_its_keys() {
         ("folder.new_folder", &["cmd-shift-n"]),
         ("vault.show_vault", &[]),
         ("vault.unlock", &[]),
+        ("vault.sign_in_vault", &[]),
         ("vault.sync_vault", &["cmd-r"]),
         ("vault.new_vault", &[]),
         ("vault.open_vault_file", &[]),

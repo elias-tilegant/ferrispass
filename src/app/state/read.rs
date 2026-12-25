@@ -142,6 +142,8 @@ pub enum VaultStanding {
 pub struct KnownVault {
     pub path: PathBuf,
     pub standing: VaultStanding,
+    /// It is open, and its sync waits for somebody to sign in again.
+    pub signed_out: bool,
 }
 
 impl AppState {
@@ -193,11 +195,16 @@ impl AppState {
             .into_iter()
             .map(|path| KnownVault {
                 standing: standing(&path),
+                signed_out: matches!(
+                    self.sync_status_for(&path),
+                    Some(SyncStatus::Reconnect { .. })
+                ),
                 path,
             })
             .chain(locked.into_iter().map(|path| KnownVault {
                 path,
                 standing: VaultStanding::Locked,
+                signed_out: false,
             }))
             .collect()
     }
