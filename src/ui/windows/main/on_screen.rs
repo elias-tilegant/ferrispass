@@ -550,7 +550,7 @@ impl MainView {
             Some(menu) => match &menu.about {
                 Subject::Shown => return TheKeys::Entry,
                 Subject::Folder(folder) => Some(folder.clone()),
-                Subject::Vault(_) | Subject::NewVault => None,
+                Subject::Vault(_) | Subject::NewVault | Subject::Accounts => None,
             },
             None => {
                 // The last frame does not have a head yet that only now gets the

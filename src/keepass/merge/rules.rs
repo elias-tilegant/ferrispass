@@ -11,6 +11,11 @@ use crate::keepass::repository::find_entry_id;
 
 mod answers;
 mod commands;
+mod contents;
+mod deletions;
+mod settled;
+mod together;
+mod trash;
 
 fn at(minute: i64) -> NaiveDateTime {
     static START: std::sync::OnceLock<NaiveDateTime> = std::sync::OnceLock::new();
@@ -82,6 +87,12 @@ fn relocate(db: &mut Database, id: EntryId, minute: i64, to: GroupId) {
     entry.times.location_changed = Some(at(minute));
 }
 
+fn relocate_folder(db: &mut Database, id: GroupId, minute: i64, to: GroupId) {
+    let mut folder = db.group_mut(id).expect("the folder");
+    folder.move_to(to).expect("the move");
+    folder.times.location_changed = Some(at(minute));
+}
+
 fn trash(db: &Database) -> GroupId {
     db.recycle_bin().expect("a trash").id()
 }
@@ -99,6 +110,25 @@ fn delete_for_good(db: &mut Database, id: EntryId, minute: i64) {
     delete_elsewhere(db, id, minute);
     deleted::note(db, [(id.uuid(), record)]);
 }
+
+const NOBODY_KNOWS: fn() -> Known = Known::default;
+
+/// What a question was about that nobody has answered.
+const CONTENT: Open = Open {
+    content: true,
+    place: false,
+    deletion: false,
+};
+const PLACE: Open = Open {
+    content: false,
+    place: true,
+    deletion: false,
+};
+const DELETION: Open = Open {
+    content: false,
+    place: false,
+    deletion: true,
+};
 
 /// As another program does it.
 fn delete_elsewhere(db: &mut Database, id: EntryId, minute: i64) {
@@ -765,24 +795,10 @@ fn what_was_entered_and_taken_back_is_not_deleted_without_a_word() {
     assert!(question.deleted.is_some());
 }
 
-/// Its time was later than the deletion, so it has stayed. It stays as well
-/// when a clock that is slow moves it afterwards.
-#[test]
-fn what_has_outlived_a_deletion_is_not_deleted_by_it_later() {
-    let (mut base, id) = vault();
-    let (bin, work) = (trash(&base), folder(&base, "Work"));
-    let mut ours = base.clone();
-    relocate(&mut ours, id, 10, bin);
-    delete_elsewhere(&mut base, id, 5);
-    let mut kept = without_a_word(&ours, &base, id);
-    relocate(&mut kept, id, 4, work);
-    kept.entry_mut(id).expect("it").previous_parent_group = None;
-    assert!(without_a_word(&kept, &base, id).entry(id).is_some());
-}
-
 /// The clock of the other Mac is a day ahead. Its list has the first version
 /// behind the second one, because of its time. This side went back to the first
-/// password and not to that version.
+/// password and not to that version. If that Mac has put the two together, its
+/// list contradicts the one here, and somebody is asked about the password.
 #[test]
 fn an_old_version_with_a_time_far_ahead_is_not_an_answer() {
     let ahead = 60 * 24 * 4;
@@ -805,7 +821,13 @@ fn an_old_version_with_a_time_far_ahead_is_not_an_answer() {
         let theirs = without_a_word(&theirs, &ours, id);
         CLOCK.set(None);
         set(&mut ours, id, 20, fields::PASSWORD, "first");
-        let merged = without_a_word(&ours, &theirs, id);
+        let questions = diff(&ours, &theirs);
+        let is_sorted_by_it = usize::from(clock.is_some());
+        assert_eq!(questions.questions().len(), is_sorted_by_it, "{is_moved}");
+        for question in questions.questions() {
+            assert_eq!(whats(question), [What::Password], "{is_moved}");
+        }
+        let merged = answered(&ours, &theirs, &NOBODY_KNOWS(), Side::Local);
         assert_eq!(value(&merged, id, fields::PASSWORD), "first", "{is_moved}");
         assert_eq!(value(&merged, id, fields::NOTES), "a note", "{is_moved}");
     }
@@ -834,7 +856,7 @@ fn a_folder_was_kept(is_marked: bool) {
         deleted::note(&mut gone, [(work.uuid(), record)]);
     }
     let known = Known {
-        open: [Thing::Folder(work.uuid())].into(),
+        open: [(Thing::Folder(work.uuid()), DELETION)].into(),
         ..Known::default()
     };
     let report = compare(&base, &gone, &known);
@@ -882,25 +904,28 @@ fn an_entry_taken_out_of_a_deleted_folder_is_asked_about() {
     assert!(asked(&ours, &gone, &Known::default()).deleted.is_some());
 }
 
-/// The folder it was in lies in the trash here. The other side has deleted the
-/// entry where it was, so its deletion knows nothing of a trash.
+/// Somebody has put it into another folder, and somebody else has deleted it
+/// without knowing that. The question says what is new.
 #[test]
-fn an_entry_taken_out_of_a_folder_in_the_trash_is_asked_about() {
-    let (base, id) = vault();
-    let (mut ours, mut gone) = (base.clone(), base);
-    delete_for_good(&mut gone, id, 8);
-    let (bin, work, root) = (trash(&ours), folder(&ours, "Work"), ours.root().id());
-    relocate(&mut ours, id, 5, root);
-    let is_asked = |ours: &Database| {
-        let report = diff(ours, &gone);
-        let mut questions = report.questions().iter();
-        questions.any(|question| question.thing == Thing::Entry(id.uuid()))
-    };
-    assert!(!is_asked(&ours), "a move alone goes by time");
-    let mut folder = ours.group_mut(work).expect("it");
-    folder.move_to(bin).expect("the trash");
-    folder.times.location_changed = Some(at(4));
-    assert!(is_asked(&ours));
+fn an_entry_moved_here_and_deleted_there_is_asked_about() {
+    for is_thrown_away_first in [false, true] {
+        let (base, id) = vault();
+        let (mut ours, mut gone) = (base.clone(), base);
+        let root = ours.root().id();
+        relocate(&mut ours, id, 5, root);
+        if is_thrown_away_first {
+            let bin = trash(&gone);
+            relocate(&mut gone, id, 6, bin);
+        }
+        delete_for_good(&mut gone, id, 8);
+        let question = asked(&ours, &gone, &Known::default());
+        let deletion = question.deleted.expect("a deletion");
+        assert_eq!((deletion.is_changed, deletion.is_moved), (false, true));
+        assert_eq!(deletion.changed, Some(at(5)));
+        let kept = answered(&ours, &gone, &Known::default(), Side::Local);
+        assert_eq!(kept.entry(id).expect("it").parent().id(), root);
+        assert_eq!(diff(&kept, &gone).questions(), []);
+    }
 }
 
 /// Nothing has changed since another program deleted it, so the time would
@@ -912,7 +937,7 @@ fn a_question_about_a_deletion_stays_open() {
     delete_elsewhere(&mut gone, id, 8);
     assert_eq!(diff(&ours, &gone).questions(), []);
     let known = Known {
-        open: [Thing::Entry(id.uuid())].into(),
+        open: [(Thing::Entry(id.uuid()), DELETION)].into(),
         ..Known::default()
     };
     assert!(asked(&ours, &gone, &known).deleted.is_some());
@@ -943,6 +968,43 @@ fn a_move_with_a_time_far_ahead_is_asked_about() {
     relocate(&mut theirs, id, 10, one);
     let merged = without_a_word(&ours, &theirs, id);
     assert_eq!(merged.entry(id).expect("it").parent().id(), three);
+}
+
+/// Both know the move of the other one. The one that has gone on from there has
+/// the last word, also if its clock is behind.
+#[test]
+fn who_has_moved_it_once_more_wins_with_a_clock_that_is_behind() {
+    let (mut base, id) = vault();
+    let root = base.root().id();
+    let other = base.root_mut().add_group().id();
+    let mut it = base.group_mut(other).expect("it");
+    it.times.last_modification = Some(at(0));
+    it.times.location_changed = Some(at(0));
+    drop(it);
+    let mut theirs = base;
+    relocate(&mut theirs, id, 5, other);
+    relocate(&mut theirs, id, 8, root);
+    let mut ours = theirs.clone();
+    relocate(&mut ours, id, 5, other);
+    let merged = without_a_word(&ours, &theirs, id);
+    assert_eq!(merged.entry(id).expect("it").parent().id(), other);
+}
+
+/// A move nobody believes has lost against one that can be seen. When that day
+/// has come it does not come back.
+#[test]
+fn a_move_that_has_lost_does_not_win_when_its_day_has_come() {
+    let (base, id) = vault();
+    let root = base.root().id();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    let bin = trash(&ours);
+    relocate(&mut ours, id, FAR_AHEAD, bin);
+    relocate(&mut theirs, id, 5, root);
+    let place = |db: &Database| db.entry(id).expect("it").parent().id();
+    let merged = without_a_word(&ours, &theirs, id);
+    assert_eq!(place(&merged), root);
+    let _clock = At::minute(FAR_AHEAD + 20);
+    assert_eq!(place(&without_a_word(&ours, &merged, id)), root);
 }
 
 /// Thrown away here, moved there, and nothing says which was last.
@@ -1297,6 +1359,8 @@ fn a_changed_entry_is_not_deleted_without_a_word() {
         Some(Deletion {
             on: Side::Remote,
             at: Some(at(7)),
+            is_changed: true,
+            is_moved: false,
             changed: Some(at(5)),
             to_trash: true,
             entries: 1,
@@ -1379,16 +1443,6 @@ fn an_entry_taken_out_of_the_trash_is_asked_about() {
     assert!(question.deleted.is_some());
     let kept = answered(&ours, &base, &Known::default(), Side::Local);
     assert_eq!(kept.entry(id).expect("it").parent().id(), work);
-
-    // Any other move goes by the time.
-    let (mut base, id) = vault();
-    let mut ours = base.clone();
-    let root = ours.root().id();
-    relocate(&mut ours, id, 6, root);
-    let bin = trash(&base);
-    relocate(&mut base, id, 7, bin);
-    delete_for_good(&mut base, id, 8);
-    assert_eq!(diff(&ours, &base).questions(), []);
 }
 
 #[test]
@@ -1481,13 +1535,16 @@ fn markers_stay_few_and_an_old_one_that_comes_back_does_no_harm() {
         delete_for_good(&mut base, id, minute);
     }
     assert_eq!(markers(&base), 200);
-    let key = format!("FerrisPass.Deleted.{}", id.uuid());
-    assert!(!base.meta.custom_data.contains_key(&key));
+    let is_named = |db: &Database| {
+        let key = format!("FerrisPass.Deleted.{}.", id.uuid());
+        db.meta.custom_data.keys().any(|it| it.starts_with(&key))
+    };
+    assert!(!is_named(&base));
 
     // As 0.9.5 does it: every key either copy has.
     let mut merged = base.clone();
     carry_markers(&mut merged, &base, &old);
-    assert!(merged.meta.custom_data.contains_key(&key));
+    assert!(is_named(&merged));
     assert!(merged.entry(id).is_none());
     for copy in [&before, &old] {
         assert_eq!(diff(&merged, copy).questions(), []);
@@ -1539,7 +1596,7 @@ fn an_open_question_stays_one() {
     set(&mut theirs, id, 5, fields::NOTES, "theirs");
     let first = asked(&ours, &theirs, &Known::default());
     let open = Known {
-        open: [Thing::Entry(id.uuid())].into(),
+        open: [(Thing::Entry(id.uuid()), CONTENT)].into(),
         ..Known::default()
     };
     set(&mut ours, id, 8, fields::NOTES, "ours once more");
@@ -1699,10 +1756,10 @@ fn deleting_for_good_says_what_was_known() {
         let mut entry = elsewhere.entry_mut(*id).expect("the entry");
         history::archive(&mut entry);
         entry.set_protected(fields::PASSWORD, "second");
-        // One second after it was made, and long before it was deleted by the
-        // clock of the other Mac.
+        // By a slow clock, so the time says that this was long before it was
+        // deleted.
         let made = entry.times.last_modification.expect("a time");
-        entry.times.last_modification = Some(made + TimeDelta::seconds(1));
+        entry.times.last_modification = Some(made - TimeDelta::seconds(10));
     }
     let report = diff(&elsewhere, document.database());
     assert_eq!(report.questions().len(), 2, "{:?}", report.questions());

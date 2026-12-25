@@ -223,10 +223,10 @@ fn of_many_tags_the_ones_in_view_are_drawn(cx: &mut TestAppContext) {
     in_view(cx, under);
 }
 
-/// The rows that show are drawn in the first frame after the menu got shorter,
-/// not only the last few.
+/// The rows that show are drawn wherever a long menu was scrolled to. It goes when
+/// a sync takes half of them away.
 #[gpui::test]
-fn a_menu_that_gets_shorter_is_full_at_once(cx: &mut TestAppContext) {
+fn a_long_menu_is_full_until_it_goes(cx: &mut TestAppContext) {
     let app = open(cx, many_tags(300));
     app.lock_screen_is_gone(cx);
     app.open_menu(cx, MenuKind::Kinds);
@@ -238,7 +238,7 @@ fn a_menu_that_gets_shorter_is_full_at_once(cx: &mut TestAppContext) {
             change_entry(database, &format!("Entry {at:04}"), |entry| entry.remove());
         }
     });
-    app.is_full(cx, "after a sync");
+    assert!(!app.menu_is_open(cx) && !app.menu_is_painted(cx));
 }
 
 /// Where a long menu was left says nothing about where the next one begins.

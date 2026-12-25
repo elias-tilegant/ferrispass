@@ -77,7 +77,7 @@ pub use crate::ui::vm::settings::Page;
 use crate::ui::vm::settings::{self as vm, Choice, Note, Tone, touch_id, vault as vault_vm};
 use crate::ui::windows::main::{buttons_at, moves_the_window, new_main_window, titlebar};
 use crate::ui::windows::name::WindowName;
-use crate::ui::windows::{input, start};
+use crate::ui::windows::{connect, input, start};
 
 use steps::{Fields, Step, Wrong};
 
@@ -514,7 +514,8 @@ impl SettingsView {
             return None;
         };
         if self.vault.is_none() {
-            let facts = vault_vm::Facts::read(path, &self.state, cx);
+            let mut facts = vault_vm::Facts::read(path, &self.state, cx);
+            facts.is_being_set_up = connect::is_about(path, cx);
             self.vault = Some(Rc::new(facts));
         }
         self.vault.clone()
@@ -659,7 +660,11 @@ fn show_in_the_main_window(cx: &mut App, then: impl FnOnce(&mut App) + 'static) 
 /// The same with the vault at `path` in it, and `then` if it is unlocked. A
 /// locked one shows its lock screen, and that is all: it can have been locked
 /// since somebody pressed the button.
-fn with_the_vault_shown(path: &Path, cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
+pub(super) fn with_the_vault_shown(
+    path: &Path,
+    cx: &mut App,
+    then: impl FnOnce(&mut App) + 'static,
+) {
     let path = path.to_path_buf();
     show_in_the_main_window(cx, move |cx| {
         let is_open = crate::app::with_shared_state(cx, |state, cx| {

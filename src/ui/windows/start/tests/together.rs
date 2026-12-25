@@ -15,7 +15,7 @@ use crate::app::services::{activity, lock, shortcuts};
 use crate::app::settings::{AppSettings, TextSize};
 use crate::app::shortcuts::Combo;
 use crate::app::time::wall_clock_for_test;
-use crate::app::{Overlay, PasswordChange, with_shared_shell};
+use crate::app::{PasswordChange, with_shared_shell};
 use crate::autotype::hotkey::fake as refuses;
 use crate::biometric::{BiometricRegistry, memory::InMemoryBiometricStore};
 use crate::keepass::{EntryDraft, VaultDocument};
@@ -27,6 +27,7 @@ use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
 use crate::ui::vm::settings::Page;
 use crate::ui::vm::settings::vault::Act;
 use crate::ui::vm::start::sheet_page;
+use crate::ui::windows::connect;
 use crate::ui::windows::main::tests::unsaved;
 use crate::ui::windows::settings::{self, tests as options};
 
@@ -274,6 +275,7 @@ fn minimize_reaches_the_first_start(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_picture_in_the_dock_has_no_password(cx: &mut TestAppContext) {
     const OWN: &str = "regen tuba blechdach sieben";
+    const TYPED: &str = "flussdiamant";
     // What is on the page is said only then.
     VOICEOVER.set(true);
     let state = with_all_windows(cx);
@@ -294,19 +296,22 @@ fn the_picture_in_the_dock_has_no_password(cx: &mut TestAppContext) {
     };
 
     let words = app.up_to_the_words(cx, "Im Dock");
-    let (first, _) = words.split_once(' ').unwrap();
-    app.type_text(cx, first);
-    assert!(says(cx, app.window, first), "a typed word");
+    app.type_text(cx, TYPED);
+    assert!(says(cx, app.window, TYPED), "a typed word");
     to_the_dock(cx);
-    assert!(!says(cx, app.window, first));
+    assert!(!says(cx, app.window, TYPED));
     and_back(cx);
-    assert!(says(cx, app.window, first));
+    assert!(says(cx, app.window, TYPED));
 
     to_the_dock(cx);
     app.with(cx, |view, _, cx| view.back(cx));
     assert!(says(cx, app.window, &words), "the words to read");
     to_the_dock(cx);
-    assert!(!says(cx, app.window, &words) && !says(cx, app.window, first));
+    // One of the words alone can also stand in a text of the page.
+    let all: Vec<&str> = words.split(' ').collect();
+    for two in all.windows(2) {
+        assert!(!says(cx, app.window, &two.join(" ")));
+    }
     and_back(cx);
     assert!(says(cx, app.window, &words));
 
@@ -582,11 +587,15 @@ fn the_settings_open_the_main_window_beside_the_first_start(cx: &mut TestAppCont
     app.with_a_vault(cx, "Von dort");
     let vault = file("Von dort");
     open_settings(cx, Some(&vault));
+    // The first copy has a window of its own, and that needs no main one.
     options::run(cx, Act::SetUpSync, &vault);
     let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
+    assert_eq!(main, app.window);
+    let copies = cx.update(|cx| connect::shown_for_test(cx));
+    assert_eq!(copies, Some((connect::About::Copy, vault.clone())));
+    options::run(cx, Act::Unlock, &vault);
+    let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
     assert!(app.is_there(cx) && main != app.window && is_in_front(cx, main));
-    let overlay = app.state.read_with(cx, |state, _| state.overlay().clone());
-    assert_eq!(overlay, Overlay::Connect);
 }
 
 /// There is no main window before there is a vault. Whatever asks for it gets

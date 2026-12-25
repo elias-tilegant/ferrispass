@@ -7,14 +7,17 @@
 //! times only where those say nothing.
 
 use std::cmp::Ordering;
+use std::collections::{BTreeSet, HashSet};
 
 use chrono::{NaiveDateTime, TimeDelta};
 use keepass::db::{EntryId, EntryRef, GroupId, GroupRef, Times};
 
 use super::answered::{Answered, seconds};
 use super::common::{Line, Lines, line_of, told};
-use super::deleted::Gone;
-use super::parts::{Mix, Part, Weighed, differing, is_secret, parts, weigh};
+use super::deleted::{Fate, Gone};
+use super::parts::{
+    Mix, Part, Weighed, differing, has_a_cover_of_its_own, is_secret, parts, weigh,
+};
 use super::question::{Known, Reason, Thing, Why};
 use super::{
     Contents, MAX_CLOCK_SKEW, Side, entry_holds_the_same, expiry_equivalent, is_future_dated,
@@ -36,8 +39,6 @@ pub struct Plan {
 pub(super) struct FolderPlan {
     pub id: GroupId,
     pub winner: Side,
-    /// Somebody has moved it on this Mac while it was asked where it belongs.
-    pub is_an_answer: bool,
 }
 
 /// Numbers only. What it holds are names of fields and ids of entries.
@@ -57,6 +58,8 @@ pub(super) struct EntryPlan {
     pub id: EntryId,
     pub content: Option<Content>,
     pub place: Option<Place>,
+    /// Which side protects something that is open on the other one.
+    pub covers: [bool; 2],
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -96,8 +99,6 @@ pub(super) enum Place {
         winner: Side,
         at: NaiveDateTime,
     },
-    /// Somebody has moved it on this Mac while its folder was asked about.
-    MovedHere,
     Asked(Why),
 }
 
@@ -113,7 +114,9 @@ impl EntryPlan {
     }
 
     pub(super) fn has_something_to_do(&self) -> bool {
-        !matches!(self.content, None | Some(Content::ByTime(_))) || self.place.is_some()
+        !matches!(self.content, None | Some(Content::ByTime(_)))
+            || self.place.is_some()
+            || self.covers != [false; 2]
     }
 }
 
@@ -121,36 +124,28 @@ impl EntryPlan {
 pub(super) struct Judge<'k> {
     pub known: &'k Known,
     pub contents: [Contents; 2],
+    /// The folders that can end up outside the trash.
+    pub can_be_live: HashSet<GroupId>,
 }
 
 impl Judge<'_> {
-    /// `is_live` is false on a side that has the entry in its trash. If one
-    /// has, nobody is asked about it as long as what loses stays among the
-    /// earlier versions.
+    /// `is_live` is false on a side that has the entry in its trash. If that is
+    /// where it is going to be, nobody is asked about it as long as what loses
+    /// stays among the earlier versions.
     pub(super) fn entry(
         &mut self,
         ours: &EntryRef<'_>,
         theirs: &EntryRef<'_>,
         is_live: [bool; 2],
     ) -> EntryPlan {
-        let known = self.known;
-        let thing = Thing::Entry(ours.id().uuid());
-        let there = Some(theirs.parent().id().uuid());
-        let place = |differs: bool| {
-            if folder_differs(ours, theirs) && known.is_place_answered(&thing, there) {
-                return Some(Place::MovedHere);
-            }
-            place(ours, theirs, is_live, known.is_place_open(&thing, differs))
-        };
-        let content = self.content(ours, theirs, is_live == [true; 2], place(false).is_some());
-        let differs = matches!(
-            content,
-            Some(Content::ByTime(_) | Content::Settled { .. } | Content::Asked { .. })
-        );
+        let open = self.known.open_about(&Thing::Entry(ours.id().uuid()));
+        let place = place(ours, theirs, is_live, open.place);
+        let is_live = !self.ends_in_trash(ours, theirs, place.as_ref());
         EntryPlan {
             id: ours.id(),
-            content,
-            place: place(differs),
+            content: self.content(ours, theirs, is_live, place.is_some()),
+            place,
+            covers: [covers_more(ours, theirs), covers_more(theirs, ours)],
         }
     }
 
@@ -198,12 +193,13 @@ impl Judge<'_> {
             is_secret(part, &every)
         };
         let changed = self.changed(times);
+        let changed = changed.filter(|side| self.was_shared(other_side(*side), &versions));
         let [our_contents, their_contents] = &mut self.contents;
         let mut lines = Lines([
             Line::new(&versions[0], our_contents),
             Line::new(&versions[1], their_contents),
         ]);
-        let mut settled_by_versions: Vec<Part<&str>> = Vec::new();
+        let mut settled_by_versions: BTreeSet<Part<&str>> = BTreeSet::new();
         let mut weighed = weigh(
             [&here, &there],
             (later, changed),
@@ -212,18 +208,18 @@ impl Judge<'_> {
                 let story = lines.about(part, is_secret);
                 let ahead = story.as_ref().and_then(|story| story.ahead);
                 if ahead.is_some() {
-                    settled_by_versions.push(part);
+                    settled_by_versions.insert(part);
                 }
                 story
             },
         );
         let thing = Thing::Entry(ours.id().uuid());
         let mut still_open = false;
-        if self.known.open.contains(&thing) {
-            let still = if let Some(before) = self.known.asked.get(&thing) {
+        if self.known.open_about(&thing).content {
+            let still = if let Some(before) = self.known.parts.get(&thing) {
                 // A star here gives this side the later time. That does not
                 // answer the part of the question that a time could settle.
-                let was_asked = |part: &Part<&str>| before.parts.contains(&part.owned());
+                let was_asked = |part: &Part<&str>| before.contains(&part.owned());
                 differing(&here, &there)
                     .into_iter()
                     .filter(was_asked)
@@ -245,12 +241,25 @@ impl Judge<'_> {
         }
         let entries = [ours, theirs];
         if !is_live && !weighed.asked.is_empty() {
-            // Nobody is asked about something in the trash, as long as what
-            // loses stays.
-            let loses = other_side(lead);
-            if stays(entries, loses, &weighed.mix, &mut self.contents) {
-                let asked = weighed.asked.drain(..);
-                weighed.mix.picks.extend(asked.map(|part| (part, lead)));
+            // Nobody is asked in the trash about a password if the versions say
+            // which one was set later, whoever has thrown the entry away, and if
+            // the other one stays among them.
+            let is_told = lines.have_one_in_common();
+            let mix = weighed.by_what_came_later(|part| {
+                let by_the_entry = Some(lead).filter(|_| !secret(part));
+                let later = is_told.then(|| lines.got_later(part)).flatten();
+                later.or(by_the_entry)
+            });
+            let mix = mix.filter(|mix| {
+                [Side::Local, Side::Remote].into_iter().all(|side| {
+                    let mut taken = weighed.asked.iter().map(|part| mix.picks.get(part));
+                    taken.all(|from| from == Some(&side))
+                        || stays(entries, side, mix, &mut self.contents)
+                })
+            });
+            if let Some(mix) = mix {
+                let asked = BTreeSet::new();
+                weighed = Weighed { mix, asked };
             }
         }
         let Weighed { mix, asked } = weighed;
@@ -279,6 +288,29 @@ impl Judge<'_> {
 }
 
 impl Judge<'_> {
+    /// Whether an entry is in the trash after the merge. Not while somebody
+    /// still has to say where it belongs. And not if it is going to be in a
+    /// folder that only one side has thrown away: that one can come back.
+    fn ends_in_trash(
+        &self,
+        ours: &EntryRef<'_>,
+        theirs: &EntryRef<'_>,
+        place: Option<&Place>,
+    ) -> bool {
+        let entries = [ours, theirs];
+        let winner = match place {
+            Some(Place::Asked(_)) => return false,
+            Some(Place::Settled { winner, .. }) => Some(*winner),
+            // The library goes by the later move, if there are two folders.
+            _ => claimed_later(entries.map(|entry| told(entry.times.location_changed))),
+        };
+        let folder = match winner {
+            Some(Side::Remote) => theirs.parent().id(),
+            _ => ours.parent().id(),
+        };
+        !self.can_be_live.contains(&folder)
+    }
+
     /// The side that has been changed since the two copies were last the same,
     /// if only one has. If this one has not, what the other one holds was made
     /// of it, whatever its clock said.
@@ -292,6 +324,41 @@ impl Judge<'_> {
             return Some(Side::Remote);
         }
         (theirs? < together - MAX_CLOCK_SKEW).then_some(Side::Local)
+    }
+
+    /// Whether this side can be as it was at the last exchange, as its time
+    /// says. Then the other one had the same, and still has it if anything is
+    /// left from before that. The clock that dated the exchange can have been
+    /// ahead, and a device that was offline then can have sent something since.
+    ///
+    /// If nothing is left, the time of the other side stands alone. That is no
+    /// proof for a password. What this side holds has come from here, so for
+    /// this side it is.
+    fn was_shared(&mut self, side: Side, versions: &[Vec<EntryRef<'_>>; 2]) -> bool {
+        let (this, other) = match side {
+            Side::Local => (0, 1),
+            Side::Remote => (1, 0),
+        };
+        let [Some(now), Some(other_now)] = [this, other].map(|side| versions[side].last()) else {
+            return true;
+        };
+        let answered = [now, other_now].map(Answered::of_entry);
+        if !answered[1].knows_all_of(&answered[0]) {
+            return false;
+        }
+        let together = self.known.together;
+        let is_from_before = |version: &EntryRef<'_>| {
+            let changed = told(version.times.last_modification);
+            changed.is_some() && changed < together
+        };
+        if !versions[other].iter().any(is_from_before) {
+            return side == Side::Local;
+        }
+        let holds = parts(now, &mut self.contents[this]);
+        let contents = &mut self.contents[other];
+        versions[other]
+            .iter()
+            .any(|version| parts(version, contents) == holds)
     }
 
     /// Both hold the same with two times. The library takes the later one. If
@@ -334,8 +401,12 @@ pub(super) fn stays<S>(
     mix: &Mix<S>,
     contents: &mut [Contents; 2],
 ) -> bool {
-    let mut picks = mix.picks.iter();
-    let is_mixed = mix.tags.is_some() || picks.any(|(_, side)| *side == loses);
+    let mut picks = mix.picks.values();
+    // A move that nobody believes stays as a version of its own as well.
+    let moved = entries.map(|entry| entry.times.location_changed);
+    let is_mixed = mix.tags.is_some()
+        || picks.any(|side| *side == loses)
+        || moved.into_iter().flatten().any(is_future_dated);
     history::would_stay(entries, loses, is_mixed, contents)
 }
 
@@ -347,23 +418,37 @@ fn owned(mix: Mix<&str>) -> Mix<String> {
     }
 }
 
-/// The side that hides more, for two that hold the same. The protection of an
-/// attachment or of a usual field is not asked about, and must not get lost.
+/// Whether one of two versions protects something that is open in the other
+/// one, and that nobody has decided on.
+fn covers_more(this: &EntryRef<'_>, other: &EntryRef<'_>) -> bool {
+    let mut fields = this.fields.iter();
+    fields.any(|(key, value)| {
+        let there = other.fields.get(key);
+        value.is_protected()
+            && there.is_some_and(|there| !there.is_protected())
+            && !has_a_cover_of_its_own(key)
+    }) || this.named_attachments().any(|(name, attachment)| {
+        let there = other.attachment_by_name(name);
+        attachment.data.is_protected() && there.is_some_and(|there| !there.data.is_protected())
+    })
+}
+
+/// Which of two spellings of the same both devices take. The other side, if
+/// there is only one.
 fn better_kept(ours: &EntryRef<'_>, theirs: &EntryRef<'_>) -> Side {
-    let hidden = |entry: &EntryRef<'_>| {
-        let fields = entry.fields.values().filter(|value| value.is_protected());
-        let attachments = entry.attachments();
-        let attachments = attachments.filter(|attachment| attachment.data.is_protected());
-        let mut names: Vec<&String> = entry.fields.keys().collect();
+    let spelling = |entry: &EntryRef<'_>| {
+        let mut names: Vec<String> = entry.fields.keys().cloned().collect();
         names.sort_unstable();
-        let names = names.into_iter().cloned().collect::<Vec<_>>();
+        let typing = entry.autotype.as_ref();
         (
-            fields.count() + attachments.count(),
-            entry.tags.clone(),
             names,
+            entry.tags.clone(),
+            typing.map(|typing| typing.data_transfer_obfuscation),
+            entry.override_url.is_some(),
+            entry.quality_check,
         )
     };
-    if hidden(ours) >= hidden(theirs) {
+    if spelling(ours) > spelling(theirs) {
         Side::Local
     } else {
         Side::Remote
@@ -408,6 +493,12 @@ impl Moves {
             earlier: Vec::new(),
             answered: Answered::of_folder(folder),
         }
+    }
+
+    /// Whether one of two people was asked about a deletion and has kept it,
+    /// and the other one has agreed to it.
+    fn is_against(&self, other: &Self) -> bool {
+        self.answered.is_against(&other.answered) || other.answered.is_against(&self.answered)
     }
 
     /// Whether somebody has answered here about the last move of the other
@@ -506,6 +597,11 @@ fn place(
     }
     let later = timestamp_winner(times[0], times[1]);
     let [here, there] = [ours, theirs].map(Moves::of);
+    if here.is_against(&there) {
+        // Also if one of the two is in the trash. Nothing would be lost, but
+        // two people have said opposite things.
+        return Some(Place::Asked(Why::of(times, false)));
+    }
     let (known, is_open) = Moves::ahead([&here, &there], is_open);
     let winner = match known.or(later) {
         Some(winner) if known.is_some() || !is_open || is_live != [true; 2] => winner,
@@ -543,17 +639,29 @@ pub(super) fn place_of_folder(
 ) -> Option<Result<FolderPlan, Why>> {
     let times = [ours, theirs].map(|folder| told(folder.times.location_changed));
     let [here, there] = [ours, theirs].map(Moves::of_folder);
+    if here.is_against(&there) {
+        return Some(Err(Why::of(times, false)));
+    }
     let (known, is_open) = Moves::ahead([&here, &there], is_open);
     if let Some(winner) = known {
         let plan = FolderPlan {
             id: ours.id(),
             winner,
-            is_an_answer: false,
         };
         return (claimed_later(times) != known).then_some(Ok(plan));
     }
     let is_told = timestamp_winner(times[0], times[1]).is_some();
     (is_open || !is_told).then(|| Err(Why::of(times, is_open)))
+}
+
+/// The side that has a folder where it is going to be, or nothing if somebody
+/// has to say it.
+pub(super) fn who_has_the_place([ours, theirs]: [&GroupRef<'_>; 2], is_open: bool) -> Option<Side> {
+    match place_of_folder(ours, theirs, is_open) {
+        Some(Ok(plan)) => Some(plan.winner),
+        Some(Err(_)) => None,
+        None => claimed_later([ours, theirs].map(|folder| told(folder.times.location_changed))),
+    }
 }
 
 impl Why {
@@ -594,16 +702,18 @@ impl Plan {
             let place = match &plan.place {
                 Some(Place::Settled { winner, .. }) => *winner == Side::Local,
                 Some(Place::Same { sends, .. }) => *sends,
-                Some(Place::MovedHere) => true,
                 _ => false,
             };
-            content || place
+            content || place || plan.covers[0]
         };
         self.entries.iter().any(sends)
             || self
                 .folders
                 .iter()
                 .any(|folder| folder.winner == Side::Local)
-            || self.gone.iter().any(|gone| gone.on == Side::Remote)
+            || self
+                .gone
+                .iter()
+                .any(|gone| gone.on == Side::Remote && gone.fate != Fate::Goes)
     }
 }

@@ -187,6 +187,8 @@ pub struct MainView {
     /// Where the three buttons of macOS were put last.
     buttons: Option<Point<Pixels>>,
     menu: Option<OpenMenu>,
+    /// What its rows did when it was opened.
+    offers: Vec<menu::Runs>,
     /// What the open menu is about, while it is that of a row.
     row_menu: Option<menu::RowMenu>,
     shown_menu: Drawn<TheMenu>,
@@ -396,6 +398,7 @@ impl MainView {
             sidebar_shown: true,
             buttons: None,
             menu: None,
+            offers: Vec::new(),
             row_menu: None,
             shown_menu: Drawn::default(),
             keys_wait: None,
@@ -553,6 +556,7 @@ impl MainView {
             sidebar_shown: _,
             buttons: _,
             menu,
+            offers,
             row_menu,
             shown_menu,
             keys_wait,
@@ -596,6 +600,7 @@ impl MainView {
         *editor = None;
         (*cursors, *presses, *mouse_is_down, *pressed_at) = Default::default();
         (*menu, *row_menu, *shown_menu, *keys_wait) = Default::default();
+        offers.clear();
         (*copied, *face, *own_copies, *waiting) = Default::default();
         (*told, *first_star, *deleting) = Default::default();
         (*news, *news_in_short) = Default::default();
@@ -714,12 +719,10 @@ impl MainView {
         if before.question != self.settled.question {
             self.another_question(by_hand, window, cx);
         }
-        // The folder or the vault it was about is gone, or there is nothing to
-        // choose from any more.
-        if self
-            .menu
-            .is_some_and(|menu| self.menu_rows(menu.kind).is_empty())
-        {
+        // The folder or the vault it was about is gone, or there is something else
+        // to choose from by now.
+        self.accounts_follow(cx);
+        if self.has_other_commands() {
             self.menu_goes(by_hand, window, cx);
         }
         // A question belongs to what was on the screen, and that is another

@@ -8,7 +8,7 @@ use crate::app::services::settings::change_in_memory;
 use crate::clipboard::AccessBehavior;
 use crate::clipboard::fake::FakePasteboard;
 use crate::domain::{CustomField, VaultGroup};
-use crate::keepass::merge::{self, Resolutions};
+use crate::keepass::merge::{self, Resolutions, Side};
 use crate::keepass::password_rule::{PasswordRule, RuleKind};
 use crate::keepass::{EntryField, EntryFile, KeePassRepository};
 
@@ -1152,8 +1152,8 @@ impl Bench {
 impl AppState {
     /// A sync brings another copy of the vault on screen, which has none of the
     /// edits that are not saved here. There, somebody has made `change` to the
-    /// entry ten seconds later, so that it wins without a question. The file
-    /// does not get the result by itself.
+    /// entry ten seconds later, so it wins. Where somebody is asked, they take
+    /// the other side. The file does not get the result by itself.
     pub(crate) fn pretend_a_sync_came(
         &mut self,
         entry_id: &str,
@@ -1167,9 +1167,10 @@ impl AppState {
         theirs.change_entry_later(entry_id, change);
         let (ours, theirs) = (document.database(), theirs.database());
         let report = merge::diff(ours, theirs);
-        assert!(!report.needs_a_decision(), "it would ask: {report:?}");
-        let merged = merge::apply_picks(ours, theirs, &Resolutions::default(), &report);
-        let (merged, picks) = (merged.expect("a merge"), Resolutions::default());
+        let asked = report.conflicts.iter();
+        let picks = asked.map(|it| (it.id.clone(), Side::Remote)).collect();
+        let picks = Resolutions::for_entries(picks);
+        let merged = merge::apply_picks(ours, theirs, &picks, &report).expect("a merge");
         let merged = document.answered(merged, theirs, &picks, document.known_icons());
         let (path, session) = (path.clone(), self.active_vault_session_id);
         let session = session.expect("an open vault");

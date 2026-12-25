@@ -27,7 +27,7 @@ const EVERY: [About; 5] = [
     About::Deleted,
 ];
 
-struct Open {
+struct StillOpen {
     ours: Database,
     theirs: Database,
     id: EntryId,
@@ -35,7 +35,7 @@ struct Open {
     first: Question,
 }
 
-impl Open {
+impl StillOpen {
     fn new(ours: Database, theirs: Database, id: EntryId) -> Self {
         let mut known = Known {
             together: Some(at(2)),
@@ -142,7 +142,7 @@ fn icon_of(db: &Database, id: EntryId) -> Option<Icon> {
 #[test]
 fn a_star_is_not_what_is_asked_about() {
     for about in EVERY {
-        let mut open = Open::about(about);
+        let mut open = StillOpen::about(about);
         star(&mut open.ours, open.id, 10);
         open.is_as_before(&format!("{about:?}"));
         for side in [Side::Local, Side::Remote] {
@@ -167,7 +167,7 @@ fn a_star_is_not_what_is_asked_about() {
 #[test]
 fn an_icon_is_not_what_is_asked_about() {
     for about in EVERY {
-        let mut open = Open::about(about);
+        let mut open = StillOpen::about(about);
         give_icon(&mut open.ours, open.id, 10);
         open.is_as_before(&format!("{about:?}"));
         for side in [Side::Local, Side::Remote] {
@@ -186,7 +186,7 @@ fn a_star_is_not_asked_about_after_a_start_of_the_app() {
     set(&mut ours, id, 5, fields::URL, "ours");
     set(&mut theirs, id, 5, fields::URL, "theirs");
     star(&mut ours, id, 10);
-    let known = Known::new(None, [Thing::Entry(id.uuid())]);
+    let known = Known::new(None, [(Thing::Entry(id.uuid()), CONTENT)]);
     assert_eq!(diff(&ours, &theirs).questions(), []);
     let question = asked(&ours, &theirs, &known);
     assert_eq!(whats(&question), [What::Website]);
@@ -194,6 +194,41 @@ fn a_star_is_not_asked_about_after_a_start_of_the_app() {
         question.content.expect("a reason").reason,
         Reason::StillOpen
     );
+}
+
+/// Two people have put an entry into two folders in one second. While that is
+/// open, one of them writes a note, and one of them moves it on.
+#[test]
+fn a_note_does_not_close_a_question_about_the_folder() {
+    let (mut base, id) = vault();
+    let [one, two, three] = ["One", "Two", "Three"].map(|name| {
+        let mut root = base.root_mut();
+        let mut folder = root.add_group();
+        folder.name = name.into();
+        folder.times.last_modification = Some(at(0));
+        folder.times.location_changed = Some(at(0));
+        folder.id()
+    });
+    let (mut ours, mut theirs) = (base.clone(), base);
+    relocate(&mut ours, id, 5, one);
+    relocate(&mut theirs, id, 5, two);
+    assert_eq!(
+        whats(&asked(&ours, &theirs, &Known::default())),
+        [What::Folder]
+    );
+    relocate(&mut theirs, id, 8, three);
+    assert_eq!(diff(&ours, &theirs).questions(), []);
+
+    let known = Known::new(None, [(Thing::Entry(id.uuid()), PLACE)]);
+    for is_here in [true, false] {
+        let (mut ours, mut theirs) = (ours.clone(), theirs.clone());
+        let noted = if is_here { &mut ours } else { &mut theirs };
+        set(noted, id, 9, fields::NOTES, "a note");
+        assert_eq!(whats(&asked(&ours, &theirs, &known)), [What::Folder]);
+        let merged = answered(&ours, &theirs, &known, Side::Local);
+        assert_eq!(merged.entry(id).expect("it").parent().id(), one);
+        assert_eq!(value(&merged, id, fields::NOTES), "a note");
+    }
 }
 
 /// All that differs is one question where no common version is left, and the
@@ -228,11 +263,9 @@ fn an_icon_is_asked_about_on_its_own() {
 #[test]
 fn a_move_is_not_what_is_asked_about() {
     for about in EVERY {
-        let mut open = Open::about(about);
+        let mut open = StillOpen::about(about);
         let to = open.ours.root().id();
         relocate(&mut open.ours, open.id, 10, to);
-        // Nobody asks about the folder, so this is no answer to anything.
-        open.known.moved_here(&open.first);
         open.is_as_before(&format!("{about:?}"));
         let merged = open.answered(Side::Local);
         assert_eq!(folder_of(&merged, open.id), to, "{about:?}");
@@ -246,7 +279,7 @@ fn a_move_is_not_what_is_asked_about() {
 
 /// Two folders for one entry. The time of the other one is the same, one that
 /// nobody believes, none, or a known one.
-fn two_folders(there: Option<i64>, with_a_password: bool) -> (Open, GroupId) {
+fn two_folders(there: Option<i64>, with_a_password: bool) -> (StillOpen, GroupId) {
     let (mut base, id) = vault();
     let (home, bank) = (add_folder(&mut base, "Home"), add_folder(&mut base, "Bank"));
     let to = add_folder(&mut base, "Later");
@@ -259,55 +292,30 @@ fn two_folders(there: Option<i64>, with_a_password: bool) -> (Open, GroupId) {
         set(&mut ours, id, 6, fields::PASSWORD, "ours");
         set(&mut theirs, id, 7, fields::PASSWORD, "theirs");
     }
-    (Open::new(ours, theirs, id), to)
+    (StillOpen::new(ours, theirs, id), to)
 }
 
+/// It just happens. The question stays, with the new folder.
 #[test]
-fn moving_what_only_its_folder_is_asked_about_is_the_answer() {
+fn moving_what_is_asked_for_its_folder_is_no_answer() {
     for there in [Some(5), Some(FAR_AHEAD), None] {
-        let (mut open, to) = two_folders(there, false);
-        assert_eq!(whats(&open.first), [What::Folder]);
-        relocate(&mut open.ours, open.id, 10, to);
-        open.known.moved_here(&open.first);
-        // Also when something else is compared in between.
-        open.known
-            .keep(&compare(&open.ours, &open.theirs, &open.known));
-        let merged = open.is_settled();
-        assert_eq!(folder_of(&merged, open.id), to, "{there:?}");
-
-        // The other side has moved it once more since. That is news.
-        let mut later = open.theirs.clone();
-        let root = later.root().id();
-        relocate(&mut later, open.id, 5, root);
-        later.entry_mut(open.id).expect("it").times.location_changed = there.map(at);
-        if there != Some(5) {
-            let question = asked(&open.ours, &later, &open.known);
-            assert_eq!(whats(&question), [What::Folder], "{there:?}");
+        for (with_a_password, asks) in [
+            (false, vec![What::Folder]),
+            (true, vec![What::Folder, What::Password]),
+        ] {
+            let (mut open, to) = two_folders(there, with_a_password);
+            assert_eq!(whats(&open.first), asks);
+            relocate(&mut open.ours, open.id, 10, to);
+            let question = open.now();
+            assert_eq!(whats(&question), asks, "{there:?}");
+            let changed = question.changed_since(&open.first);
+            assert_eq!((changed.here, changed.there), (true, false), "{there:?}");
+            for (side, is_there) in [(Side::Local, false), (Side::Remote, true)] {
+                let merged = open.answered(side);
+                let folder = folder_of(&merged, open.id);
+                assert_eq!(folder != to, is_there, "{there:?}");
+            }
         }
-    }
-}
-
-#[test]
-fn a_move_answers_only_the_part_about_the_folder() {
-    for there in [Some(5), Some(FAR_AHEAD), None] {
-        let (mut open, to) = two_folders(there, true);
-        assert_eq!(whats(&open.first), [What::Folder, What::Password]);
-        relocate(&mut open.ours, open.id, 10, to);
-        open.known.moved_here(&open.first);
-        // Only on this Mac. The other one has not heard of it.
-        let report = compare(&open.ours, &open.theirs, &open.known);
-        let [question] = report.questions() else {
-            panic!("{there:?}: {:?}", report.questions());
-        };
-        assert_eq!(whats(question), [What::Password], "{there:?}");
-        // An answer from before was about the folder too.
-        let changed = question.changed_since(&open.first);
-        assert_eq!((changed.here, changed.there), (true, false), "{there:?}");
-        open.known
-            .keep(&compare(&open.ours, &open.theirs, &open.known));
-        let merged = open.answered(Side::Remote);
-        assert_eq!(value(&merged, open.id, fields::PASSWORD), "theirs");
-        assert_eq!(folder_of(&merged, open.id), to, "{there:?}");
     }
 }
 
@@ -330,47 +338,57 @@ fn throw_away(db: &mut Database, id: EntryId, minute: i64) {
     relocate(db, id, minute, bin);
 }
 
+/// Whichever was set later stands, and the other one is an earlier version. If
+/// the versions do not say which, the question stays.
 #[test]
-fn an_open_question_ends_in_the_trash_if_nothing_is_lost() {
+fn an_open_question_ends_in_the_trash_if_the_versions_say_who_was_last() {
     for about in EVERY {
-        let mut open = Open::about(about);
+        let mut open = StillOpen::about(about);
         throw_away(&mut open.ours, open.id, 10);
-        if about == About::NoVersions {
+        if !matches!(about, About::Password | About::Deleted) {
+            open.is_as_before(&format!("{about:?}"));
+            for side in [Side::Local, Side::Remote] {
+                let merged = open.answered(side);
+                assert_eq!(folder_of(&merged, open.id), trash(&merged), "{about:?}");
+            }
             continue;
         }
         let merged = open.is_settled();
         let bin = trash(&merged);
         assert_eq!(folder_of(&merged, open.id), bin, "{about:?}");
         if about != About::Deleted {
-            let mut every = passwords_before(&merged, open.id);
-            every.push(value(&merged, open.id, fields::PASSWORD));
-            let has = |password: &str| every.iter().any(|it| it == password);
-            assert!(has("ours") && has("theirs"), "{about:?}");
+            assert_eq!(value(&merged, open.id, fields::PASSWORD), "theirs");
+            let before = passwords_before(&merged, open.id);
+            assert!(before.contains(&"ours".into()), "{about:?}");
         }
     }
-    // Whose folder is asked about is moved by it, and that is the answer.
-    let (mut open, _) = two_folders(Some(FAR_AHEAD), false);
-    throw_away(&mut open.ours, open.id, 10);
-    open.known.moved_here(&open.first);
-    let merged = open.is_settled();
-    assert_eq!(folder_of(&merged, open.id), trash(&merged));
+    // If its folder was asked about, the later move wins. If nobody believes
+    // the time of the other one, it stays where everybody can see it.
+    for (there, is_thrown_away) in [(5, true), (FAR_AHEAD, false)] {
+        let (mut open, _) = two_folders(Some(there), false);
+        throw_away(&mut open.ours, open.id, 10);
+        let from = [&open.theirs, &open.ours][usize::from(is_thrown_away)];
+        let merged = open.is_settled();
+        assert_eq!(folder_of(&merged, open.id), folder_of(from, open.id));
+    }
 }
 
-/// The vault keeps none, or just one, and that is the other one.
+/// The vault keeps none. With one, that says that ours was there before theirs
+/// was set.
 #[test]
 fn a_question_stays_open_in_the_trash_if_the_other_version_would_be_gone() {
-    for limit in [0, 1] {
+    for limit in [0, 2] {
         let (mut base, id) = vault();
         base.meta.history_max_items = Some(limit);
         let (mut ours, mut theirs) = (base.clone(), base);
         set(&mut ours, id, 5, fields::PASSWORD, "ours");
         set(&mut theirs, id, 6, fields::PASSWORD, "theirs");
-        let mut open = Open::new(ours, theirs, id);
+        let mut open = StillOpen::new(ours, theirs, id);
         throw_away(&mut open.ours, id, 10);
-        if limit == 1 {
+        if limit == 2 {
             let merged = open.is_settled();
-            assert_eq!(value(&merged, id, fields::PASSWORD), "ours");
-            assert_eq!(passwords_before(&merged, id), ["theirs"]);
+            assert_eq!(value(&merged, id, fields::PASSWORD), "theirs");
+            assert!(passwords_before(&merged, id).contains(&"ours".into()));
             continue;
         }
         open.is_as_before(&format!("{limit}"));
@@ -386,7 +404,7 @@ fn a_question_stays_open_in_the_trash_if_the_other_version_would_be_gone() {
 /// other one throws the entry away.
 #[test]
 fn in_the_trash_a_password_that_would_be_gone_is_asked_about() {
-    for limit in [0, 1, 10] {
+    for limit in [0, 2, 10] {
         let (mut base, id) = vault();
         base.meta.history_max_items = Some(limit);
         let (mut ours, mut theirs) = (base.clone(), base);
@@ -400,7 +418,8 @@ fn in_the_trash_a_password_that_would_be_gone_is_asked_about() {
         if limit > 0 {
             assert_eq!(compare(&ours, &theirs, &known).questions(), []);
             let merged = without_a_word(&ours, &theirs, id);
-            assert!(passwords_before(&merged, id).contains(&"ours".into()));
+            assert_eq!(value(&merged, id, fields::PASSWORD), "ours");
+            assert!(passwords_before(&merged, id).contains(&"theirs".into()));
             continue;
         }
         let question = asked(&ours, &theirs, &known);
@@ -423,7 +442,7 @@ fn in_the_trash_a_password_that_would_be_gone_is_asked_about() {
 #[test]
 fn deleting_for_good_asks_about_the_deletion() {
     for about in EVERY {
-        let mut open = Open::about(about);
+        let mut open = StillOpen::about(about);
         delete_for_good(&mut open.ours, open.id, 10);
         if about == About::Deleted {
             // Gone on both sides.
@@ -446,21 +465,21 @@ fn deleting_for_good_asks_about_the_deletion() {
 #[test]
 fn a_change_to_what_is_asked_drops_the_answer() {
     for about in EVERY {
-        let changed = |open: &Open| {
+        let changed = |open: &StillOpen| {
             let changed = open.now().changed_since(&open.first);
             (changed.here, changed.there)
         };
-        let mut open = Open::about(about);
+        let mut open = StillOpen::about(about);
         set(&mut open.ours, open.id, 10, fields::PASSWORD, "another");
         assert_eq!(changed(&open), (true, false), "{about:?}");
         if about != About::Deleted {
-            let mut open = Open::about(about);
+            let mut open = StillOpen::about(about);
             set(&mut open.theirs, open.id, 10, fields::PASSWORD, "another");
             assert_eq!(changed(&open), (false, true), "{about:?}");
         }
     }
     // Something that differs since then, and no time that tells.
-    let mut open = Open::about(About::OneTime);
+    let mut open = StillOpen::about(About::OneTime);
     for (db, value) in [(&mut open.ours, "ours"), (&mut open.theirs, "theirs")] {
         set(db, open.id, 10, fields::NOTES, value);
     }
@@ -503,10 +522,11 @@ fn a_folder_that_is_moved_or_renamed_meanwhile() {
         let mut work = ours.group_mut(id).expect("it");
         work.move_to(to).expect("a folder");
         work.times.location_changed = Some(at(10));
-        known.moved_here(&first);
-        let report = compare(&ours, &theirs, &known);
-        assert_eq!(report.questions(), [], "{there:?}");
-        let merged = apply(&ours, &theirs, &Answers::default(), &report).expect("the merge");
+        let now = asked(&ours, &theirs, &known);
+        assert_eq!(whats(&now), [What::Folder], "{there:?}");
+        let changed = now.changed_since(&first);
+        assert_eq!((changed.here, changed.there), (true, false), "{there:?}");
+        let merged = answered(&ours, &theirs, &known, Side::Local);
         for db in [&merged, &apply_diff(&theirs, &merged)] {
             let work = db.group(id).expect("it");
             assert_eq!(work.name, "Office", "{there:?}");
@@ -519,4 +539,35 @@ fn apply_diff(ours: &Database, theirs: &Database) -> Database {
     let report = diff(ours, theirs);
     assert_eq!(report.questions(), []);
     apply(ours, theirs, &Answers::default(), &report).expect("the merge")
+}
+
+/// What a time has settled is not asked about, because something else is.
+#[test]
+fn a_note_that_time_has_settled_is_not_asked_about_with_the_password() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    for (db, minute, value) in [(&mut ours, 5, "ours"), (&mut theirs, 6, "theirs")] {
+        change(db, id, minute, |entry| {
+            entry.set_protected(fields::PASSWORD, value);
+            entry.set_unprotected(fields::NOTES, value);
+        });
+    }
+    let open = StillOpen::new(ours, theirs, id);
+    assert_eq!(whats(&open.first), [What::Password]);
+    open.is_as_before("with a note");
+}
+
+/// Of a question nobody has answered only the id is written down. An icon is
+/// not worth a question then either.
+#[test]
+fn an_icon_is_not_asked_about_after_a_start_of_the_app() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    for (db, minute, value, icon) in [(&mut ours, 5, "ours", 3), (&mut theirs, 6, "theirs", 4)] {
+        set(db, id, minute, fields::URL, value);
+        db.entry_mut(id).expect("it").set_icon_builtin(icon);
+    }
+    let known = Known::new(None, [(Thing::Entry(id.uuid()), CONTENT)]);
+    let question = asked(&ours, &theirs, &known);
+    assert_eq!(whats(&question), [What::Website]);
 }

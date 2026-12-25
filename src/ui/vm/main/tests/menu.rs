@@ -193,6 +193,8 @@ fn nothing_is_only_in_the_menu_of_a_row() {
         CommandId::TRASH_DELETE_FOREVER,
         CommandId::VAULT_SHOW,
         CommandId::VAULT_UNLOCK,
+        // The foot of the sidebar, for the vault that is shown.
+        CommandId::VAULT_SIGN_IN,
     ];
     let mut seen = 0;
     for spec in commands() {

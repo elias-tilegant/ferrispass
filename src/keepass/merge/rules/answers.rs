@@ -2,9 +2,11 @@
 //! question, and nobody is asked the same twice. One test for each way in
 //! which the versions alone do not say it.
 
-use super::*;
+use keepass::db::{CustomDataItem, CustomDataValue};
 
-const NOBODY_KNOWS: fn() -> Known = Known::default;
+use super::answered::seconds;
+use super::common::told;
+use super::*;
 
 /// "ours" at 5, "theirs" at 6.
 fn two_passwords(limit: Option<isize>) -> (Database, Database, EntryId) {
@@ -95,8 +97,9 @@ fn the_second_an_answer_was_given_in_says_nothing() {
     }
 }
 
-/// Two people who have said the same have made one version, whatever their
-/// clocks say.
+/// Two people who have said the same hold the same, and nobody is asked. Their
+/// two versions have two times. So a change to one of them, before they have
+/// come together, is asked about once more.
 #[test]
 fn the_same_answer_twice_is_one() {
     for limit in [0, 1, 10] {
@@ -108,7 +111,8 @@ fn the_same_answer_twice_is_one() {
         for (one, two) in [(&here, &there), (&there, &here)] {
             let mut one = one.clone();
             set(&mut one, id, 40, fields::PASSWORD, "newer");
-            let merged = without_a_word(&one, two, id);
+            is_asked_about_its_password(&one, two, id, &format!("{limit}"));
+            let merged = answered(&one, two, &NOBODY_KNOWS(), Side::Local);
             assert_eq!(value(&merged, id, fields::PASSWORD), "newer", "{limit}");
         }
     }
@@ -170,20 +174,52 @@ fn an_answer_that_has_lost_its_version_is_still_known() {
 /// as is believed when it is ahead.
 #[test]
 fn the_time_of_the_last_exchange_is_held_against_two_clocks() {
-    let (ours, theirs, id) = two_passwords(Some(0));
     let questions = |ours: &Database, theirs: &Database, together| {
         let known = Known::new(Some(at(together)), []);
         compare(ours, theirs, &known).questions().len()
     };
+    // The move has made a version with a time the other side does not know.
+    // It is all that is left of what both had.
+    let (mut base, id) = vault();
+    base.meta.history_max_items = Some(1);
+    set(&mut base, id, 5, fields::PASSWORD, "second");
+    let mut changed = base.clone();
+    let root = changed.root().id();
+    relocate(&mut changed, id, 8, root);
+    set(&mut changed, id, 40, fields::PASSWORD, "third");
+    history::enforce_limits(&mut changed);
     // Not changed here since then, so the other one is newer.
-    assert_eq!(questions(&ours, &theirs, 6), 0);
+    assert_eq!(questions(&base, &changed, 5), 1);
+    assert_eq!(questions(&base, &changed, 6), 0);
     // Not changed there, by a clock that is a few minutes behind perhaps.
-    assert_eq!(questions(&theirs, &ours, 6), 1);
-    assert_eq!(questions(&theirs, &ours, 5), 1);
+    assert_eq!(questions(&changed, &base, 15), 1);
+    assert_eq!(questions(&changed, &base, 16), 0);
+}
+
+/// The other side says by its time alone that it has not changed since the last
+/// exchange. A third device can have sent an older change after it, and a clock
+/// can have been wrong. If nothing from before that is left here to say so, a
+/// password would go without a word. That is so in a vault that keeps no
+/// versions, whatever the time is.
+#[test]
+fn a_time_nothing_confirms_does_not_replace_a_password() {
+    let (ours, theirs, id) = two_passwords(Some(0));
     let mut later = theirs;
     set(&mut later, id, 20, fields::PASSWORD, "theirs");
-    assert_eq!(questions(&later, &ours, 15), 1);
-    assert_eq!(questions(&later, &ours, 16), 0);
+    for minute in [6, 16, 19] {
+        let known = Known::new(Some(at(minute)), []);
+        let report = compare(&later, &ours, &known);
+        assert_eq!(report.questions().len(), 1, "{minute}");
+        // What is here has come from here. If that is older, it was not changed.
+        assert_eq!(compare(&ours, &later, &known).questions(), [], "{minute}");
+    }
+    // A note goes by its time.
+    let (mut ours, id) = vault();
+    ours.meta.history_max_items = Some(0);
+    let theirs = ours.clone();
+    set(&mut ours, id, 20, fields::NOTES, "a note");
+    let report = compare(&ours, &theirs, &Known::new(Some(at(16)), []));
+    assert_eq!(report.questions(), []);
 }
 
 /// 0.9.6 brings the marker along and can leave out the version. A question too
@@ -262,4 +298,244 @@ fn an_answer_about_a_folder_holds_as_well() {
             assert_eq!(report.questions().len(), 2, "{ahead}, {minute}");
         }
     }
+}
+
+/// Two people have answered one question in two ways. One of them has got the
+/// same content from another device since, with the time it was given there. An
+/// earlier answer has that time, and everybody knows it.
+#[test]
+fn an_answer_counts_although_its_version_has_another_time_now() {
+    let (ours, theirs, id) = two_passwords(Some(0));
+    let mut third = theirs.clone();
+    set(&mut third, id, 7, fields::PASSWORD, "third");
+    // The same answer to the first question, given twice.
+    let [first, again] = [20, 60].map(|at| answered_at(at, &ours, &theirs, Side::Local));
+    let one = answered_at(50, &third, &first, Side::Local);
+    let two = answered_at(55, &first, &third, Side::Local);
+    let two = without_a_word(&two, &again, id);
+    let time = |db: &Database| db.entry(id).expect("it").times.last_modification;
+    assert_eq!(time(&two), time(&again));
+    is_asked_about_its_password(&one, &two, id, "two answers");
+    // Not by the time of the last exchange either.
+    for minute in [52, 57, 58, 65] {
+        let known = Known::new(Some(at(minute)), []);
+        for (here, there) in [(&one, &two), (&two, &one)] {
+            let report = compare(here, there, &known);
+            assert_eq!(report.questions().len(), 1, "{minute}");
+        }
+    }
+}
+
+/// Two answers of one second have made two versions of one time. When the next
+/// question is answered in two ways, that time says nothing about what it was.
+#[test]
+fn two_answers_to_what_two_answers_of_one_second_have_made_are_asked_about() {
+    let (mut ours, mut theirs, id) = two_passwords(Some(1));
+    for (db, minute, pin) in [(&mut ours, 5, "1234"), (&mut theirs, 6, "5678")] {
+        change(db, id, minute, |entry| entry.set_protected("PIN", pin));
+    }
+    let [mut one, two] =
+        [Side::Local, Side::Remote].map(|side| answered_at(6, &ours, &theirs, side));
+    set(&mut one, id, 9, fields::PASSWORD, "newer");
+    let here = answered_at(20, &one, &two, Side::Local);
+    let there = answered_at(30, &one, &two, Side::Remote);
+    for (here, there) in [(&here, &there), (&there, &here)] {
+        let question = asked(here, there, &NOBODY_KNOWS());
+        let both = [What::Password, What::Own("PIN".into())];
+        assert_eq!(whats(&question), both);
+    }
+}
+
+/// The vault keeps no versions, so an answer is known by its time only. Somebody
+/// who has not heard of it changes the password in the same second.
+#[test]
+fn a_change_in_the_second_of_an_answer_is_not_that_answer() {
+    let (ours, theirs, id) = two_passwords(Some(0));
+    let mut decided = answered_at(20, &ours, &theirs, Side::Local);
+    let that_second = decided.entry(id).expect("it").times.last_modification;
+    let root = decided.root().id();
+    relocate(&mut decided, id, 21, root);
+    let mut changed = theirs;
+    set(&mut changed, id, 20, fields::PASSWORD, "new");
+    let mut entry = changed.entry_mut(id).expect("it");
+    entry.times.last_modification = that_second;
+    let question = asked(&decided, &changed, &NOBODY_KNOWS());
+    assert_eq!(whats(&question), [What::Password]);
+    // Nothing says which of the two of that second was meant. So the other
+    // device can be asked once more, and then it is settled.
+    for side in [Side::Local, Side::Remote] {
+        let merged = answered_at(40, &decided, &changed, side);
+        let last = answered_at(50, &changed, &merged, Side::Remote);
+        assert_eq!(diff(&merged, &last).questions(), []);
+        let password = |db| value(db, id, fields::PASSWORD);
+        assert_eq!(password(&last), password(&merged));
+    }
+}
+
+/// The other copy with an answer nobody has given.
+fn with_an_invented_answer(theirs: &Database, id: EntryId, text: String) -> Database {
+    let mut theirs = theirs.clone();
+    let item = CustomDataItem {
+        value: Some(CustomDataValue::String(text)),
+        last_modification_time: None,
+    };
+    let key = format!("FerrisPass.Answer.{}", seconds(Some(at(7))));
+    let mut entry = theirs.entry_mut(id).expect("it");
+    entry.custom_data.insert(key, item);
+    drop(entry);
+    theirs
+}
+
+/// No version has such a time, so nobody can have decided about it.
+#[test]
+fn an_answer_with_a_time_no_version_can_have_says_nothing() {
+    let (ours, theirs, id) = two_passwords(Some(0));
+    let here = seconds(told(ours.entry(id).expect("it").times.last_modification));
+    for time in [i64::MIN, -1, 253_402_300_800, i64::MAX] {
+        for text in [
+            format!("took {time} against {here}"),
+            format!("took 1 against 2 took {time} against {here}"),
+        ] {
+            let theirs = with_an_invented_answer(&theirs, id, text.clone());
+            is_asked_about_its_password(&ours, &theirs, id, &text);
+        }
+    }
+}
+
+/// Whoever can write into the vault can say that somebody has decided, and
+/// nothing tells that from a real answer. What it replaces stays among the
+/// earlier versions. A vault that keeps none has nothing left of it.
+#[test]
+fn an_invented_answer_that_could_be_real_counts_as_one() {
+    for (limit, stays) in [(10, true), (0, false)] {
+        let (ours, theirs, id) = two_passwords(Some(limit));
+        let [here, there] = [&ours, &theirs]
+            .map(|db| seconds(told(db.entry(id).expect("it").times.last_modification)));
+        let password = value(&ours, id, fields::PASSWORD);
+        let text = format!("took {there} against {here}");
+        let theirs = with_an_invented_answer(&theirs, id, text);
+        let merged = without_a_word(&ours, &theirs, id);
+        assert_ne!(value(&merged, id, fields::PASSWORD), password);
+        assert_eq!(passwords_before(&merged, id).contains(&password), stays);
+    }
+}
+
+/// Two copies with different damage in the plugin data. They settle it once
+/// and have nothing to write after that.
+#[test]
+fn what_nobody_can_read_does_not_go_back_and_forth() {
+    let damaged = |db: &Database, id, word: &str| {
+        let mut db = with_an_invented_answer(db, id, format!("took -1 {word}"));
+        // In an earlier version as well, as KeePassXC leaves it.
+        let mut entry = db.entry_mut(id).expect("it");
+        let of_now = entry.custom_data.clone();
+        history::archive(&mut entry);
+        let earlier = entry.history.take().expect("a version");
+        let mut versions = earlier.get_entries().clone();
+        for version in &mut versions {
+            version.custom_data.clone_from(&of_now);
+        }
+        entry.history = Some(history::history_of(versions));
+        drop(entry);
+        db
+    };
+    let (base, id) = vault();
+    let (one, two) = (damaged(&base, id, "one"), damaged(&base, id, "two"));
+    let first = [
+        without_a_word(&one, &two, id),
+        without_a_word(&two, &one, id),
+    ];
+    let second = [
+        without_a_word(&first[0], &first[1], id),
+        without_a_word(&first[1], &first[0], id),
+    ];
+    assert!(first == second, "each has written the damage of the other");
+    let entry = first[0].entry(id).expect("it");
+    let versions = common::line_of(&entry).into_iter();
+    let mut keys = versions.flat_map(|version| version.custom_data.clone().into_keys());
+    assert_eq!(keys.find(|key| key.starts_with("FerrisPass.")), None);
+}
+
+/// Two people have answered a question about the password in two ways. What only
+/// one of them has changed since is no part of that.
+#[test]
+fn what_two_answers_have_in_common_is_not_asked_about() {
+    let (ours, theirs, id) = two_passwords(None);
+    let here = answered_at(20, &ours, &theirs, Side::Local);
+    let mut there = answered_at(30, &ours, &theirs, Side::Remote);
+    change(&mut there, id, 40, |entry| {
+        entry.set_protected("PIN", "1234")
+    });
+    for (one, two) in [(&here, &there), (&there, &here)] {
+        let question = asked(one, two, &NOBODY_KNOWS());
+        assert_eq!(whats(&question), [What::Password]);
+    }
+}
+
+/// Two answers about the password that are not about the same two. The code was
+/// the same in all of what the one had to choose from, so it is no answer about
+/// that.
+#[test]
+fn an_answer_says_nothing_about_what_was_the_same() {
+    let (mut base, id) = vault();
+    let mut entry = base.entry_mut(id).expect("it");
+    entry.set_protected("PIN", "1234");
+    drop(entry);
+    let [mut one, mut two, mut three] = [base.clone(), base.clone(), base];
+    set(&mut one, id, 5, fields::PASSWORD, "one");
+    change(&mut two, id, 10, |entry| {
+        entry.set_protected(fields::PASSWORD, "two");
+        entry.set_protected("PIN", "5678");
+    });
+    set(&mut three, id, 4, fields::PASSWORD, "three");
+    let here = answered_at(20, &one, &three, Side::Local);
+    let there = answered_at(30, &two, &three, Side::Local);
+    for (one, two) in [(&here, &there), (&there, &here)] {
+        let question = asked(one, two, &NOBODY_KNOWS());
+        assert_eq!(whats(&question), [What::Password]);
+    }
+}
+
+/// Two versions of one second, and somebody has taken one of them on each of
+/// two devices. Both answers sound the same, and there are two versions of the
+/// next second. Who decides between those has decided against both.
+#[test]
+fn an_answer_about_two_versions_of_one_second_counts_when_one_has_made_room() {
+    let (mut base, id) = vault();
+    base.meta.history_max_items = Some(1);
+    let (mut ours, mut theirs) = (base.clone(), base);
+    set(&mut ours, id, 5, fields::PASSWORD, "ours");
+    set(&mut theirs, id, 5, fields::PASSWORD, "theirs");
+    let here = answered_at(20, &ours, &theirs, Side::Local);
+    let there = answered_at(30, &ours, &theirs, Side::Remote);
+    for side in [Side::Local, Side::Remote] {
+        let last = answered_at(40, &here, &there, side);
+        for before in [&here, &there] {
+            for (one, two) in [(&last, before), (before, &last)] {
+                assert_eq!(diff(one, two).questions(), [], "{side:?}");
+            }
+            let there = without_a_word(before, &last, id);
+            let password = |db: &Database| value(db, id, fields::PASSWORD);
+            assert_eq!(password(&there), password(&last));
+        }
+    }
+}
+
+/// Somebody has taken a password here, and this vault keeps no versions. So only
+/// the answer still names what the other side has gone on from. The new one from
+/// there can have been here since, and somebody can have gone back.
+#[test]
+fn a_password_an_answer_only_names_is_no_proof() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    set(&mut ours, id, 10, fields::PASSWORD, "taken");
+    set(&mut theirs, id, 5, fields::PASSWORD, "refused");
+    let mut theirs = answered_at(15, &theirs, &ours, Side::Remote);
+    change(&mut theirs, id, 30, |entry| {
+        entry.tags.push("Favorite".into())
+    });
+    theirs.entry_mut(id).expect("it").history = None;
+    set(&mut ours, id, 20, fields::PASSWORD, "newer");
+    let question = asked(&ours, &theirs, &NOBODY_KNOWS());
+    assert_eq!(whats(&question), [What::Password]);
 }

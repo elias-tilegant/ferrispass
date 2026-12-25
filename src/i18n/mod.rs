@@ -179,6 +179,7 @@ const CATALOGUES: &[(&str, &str)] = &[
     ("bundle.yml", include_str!("../../locales/bundle.yml")),
     ("calendar.yml", include_str!("../../locales/calendar.yml")),
     ("common.yml", include_str!("../../locales/common.yml")),
+    ("connect.yml", include_str!("../../locales/connect.yml")),
     (
         "differences.yml",
         include_str!("../../locales/differences.yml"),

@@ -3,15 +3,16 @@
 //! A deletion leaves an id and a time in the file, and that does not say which
 //! version was deleted. Putting something into the trash is a change of its
 //! own, so the time is always later than a change made elsewhere before. So
-//! this app writes down which versions it knew: a marker in the plugin data
-//! of the vault for each deleted entry and folder, with times only. A digest
-//! would be the easier way to name a version, and would let somebody test
-//! guesses against a password that was deleted for good.
+//! this app writes down what it knew then: one record for each deletion, in
+//! the plugin data of the vault, with times only. A digest would be the easier
+//! way to name a version, and would let somebody test guesses against a
+//! password that was deleted for good.
 //!
-//! A marker each, because 0.9.5 carries every marker along and keeps one of
-//! two values under the same key.
+//! One sentence decides: a deletion counts only for what it knew, the version
+//! and the place. What it did not know is asked about, or stays in the trash
+//! if it is in there already. Whoever is asked and keeps it leaves an answer
+//! with the entry, see [`super::answered`].
 
-use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, NaiveDateTime};
@@ -20,129 +21,139 @@ use keepass::db::{
 };
 use uuid::Uuid;
 
+use super::answered::{Answer, Answered, Given, seconds};
 use super::common::told;
+use super::decide::who_has_the_place;
 use super::parts::parts;
 use super::question::{Known, Thing};
-use super::{Contents, Side};
+use super::{Contents, MAX_CLOCK_SKEW, Side, is_future_dated};
 use crate::keepass::document::group_is_within;
 use crate::keepass::history;
 
 const KEY: &str = "FerrisPass.Deleted.";
 
-/// How many markers stay. Every one of them is a line on the page of
+/// How many records stay. Every one of them is a line on the page of
 /// KeePassXC that lists the plugin data of a vault.
 const MOST: usize = 200;
 
-/// How many versions one of them names.
+/// How many earlier versions one of them names.
 const VERSIONS: usize = 20;
 
-/// What is known about the deletions of one entry or folder.
+/// How many words of a record are read. This app writes fewer.
+const WORDS: usize = 100;
+
+/// What was known when an entry or a folder was deleted. All times are as in
+/// the file, with 0 for one that says nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(in crate::keepass) struct Record {
-    /// When it was deleted. The time is what names a deletion: a copy that
-    /// still has the entry and this record has decided to keep it.
-    at: BTreeSet<i64>,
-    /// The version it was at the last deletion. For a folder the time it was
-    /// put there.
-    last: BTreeSet<i64>,
-    /// The times of all versions that were known then, and of their moves.
+    /// When it was deleted. That names the deletion.
+    at: i64,
+    /// When the version was made it had then. A folder has none.
+    version: i64,
+    /// When it was put where it was.
+    moved: i64,
+    /// The times of its earlier versions.
     knew: BTreeSet<i64>,
-    /// At the last deletion it had been thrown away itself, or together with
-    /// the folder it was in.
-    in_trash: Option<Thrown>,
+    /// When those were put where they were.
+    places: BTreeSet<i64>,
+    thrown: Option<Thrown>,
+    /// The deletion this one is the answer to.
+    answers: Option<i64>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// Where it was, if somebody had thrown it away.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Thrown {
-    WithItsFolder,
+    /// In the trash itself.
     Itself,
-}
-
-fn seconds(time: NaiveDateTime) -> i64 {
-    time.and_utc().timestamp()
+    /// In a folder that was in the trash, or went together with it.
+    WithItsFolder,
 }
 
 impl Record {
     /// What this copy of the vault knows of an entry it deletes now.
     pub(in crate::keepass) fn of_entry(entry: &EntryRef<'_>, at: NaiveDateTime) -> Self {
-        let times = |version: &EntryRef<'_>| {
-            let times = [
-                version.times.last_modification,
-                version.times.location_changed,
-            ];
-            times.map(|time| told(time).map(seconds))
-        };
         let earlier = history::oldest_first(entry);
-        let last = times(entry);
-        let knew = earlier.iter().rev().take(VERSIONS).map(times);
+        let latest = || earlier.iter().rev().take(VERSIONS);
+        let knew = latest().map(|version| seconds(version.times.last_modification));
+        let places = latest().map(|version| seconds(version.times.location_changed));
         Self {
-            at: [seconds(at)].into(),
-            last: last[0].into_iter().collect(),
-            knew: knew.chain([last]).flatten().flatten().collect(),
-            in_trash: thrown_away(entry.database(), entry.parent().id()),
+            at: seconds(Some(at)),
+            version: seconds(entry.times.last_modification),
+            moved: seconds(entry.times.location_changed),
+            knew: knew.filter(|time| *time != 0).collect(),
+            places: places.filter(|time| *time != 0).collect(),
+            thrown: thrown_away(entry.database(), entry.parent().id()),
+            answers: None,
         }
     }
 
     /// The same for a folder. It has no earlier versions.
     pub(in crate::keepass) fn of_folder(folder: &GroupRef<'_>, at: NaiveDateTime) -> Self {
-        let put_there = told(folder.times.location_changed).map(seconds);
         let above = folder.parent().map(|parent| parent.id());
         Self {
-            at: [seconds(at)].into(),
-            last: put_there.into_iter().collect(),
-            knew: put_there.into_iter().collect(),
-            in_trash: above.and_then(|above| thrown_away(folder.database(), above)),
-        }
-    }
-
-    /// Somebody has decided to keep what was deleted at this time.
-    fn kept(at: NaiveDateTime) -> Self {
-        Self {
-            at: [seconds(at)].into(),
+            at: seconds(Some(at)),
+            moved: seconds(folder.times.location_changed),
+            thrown: above.and_then(|above| thrown_away(folder.database(), above)),
             ..Self::default()
         }
     }
 
-    fn names(&self, at: NaiveDateTime) -> bool {
-        self.at.contains(&seconds(at))
+    /// It is deleted because the folder is that it is in.
+    pub(in crate::keepass) fn with_its_folder(mut self) -> Self {
+        self.thrown = Some(Thrown::WithItsFolder);
+        self
     }
 
-    fn knew(&self, time: NaiveDateTime) -> bool {
-        self.knew.contains(&seconds(time))
+    /// Somebody was asked about this deletion, and has agreed to it.
+    pub(super) fn as_the_answer_to(mut self, deletion: NaiveDateTime) -> Self {
+        self.answers = Some(seconds(Some(deletion)));
+        self
     }
 
-    fn unite(&mut self, other: &Self) {
-        match self.at.last().cmp(&other.at.last()) {
-            Ordering::Less => {
-                self.last.clone_from(&other.last);
-                self.in_trash = other.in_trash;
-            }
-            Ordering::Equal => {
-                self.last.extend(&other.last);
-                self.in_trash = self.in_trash.max(other.in_trash);
-            }
-            Ordering::Greater => {}
-        }
-        self.at.extend(&other.at);
-        self.knew.extend(&other.knew);
+    fn knew(&self, version: i64) -> bool {
+        version != 0 && (self.version == version || self.knew.contains(&version))
+    }
+
+    /// A clock was ahead that has dated this. So something of an earlier time can
+    /// have come later.
+    fn is_ahead(&self, time: i64) -> bool {
+        let at = DateTime::from_timestamp(time, 0).map(|at| at.naive_utc());
+        time > self.at || at.is_some_and(is_future_dated)
+    }
+
+    /// A move of the second in which a version was made is another thing.
+    fn knew_move(&self, time: i64) -> bool {
+        let is_before = self.places.contains(&time) && !self.is_ahead(self.moved);
+        time != 0 && (self.moved == time || is_before)
+    }
+
+    /// A folder has no earlier versions, so the order has to do.
+    fn knew_folder(&self, moved: i64) -> bool {
+        self.moved == moved || moved < self.moved && !self.is_ahead(self.moved)
     }
 
     /// Words this version does not know are left out, so that a later one can
     /// add some.
-    fn read(text: &str) -> Self {
-        let mut record = Self::default();
+    fn read(at: i64, text: &str) -> Self {
+        let mut record = Self {
+            at,
+            ..Self::default()
+        };
         let mut name = "";
-        for word in text.split_ascii_whitespace() {
+        for word in text.split_ascii_whitespace().take(WORDS) {
             match (name, word.parse::<i64>()) {
-                ("at", Ok(time)) => drop(record.at.insert(time)),
-                ("last", Ok(time)) => drop(record.last.insert(time)),
+                ("version", Ok(time)) => record.version = time,
+                ("moved", Ok(time)) => record.moved = time,
                 ("knew", Ok(time)) => drop(record.knew.insert(time)),
+                ("places", Ok(time)) => drop(record.places.insert(time)),
+                ("answers", Ok(time)) => record.answers = Some(time),
                 (_, Ok(_)) => {}
                 (_, Err(_)) => {
                     name = word;
                     match word {
-                        "trash" => record.in_trash = Some(Thrown::Itself),
-                        "trash-with-folder" => record.in_trash = Some(Thrown::WithItsFolder),
+                        "trash" => record.thrown = Some(Thrown::Itself),
+                        "with-folder" => record.thrown = Some(Thrown::WithItsFolder),
                         _ => {}
                     }
                 }
@@ -152,103 +163,89 @@ impl Record {
     }
 
     fn write(&self) -> String {
-        let mut words: Vec<String> = Vec::new();
-        for (name, times) in [("at", &self.at), ("last", &self.last), ("knew", &self.knew)] {
+        let mut words = vec![format!("version {} moved {}", self.version, self.moved)];
+        for (name, times) in [("knew", &self.knew), ("places", &self.places)] {
             if !times.is_empty() {
                 words.push(name.to_string());
                 words.extend(times.iter().rev().map(i64::to_string));
             }
         }
-        words.extend(self.in_trash.map(|thrown| {
+        words.extend(self.thrown.map(|thrown| {
             let word = match thrown {
                 Thrown::Itself => "trash",
-                Thrown::WithItsFolder => "trash-with-folder",
+                Thrown::WithItsFolder => "with-folder",
             };
             word.to_string()
         }));
+        words.extend(self.answers.map(|deletion| format!("answers {deletion}")));
         words.join(" ")
     }
 }
 
-fn thrown_away(db: &Database, parent: GroupId) -> Option<Thrown> {
+fn thrown_away(db: &Database, above: GroupId) -> Option<Thrown> {
     let bin = db.recycle_bin()?.id();
-    if parent == bin {
+    if above == bin {
         Some(Thrown::Itself)
     } else {
-        group_is_within(db, parent, bin).then_some(Thrown::WithItsFolder)
+        group_is_within(db, above, bin).then_some(Thrown::WithItsFolder)
     }
 }
 
-fn records(db: &Database) -> HashMap<Uuid, Record> {
-    let items = db.meta.custom_data.iter();
-    items
-        .filter_map(|(key, item)| {
-            let id = Uuid::parse_str(key.strip_prefix(KEY)?).ok()?;
-            match &item.value {
-                Some(CustomDataValue::String(text)) => Some((id, Record::read(text))),
-                _ => None,
-            }
-        })
+/// The id and the time in the key of a record.
+fn named_by(key: &str) -> Option<(Uuid, i64)> {
+    let (id, at) = key.strip_prefix(KEY)?.split_once('.')?;
+    let at: i64 = at.parse().ok()?;
+    // Not a time no calendar has. It would push the others out.
+    DateTime::from_timestamp(at, 0)?;
+    Some((Uuid::parse_str(id).ok()?, at))
+}
+
+fn records(db: &Database) -> HashMap<Uuid, Vec<Record>> {
+    let mut records: HashMap<Uuid, Vec<Record>> = HashMap::new();
+    for (key, item) in &db.meta.custom_data {
+        if let Some((id, at)) = named_by(key)
+            && let Some(CustomDataValue::String(text)) = &item.value
+        {
+            records.entry(id).or_default().push(Record::read(at, text));
+        }
+    }
+    records
+}
+
+/// Which deletions the vault knows something of.
+pub(super) fn recorded(db: &Database) -> HashSet<(Uuid, i64)> {
+    db.meta
+        .custom_data
+        .keys()
+        .filter_map(|key| named_by(key))
         .collect()
 }
 
-/// Write down what is known of deletions, next to what the vault knows
-/// already. Only the latest ones stay.
+/// Write down what was known of these deletions.
 pub(in crate::keepass) fn note(db: &mut Database, known: impl IntoIterator<Item = (Uuid, Record)>) {
-    let before = records(db);
-    let mut after = before.clone();
     for (id, record) in known {
-        after.entry(id).or_default().unite(&record);
+        let time = DateTime::from_timestamp(record.at, 0);
+        let item = CustomDataItem {
+            value: Some(CustomDataValue::String(record.write())),
+            last_modification_time: time.map(|time| time.naive_utc()),
+        };
+        let key = format!("{KEY}{id}.{}", record.at);
+        db.meta.custom_data.insert(key, item);
     }
-    let mut latest: Vec<(Option<i64>, Uuid)> = after
-        .iter()
-        .map(|(id, record)| (record.at.last().copied(), *id))
-        .collect();
-    latest.sort_unstable_by(|one, other| other.cmp(one));
-    let stay: HashSet<Uuid> = latest.into_iter().take(MOST).map(|(_, id)| id).collect();
-    for (id, record) in after {
-        let key = format!("{KEY}{id}");
-        if !stay.contains(&id) {
-            db.meta.custom_data.remove(&key);
-        } else if before.get(&id) != Some(&record) {
-            // The time decides which one 0.9.5 keeps, where two copies know
-            // different things: the one of the later deletion.
-            let at = record.at.last().copied();
-            let at = at.and_then(|at| DateTime::from_timestamp(at, 0));
-            let item = CustomDataItem {
-                value: Some(CustomDataValue::String(record.write())),
-                last_modification_time: at.map(|at| at.naive_utc()),
-            };
-            db.meta.custom_data.insert(key, item);
-        }
-    }
+    keep_the_latest(db);
 }
 
-/// Give the merged vault what both sides know, and what was kept in this
-/// merge. The merge has taken one of two different markers under one key.
-pub(super) fn unite(merged: &mut Database, sides: [&Database; 2], gone: &[Gone]) {
-    let kept = gone.iter().filter(|gone| gone.fate != Fate::Goes);
-    let kept = kept.flat_map(Gone::items);
-    let mut kept: Vec<_> = kept
-        .map(|(item, at)| (item.uuid(), Record::kept(at)))
+/// Only the latest records stay. The merge puts those of two vaults together.
+pub(super) fn keep_the_latest(db: &mut Database) {
+    let keys = db.meta.custom_data.keys();
+    let mut every: Vec<(Option<i64>, String)> = keys
+        .filter(|key| key.starts_with(KEY))
+        .map(|key| (named_by(key).map(|(_, at)| at), key.clone()))
         .collect();
-    // What has outlived its deletion by its time is kept as well. A device
-    // that believes another time would delete it again otherwise.
-    for (deleted, holder) in [(sides[0], sides[1]), (sides[1], sides[0])] {
-        for (id, at) in &deleted.deleted_objects {
-            let entry = EntryId::from_uuid(*id);
-            let has = |db: &Database| db.entry(entry).is_some();
-            if let Some(at) = at
-                && has(holder)
-                && !has(deleted)
-                && has(merged)
-            {
-                kept.push((*id, Record::kept(*at)));
-            }
-        }
+    every.sort_unstable_by(|one, other| other.cmp(one));
+    for (_, key) in every.into_iter().skip(MOST) {
+        db.meta.custom_data.remove(&key);
     }
-    let known = sides.map(records).into_iter().flatten();
-    note(merged, known.chain(kept));
 }
 
 /// What can be deleted.
@@ -259,7 +256,7 @@ pub(super) enum Item {
 }
 
 impl Item {
-    fn uuid(self) -> Uuid {
+    pub(super) fn uuid(self) -> Uuid {
         match self {
             Self::Entry(id) => id.uuid(),
             Self::Folder(id) => id.uuid(),
@@ -271,12 +268,28 @@ impl Item {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Fate {
     /// Somebody has to say it.
-    Asked,
-    /// The side that has it knows of the deletion and has decided against it.
+    Asked(News),
+    /// Somebody has decided to keep it.
+    Kept,
+    /// It is in the trash, and holds something the deletion did not know.
     Stays,
-    /// The deletion knew the version the other side has, and that one has a
-    /// later time all the same: a clock was ahead.
+    /// The deletion knew what the other side has, and that has a later time all
+    /// the same: a clock was ahead.
     Goes,
+}
+
+/// What a deletion did not know. Neither, if somebody has decided to keep it
+/// and somebody else that it goes, or if it was asked about before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct News {
+    pub version: bool,
+    pub place: bool,
+}
+
+impl News {
+    fn is_any(self) -> bool {
+        self.version || self.place
+    }
 }
 
 /// Something one side has deleted for good and the other one still has, and
@@ -295,7 +308,13 @@ pub(super) struct Gone {
 
 impl Gone {
     pub(super) fn is_asked(&self) -> bool {
-        self.fate == Fate::Asked
+        matches!(self.fate, Fate::Asked(_))
+    }
+
+    /// If it has stayed in the trash, what it is and the deletion.
+    pub(super) fn has_stayed(&self) -> Option<(Uuid, i64)> {
+        let deletion = (self.item.uuid(), seconds(Some(self.at)));
+        (self.fate == Fate::Stays).then_some(deletion)
     }
 
     pub(super) fn thing(&self) -> Thing {
@@ -305,8 +324,22 @@ impl Gone {
         }
     }
 
-    fn items(&self) -> impl Iterator<Item = (Item, NaiveDateTime)> + '_ {
+    pub(super) fn items(&self) -> impl Iterator<Item = (Item, NaiveDateTime)> + '_ {
         std::iter::once((self.item, self.at)).chain(self.along.iter().copied())
+    }
+
+    /// Write down what somebody has said about it, for each thing in it.
+    pub(super) fn answer(&self, goes: bool, given: &mut Given) {
+        let now = super::resolution_time([Some(self.at)]);
+        given.extend(self.items().map(|(item, at)| {
+            let at = Some(seconds(Some(at)));
+            let answer = Answer {
+                kept: at.filter(|_| !goes),
+                gone: at.filter(|_| goes),
+                ..Answer::default()
+            };
+            (item.uuid(), now, answer)
+        }));
     }
 }
 
@@ -315,12 +348,8 @@ struct Search<'a> {
     holder: &'a Database,
     other: &'a Database,
     on: Side,
-    kept: HashMap<Uuid, Record>,
-    deleted: HashMap<Uuid, Record>,
+    deleted: HashMap<Uuid, Vec<Record>>,
     known: &'a Known,
-    /// The side that has it has seen that the other one threw a folder away:
-    /// it has one in its own trash that is deleted there or in the trash too.
-    saw_a_folder_go: bool,
 }
 
 /// Everything that needs more than its time.
@@ -330,20 +359,13 @@ pub(super) fn gone(local: &Database, remote: &Database, known: &Known) -> Vec<Go
         if other.deleted_objects.is_empty() {
             continue;
         }
-        let mut search = Search {
+        let search = Search {
             holder,
             other,
             on,
-            kept: records(holder),
             deleted: records(other),
             known,
-            saw_a_folder_go: false,
         };
-        search.saw_a_folder_go = holder.iter_all_groups().any(|folder| {
-            let id = folder.id();
-            let is_gone = other.deleted_objects.contains_key(&id.uuid());
-            search.is_in_trash(id) && (is_gone || thrown_away(other, id).is_some())
-        });
         search.run(&mut found);
     }
     found
@@ -353,31 +375,31 @@ impl Search<'_> {
     fn run(&self, found: &mut Vec<Gone>) {
         let mut contents = Contents::default();
         let mut covered: HashSet<Uuid> = HashSet::new();
-        let mut next: Vec<GroupId> = vec![self.holder.root().id()];
+        // Not the top one. Nobody can delete it, whatever the file says.
+        let top = self.holder.root();
+        let mut next: Vec<GroupId> = top.groups().map(|folder| folder.id()).collect();
         // From above, so a folder is asked about before the ones in it.
         while let Some(id) = next.pop() {
             let Some(folder) = self.holder.group(id) else {
                 continue;
             };
-            let fate = self.deleted_at(id.uuid(), self.other.group(id).is_some());
-            let fate = fate.and_then(|at| {
-                let is_open = self.known.open.contains(&Thing::Folder(id.uuid()));
-                Some((at, self.folder(&folder, at, is_open)?))
-            });
+            let at = self.deleted_at(id.uuid(), self.other.group(id).is_some());
+            let fate = at.and_then(|at| Some((at, self.folder(&folder, at)?)));
             if let Some((at, fate)) = fate {
-                let mut along = Vec::new();
-                if fate == Fate::Asked {
-                    self.below(&folder, &mut along);
-                    covered.extend(along.iter().map(|(item, _)| item.uuid()));
-                }
-                found.push(Gone {
+                let mut gone = Gone {
                     item: Item::Folder(id),
                     on: self.on,
                     at,
                     fate,
-                    along,
-                });
-                if fate == Fate::Asked {
+                    along: Vec::new(),
+                };
+                let is_asked = gone.is_asked();
+                if is_asked {
+                    self.below(&folder, &mut gone.along);
+                    covered.extend(gone.along.iter().map(|(item, _)| item.uuid()));
+                }
+                found.push(gone);
+                if is_asked {
                     continue;
                 }
             }
@@ -385,14 +407,11 @@ impl Search<'_> {
         }
         for entry in self.holder.iter_all_entries() {
             let id = entry.id().uuid();
-            let Some(at) = self.deleted_at(id, self.other.entry(entry.id()).is_some()) else {
+            let at = self.deleted_at(id, self.other.entry(entry.id()).is_some());
+            let Some(at) = at.filter(|_| !covered.contains(&id)) else {
                 continue;
             };
-            if covered.contains(&id) {
-                continue;
-            }
-            let is_open = self.known.open.contains(&Thing::Entry(id));
-            let fate = self.entry(&entry, at, is_open, &mut contents);
+            let fate = self.entry(&entry, at, &mut contents);
             found.extend(fate.map(|fate| Gone {
                 item: Item::Entry(entry.id()),
                 on: self.on,
@@ -406,10 +425,6 @@ impl Search<'_> {
     fn deleted_at(&self, id: Uuid, is_there: bool) -> Option<NaiveDateTime> {
         let at = self.other.deleted_objects.get(&id).copied().flatten();
         at.filter(|_| !is_there)
-    }
-
-    fn is_in_trash(&self, folder: GroupId) -> bool {
-        thrown_away(self.holder, folder).is_some()
     }
 
     fn below(&self, folder: &GroupRef<'_>, along: &mut Vec<(Item, NaiveDateTime)>) {
@@ -428,131 +443,275 @@ impl Search<'_> {
         }
     }
 
+    /// What is known of the deletions nobody has decided against here, and the
+    /// record of the last one. That is missing if another program has deleted
+    /// it.
+    fn records<'r>(&'r self, id: Uuid, answered: &Answered, at: i64) -> Option<Records<'r>> {
+        let every = self.deleted.get(&id)?.iter();
+        let every: Vec<&Record> = every.filter(|it| !answered.has_kept(it.at)).collect();
+        let last = every.iter().copied().find(|it| it.at == at)?;
+        Some(Records { every, last })
+    }
+
     /// `None` to leave it to the times.
-    fn folder(&self, folder: &GroupRef<'_>, at: NaiveDateTime, open: bool) -> Option<Fate> {
+    fn folder(&self, folder: &GroupRef<'_>, at: NaiveDateTime) -> Option<Fate> {
         let id = folder.id().uuid();
-        if self.kept.get(&id).is_some_and(|record| record.names(at)) {
-            return Some(Fate::Stays);
+        let answered = Answered::of_folder(folder);
+        let deletion = seconds(Some(at));
+        if answered.has_kept(deletion) {
+            return Some(Fate::Kept);
         }
-        if self.is_in_trash(folder.id()) {
+        let above = folder.parent()?.id();
+        if thrown_away(self.holder, above).is_some() {
             return None;
         }
-        let put_there = told(folder.times.location_changed);
-        let record = self.deleted.get(&id).filter(|record| record.names(at));
-        // A folder has no earlier versions. So its time is all there is to
-        // see that somebody took it out of the trash again.
-        let is_asked = match record {
-            Some(record) => {
-                record.in_trash.is_some()
-                    && put_there.map(seconds) > record.last.last().copied()
-                    && !record.last.is_empty()
-            }
-            None => self
-                .known
-                .together
-                .is_some_and(|together| put_there.is_some_and(|put| put >= together)),
+        let moved = told(folder.times.location_changed);
+        let records = self.records(id, &answered, deletion);
+        let news = News {
+            version: false,
+            place: match &records {
+                Some(records) => {
+                    let every = &records.every;
+                    let knew = |time| every.iter().any(|record| record.knew_folder(time));
+                    !self.is_place_known(records, 0, moved, above, knew)
+                }
+                None => self.is_since(moved),
+            },
         };
-        (is_asked || open).then_some(Fate::Asked)
+        let is_open = self.known.open_about(&Thing::Folder(id)).is_any();
+        let is_against = |records: &Records<'_>| records.are_against(&answered);
+        if news.is_any() || is_open || records.as_ref().is_some_and(is_against) {
+            return Some(Fate::Asked(news));
+        }
+        // A name that was changed after the deletion keeps the folder. One by a
+        // clock that was ahead would do that wherever the folder still is.
+        let changed = told(folder.times.last_modification).filter(|time| is_future_dated(*time));
+        (records.is_some() && moved.max(changed) > Some(at)).then_some(Fate::Goes)
     }
 
     fn entry(
         &self,
         entry: &EntryRef<'_>,
         at: NaiveDateTime,
-        open: bool,
         contents: &mut Contents,
     ) -> Option<Fate> {
         let id = entry.id().uuid();
-        if self.kept.get(&id).is_some_and(|record| record.names(at)) {
-            return Some(Fate::Stays);
+        let answered = Answered::of_entry(entry);
+        let deletion = seconds(Some(at));
+        if answered.has_kept(deletion) {
+            return Some(Fate::Kept);
         }
-        let record = self.deleted.get(&id).filter(|record| record.names(at));
-        if !self.is_in_trash(entry.parent().id()) {
-            let is_asked = match record {
-                Some(record) => self.changed_since(entry, record, contents),
-                None => self.changed_by_time(entry, at),
-            };
-            if is_asked || open {
-                return Some(Fate::Asked);
-            }
-        }
-        // Who has moved it since without a new time for the version wins by
-        // the time of the move.
-        let changed = told(entry.times.last_modification)?;
-        let is_the_last = told(entry.times.location_changed).is_none_or(|moved| moved <= changed);
-        let was_known = record.is_some_and(|record| record.knew(changed));
-        (was_known && is_the_last && changed > at).then_some(Fate::Goes)
-    }
-
-    fn came_out_of_the_trash(&self, entry: &EntryRef<'_>) -> bool {
-        let before = entry.previous_parent_group;
-        before.is_some_and(|folder| self.holder.group(folder).is_some() && self.is_in_trash(folder))
-    }
-
-    /// By the versions the deletion knew.
-    fn changed_since(
-        &self,
-        entry: &EntryRef<'_>,
-        record: &Record,
-        contents: &mut Contents,
-    ) -> bool {
-        let Some(now) = told(entry.times.last_modification) else {
-            return false;
-        };
-        let earlier = history::oldest_first(entry);
-        let times = |version: &EntryRef<'_>| told(version.times.last_modification);
-        let is_known = |version| times(version).is_some_and(|time| record.knew(time));
-        let last_known = earlier.iter().rposition(is_known);
-        // Throwing something away notes the folder it was in, and taking it out
-        // again removes that.
-        let mut since = earlier[last_known.unwrap_or(0)..].iter();
-        let is_restored = entry.previous_parent_group.is_none()
-            && told(entry.times.location_changed).is_some_and(|moved| !record.knew(moved))
-            && since.any(|version| version.previous_parent_group.is_some());
-        if is_restored || self.came_out_of_the_trash(entry) {
-            return true;
-        }
-        let was_last = |time: NaiveDateTime| record.last.contains(&seconds(time));
-        if record.knew(now) {
-            // It is not in the trash. So a program that does not date a move
-            // has taken it out, unless its folder has just not gone here yet,
-            // or has been kept there for something else in it.
-            let folder = entry.parent().id().uuid();
-            let is_out = match record.in_trash {
-                Some(Thrown::Itself) => true,
-                Some(Thrown::WithItsFolder) => {
-                    let is_gone = self.other.deleted_objects.contains_key(&folder);
-                    !is_gone && !self.deleted.contains_key(&folder)
-                }
-                None => false,
-            };
-            return is_out && was_last(now);
-        }
-        let holds_now = parts(entry, contents);
-        // Also what somebody has entered and taken back since is a change.
-        let is_only_moved = last_known.is_some_and(|at| {
-            let mut since = earlier[at..].iter();
-            since.all(|version| parts(version, contents) == holds_now)
-        });
-        if !is_only_moved {
-            return true;
-        }
-        match record.in_trash {
-            Some(Thrown::Itself) => earlier.iter().filter_map(times).any(was_last),
-            Some(Thrown::WithItsFolder) => self.saw_a_folder_go,
-            None => false,
-        }
-    }
-
-    /// Another program has deleted it and has not said what it knew.
-    fn changed_by_time(&self, entry: &EntryRef<'_>, at: NaiveDateTime) -> bool {
+        let above = entry.parent().id();
+        let is_live = thrown_away(self.holder, above).is_none();
         let changed = told(entry.times.last_modification);
         let moved = told(entry.times.location_changed);
-        changed.is_some_and(|changed| changed > at)
-            || self.known.together.is_some_and(|together| {
-                let since = |time: Option<NaiveDateTime>| time.is_some_and(|time| time >= together);
-                since(changed) || (since(moved) && self.came_out_of_the_trash(entry))
-            })
+        let records = self.records(id, &answered, deletion);
+        let news = match &records {
+            Some(records) => {
+                let every = &records.every;
+                let knew = |time| every.iter().any(|record| record.knew_move(time));
+                News {
+                    version: !self.is_version_known(records, entry, contents),
+                    place: !self.is_place_known(records, seconds(changed), moved, above, knew),
+                }
+            }
+            // Another program has deleted it and has not said what it knew. No
+            // time proves nothing, and neither does a deletion of a day nobody
+            // believes.
+            None => News {
+                version: changed.is_none_or(|time| match self.was_so_before(time) {
+                    Some(was_before) => time > at || !was_before,
+                    None => time > at || is_future_dated(at),
+                }),
+                place: self.is_since(moved),
+            },
+        };
+        if !is_live {
+            // Nobody is asked about something in the trash. It was going to
+            // stay there, and does.
+            if news.version || answered.has_stayed(deletion) {
+                return Some(Fate::Stays);
+            }
+        } else {
+            // Also if the deletion names this version. It names a time, and two
+            // versions that are asked about can have been made in one second.
+            let is_open = self.known.open_about(&Thing::Entry(id)).is_any();
+            let is_against = |records: &Records<'_>| records.are_against(&answered);
+            if news.is_any() || is_open || records.as_ref().is_some_and(is_against) {
+                return Some(Fate::Asked(news));
+            }
+        }
+        // The library goes by the times.
+        (records.is_some() && changed.max(moved) > Some(at)).then_some(Fate::Goes)
+    }
+
+    /// Whether this was so when the two copies were last the same. Nothing, if
+    /// nobody knows when that was. The clock of the other device can be behind
+    /// this one by as much as is believed when it is ahead.
+    fn was_so_before(&self, time: NaiveDateTime) -> Option<bool> {
+        let together = self.known.together?;
+        Some(match self.on {
+            Side::Remote => time < together,
+            Side::Local => time < together - MAX_CLOCK_SKEW,
+        })
+    }
+
+    /// Whether this came after the last exchange.
+    fn is_since(&self, time: Option<NaiveDateTime>) -> bool {
+        time.is_some_and(|time| self.was_so_before(time) == Some(false))
+    }
+
+    /// By the versions the deletions knew. A later version that holds the same
+    /// is known too. What somebody has entered and taken back since is not. And
+    /// no time proves nothing.
+    fn is_version_known(
+        &self,
+        records: &Records<'_>,
+        entry: &EntryRef<'_>,
+        contents: &mut Contents,
+    ) -> bool {
+        let Some(changed) = told(entry.times.last_modification) else {
+            return false;
+        };
+        // This copy was the other one then. The limit of the vault can have
+        // taken it away since, with all that were older.
+        let was_the_other = self.on == Side::Remote
+            && self.was_so_before(changed) == Some(true)
+            && !records.name_an_older_one(changed);
+        if was_the_other || records.knew(changed) {
+            return true;
+        }
+        let earlier = history::oldest_first(entry);
+        let time = |version: &EntryRef<'_>| told(version.times.last_modification);
+        let knew = |version| time(version).is_some_and(|time| records.knew(time));
+        let Some(last) = earlier.iter().rposition(knew) else {
+            return false;
+        };
+        let holds_now = parts(entry, contents);
+        let mut since = earlier.iter().enumerate().filter(|(at, version)| {
+            // By a clock that was ahead then, one that was made later can stand
+            // before it.
+            *at >= last || !knew(version) && !records.can_have_dropped(time(version))
+        });
+        since.all(|(_, version)| parts(version, contents) == holds_now)
+    }
+
+    /// Whether the deletions knew that it is where it is. If the place has the
+    /// time it had when it was deleted, and is another one, a program that does
+    /// not date a move has taken it out. Or the time was not believed there:
+    /// then only an earlier version has it, and it is later.
+    fn is_place_known(
+        &self,
+        records: &Records<'_>,
+        version: i64,
+        moved: Option<NaiveDateTime>,
+        above: GroupId,
+        knew: impl Fn(i64) -> bool,
+    ) -> bool {
+        let time = seconds(moved);
+        let is_out = records.every.iter().any(|record| {
+            let is_as_deleted = if time == 0 {
+                record.moved == 0 && record.version == version
+            } else {
+                record.knew_move(time) && record.moved <= time
+            };
+            is_as_deleted
+                && match record.thrown {
+                    Some(Thrown::Itself) => true,
+                    Some(Thrown::WithItsFolder) => !self.is_folder_gone(above, record.at),
+                    None => false,
+                }
+        });
+        // The other copy can have got it since the last exchange from a device
+        // that was offline until then. What came after the last place the
+        // deletion knew was not known.
+        let last = records.every.iter().map(|record| record.moved).max();
+        let is_before = |at| {
+            let can_be_known = self.on == Side::Remote || Some(time) <= last;
+            can_be_known && self.was_so_before(at) == Some(true)
+        };
+        !is_out && moved.is_none_or(|at| knew(time) || is_before(at))
+    }
+
+    /// Whether the folder an entry was in when it was deleted is deleted too, or
+    /// in the trash there and nobody can have taken it out here since.
+    ///
+    /// If it was deleted and somebody has kept it for something else in it, the
+    /// record still says so. That does not count for an entry that was deleted
+    /// later, or if the folder has been moved here since.
+    fn is_folder_gone(&self, folder: GroupId, at: i64) -> bool {
+        let records = self.deleted.get(&folder.uuid());
+        if self.other.group(folder).is_none() {
+            let deleted = &self.other.deleted_objects;
+            return records.is_some() || deleted.contains_key(&folder.uuid());
+        }
+        let here = self.holder.group(folder);
+        let moved = here.map_or(0, |here| seconds(told(here.times.location_changed)));
+        let mut records = records.into_iter().flatten();
+        records.any(|record| record.at >= at && record.knew_folder(moved))
+            || thrown_away(self.other, folder).is_some() && !self.can_be_taken_out(folder)
+    }
+
+    /// Whether this folder, or one it is in, is in another place here than
+    /// there, and is not going to be where it is there.
+    fn can_be_taken_out(&self, folder: GroupId) -> bool {
+        let above = |folder: &GroupRef<'_>| folder.parent().map(|above| above.id());
+        let mut next = Some(folder);
+        while let Some(here) = next.and_then(|id| self.holder.group(id)) {
+            next = above(&here);
+            let Some(there) = self.other.group(here.id()) else {
+                continue;
+            };
+            let sides = match self.on {
+                Side::Remote => [&here, &there],
+                Side::Local => [&there, &here],
+            };
+            let open = self.known.open_about(&Thing::Folder(here.id().uuid()));
+            if above(&there) != next && who_has_the_place(sides, open.place) != Some(self.on) {
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// What is written down about the deletions of one thing.
+struct Records<'r> {
+    every: Vec<&'r Record>,
+    last: &'r Record,
+}
+
+impl<'r> Records<'r> {
+    fn knew(&self, version: NaiveDateTime) -> bool {
+        let version = seconds(Some(version));
+        self.every.iter().any(|record| record.knew(version))
+    }
+
+    /// Whether the limit of the vault can have taken this version away there
+    /// before the deletion: it is older than all that were left. Those of a
+    /// clock that was ahead do not say that.
+    fn can_have_dropped(&self, version: Option<NaiveDateTime>) -> bool {
+        let knew = |record: &'r Record| {
+            let knew = record.knew.iter();
+            knew.filter(|time| !record.is_ahead(**time))
+        };
+        let mut knew = self.every.iter().flat_map(|record| knew(record)).peekable();
+        let version = version.map(|version| seconds(Some(version)));
+        knew.peek().is_some() && version.is_some_and(|version| knew.all(|knew| version < *knew))
+    }
+
+    fn name_an_older_one(&self, than: NaiveDateTime) -> bool {
+        let than = seconds(Some(than));
+        let mut knew = self.every.iter().flat_map(|record| &record.knew);
+        knew.any(|time| *time < than)
+    }
+
+    /// Somebody has kept it here in spite of a deletion, and somebody else has
+    /// agreed to that one.
+    fn are_against(&self, answered: &Answered) -> bool {
+        self.last
+            .answers
+            .is_some_and(|deletion| answered.has_kept(deletion))
     }
 }
 
@@ -564,11 +723,22 @@ pub(super) fn go(sides: [&mut Database; 2], gone: &Gone) {
         Side::Remote => ours,
         Side::Local => theirs,
     };
-    if let Item::Entry(id) = gone.item
-        && let Some(mut entry) = holder.entry_mut(id)
-    {
-        entry.times.last_modification = Some(gone.at);
-        entry.times.location_changed = Some(gone.at);
+    match gone.item {
+        Item::Entry(id) => {
+            if let Some(mut entry) = holder.entry_mut(id) {
+                entry.times.last_modification = Some(gone.at);
+                entry.times.location_changed = Some(gone.at);
+            }
+        }
+        Item::Folder(id) => {
+            if let Some(mut folder) = holder.group_mut(id) {
+                let times = &mut folder.times;
+                times.location_changed = Some(gone.at);
+                if times.last_modification.is_some_and(is_future_dated) {
+                    times.last_modification = Some(gone.at);
+                }
+            }
+        }
     }
 }
 
@@ -592,7 +762,7 @@ pub(super) fn keep(sides: [&mut Database; 2], gone: &Gone, is_dated: bool) {
     for (item, at) in gone.items() {
         // A time nobody believes is not taken over.
         let is_older = |time: Option<NaiveDateTime>| {
-            !super::is_future_dated(at) && told(time).is_none_or(|time| time <= at)
+            !is_future_dated(at) && told(time).is_none_or(|time| time <= at)
         };
         let after = Some(at + chrono::TimeDelta::seconds(1));
         match item {

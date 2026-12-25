@@ -11,7 +11,7 @@ use super::state::QuitWaits;
 use crate::i18n::{Language, current_language};
 use crate::platform::{activation, minimized, named_menus};
 use crate::tr;
-use crate::ui::windows::start;
+use crate::ui::windows::{connect, start};
 
 pub const APP_CONTEXT: &str = "FerrisPass";
 
@@ -570,7 +570,8 @@ pub(crate) fn quit_from_anywhere(cx: &mut App) -> bool {
 /// window in front. The panel may be the window this runs in, so it closes
 /// right after.
 pub(crate) fn close_main_window(cx: &mut App) {
-    if crate::ui::windows::settings::close_in_front(cx)
+    if connect::close_in_front(cx)
+        || crate::ui::windows::settings::close_in_front(cx)
         || crate::ui::windows::about::close_in_front(cx)
     {
         return;
@@ -605,7 +606,7 @@ fn in_the_key_window(cx: &mut App, f: impl Fn(&mut Window, &mut App)) -> bool {
 /// not minimized either. No password and no word of one is on the picture that
 /// the Dock shows.
 pub(crate) fn minimize_main_window(cx: &mut App) {
-    if crate::ui::windows::settings::minimize_in_front(cx) {
+    if connect::minimize_in_front(cx) || crate::ui::windows::settings::minimize_in_front(cx) {
         return;
     }
     in_the_key_window(cx, |window, cx| {

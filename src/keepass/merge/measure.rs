@@ -1,12 +1,15 @@
 //! What comparing and merging a large vault takes. Not a check: the times
 //! belong to a release build and to the Mac it runs on.
 
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 use chrono::{NaiveDateTime, TimeDelta};
-use keepass::db::{Database, Entry, EntryId, History, Times, Value, fields};
+use keepass::db::{
+    CustomDataItem, CustomDataValue, Database, Entry, EntryId, History, Times, Value, fields,
+};
 
-use super::{Resolutions, apply_picks, diff};
+use super::{Answers, Resolutions, Side, apply, apply_picks, diff};
 
 const ENTRIES: usize = 5_000;
 const VERSIONS: i64 = 10;
@@ -99,5 +102,213 @@ fn a_large_vault_is_merged() {
             median(diffs),
             median(merges)
         );
+    }
+}
+
+/// One entry with this many versions.
+fn with_versions(many: usize, kind: Versions) -> [Database; 2] {
+    let start = Times::now() - TimeDelta::days(3_000);
+    let mut db = Database::new();
+    let id = db.root_mut().add_entry().id();
+    [0, 1].map(|side| {
+        let mut db = db.clone();
+        let mut entry = db.entry_mut(id).expect("the entry");
+        let versions = (0..many).map(|number| {
+            let mut version: Entry = (*entry).clone();
+            version.set_unprotected(fields::TITLE, "An entry");
+            let password = match kind {
+                Versions::WithoutATime | Versions::NeverTheSameTime => 0,
+                Versions::InCommon => number,
+                Versions::AllOfOneTime | Versions::Answered => 2 * number + side,
+                Versions::AnsweredAllTheSame => side,
+            };
+            version.set_protected(fields::PASSWORD, format!("not-a-secret-{password}"));
+            let minutes = (2 * number + side) as i64;
+            version.times.last_modification = match kind {
+                Versions::WithoutATime => None,
+                Versions::NeverTheSameTime => Some(start + TimeDelta::minutes(minutes)),
+                Versions::InCommon => Some(start + TimeDelta::minutes(number as i64)),
+                _ => Some(start),
+            };
+            version
+        });
+        let mut history = History::default();
+        for version in versions.collect::<Vec<_>>().into_iter().rev() {
+            history.add_entry(version);
+        }
+        entry.history = Some(history);
+        entry.set_unprotected(fields::TITLE, "An entry");
+        entry.set_protected(fields::PASSWORD, format!("not-a-secret-now-{side}"));
+        if let Versions::Answered | Versions::AnsweredAllTheSame = kind {
+            let time = start.and_utc().timestamp();
+            let item = CustomDataItem {
+                value: Some(CustomDataValue::String(format!(
+                    "took {time} against {time}"
+                ))),
+                last_modification_time: None,
+            };
+            let key = format!("FerrisPass.Answer.{time}");
+            entry.custom_data.insert(key, item);
+        }
+        if let Versions::AnsweredAllTheSame = kind {
+            entry.set_protected(fields::PASSWORD, format!("not-a-secret-{side}"));
+        }
+        entry.times.last_modification = Some(start + TimeDelta::days(100 + side as i64));
+        db
+    })
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Versions {
+    InCommon,
+    WithoutATime,
+    NeverTheSameTime,
+    AllOfOneTime,
+    /// The same, and somebody has written an answer about that time.
+    Answered,
+    AnsweredAllTheSame,
+}
+
+const EVERY: [Versions; 6] = [
+    Versions::InCommon,
+    Versions::WithoutATime,
+    Versions::NeverTheSameTime,
+    Versions::AllOfOneTime,
+    Versions::Answered,
+    Versions::AnsweredAllTheSame,
+];
+
+/// The shortest of three runs, so that something else on this Mac does not
+/// count.
+fn time_for([mut ours, theirs]: [Database; 2]) -> [Duration; 2] {
+    ours.meta.history_max_items = Some(-1);
+    let report = diff(&ours, &theirs);
+    let mut answers = Answers::default();
+    for question in report.questions() {
+        answers.give(question.thing.clone(), Side::Local);
+    }
+    let shortest = |run: &dyn Fn()| {
+        let runs = (0..3).map(|_| {
+            let started = Instant::now();
+            run();
+            started.elapsed()
+        });
+        runs.min().expect("three runs")
+    };
+    let compares = shortest(&|| {
+        diff(&ours, &theirs);
+    });
+    let merges = shortest(&|| {
+        apply(&ours, &theirs, &answers, &report).expect("the merge");
+    });
+    [compares, merges]
+}
+
+/// Ten times as many versions take about ten times as long. If each is held
+/// against each, they take a hundred times as long, and an entry that somebody
+/// has changed every day for years stops the app.
+#[test]
+fn many_versions_take_as_long_as_they_are_many() {
+    for kind in EVERY {
+        is_as_long_as_many(&format!("{kind:?}"), 200, |many| with_versions(many, kind));
+    }
+}
+
+fn is_as_long_as_many(what: &str, few: usize, vaults: impl Fn(usize) -> [Database; 2]) {
+    let [few, many] = [few, 10 * few].map(|many| time_for(vaults(many)));
+    eprintln!("{what}: {few:?} and {many:?}");
+    for (few, many) in few.into_iter().zip(many) {
+        assert!(many < few * 40, "{what}: {few:?} and {many:?}");
+    }
+}
+
+/// What a prepared file can have a hundred thousand of.
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    Fields,
+    /// Each on one side only.
+    OtherFields,
+    PluginData,
+    Settings,
+    Icons,
+}
+
+/// One entry, or the vault itself, with many of a kind that somebody is asked
+/// about.
+fn with_many(many: usize, kind: Kind) -> [Database; 2] {
+    let start = Times::now() - TimeDelta::days(30);
+    let mut db = Database::new();
+    let id = db.root_mut().add_entry().id();
+    let mut icons = Vec::new();
+    if let Kind::Icons = kind {
+        let mut entry = db.entry_mut(id).expect("the entry");
+        let pictures = (0..many).map(|number| number.to_le_bytes().to_vec());
+        icons.extend(pictures.map(|picture| entry.set_icon_custom_new(picture).id()));
+    }
+    [0, 1].map(|side| {
+        let mut db = db.clone();
+        for id in &icons {
+            db.custom_icon_mut(*id).expect("the icon").name = Some(format!("{side}"));
+        }
+        let item = || CustomDataItem {
+            value: Some(CustomDataValue::String(format!("{side}"))),
+            last_modification_time: None,
+        };
+        let mut entry = db.entry_mut(id).expect("the entry");
+        entry.times.last_modification = Some(start);
+        for number in 0..many {
+            let key = format!("Number {number}");
+            match kind {
+                Kind::Fields => entry.set_protected(key, format!("not-a-secret-{side}")),
+                Kind::OtherFields => entry.set_protected(format!("{key} {side}"), "not-a-secret"),
+                Kind::PluginData => drop(entry.custom_data.insert(key, item())),
+                Kind::Settings | Kind::Icons => break,
+            }
+        }
+        if let Kind::Settings = kind {
+            let data = (0..many).map(|number| (format!("Number {number}"), item()));
+            db.meta.custom_data.extend(data);
+        }
+        db
+    })
+}
+
+/// The same for everything else in a vault. Only attachments take longer, the
+/// more there are: for each new one the library looks for a free number from
+/// the first one on.
+#[test]
+fn many_of_one_kind_take_as_long_as_they_are_many() {
+    for kind in [
+        Kind::Fields,
+        Kind::OtherFields,
+        Kind::PluginData,
+        Kind::Settings,
+        Kind::Icons,
+    ] {
+        is_as_long_as_many(&format!("{kind:?}"), 500, |many| with_many(many, kind));
+    }
+}
+
+thread_local! {
+    static LOOKED: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Each time a part of a version is looked at.
+pub(super) fn looked() {
+    LOOKED.set(LOOKED.get() + 1);
+}
+
+/// The same, counted. No other program on this Mac can change that.
+#[test]
+fn no_version_is_looked_at_once_for_each_other_one() {
+    let looks = |many, kind| {
+        let [ours, theirs] = with_versions(many, kind);
+        LOOKED.set(0);
+        diff(&ours, &theirs);
+        LOOKED.get()
+    };
+    for kind in EVERY {
+        let [few, many] = [100, 1_000].map(|many| looks(many, kind));
+        assert!(few > 0 && many < few * 12, "{kind:?}: {few} and {many}");
     }
 }

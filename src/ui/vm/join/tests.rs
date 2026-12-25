@@ -224,7 +224,7 @@ fn without_an_organization_nobody_is_sent_to_the_it() {
         let mut join = at_the_code(join);
         join.browser_says_no();
         let page = german(|| blocked_page(&join));
-        assert_eq!(page.title, "Microsoft hat die Anmeldung abgelehnt");
+        assert_eq!(page.title, "Microsoft lehnt die Anmeldung ab");
         assert!(matches!(page.way, WayOn::Try(rows) if rows.len() == 3));
     }
 }

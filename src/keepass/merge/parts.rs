@@ -98,13 +98,22 @@ pub(super) fn is_usual(key: &str) -> bool {
     USUAL.contains(&key)
 }
 
+/// The counter of a one-time key that has no clock.
+const COUNTER: &str = "HmacOtp-Counter";
+
+/// Whether somebody has decided if this field is hidden. What the others say
+/// about that is up to the program that wrote them.
+pub(super) fn has_a_cover_of_its_own(key: &str) -> bool {
+    matches!(part_of_field(key), Part::Field(key) if !is_usual(key))
+}
+
 /// Which part a field belongs to.
 pub(super) fn part_of_field(key: &str) -> Part<&str> {
     // The counter goes up with every code, so it is not the key.
     let one_time = key == fields::OTP
         || ["TOTP Seed", "TOTP Settings"].contains(&key)
         || key.starts_with("TimeOtp-")
-        || (key.starts_with("HmacOtp-") && key != "HmacOtp-Counter");
+        || (key.starts_with("HmacOtp-") && key != COUNTER);
     if one_time {
         Part::OneTimeKey
     } else if key.starts_with("KPEX_PASSKEY_") {
@@ -238,7 +247,7 @@ pub(super) fn is_secret(part: Part<&str>, versions: &[&EntryRef<'_>]) -> bool {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Mix<S> {
     /// Which side each part that differs comes from.
-    pub picks: Vec<(Part<S>, Side)>,
+    pub picks: BTreeMap<Part<S>, Side>,
     /// The tags, where both sides have changed them. Those changes go
     /// together.
     pub tags: Option<Vec<String>>,
@@ -247,7 +256,7 @@ pub(super) struct Mix<S> {
 impl<S> Default for Mix<S> {
     fn default() -> Self {
         Self {
-            picks: Vec::new(),
+            picks: BTreeMap::new(),
             tags: None,
         }
     }
@@ -259,7 +268,7 @@ impl<S> Mix<S> {
         if self.tags.is_some() {
             return None;
         }
-        let all_from = |side| self.picks.iter().all(|(_, from)| *from == side);
+        let all_from = |side| self.picks.values().all(|from| *from == side);
         [Side::Local, Side::Remote]
             .into_iter()
             .find(|side| all_from(*side))
@@ -270,7 +279,7 @@ impl<S> Mix<S> {
 pub(super) struct Weighed<'a> {
     pub mix: Mix<&'a str>,
     /// What a person has to decide.
-    pub asked: Vec<Part<&'a str>>,
+    pub asked: BTreeSet<Part<&'a str>>,
 }
 
 /// Every part that is not the same on both sides.
@@ -296,27 +305,17 @@ pub(super) fn weigh<'a>(
     secret: &dyn Fn(Part<&str>) -> bool,
     mut about: impl FnMut(Part<&'a str>, bool) -> Option<Story<'a>>,
 ) -> Weighed<'a> {
-    let mut picks: Vec<(Part<&'a str>, Side)> = Vec::new();
+    let mut picks: BTreeMap<Part<&'a str>, Side> = BTreeMap::new();
     let mut tags = None;
-    let mut asked: Vec<Part<&'a str>> = Vec::new();
+    let mut asked: BTreeSet<Part<&'a str>> = BTreeSet::new();
     for part in differing(ours, theirs) {
-        // Whether a field is hidden goes with the field if only one side has
-        // it. It would be settled for one side while the field is asked about.
-        if let Part::Hidden(key) = part {
-            let field = Part::Field(key);
-            if ours.contains_key(&field) != theirs.contains_key(&field) {
-                match picks.iter().find(|(part, _)| *part == field) {
-                    Some((_, side)) => picks.push((part, *side)),
-                    None => asked.push(part),
-                }
-                continue;
-            }
-        }
         let is_secret = secret(part);
         let side = match about(part, is_secret) {
             Some(Story {
                 ahead: Some(side), ..
             }) => Some(side),
+            // Codes of one key were made on both devices.
+            _ if part == Part::Field(COUNTER) => Some(further(ours, theirs)),
             Some(story) if part == Part::Tags => {
                 let had = story.had.as_ref();
                 tags = Some(tags_together(had, ours.get(&part), theirs.get(&part)));
@@ -326,39 +325,87 @@ pub(super) fn weigh<'a>(
             None => changed.or(later.filter(|_| !is_secret)),
         };
         match side {
-            Some(side) => picks.push((part, side)),
-            None => asked.push(part),
+            Some(side) => drop(picks.insert(part, side)),
+            None => drop(asked.insert(part)),
         }
     }
     let mix = Mix { picks, tags };
     Weighed { mix, asked }.with_what_belongs_to_it()
 }
 
+impl<'a> Part<&'a str> {
+    /// A password belongs to its user name. Somebody who has to choose between
+    /// two of them chooses between two ways to sign in. Whether a field is
+    /// hidden goes with what it holds, or a hidden value would come out open.
+    /// And a counter goes with its key.
+    fn belongs_to(&self) -> Option<Self> {
+        match self {
+            Part::Field(fields::USERNAME) => Some(Part::Field(fields::PASSWORD)),
+            Part::Field(COUNTER) => Some(Part::OneTimeKey),
+            Part::Hidden(key) => Some(Part::Field(key)),
+            _ => None,
+        }
+    }
+}
+
 impl<'a> Weighed<'a> {
+    /// What comes out if each part that is asked about is from the side that
+    /// got it `later`. What belongs together comes from one side. Nothing, if
+    /// that says nothing about one of them.
+    pub(super) fn by_what_came_later(
+        &self,
+        mut later: impl FnMut(Part<&'a str>) -> Option<Side>,
+    ) -> Option<Mix<&'a str>> {
+        let picks = self.asked.iter().map(|part| {
+            let owner = part.belongs_to().filter(|owner| self.asked.contains(owner));
+            Some((*part, later(owner.unwrap_or(*part))?))
+        });
+        let picks: Vec<_> = picks.collect::<Option<_>>()?;
+        let mut mix = self.mix.clone();
+        mix.picks.extend(picks);
+        Some(mix)
+    }
+
     /// Ask about these parts too.
     pub(super) fn ask(mut self, parts: &[Part<&'a str>]) -> Self {
-        self.mix.picks.retain(|(part, _)| !parts.contains(part));
+        for part in parts {
+            self.mix.picks.remove(part);
+        }
         self.asked.extend(parts);
         self.with_what_belongs_to_it()
     }
 
-    /// A password belongs to its user name. Somebody who has to choose between
-    /// two of them chooses between two ways to sign in. And whether a field is
-    /// hidden goes with what it holds, or a hidden value would come out open.
+    /// What belongs to something that is asked about is asked about with it.
     fn with_what_belongs_to_it(mut self) -> Self {
         let Mix { picks, .. } = &mut self.mix;
-        let has_password = self.asked.contains(&Part::Field(fields::PASSWORD));
-        let belongs = |part: &Part<&'a str>| match part {
-            Part::Field(fields::USERNAME) => has_password,
-            Part::Hidden(key) => self.asked.contains(&Part::Field(key)),
-            _ => false,
+        let belongs = |part: &Part<&'a str>| {
+            let to = part.belongs_to();
+            to.is_some_and(|to| self.asked.contains(&to))
         };
-        let every = picks.iter().map(|(part, _)| *part);
-        let with: Vec<_> = every.filter(belongs).collect();
-        picks.retain(|(part, _)| !with.contains(part));
+        let with: Vec<_> = picks.keys().copied().filter(belongs).collect();
+        for part in &with {
+            picks.remove(part);
+        }
         self.asked.extend(with);
-        self.asked.sort_unstable();
+        let key = picks.get(&Part::OneTimeKey).copied();
+        if let (Some(key), Some(side)) = (key, picks.get_mut(&Part::Field(COUNTER))) {
+            *side = key;
+        }
         self
+    }
+}
+
+/// The side whose counter is the higher one. A code from before it works
+/// nowhere any more.
+fn further(ours: &Parts<'_>, theirs: &Parts<'_>) -> Side {
+    let [ours, theirs] = [ours, theirs].map(|side| match side.get(&Part::Field(COUNTER)) {
+        Some(Held::Text(text)) => text.trim().parse::<u64>().ok(),
+        _ => None,
+    });
+    if ours >= theirs {
+        Side::Local
+    } else {
+        Side::Remote
     }
 }
 

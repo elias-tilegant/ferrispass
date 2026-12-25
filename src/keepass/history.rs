@@ -21,7 +21,7 @@ use keepass::db::{
 use sha2::{Digest as _, Sha256};
 
 use super::document::history_cap;
-use super::merge::answered::is_answer;
+use super::merge::answered::{drop_answers, is_answer};
 use super::merge::{Contents, Side, history_version_digest};
 
 /// A history with these versions, given from the oldest to the newest.
@@ -60,8 +60,15 @@ pub(super) fn would_stay(
     [here, there]: &mut [Contents; 2],
 ) -> bool {
     let caps = [ours, theirs].map(|entry| history_cap(entry.database()).unwrap_or(usize::MAX));
-    let mut lists = [keys(ours, here), keys(theirs, there)];
     let now = [key(ours, here), key(theirs, there)];
+    // The merge puts a list right before it drops anything.
+    let mut lists = [(ours, here), (theirs, there)].map(|(entry, contents)| {
+        let earlier = oldest_first(entry);
+        earlier
+            .iter()
+            .map(|it| key(it, contents))
+            .collect::<Vec<_>>()
+    });
     let lost = usize::from(loses == Side::Remote);
     for side in 0..2 {
         if side == lost || is_mixed {
@@ -171,7 +178,7 @@ pub(super) fn without_answers(entry: &mut EntryMut<'_>) {
     }
     let mut versions = earlier.get_entries().clone();
     for version in &mut versions {
-        version.custom_data.retain(|key, _| !is_answer(key));
+        drop_answers(&mut version.custom_data);
     }
     entry.history = Some(history_of(versions));
 }
@@ -326,9 +333,8 @@ type Key = (NaiveDateTime, [u8; 32]);
 
 /// Stricter than the report about a merge, which leaves out markers and the
 /// former group: a version that differs in one of them is a version. But not
-/// one with another answer, see [`without_answers`].
-/// The entry without an unsaved edit goes by the same parts, see
-/// `Version::is_a_copy_of` there.
+/// one with another answer, see [`without_answers`]. The entry without an
+/// unsaved edit goes by the same parts, see `Version::is_a_copy_of` there.
 fn key(version: &EntryRef<'_>, contents: &mut Contents) -> Key {
     let plugin_data = version.custom_data.iter();
     let plugin_data: BTreeMap<_, _> = plugin_data.filter(|(key, _)| !is_answer(key)).collect();

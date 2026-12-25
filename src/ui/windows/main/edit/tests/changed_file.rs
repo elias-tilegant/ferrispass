@@ -101,9 +101,8 @@ fn the_page_shows_the_choice(side: Side, name: &str, cx: &mut TestAppContext) {
     assert_eq!(app.shown(cx), Some(app.id(cx, name)));
     assert_eq!(app.titles(cx)[1], name);
     assert_eq!(saved.titles()[1], name);
-    // A field nobody touched here goes along with the choice.
-    let theirs = saved.user_of(name).as_deref() == Some("theirs");
-    assert_eq!(theirs, side == Side::Remote);
+    // Nobody has touched this field here, so it is theirs with either answer.
+    assert_eq!(saved.user_of(name).as_deref(), Some("theirs"));
     app.wait(cx, QUESTION_RESTS);
     app.keys(cx, "cmd-e");
     assert!(app.is_editing(cx), "the keyboard is where it should be");
