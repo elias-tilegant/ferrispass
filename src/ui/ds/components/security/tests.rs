@@ -144,7 +144,7 @@ fn the_overview_reads_as_sentences(cx: &mut TestAppContext) {
                 "counts",
                 shape,
                 [
-                    Tally::new(2, "Expired", "The date has passed."),
+                    Tally::new(1_200, "Expired", "The date has passed."),
                     Tally::new(1, "Reused", "It opens the others too."),
                 ],
             ))
@@ -174,7 +174,7 @@ fn the_overview_reads_as_sentences(cx: &mut TestAppContext) {
             "Label: 7 of 48 entries.",
             "Label: First, Library. Expired 3 days ago",
             "Button: Start here",
-            "Label: Expired, 2. The date has passed.",
+            "Label: Expired, 1,200. The date has passed.",
             "Label: Reused, 1. It opens the others too.",
             "Label: Family is locked. Its entries are not checked.",
             "Button: Unlock…",

@@ -7,7 +7,12 @@
 
 use chrono::{DateTime, Datelike as _, NaiveDate, TimeZone};
 
-use super::Language;
+use super::{Language, current_language};
+
+/// How many there are, as the window writes it: "5,012".
+pub fn count(count: usize) -> String {
+    integer(count as u64, current_language())
+}
 
 /// `n` with thousands separators for `language`.
 pub fn integer(n: u64, language: Language) -> String {

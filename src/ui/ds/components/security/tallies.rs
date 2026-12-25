@@ -9,6 +9,7 @@ use gpui::{
 use super::super::main_window::EntryShape;
 use super::super::main_window::axis::Hairline;
 use super::hang::{Room, hang, number, sentence, title};
+use crate::i18n::fmt;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 
@@ -70,7 +71,8 @@ impl RenderOnce for Tallies {
             .into_iter()
             .enumerate()
             .map(|(at, tally)| {
-                let says = format!("{}, {}. {}", tally.name, tally.number, tally.why);
+                let number_of = fmt::count(tally.number);
+                let says = format!("{}, {number_of}. {}", tally.name, tally.why);
                 let name = title((id.clone(), at.to_string()), tally.name, says, cx);
                 let why = sentence(tally.why, cx);
                 let words = if narrow {

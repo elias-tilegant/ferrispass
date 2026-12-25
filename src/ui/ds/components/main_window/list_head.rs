@@ -35,6 +35,7 @@ use super::control::{
 use super::mark::VaultMark;
 use super::name::{CutValue, FadingName, Fitting, Yielding, wrapped};
 use super::nodes::{announced, spoken};
+use crate::i18n::fmt;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
@@ -332,7 +333,8 @@ impl RenderOnce for KindWord {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
         let word = self.press.name.clone();
-        self.press.name = format!("{word} {}", self.count).into();
+        let count = fmt::count(self.count);
+        self.press.name = format!("{word} {count}").into();
         let body = div()
             .debug_selector(|| "fp-kind-word".into())
             .relative()
@@ -363,7 +365,7 @@ impl RenderOnce for KindWord {
                     .when(self.chosen, |this| {
                         this.text_color(colors.text_primary.hsla)
                     })
-                    .child(self.count.to_string()),
+                    .child(count),
             ));
         let (button, ringed) = self.press.make(body, window, cx);
         spoken(
@@ -501,7 +503,7 @@ impl ListHead {
 
     pub fn count(mut self, entries: usize) -> Self {
         if let Title::Named(_, count) = &mut self.title {
-            *count = Some(entries.to_string().into());
+            *count = Some(fmt::count(entries).into());
         }
         self
     }
@@ -1058,7 +1060,7 @@ mod tests {
             div()
                 .child(
                     ListHead::new("one", "Nordhafen AG")
-                        .count(10)
+                        .count(1_210)
                         .voice(Voice::Legend(vec![(VaultMark::own(), "Personal 1".into())])),
                 )
                 .child(ListHead::new("two", "All entries").voice(Voice::News(
@@ -1081,7 +1083,7 @@ mod tests {
         assert_eq!(
             said,
             [
-                (Role::Heading, "Nordhafen AG, 10"),
+                (Role::Heading, "Nordhafen AG, 1,210"),
                 (Role::Label, ""),
                 (Role::Heading, "All entries"),
                 (Role::Label, ""),
