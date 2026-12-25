@@ -4,7 +4,7 @@
 use std::fs;
 
 use gpui::{
-    AnyWindowHandle, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext,
+    AnyWindowHandle, ClipboardItem, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext,
     VisualTestContext,
 };
 

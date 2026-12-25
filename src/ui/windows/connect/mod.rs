@@ -23,9 +23,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Local};
 use gpui::{
-    AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
+    AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, Window, div,
 };
 
 use crate::app::AppState;
@@ -33,6 +33,7 @@ use crate::app::actions::{LockVault, START_CONTEXT};
 use crate::app::connect::again::{Again, Page as AgainPage};
 use crate::app::connect::copy::{Cloud, FirstCopy, Page as CopyPage};
 use crate::app::services::first_copy::CopyService;
+use crate::app::services::join;
 use crate::app::services::lock::{self, LockWaits, Locked};
 use crate::app::services::menubar;
 use crate::app::services::sign_in_again::SignInAgain;
@@ -692,7 +693,7 @@ impl ConnectView {
     /// Nothing that is copied here is a secret: a code is for Microsoft's page
     /// and good for minutes, a letter and a link are meant to be sent.
     fn copies(&mut self, act: Act, text: String, cx: &mut Context<Self>) {
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        join::copy(text, cx);
         let over = cx.spawn(async move |view, cx| {
             cx.background_executor().timer(COPIED).await;
             let _ = view.update(cx, |view, cx| {
