@@ -238,6 +238,9 @@ mod tests {
     const LONG: &str = "The new copy of “Household” could not be deleted again. It is in the \
         folder “FerrisPass” in iCloud Drive and is not synced. “Summer family” could not be \
         removed all the way, so it is still in the list. Sync is disconnected and Touch ID is off.";
+    /// A number stays with the word behind it, so this can take a line more.
+    const COUNTS: &str = "10 entries in 12 folders of 3 vaults were not saved, and 24 files of 7 \
+        entries in 15 folders are still on their way.";
 
     fn slip(on: LiesOn, text: &'static str, more: bool) -> Slip {
         let close = Tool::new("close", FpIcon::Close, "Close").on_click(|_, _, _| {});
@@ -253,7 +256,7 @@ mod tests {
     #[gpui::test]
     fn it_is_as_high_as_it_says(cx: &mut TestAppContext) {
         for on in [LiesOn::Ground, LiesOn::Paper] {
-            for text in [SHORT, LONG] {
+            for text in [SHORT, LONG, COUNTS] {
                 for more in [false, true] {
                     let low = (420..700).step_by(20).map(|wide| (wide as f32, 16.));
                     for (wide, rem) in low.chain([(668., 24.), (1200., 16.)]) {
