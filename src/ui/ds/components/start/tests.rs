@@ -748,6 +748,23 @@ fn the_last_word_of_a_step_and_of_a_fact_is_not_alone(cx: &mut TestAppContext) {
     assert_eq!(lines(cx, "Move 3 plants into their place", false), 3.);
 }
 
+/// A name stands level with what it stands for, below a hairline too.
+#[gpui::test]
+fn a_name_is_level_with_its_fact(cx: &mut TestAppContext) {
+    let cx = probe::window(cx, |_, _| {
+        let facts = StartFacts::new().fact("Here", "One").fact("There", "Two");
+        let facts = facts.is_a_file().fact("Elsewhere", "Three");
+        StartPage::new("Title").facts(facts).into_any_element()
+    });
+    for n in 0..3 {
+        let [name, fact] = ["name", "says"].map(|part| {
+            let part = format!("fp-start-{part}-{n}").leak();
+            cx.debug_bounds(part).expect("a line").top()
+        });
+        assert_eq!(name, fact, "line {n}");
+    }
+}
+
 /// A name that is a part of another word is not what stands out.
 #[test]
 fn the_name_that_stands_out_is_the_quoted_one() {

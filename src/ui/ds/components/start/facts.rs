@@ -171,10 +171,9 @@ impl RenderOnce for Line {
             .child(node)
             .child(
                 div()
+                    .debug_selector(move || format!("fp-start-name-{n}"))
                     .flex_none()
                     .w(u(LABEL))
-                    // As high as they were with the hairline above the facts only.
-                    .when(n > 0, |name| name.mt(px(-1.)))
                     .text_style(TextStyle::Callout)
                     // The first line of both has one baseline.
                     .line_height(u(TextStyle::Body.line_height()))
@@ -183,6 +182,7 @@ impl RenderOnce for Line {
             )
             .child(
                 div()
+                    .debug_selector(move || format!("fp-start-says-{n}"))
                     .flex_1()
                     .min_w(px(0.))
                     .text_style(TextStyle::Body)
