@@ -61,6 +61,7 @@ Each page has the component's name and its source file at the top, then the stat
 | What's new | The line in the sidebar in its states, and the page about a version: 1.0 after 0.9, as the first version and while everything is locked, then made-up versions with something that could be lost, a security hole, small corrections and several at once. |
 | An update | The page about a version that is not installed: it is there, it loads, it waits for the restart, it could not be installed. |
 | Security | The parts of the pages "Security" and "When someone leaves", put together as the pages are: what to do first, a notice with its steps in each of its tones, a page with nothing to do, and the steps after somebody has left, whose calendar opens. In the full entry, the narrow one and the one with labels above their values. `p2-10-security-parts.md` says what each part is for. |
+| The display after typing | Everything the small display over another app can say: the check, the countdown and each failure with its buttons. macOS draws the corners and the shadow of the real one. `typing-display.md` says what it promises. |
 | glyphs | Every glyph in `icons::all()` at 12, 16 and 20 points, with its name under it. |
 | status shapes | The four status glyphs side by side at 64 points in the text color, so the shape alone tells them apart, and at 20 points in the color of each status. |
 | Kit glyphs | Each Lucide glyph of the Kit that the app draws again under `assets/icons/`: the app's drawing, which every Kit control shows, next to the Kit's own, at 16 and 32 points. |
@@ -133,7 +134,7 @@ The two scans read every `.rs` file under `examples/design_gallery/` except `tes
 
 ## Not done
 
-- Pages for components that do not exist yet, among them the banner, the HUD, the segment, the copper thread, the field card, the sidebar entry, the stepper, the version card and the command palette. Each component brings its page when it is built.
+- Pages for components that do not exist yet, among them the banner, the segment, the copper thread, the field card, the sidebar entry, the stepper, the version card and the command palette. Each component brings its page when it is built.
 - The comparison with the boards happens by eye. What differs goes to the acceptance page of P1a.09b, or to P1a.17 and P1a.26, not into the gallery.
 
 The agents spent about 4 hours on this, including review and fixes.

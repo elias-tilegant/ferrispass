@@ -609,7 +609,7 @@ impl AppShell {
             }),
             cx.subscribe(&settings, Self::on_settings_event),
             cx.subscribe_in(&lock_service, window, Self::on_locked),
-            crate::ui::windows::input::count_key_presses(window, cx),
+            crate::ui::windows::input::follow(window, cx),
         ];
 
         // Sweep launch payloads orphaned by a previous crash. We only

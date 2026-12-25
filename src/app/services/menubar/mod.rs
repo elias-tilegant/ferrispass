@@ -123,6 +123,11 @@ pub(crate) fn lock_all(cx: &mut App) {
     run(CommandId::APP_LOCK_ALL, false, cx);
 }
 
+/// Opens the settings as the menu does. Not from inside a window's update.
+pub(crate) fn open_settings(cx: &mut App) {
+    run(CommandId::APP_SETTINGS, false, cx);
+}
+
 /// The menu of the Dock stays open for as long as somebody likes, and the timer
 /// of the lock waits for it, as it does for the menu of the item.
 pub(crate) fn run_from_the_dock(command: CommandId, cx: &mut App) {

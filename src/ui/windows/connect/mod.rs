@@ -187,7 +187,7 @@ impl ConnectView {
                     window::fit(window, view.name.clone(), cx);
                 }
             }),
-            input::count_key_presses(window, cx),
+            input::follow(window, cx),
         ];
         for way in &ways {
             subscriptions.push(cx.on_focus(way, window, |_, _, cx| cx.notify()));

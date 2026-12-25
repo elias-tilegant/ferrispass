@@ -52,6 +52,7 @@ use gpui_component::input::InputState;
 use zeroize::Zeroizing;
 
 use crate::about;
+use crate::hud;
 use crate::main_window::editor::Moment as Editing;
 use crate::main_window::{self, Scene};
 use crate::news;
@@ -119,6 +120,7 @@ pub enum Page {
     FirstStart,
     FirstStartShared,
     About,
+    TypingDisplay,
     Glyphs,
     StatusShapes,
     KitGlyphs,
@@ -172,7 +174,7 @@ impl Page {
         Page::MainWindowEditor,
     ];
 
-    const LAST: [Page; 11] = [
+    const LAST: [Page; 12] = [
         Page::MainWindowHardCases,
         Page::WhatsNew,
         Page::AnUpdate,
@@ -181,6 +183,7 @@ impl Page {
         Page::FirstStart,
         Page::FirstStartShared,
         Page::About,
+        Page::TypingDisplay,
         Page::Glyphs,
         Page::StatusShapes,
         Page::KitGlyphs,
@@ -222,6 +225,7 @@ impl Page {
             Page::FirstStart => "First start, a vault of one's own",
             Page::FirstStartShared => "First start, a shared vault",
             Page::About => "About FerrisPass",
+            Page::TypingDisplay => "The display after typing",
             Page::Glyphs => "glyphs",
             Page::StatusShapes => "status shapes",
             Page::KitGlyphs => "Kit glyphs",
@@ -262,6 +266,7 @@ impl Page {
             Page::Settings => &["settings"],
             Page::FirstStart | Page::FirstStartShared => &["start"],
             Page::About => &["about"],
+            Page::TypingDisplay => &["hud"],
             Page::Glyphs | Page::StatusShapes | Page::KitGlyphs => &[],
         }
     }
@@ -318,6 +323,7 @@ impl Page {
             Page::FirstStart => "gallery-first-start",
             Page::FirstStartShared => "gallery-first-start-shared",
             Page::About => "gallery-about",
+            Page::TypingDisplay => "gallery-typing-display",
             Page::Glyphs => "gallery-glyphs",
             Page::StatusShapes => "gallery-status-shapes",
             Page::KitGlyphs => "gallery-kit-glyphs",
@@ -492,6 +498,7 @@ pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
         Page::FirstStart => start::page(&samples.start, start::MAKE, cx),
         Page::FirstStartShared => start::page(&samples.start, start::JOIN, cx),
         Page::About => about::page(&samples.about),
+        Page::TypingDisplay => hud::page(cx),
         Page::Glyphs => glyphs(cx),
         Page::StatusShapes => status_shapes(cx),
         Page::KitGlyphs => kit_glyph_page(samples, cx),
