@@ -482,6 +482,60 @@ fn whoever_unlocks_it_again_meanwhile_keeps_it(cx: &mut TestAppContext) {
     assert_eq!(take_notice(cx), None);
 }
 
+/// The same if it could not be removed. Whoever has unlocked it again wants it,
+/// so the notice has no button that would take it away, and it says only what is
+/// off by now.
+#[gpui::test]
+fn a_removal_that_fails_for_an_open_vault_offers_nothing(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "a_removal_that_fails_for_an_open_vault_offers_nothing",
+    ) {
+        return;
+    }
+    let app = bench(&["one"], cx);
+    let one = app.path("one");
+    let settings = crate::sync::config::config_path_for(&one).expect("a place");
+    for (is_open, touch_id_again) in [(true, false), (true, true), (false, false)] {
+        app.state.update(cx, |state, cx| {
+            state
+                .complete_biometric_enrollment(one.clone(), None, PASSWORD, cx)
+                .expect("it is stored");
+        });
+        // Nobody can read them.
+        std::fs::create_dir_all(&settings).expect("a folder");
+        assert_eq!(app.start("one", cx), Ok(()));
+        if is_open {
+            app.open("one", cx);
+        } else {
+            app.state.update(cx, |state, cx| {
+                state.request_password(one.clone(), cx);
+                state.begin_open(one.clone(), cx);
+            });
+        }
+        if touch_id_again {
+            app.state.update(cx, |state, cx| {
+                state
+                    .turn_on_touch_id(&one, PASSWORD, cx)
+                    .expect("the password fits");
+            });
+        }
+        cx.run_until_parked();
+        assert_eq!(app.listed(cx), ["one"]);
+        app.state.update(cx, |state, cx| {
+            let (notice, _) = state.notice().expect("it says so");
+            let (text, number) = (notice.text.clone(), notice.number);
+            assert_eq!(notice.about, About::Nothing, "{text}");
+            assert!(text.contains("is still in the list."), "{text}");
+            assert!(!text.contains("cannot be read"), "nothing shows it: {text}");
+            let is_off = text.contains("Touch ID is turned off");
+            assert_eq!(is_off, !touch_id_again, "{text}");
+            state.close_notice(number, cx);
+        });
+        std::fs::remove_dir(&settings).expect("it goes");
+    }
+}
+
 /// Somebody types the password again while the settings of the sync are deleted.
 /// The vault stays, with its notes, whether or not the password is right.
 #[gpui::test]

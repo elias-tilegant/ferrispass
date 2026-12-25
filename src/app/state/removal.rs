@@ -145,16 +145,20 @@ impl AppState {
                     &state.vault,
                     VaultStatus::Opening { path } if *path == target
                 );
+                let is_wanted = is_opening || state.vault_session_id_for(&target).is_some();
+                let touch_id_is_off = used_touch_id && !state.uses_touch_id(&target);
                 if let Some(why) = failure {
                     let vault = state.name_in_the_list(&target);
-                    let file = why.unreadable();
+                    let not_now = crate::tr!("vault_settings.remove.not_now", vault = vault);
+                    let off = what_is_off(false, touch_id_is_off);
+                    // Whoever has unlocked it again wants it, and nothing here
+                    // leads to the file or to another removal.
+                    let file = why.unreadable().filter(|_| !is_wanted);
                     let stays = match why {
                         StillConnected::AsBefore(_) if file.is_some() => {
                             crate::tr!("vault_settings.remove.unreadable", vault = vault)
                         }
-                        StillConnected::AsBefore(_) => {
-                            crate::tr!("vault_settings.remove.not_now", vault = vault)
-                        }
+                        StillConnected::AsBefore(_) => not_now,
                         StillConnected::SignInStays(_) => {
                             crate::tr!("vault_settings.remove.sign_in_stays", vault = vault)
                         }
@@ -162,11 +166,13 @@ impl AppState {
                             crate::tr!("vault_settings.remove.sync_stays", vault = vault)
                         }
                     };
-                    let off = what_is_off(false, used_touch_id);
                     let vault = target.clone();
-                    let says = in_a_row([Some(stays), off]);
-                    state.leave_notice(says, About::StillListed { vault, file });
-                } else if !is_opening && state.vault_session_id_for(&target).is_none() {
+                    let about = match is_wanted {
+                        true => About::Nothing,
+                        false => About::StillListed { vault, file },
+                    };
+                    state.leave_notice(in_a_row([Some(stays), off]), about);
+                } else if !is_wanted {
                     if state.forget_notes_about(&target).is_ok() {
                         state.remove_recent(&target, cx);
                         state.forget_made_here(&target, cx);
@@ -190,7 +196,6 @@ impl AppState {
                         ));
                     let was_bound = !is_connected && state.unbind(&target);
                     let sync_is_off = !is_connected && (was_synced || was_bound);
-                    let touch_id_is_off = used_touch_id && !state.uses_touch_id(&target);
                     if sync_is_off || touch_id_is_off {
                         let vault = state.name_in_the_list(&target);
                         let stays = if is_opening {
