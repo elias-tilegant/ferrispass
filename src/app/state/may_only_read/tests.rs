@@ -26,6 +26,7 @@ macro_rules! at_home {
 }
 
 mod story;
+mod what_was_sent;
 
 /// The accounts. Only the first one may not write.
 const READER: &str = "reader";
@@ -735,30 +736,6 @@ fn an_open_folder_sends_nothing(cx: &mut TestAppContext) {
     });
     reader.interval(cx);
     assert_eq!(onedrive.done(), [Done::Looked]);
-
-    // The save has written the file, and the app does not know yet.
-    let is_written = |state: &mut AppState, cx: &mut Context<AppState>| {
-        state.toggle_group_expanded(&folder, cx);
-        let VaultStatus::Open { document, .. } = state.vault_status() else {
-            panic!("it is locked");
-        };
-        fs::write(&reader.vault, bytes_of(document.database())).unwrap();
-        state.sync_session_for(&reader.vault).unwrap()
-    };
-    reader.state.update(cx, |state, cx| {
-        let session = is_written(state, cx);
-        state.nothing_new_there(&reader.vault, session, cx);
-        assert!(state.syncs_in_flight.is_empty(), "after a look");
-        state.auto_sync_for_path(&reader.vault, cx);
-        assert!(state.syncs_in_flight.is_empty(), "at the interval");
-        // But somebody has put an older copy there.
-        state.has_all_that_is_there(&reader.vault, session, "v0".into(), true, cx);
-        assert!(!state.syncs_in_flight.is_empty(), "there is more to send");
-    });
-    cx.run_until_parked();
-    reader.sync_now(cx);
-    assert!(reader.is_up_to_date(cx));
-    onedrive.done();
 
     // A real change goes out, with the folder or without.
     onedrive.go_offline(true);

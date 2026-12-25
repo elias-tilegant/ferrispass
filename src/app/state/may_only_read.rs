@@ -115,8 +115,8 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let bound = self.snapshot_sync_inputs_for_session(target, session.vault);
-        let is_ahead = !self.only_folders_moved(target, session.vault)
-            && bound.is_some_and(|(config, _)| Self::local_is_ahead_of_the_cloud(target, &config));
+        let is_ahead =
+            bound.is_some_and(|(config, _)| Self::local_is_ahead_of_the_cloud(target, &config));
         if !is_ahead {
             self.is_synced(target, session, 0, cx);
         } else if self.may_only_read(target, session) {
@@ -126,32 +126,23 @@ impl AppState {
         }
     }
 
-    /// The vault holds everything the file there has at `there`, and that file
-    /// takes nothing. `is_ahead` says whether the vault has more.
+    /// The file on this Mac holds everything the one there has at `there`, and that
+    /// one takes nothing. `same` is the file here if it holds no more than that.
     pub(super) fn has_all_that_is_there(
         &mut self,
         target: &Path,
         session: SyncSession,
         there: String,
-        is_ahead: bool,
+        same: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let file = self.revision_of_the_file(target, session.vault);
-        if is_ahead {
-            // More than folders, and a save on its way must not say otherwise.
-            self.only_folders_moved.remove(&session.vault);
-        }
         let mut updated = None;
         self.with_sync_binding_mut_for_session(target, session, |binding| {
-            let config = &mut binding.config;
-            config.last_etag = there;
-            if !is_ahead && file.is_some() {
-                config.uploaded_local_revision = file;
-            } else if is_ahead && config.uploaded_local_revision == file {
-                // It was sent once, and an older one lies there now.
-                config.uploaded_local_revision = None;
-            }
-            updated = Some(config.clone());
+            binding.config.last_etag = there;
+            // An empty name fits no file. What was sent before may not stay: an
+            // older one can lie there now.
+            binding.config.uploaded_local_revision = Some(same.unwrap_or_default());
+            updated = Some(binding.config.clone());
         });
         if let Some(config) = updated {
             // Best effort: otherwise the next look finds the same once more.
@@ -161,7 +152,11 @@ impl AppState {
     }
 
     /// The file on this Mac, if the vault is in it as it is open.
-    fn revision_of_the_file(&self, target: &Path, vault: VaultSessionId) -> Option<String> {
+    pub(super) fn revision_of_the_file(
+        &self,
+        target: &Path,
+        vault: VaultSessionId,
+    ) -> Option<String> {
         let document = self.document_for_session(target, vault)?;
         let revision = crate::sync::config::local_revision(&std::fs::read(target).ok()?);
         (document.is_in_file() && document.is_the_file(&revision)).then_some(revision)

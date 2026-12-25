@@ -396,11 +396,7 @@ impl AppState {
         // Not while a question stands: until then nothing is sent, and only
         // another copy than the one it is about is worth a look.
         let is_questioned = self.questioned_revision(target).is_some();
-        if !is_questioned
-            && !only_looks
-            && !self.only_folders_moved(target, session.vault)
-            && Self::local_is_ahead_of_the_cloud(target, &config)
-        {
+        if !is_questioned && !only_looks && Self::local_is_ahead_of_the_cloud(target, &config) {
             self.sync_now_for_path_inner(target, session, false, None, cx);
             return;
         }
@@ -696,11 +692,20 @@ impl AppState {
                             return;
                         }
                     };
-                    let is_ahead = may_need_upload
+                    // The report knows nothing of a change here that lost. It is an
+                    // earlier version now, and nobody else has that. But if nothing
+                    // was changed here, it is one that the others have dropped.
+                    let has_changed = self.sent_but_for_folders(target).is_none();
+                    let is_ahead = (may_need_upload || has_changed)
                         && crate::keepass::merge::has_something_new_for(&merged, &remote_db);
                     let needs_upload = is_ahead || has_an_old_key;
-                    if self.may_only_read(target, session) && merged == local_db {
-                        self.has_all_that_is_there(target, session, remote_etag, needs_upload, cx);
+                    // What the file does not have yet is not here after a lock.
+                    if self.may_only_read(target, session)
+                        && merged == local_db
+                        && let Some(file) = self.revision_of_the_file(target, session.vault)
+                    {
+                        let same = (!needs_upload).then_some(file);
+                        self.has_all_that_is_there(target, session, remote_etag, same, cx);
                         return;
                     }
                     self.commit_merged_for(
@@ -1206,7 +1211,7 @@ impl AppState {
                 }
                 if state.may_only_read(&callback_path, session) {
                     let there = if_match.clone();
-                    state.has_all_that_is_there(&callback_path, session, there, true, cx);
+                    state.has_all_that_is_there(&callback_path, session, there, None, cx);
                     return None;
                 }
                 if state.syncs_in_flight.contains_key(&callback_path) {

@@ -584,9 +584,9 @@ pub struct AppState {
     may_only_read: HashMap<PathBuf, SyncSession>,
     /// The vaults whose file was not there at the last look.
     gone_once: HashMap<PathBuf, SyncSession>,
-    /// Up to which state of a vault the cloud has all of it but which folders are
-    /// open.
-    only_folders_moved: HashMap<VaultSessionId, u64>,
+    /// Of a vault in which folders were opened or closed: up to which state the file
+    /// that was sent as this revision has all of it but that.
+    only_folders_moved: HashMap<VaultSessionId, (u64, String)>,
     /// Disk-save serialization per vault path. A key being present means a
     /// background `save_to` is running for that path; the value records
     /// whether another save was requested in the meantime. Only one writer

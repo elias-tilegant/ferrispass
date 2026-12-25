@@ -167,6 +167,15 @@ impl AppState {
                 self.owed_pushes.insert(session_id);
             }
         }
+        // A sync can have left the rest to this save. Without one nothing would end
+        // it, and as long as it runs nobody looks at the copy.
+        let is_on_its_way = self.syncs_in_flight.contains_key(target)
+            || self.remote_merges_in_flight.contains_key(target);
+        if !is_on_its_way
+            && let Some(status @ SyncStatus::Syncing) = self.sync_status_mut_for(target)
+        {
+            *status = SyncStatus::Waiting;
+        }
         self.apply_save_status_for_session(target, session_id, SaveStatus::Failed(message), cx);
         cx.notify();
     }
