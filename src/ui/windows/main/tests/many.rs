@@ -203,6 +203,20 @@ fn it_goes_by_what_is_there(cx: &mut TestAppContext) {
     app.is_asked(cx, questions, HashMap::new());
     assert!(!app.asks_about_all(cx));
     assert!(app.list_has_the_keys(cx));
+
+    // The first passwords come while somebody is at the page for all of them.
+    // It ends, and the page before it is there again.
+    app.is_asked(cx, many(0), HashMap::new());
+    app.with(cx, |view, window, cx| {
+        view.open_differences(None, window, cx);
+        view.ask_about_all(window, cx);
+    });
+    assert!(app.asks_about_all(cx));
+    app.keys(cx, "tab tab");
+    assert!(!app.list_has_the_keys(cx));
+    app.is_asked(cx, many(3), HashMap::new());
+    assert!(app.is_before_all(cx));
+    assert!(app.list_has_the_keys(cx));
 }
 
 /// VoiceOver hears the heading, what there is to do, the verb and the numbers,

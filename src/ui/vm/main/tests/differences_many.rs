@@ -172,6 +172,25 @@ fn a_few_secrets_come_first_and_many_do_not() {
     }
 }
 
+/// One answer for all that was there from the start does not go away again
+/// because somebody has answered some of the secrets one by one.
+#[test]
+fn many_secrets_do_not_become_a_few() {
+    let mut window = window_with(many(FEW + 2, 100));
+    for _ in 0..3 {
+        window.vm.step(1);
+        window.refresh();
+        assert!(window.asks().is_some_and(|of| of.starts_with("Passwort")));
+        window.answers(Side::Local);
+        assert!(window.vm.offers_all_at_once());
+    }
+    window.go_to_differences();
+    let page = window.overview().expect("the page");
+    assert_eq!(page.leads_to, LeadsTo::AllAtOnce);
+    let kinds = window.counts();
+    assert!(kinds[0].starts_with("19 Passwords") && kinds[1].starts_with("100 "));
+}
+
 /// Nobody has to find out which one works where only one side has a password.
 /// It is a secret like others.
 #[test]
@@ -340,6 +359,23 @@ fn after_the_passwords_comes_the_rest() {
             .all(|(thing, side)| answers[thing] == *side)
     );
     assert!(window.overview().is_none() && window.vm.all_at_once().is_none());
+}
+
+/// Whoever goes through the rest one by one after the passwords is led from
+/// one to the next, and not to the answer for all after each of them.
+#[test]
+fn the_rest_can_be_answered_one_by_one() {
+    let mut window = window_with(many(1, 200));
+    window.goes_on();
+    window.answers(Side::Local);
+    window.vm.step(1);
+    window.refresh();
+    for at in 0..2 {
+        assert_eq!(window.asks(), Some(format!("Angabe {at:04}")));
+        window.answers(Side::Remote);
+        window.goes_on();
+    }
+    assert!(window.vm.offers_all_at_once() && window.vm.all_at_once().is_none());
 }
 
 /// A password that is another one by now has no answer any more. Until it has
