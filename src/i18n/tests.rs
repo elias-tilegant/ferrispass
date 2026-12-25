@@ -1183,7 +1183,7 @@ fn no_unused_keys() {
         .expect("read locales/_reserved.txt");
     // The bundle's .strings files read their keys too.
     let mut used = keys_read_by_code();
-    used.extend(INFO_PLIST_TEXTS.iter().map(|(_, key)| key.to_string()));
+    used.extend(INFO_PLIST_TEXTS.iter().map(|(.., key)| key.to_string()));
     let problems = unused_key_problems(&keys, &used, &parse_reserved(&reserved));
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
@@ -2353,8 +2353,16 @@ fn the_render_scan_finds_literal_texts() {
 
 /// Info.plist texts that macOS shows for the app, with the key that holds
 /// them in every language. The `.lproj` folders in `bundle/macos/` carry them
-/// into the bundle.
-const INFO_PLIST_TEXTS: &[(&str, &str)] = &[("NSFaceIDUsageDescription", "bundle.face_id_usage")];
+/// into the bundle. Their name in there is mostly the one in Info.plist, but
+/// macOS looks for the name of a kind of file under that name itself.
+const INFO_PLIST_TEXTS: &[(&str, &str, &str)] = &[
+    (
+        "NSFaceIDUsageDescription",
+        "NSFaceIDUsageDescription",
+        "bundle.face_id_usage",
+    ),
+    ("CFBundleTypeName", "KeePass vault", "bundle.vault_file"),
+];
 
 /// The entries of a `.strings` file: `"key" = "value";` per line.
 fn strings_entries(text: &str) -> BTreeMap<String, String> {
@@ -2424,7 +2432,7 @@ fn the_bundle_texts_come_from_the_catalogue() {
     let plist =
         fs::read_to_string(root().join("bundle/macos/Info.plist")).expect("read Info.plist");
     let english = catalogue(Language::English);
-    for (name, key) in INFO_PLIST_TEXTS {
+    for (name, _, key) in INFO_PLIST_TEXTS {
         // Info.plist holds the English, for a Mac in any other language.
         assert_eq!(
             plist_string(&plist, name).as_deref(),
@@ -2441,12 +2449,12 @@ fn the_bundle_texts_come_from_the_catalogue() {
         );
         let texts = catalogue(language);
         let names: BTreeSet<&str> = entries.keys().map(String::as_str).collect();
-        let expected: BTreeSet<&str> = INFO_PLIST_TEXTS.iter().map(|(name, _)| *name).collect();
+        let expected: BTreeSet<&str> = INFO_PLIST_TEXTS.iter().map(|(_, name, _)| *name).collect();
         assert_eq!(
             names, expected,
             "{path}: list each text in INFO_PLIST_TEXTS"
         );
-        for (name, key) in INFO_PLIST_TEXTS {
+        for (_, name, key) in INFO_PLIST_TEXTS {
             assert_eq!(
                 entries.get(*name),
                 texts.get(*key),
