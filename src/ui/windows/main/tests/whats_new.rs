@@ -1120,6 +1120,8 @@ fn it_speaks_the_language_that_is_set(cx: &mut TestAppContext) {
         assert_eq!(app.news_title(cx), "Neu in Version 1.0");
         let pane = app.news_pane(cx).expect("the page");
         assert_eq!(pane.read_with(cx, |pane, _| pane.said()), None);
+        cx.run_until_parked();
+        assert_eq!(actions::menu_titles(cx)[1], "Ablage", "the menus as well");
     });
 }
 

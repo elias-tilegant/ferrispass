@@ -1,7 +1,8 @@
 _version: 2
 # The words for the commands in src/app/registry/, one word or a short
 # phrase each. Quick Access, the menu bar item's menu and the main window's
-# menus show these words, and so will the command palette once it is built.
+# context menus show these words, and so will the command palette once it is
+# built. The menus at the top of the screen have their own in menu.yml.
 # A screen never names a command with words of its own. The command
 # <area>.<verb> reads action.<verb>.label.
 action:

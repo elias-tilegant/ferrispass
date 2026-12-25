@@ -829,6 +829,7 @@ fn its_name_follows_the_language(cx: &mut TestAppContext) {
         said(cx);
         cx.run_until_parked();
         assert_eq!(on_display::fake::take_looked_at(), ["Über FerrisPass"]);
+        assert_eq!(actions::menu_titles(cx)[1], "Ablage", "the menus as well");
     });
 }
 

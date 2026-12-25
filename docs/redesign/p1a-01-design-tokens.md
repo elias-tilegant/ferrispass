@@ -44,7 +44,7 @@ In light mode the faintest text in the old screens (`text_faint`) had 2.54:1 on 
 
 ## How the app uses it
 
-`ui::ds::init` runs at startup, after the fonts and `gpui_component::init`, before the first window. `ui::ds::apply_choice` runs on every appearance change: when macOS switches while System is chosen, when an appearance is picked in Settings, and on Toggle Theme (in the menu or with Cmd-Shift-D). The old shell calls it directly; the old `src/ui/theme.rs` is gone. Whether System is chosen comes from the settings in memory, not from the settings file: the file is written in the background, so right after a change it can still hold the previous choice, and after a failed write it keeps it. Each call:
+`ui::ds::init` runs at startup, after the fonts and `gpui_component::init`, before the first window. `ui::ds::apply_choice` runs on every appearance change: when macOS switches while System is chosen, when an appearance is picked in Settings, and on Switch Between Light and Dark (in the menu "View", or with Cmd-Shift-D). The old shell calls it directly; the old `src/ui/theme.rs` is gone. Whether System is chosen comes from the settings in memory, not from the settings file: the file is written in the background, so right after a change it can still hold the previous choice, and after a failed write it keeps it. Each call:
 
 1. swaps the Kit's light and dark configs for the normal or increased contrast ones, then changes the theme mode. In this order, because the Kit treats a new config and a new mode in one update as already installed and keeps the old colors,
 2. sets the text size and the focus ring,

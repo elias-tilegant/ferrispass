@@ -1681,7 +1681,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 13] = [
+const MEANT_ALIKE: [&[&str]; 14] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not.
@@ -1712,6 +1712,9 @@ const MEANT_ALIKE: [&[&str]; 13] = [
     // A shared vault is joined under one name everywhere, and in a menu an
     // ellipsis follows it.
     &["action.add_sharepoint.label", "join.link.title"],
+    // One command, which English writes with capitals in the menus at the top
+    // of the screen.
+    &["action.type_elsewhere.label", "menu.edit.type_elsewhere"],
     // First what is still so, then why.
     &[
         "vault_settings.remove.sign_in_stays",
@@ -1964,18 +1967,30 @@ const RENDER_CODE: &[&str] = &[
     "src/ui/windows",
     "src/ui/legacy/screens/not_saved.rs",
     "src/ui/legacy/screens/unlock.rs",
+    "src/ui/widgets/secret_input.rs",
+    // The menus at the top of the screen.
+    "src/app/actions.rs",
 ];
 
 /// Keycap glyphs, which are the same in every language.
 const KEYCAP_GLYPHS: &str = "⌘⌥⌃⇧⏎↩⎋⌫⌦⇥⇞⇟↖↘→←↑↓␣";
 
-/// String literals handed straight to `.child(` or `aria_label(`, with their
+/// What puts a text on the screen or lets VoiceOver say it.
+const SHOWS_A_TEXT: [&str; 5] = [
+    ".child(",
+    "aria_label(",
+    "Menu::new(",
+    "MenuItem::action(",
+    "MenuItem::os_action(",
+];
+
+/// String literals handed straight to one of [`SHOWS_A_TEXT`], with their
 /// line.
 fn render_literals(source: &str) -> Vec<(usize, String)> {
     let chars: Vec<char> = source.chars().collect();
     let parts = classify(&chars);
     let mut found = Vec::new();
-    for needle in [".child(", "aria_label("] {
+    for needle in SHOWS_A_TEXT {
         let needle: Vec<char> = needle.chars().collect();
         for (start, part) in parts.iter().enumerate() {
             if *part != Part::Code
@@ -2001,13 +2016,14 @@ fn render_literals(source: &str) -> Vec<(usize, String)> {
     found
 }
 
-/// Whether a literal in render code is allowed: keycaps (`⌘N`, `⇧⌘C`) and
-/// identifiers from the capitals list (`PRD`).
+/// Whether a literal in render code is allowed: keycaps (`⌘N`, `⇧⌘C`),
+/// identifiers from the capitals list (`PRD`), the name of the app, and no
+/// text at all, which a context menu is called.
 fn allowed_in_render_code(literal: &str, capitals: &BTreeSet<String>) -> bool {
     let text = literal
         .trim_start_matches(['r', 'b', 'c', '#'])
         .trim_matches(['"', '#']);
-    if capitals.contains(text) {
+    if capitals.contains(text) || matches!(text, "FerrisPass" | "") {
         return true;
     }
     let rest: Vec<char> = text
@@ -2060,6 +2076,12 @@ fn the_render_scan_finds_literal_texts() {
             // .child("in a comment")
             .aria_label("Copy password")
             .my_aria_label("not this one")
+        Menu::new("FerrisPass").items([
+            MenuItem::action("New Entry", NewEntry),
+            MenuItem::os_action(tr!("menu.edit.cut"), Cut, OsAction::Cut),
+            MenuItem::os_action("Cut", Cut, OsAction::Cut),
+        ]);
+        Menu::new("File");
     "##;
     assert_eq!(
         render_literal_problems("f.rs", source, &capitals),
@@ -2067,6 +2089,9 @@ fn the_render_scan_finds_literal_texts() {
             "f.rs:3: \"Open website\" belongs in locales/, use tr!",
             "f.rs:4: r#\"Copy\"# belongs in locales/, use tr!",
             "f.rs:10: \"Copy password\" belongs in locales/, use tr!",
+            "f.rs:13: \"New Entry\" belongs in locales/, use tr!",
+            "f.rs:15: \"Cut\" belongs in locales/, use tr!",
+            "f.rs:17: \"File\" belongs in locales/, use tr!",
         ]
     );
 }

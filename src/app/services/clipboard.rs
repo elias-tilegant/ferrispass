@@ -2,7 +2,7 @@
 //!
 //! Every password, username, URL, TOTP code or custom field FerrisPass copies
 //! with its own copy actions (the copy buttons and rows in the detail panel,
-//! the copy shortcuts, Copy Username/Password/One-Time Code/URL in the Edit
+//! the copy shortcuts, Copy User Name/Password/One-Time Code/Address in the Edit
 //! menu) goes through [`ClipboardService::write_secret`]. Copy and Cut on
 //! text selected in an editor or search field, by key, Edit menu or context
 //! menu, are the field's own plain copy and never come through here; a

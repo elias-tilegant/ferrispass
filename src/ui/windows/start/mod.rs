@@ -33,7 +33,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 
-use crate::app::actions::{LockVault, START_CONTEXT};
+use crate::app::actions::{LockVault, START_CONTEXT, menus_follow_the_language};
 use crate::app::services::first_start::{self, FirstStartService, LastPage};
 use crate::app::services::join::JoinService;
 use crate::app::services::menubar;
@@ -789,6 +789,7 @@ impl Focusable for StartView {
 
 impl Render for StartView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        menus_follow_the_language(cx);
         // VoiceOver can come and go while the window is in front. GPUI draws
         // anew for that.
         self.assistive = voiceover_running();

@@ -22,6 +22,7 @@ use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::start::home;
 use crate::app::start::recall::Mark;
 use crate::app::{VaultStatus, share_state_for_test};
+use crate::i18n::{Language, shown_in};
 use crate::platform::secure_input::{self, fake::FakeApi};
 use crate::sync::{http, tokens};
 use crate::ui::ds::components::start::BACK;
@@ -121,6 +122,19 @@ fn the_window(cx: &mut TestAppContext, state: Entity<AppState>, settings: Rc<Set
         window,
         settings,
     }
+}
+
+/// It can be the only window there is, so the menus at the top of the screen
+/// hear of another language from here.
+#[gpui::test]
+fn the_menus_go_with_the_language(cx: &mut TestAppContext) {
+    let app = start(cx);
+    assert_eq!(actions::menu_titles(cx)[1], "File");
+    shown_in::with(Language::German, || {
+        app.with(cx, |_, window, _| window.refresh());
+        cx.run_until_parked();
+        assert_eq!(actions::menu_titles(cx)[1], "Ablage");
+    });
 }
 
 impl Start {

@@ -3,8 +3,8 @@
 //! `#![allow(unsafe_code)]`, and says why in its header. `tests/architecture.rs`
 //! keeps the list, and SECURITY.md describes every entry under "Unsafe code".
 //! New `unsafe` code goes here and nowhere else. `activation`,
-//! `finder`, `key_repeat`, `mac_version`, `minimized`, `on_display` and `person`
-//! need none and forbid it.
+//! `finder`, `key_repeat`, `mac_version`, `minimized`, `on_display`, `person`
+//! and `windows_menu` need none and forbid it.
 
 pub mod activation;
 pub mod finder;
@@ -24,3 +24,4 @@ pub mod secret_fd;
 pub mod secure_input;
 pub mod status_item;
 pub mod system_idle;
+pub mod windows_menu;
