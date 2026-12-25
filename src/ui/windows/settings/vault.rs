@@ -294,7 +294,11 @@ impl SettingsView {
             Act::HowElsewhere => connect::open(About::Elsewhere, vault, cx),
             Act::LookAtVersions => {
                 with_the_vault_shown(path, cx, move |cx| {
-                    state.update(cx, |state, cx| state.sync_now_for_path(&vault, cx));
+                    state.update(cx, |state, cx| {
+                        if !state.show_differences(&vault, cx) {
+                            state.sync_now_for_path(&vault, cx);
+                        }
+                    });
                 });
             }
             // The one in front stays there, and nobody has to look at it.

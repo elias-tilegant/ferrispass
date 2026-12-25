@@ -50,6 +50,7 @@ impl AppShell {
             discards: state.discard_deferred_armed(),
             publishing: state.deferred_save_is_publishing(),
             vaults: vaults.len(),
+            has_a_page: state.asks_in_the_window(),
         };
         let vaults = vaults
             .iter()

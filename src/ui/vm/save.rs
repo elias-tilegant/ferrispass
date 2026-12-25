@@ -113,6 +113,27 @@ pub fn not_saved(trouble: SaveTrouble, locked: bool) -> NotSaved {
     }
 }
 
+/// The same in the main window, or for one that has the page "Differences".
+/// What was changed twice waits there, and nothing comes up by itself.
+pub fn not_saved_with_a_page(trouble: SaveTrouble, locked: bool) -> NotSaved {
+    let text = not_saved(trouble, locked);
+    let next = match (trouble, locked) {
+        (SaveTrouble::BothChanged, false) => tr!("save.next.decide"),
+        (SaveTrouble::BothChanged, true) => tr!("save.next.unlock_to_decide"),
+        _ => return text,
+    };
+    NotSaved { next, ..text }
+}
+
+/// What a sync waits for that goes on with the next save.
+pub fn sync_waits(has_a_page: bool) -> SharedString {
+    if has_a_page {
+        tr!("save.sync_waits_for_the_page")
+    } else {
+        tr!("save.sync_waits")
+    }
+}
+
 fn in_short(trouble: SaveTrouble) -> SharedString {
     let why = match trouble {
         SaveTrouble::Unconfirmed => return tr!("save.short.unconfirmed"),
@@ -273,6 +294,30 @@ pub(crate) mod tests {
             assert_ne!(needs_the_vault, trouble.remedy().saving_again_helps());
             assert_eq!(locked.said, not_saved(trouble, false).said);
         }
+    }
+
+    /// With the page nothing asks by itself, so the sentence names the page as
+    /// the sidebar does. Everything else is said in the same words.
+    #[test]
+    fn what_was_changed_twice_waits_on_a_page() {
+        for language in Language::ALL {
+            shown_in::with(language, || {
+                let page = tr!("differences.name");
+                for (trouble, locked) in ALL.iter().flat_map(|it| [(*it, false), (*it, true)]) {
+                    let text = not_saved_with_a_page(trouble, locked);
+                    let without = not_saved(trouble, locked);
+                    let names_it = text.next.contains(&*page);
+                    assert_eq!(names_it, trouble == SaveTrouble::BothChanged, "{trouble:?}");
+                    assert_eq!(names_it, text != without, "{trouble:?}");
+                    let next = without.next.clone();
+                    assert_eq!(NotSaved { next, ..text }, without, "{trouble:?}");
+                }
+                assert!(sync_waits(true).contains(&*page) && !sync_waits(false).contains(&*page));
+            });
+        }
+        let next = |locked| not_saved_with_a_page(SaveTrouble::BothChanged, locked).next;
+        assert_eq!(next(false), "Decide under “Differences” what stays.");
+        assert!(next(true).starts_with("Unlock the vault"));
     }
 
     /// The advice sends people to a button of the lock screen by its name.

@@ -385,6 +385,8 @@ pub struct Facts {
     /// The file itself is in iCloud Drive.
     pub in_icloud: bool,
     pub is_open: bool,
+    /// The main window has the page "Differences".
+    pub has_a_page: bool,
     pub has_password: bool,
     pub key_file: Option<PathBuf>,
     pub sync: Option<VaultSync>,
@@ -427,6 +429,7 @@ impl Facts {
             is_listed: state.known_vaults().iter().any(|it| it.path == vault),
             in_icloud: size.is_some() && crate::sync::icloud::is_icloud_item(vault),
             is_open: open.is_some(),
+            has_a_page: state.asks_in_the_window(),
             has_password: open.as_ref().is_none_or(|open| open.has_password),
             key_file: open.as_ref().and_then(|open| open.key_file.clone()),
             sync: open.and_then(|open| open.sync),

@@ -47,7 +47,7 @@ fn and_another(question: Question) -> Vec<Question> {
 
 impl App {
     /// A press on the page, by the mouse.
-    pub(super) fn presses(&self, cx: &mut TestAppContext, press: Press) {
+    pub(in crate::ui::windows::main) fn presses(&self, cx: &mut TestAppContext, press: Press) {
         self.with(cx, |view, window, cx| {
             view.press_in_question(press, &ClickEvent::default(), window, cx);
         });

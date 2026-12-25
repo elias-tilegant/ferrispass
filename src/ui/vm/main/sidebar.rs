@@ -209,6 +209,9 @@ pub enum SyncState {
     DecisionNeeded,
     /// The sync has a question that the settings of the vault answer.
     Asks(SyncQuestion),
+    /// It waits for the answers in "Differences". The row there says how many,
+    /// and nothing is wrong.
+    Undecided,
     /// It goes on with the next save, and there is nothing to do for it.
     Waiting,
     /// There is no network, or nobody answers. The sync goes on with the next
@@ -243,7 +246,7 @@ impl SyncState {
     pub fn needs_somebody(self) -> bool {
         match self {
             Self::Silent | Self::UpToDate(_) | Self::Running | Self::Saving => false,
-            Self::Waiting | Self::Offline => false,
+            Self::Waiting | Self::Undecided | Self::Offline => false,
             Self::SignInNeeded | Self::DecisionNeeded | Self::Asks(_) => true,
             Self::Failed | Self::NotSaved => true,
         }
@@ -263,6 +266,7 @@ impl SyncState {
             // vault does not know.
             Self::Failed | Self::Asks(SyncQuestion::OtherPassword) => tr!("main.sync.failed"),
             Self::Waiting => tr!("main.sync.waiting"),
+            Self::Undecided => tr!("main.sync.undecided"),
             Self::Offline => tr!("main.sync.offline"),
             Self::NotSaved => tr!("main.sync.not_saved"),
         })
@@ -463,6 +467,8 @@ pub(super) fn build(
             VaultStanding::Shown if sync == SyncState::SignInNeeded => Some(EndSign::SignIn),
             VaultStanding::Shown if sync.needs_somebody() => Some(EndSign::Attention),
             VaultStanding::Unlocked if vault.signed_out => Some(EndSign::SignIn),
+            // Its questions show once it is the one that is shown.
+            VaultStanding::Unlocked if vault.decides => Some(EndSign::Attention),
             VaultStanding::Shown | VaultStanding::Unlocked => None,
         };
         rows.push(row);

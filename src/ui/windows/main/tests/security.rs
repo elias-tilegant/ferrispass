@@ -42,7 +42,7 @@ impl App {
         assert_eq!(self.apart(cx), Some(Apart::Security));
     }
 
-    pub(super) fn apart(&self, cx: &mut TestAppContext) -> Option<Apart> {
+    pub(in crate::ui::windows::main) fn apart(&self, cx: &mut TestAppContext) -> Option<Apart> {
         self.view.read_with(cx, |view, _| view.vm.apart())
     }
 

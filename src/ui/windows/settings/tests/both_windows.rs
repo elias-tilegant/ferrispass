@@ -7,9 +7,10 @@ use ::keepass::db::fields;
 use gpui::Modifiers;
 
 use super::*;
-use crate::app::{ConnectFlow, Overlay, PasswordChange};
-use crate::keepass::KeePassRepository;
+use crate::app::differences::Answered;
+use crate::app::{ConnectFlow, OpenVaultId, Overlay, PasswordChange};
 use crate::keepass::merge::Side;
+use crate::keepass::{KeePassRepository, SaveTrouble};
 use crate::sync::config::{self, SyncConfig, SyncProvider};
 use crate::sync::http;
 use crate::ui::AppShell;
@@ -137,68 +138,85 @@ impl Bench {
     }
 }
 
-/// A new master password while another program has changed the same entry. The
-/// question is in the main window, and may be hidden behind this one, so the
-/// page says where it is.
+/// A new master password while another program has changed the same entry. That
+/// change does not wait for the answer: it fails, and the page says where to
+/// decide first. Then it works.
 #[gpui::test]
-fn a_question_behind_the_settings_is_spoken_of(cx: &mut TestAppContext) {
+fn a_new_password_waits_for_no_answer(cx: &mut TestAppContext) {
     const NEW: &str = "harbour quilt seven lantern";
     let app = both(cx);
     let (_folder, file) = app.unlock_one_that_asks(cx);
     app.open(cx, Place::Vault(file.clone()));
-    let new = zeroize::Zeroizing::new(NEW.to_string());
-    let judge = |_: &str, _: &[&str]| Ok::<_, ()>(());
-    let begun = app.state.update(cx, |state, cx| {
-        state.change_master_password(&file, PASSWORD, new, &[], judge, cx)
-    });
-    begun.expect("it begins");
-    cx.run_until_parked();
-    assert_eq!(app.overlay(cx), Overlay::FileConflict);
-    let asks = tr!("vault_settings.new_password.asks");
-    assert!(says(cx, &asks) && !says(cx, &tr!("vault_settings.new_password.saving")));
+    let change = |cx: &mut TestAppContext| {
+        let new = zeroize::Zeroizing::new(NEW.to_string());
+        let judge = |_: &str, _: &[&str]| Ok::<_, ()>(());
+        let begun = app.state.update(cx, |state, cx| {
+            state.change_master_password(&file, PASSWORD, new, &[], judge, cx)
+        });
+        begun.expect("it begins");
+        cx.run_until_parked();
+        app.state
+            .read_with(cx, |state, _| state.password_change(&file))
+    };
+    let failed = PasswordChange::Failed(SaveTrouble::BothChanged);
+    assert_eq!(change(cx), Some(failed));
+    assert_eq!(app.overlay(cx), Overlay::None);
+    let decide = tr!("vault_settings.new_password.decide");
+    assert!(says(cx, &decide) && !says(cx, &tr!("vault_settings.new_password.asks")));
 
-    app.state.update(cx, |state, cx| {
-        state.set_all_conflict_picks(Side::Local, cx);
-        state.apply_file_conflict(cx);
+    let answered = app.state.update(cx, |state, cx| {
+        let shown = state.open_vault().expect("a vault").id();
+        let vault = OpenVaultId::of(shown.session()).expect("a vault");
+        let all = state.differences(vault).expect("a question");
+        let (thing, stamp) = (all.questions()[0].thing.clone(), all.stamp());
+        state.answer_difference(vault, &thing, Side::Local, stamp, cx)
     });
+    assert_eq!(answered, Answered::Saves);
     cx.run_until_parked();
-    let change = app
-        .state
-        .read_with(cx, |state, _| state.password_change(&file));
-    assert!(
-        matches!(change, Some(PasswordChange::Done { .. })),
-        "{change:?}"
-    );
-    assert!(says(cx, &tr!("vault_settings.new_password.done")) && !says(cx, &asks));
+    assert!(!says(cx, &decide), "there is nothing to decide any more");
+    assert!(matches!(change(cx), Some(PasswordChange::Done { .. })));
+    assert!(says(cx, &tr!("vault_settings.new_password.done")));
 }
 
-/// The settings bring another vault to the front while something lies over the
-/// one that is there. It goes with its vault: a question without one would
-/// leave the main window empty.
+/// "Choose…" brings the vault to the front, and its questions with it.
 #[gpui::test]
-fn what_lies_over_a_vault_goes_with_it(cx: &mut TestAppContext) {
+fn the_settings_lead_to_the_questions(cx: &mut TestAppContext) {
     let app = both(cx);
     let (_folder, file) = app.unlock_one_that_asks(cx);
     app.state.update(cx, |state, cx| state.save_on_request(cx));
     cx.run_until_parked();
-    assert_eq!(app.overlay(cx), Overlay::FileConflict);
-    let bring = |cx: &mut TestAppContext, vault: &PathBuf| {
-        app.open(cx, Place::Vault(vault.clone()));
-        with(cx, |view, window, cx| {
-            view.run(vault_vm::Act::GetIcons, vault, window, cx);
-        });
-    };
-    bring(cx, &path("Work"));
-    assert_eq!(app.overlay(cx), Overlay::None);
-    assert!(app.main_says(cx, "Work") && app.main_says(cx, "Mailbox"));
+    app.state.update(cx, |state, cx| {
+        assert!(state.switch_to_unlocked(&path("Work"), cx));
+    });
+    cx.run_until_parked();
+    assert!(app.main_says(cx, "Work"));
+    app.open(cx, Place::Vault(file.clone()));
+    with(cx, |view, window, cx| {
+        view.run(vault_vm::Act::LookAtVersions, &file, window, cx);
+    });
+    assert!(app.main_is_in_front(cx));
+    let heading = tr!("differences.name");
+    assert!(app.main_says(cx, "Harbor") && app.main_says(cx, &heading));
+    let page = app.main(cx).debug_bounds("fp-answer-0");
+    assert!(page.is_some(), "the question is on the page");
+}
 
+/// The settings bring another vault to the front while something lies over the
+/// one that is there. It goes with its vault.
+#[gpui::test]
+fn what_lies_over_a_vault_goes_with_it(cx: &mut TestAppContext) {
+    let app = both(cx);
+    let (_folder, _file) = app.unlock_one_that_asks(cx);
     app.state
         .update(cx, |state, cx| state.open_overlay(Overlay::NotSaved, cx));
     cx.run_until_parked();
     assert_eq!(app.overlay(cx), Overlay::NotSaved);
-    bring(cx, &file);
+    app.open(cx, Place::Vault(path("Work")));
+    with(cx, |view, window, cx| {
+        view.run(vault_vm::Act::GetIcons, &path("Work"), window, cx);
+    });
     assert_eq!(app.overlay(cx), Overlay::None);
-    assert!(app.main_says(cx, "Harbor") && app.main_says(cx, "Mailbox"));
+    assert!(app.main_says(cx, "Work") && app.main_says(cx, "Mailbox"));
 }
 
 /// An entry with something typed in it keeps its vault on the screen until that

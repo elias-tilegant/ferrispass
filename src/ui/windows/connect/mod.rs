@@ -581,8 +581,17 @@ impl ConnectView {
                 let link = self.facts.as_ref().and_then(Facts::link);
                 self.copies(act, link.unwrap_or_default(), cx);
             }
-            Act::Unlock | Act::MainWindow => {
+            Act::Unlock => {
                 with_the_vault_shown(&self.vault, cx, |_| {});
+                self.close(window, cx);
+            }
+            Act::MainWindow => {
+                let (state, vault) = (self.state.clone(), self.vault.clone());
+                with_the_vault_shown(&self.vault, cx, move |cx| {
+                    state.update(cx, |state, cx| {
+                        let _ = state.show_differences(&vault, cx);
+                    });
+                });
                 self.close(window, cx);
             }
             Act::Settings => {

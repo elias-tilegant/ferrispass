@@ -223,6 +223,8 @@ pub(super) struct Decisions {
     in_the_window: bool,
     /// Another number for every change, whichever vault it is about.
     stamp: u64,
+    /// Another window has led to the questions about this vault.
+    wanted: Option<VaultSessionId>,
     held: HashMap<VaultSessionId, Held>,
     settled: HashMap<VaultSessionId, Vec<Thing>>,
     wishes: HashMap<VaultSessionId, Wish>,
@@ -375,8 +377,33 @@ impl AppState {
         self.decisions.in_the_window = true;
     }
 
-    pub(super) fn asks_in_the_window(&self) -> bool {
+    pub fn asks_in_the_window(&self) -> bool {
         self.decisions.in_the_window
+    }
+
+    /// Whether somebody has to answer something about the vault at `path`.
+    pub fn has_to_decide(&self, path: &Path) -> bool {
+        let vault = self.vault_session_id_for(path);
+        let held = vault.and_then(|vault| self.decisions.held.get(&vault));
+        held.is_some_and(|held| held.way == Way::Asking)
+    }
+
+    /// Another window leads to the questions about the vault at `path`, which
+    /// is in front by now. Returns whether there are any.
+    pub fn show_differences(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
+        let is_asked = self.has_to_decide(path);
+        self.decisions.wanted = self.vault_session_id_for(path).filter(|_| is_asked);
+        if is_asked {
+            cx.notify();
+        }
+        is_asked
+    }
+
+    /// Whether the main window is to show the questions now, once. As with
+    /// [`Self::take_show_request`] nothing is notified.
+    pub fn take_wanted_differences(&mut self) -> bool {
+        let wanted = self.decisions.wanted.take();
+        wanted.is_some() && wanted == self.active_vault_session_id
     }
 
     /// What is to be decided about this vault, until all of it is in the file.

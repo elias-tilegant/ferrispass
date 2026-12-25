@@ -1814,7 +1814,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 42] = [
+const MEANT_ALIKE: [&[&str]; 43] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not. After a question it is "anyway".
@@ -1924,6 +1924,8 @@ const MEANT_ALIKE: [&[&str]; 42] = [
         "differences.at_once.about",
         "vault_settings.connect.for_vault",
     ],
+    // Which version stays is chosen in a question or decided on a page.
+    &["save.next.unlock_to_choose", "save.next.unlock_to_decide"],
     // First what is still so, then why. In each language something else begins
     // like it.
     &[

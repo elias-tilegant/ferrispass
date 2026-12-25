@@ -16,11 +16,11 @@ use gpui::{
 use super::folders::KeysAt;
 use super::on_screen::{Drawn, TheKeys, ThePlaces};
 use super::{MainView, on};
+use crate::app::SyncQuestion;
 use crate::app::actions::{
     InstallUpdate, MainToggleSidebar, OpenSyncSettings, RestartToUpdate, SaveVault, SyncNow,
 };
 use crate::app::read::VaultStanding;
-use crate::app::{Overlay, SyncQuestion};
 use crate::news::About;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
@@ -278,8 +278,9 @@ impl MainView {
                 let advice = self.host.save_advice.clone();
                 window.defer(cx, move |window, cx| advice(window, cx));
             }
-            // The question comes up with a save, and not over a form somebody
-            // types in.
+            InTheBar::Choose if self.go_and_decide(window, cx) => {}
+            // Nobody has looked what it is about since the window is there. A
+            // save does, and the sidebar says it then.
             InTheBar::Choose => self.leave_then(
                 |_, window, cx| window.dispatch_action(Box::new(SaveVault), cx),
                 window,
@@ -298,9 +299,10 @@ impl MainView {
             }
             SyncState::SignInNeeded => Self::sign_in_at_the_foot,
             SyncState::NotSaved => |main, _, window, cx| main.about_the_failed_save(window, cx),
-            SyncState::DecisionNeeded => |main, _, _, cx| {
-                main.state
-                    .update(cx, |state, cx| state.open_overlay(Overlay::Conflict, cx));
+            SyncState::Undecided | SyncState::DecisionNeeded => |main, _, window, cx| {
+                if !main.go_and_decide(window, cx) {
+                    window.dispatch_action(Box::new(SyncNow), cx);
+                }
             },
             // The settings of the vault have the question and its answers, and
             // say what the sync waits for.
@@ -666,7 +668,7 @@ impl Render for SidebarPane {
                 SyncState::Offline
                 | SyncState::Failed
                 | SyncState::Asks(SyncQuestion::OtherPassword) => Mark::Offline,
-                SyncState::Waiting => Mark::Waiting,
+                SyncState::Waiting | SyncState::Undecided => Mark::Waiting,
                 SyncState::NotSaved => Mark::NotSaved,
             };
             let mut line = SyncLine::new("main-sync", mark, words.clone());

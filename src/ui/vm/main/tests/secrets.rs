@@ -229,6 +229,7 @@ impl Texts {
             path,
             standing: _,
             signed_out: _,
+            decides: _,
         } in vaults
         {
             self.say(path.to_string_lossy());

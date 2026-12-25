@@ -220,7 +220,7 @@ fn no_command_reaches_the_entry_behind_a_dialog(cx: &mut TestAppContext) {
     ];
     let key = app.pick(cx, "Mailbox");
     for edited in [false, true] {
-        for over in [Overlay::Conflict, Overlay::VaultSwitcher] {
+        for over in [Overlay::NotSaved, Overlay::VaultSwitcher] {
             for command in commands {
                 let name = command.name();
                 if edited && !app.is_editing(cx) {

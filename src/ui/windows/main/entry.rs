@@ -43,6 +43,7 @@ use crate::ui::vm::main::{
     ProductionQuestion, SystemRole, TheVersions,
 };
 use crate::ui::vm::question::QUESTION_RESTS;
+use crate::ui::vm::save::InTheBar;
 use crate::ui::vm::security::Tone;
 use crate::{tp, tr};
 
@@ -345,12 +346,16 @@ impl On<'_> {
         };
         let verb = QuietVerb::new("main-notice-verb", verb);
         line.verb(match notice {
-            Notice::NotSaved(unsaved) => verb
-                .on_click(on(self.this, |main, click, window, cx| {
+            Notice::NotSaved(unsaved) => match InTheBar::of(unsaved.trouble) {
+                InTheBar::Choose => verb.on_click(on(self.this, |main, _, window, cx| {
+                    main.about_the_failed_save(window, cx);
+                })),
+                InTheBar::WhatToDo => verb.on_click(on(self.this, |main, click, window, cx| {
                     window.dispatch_action(Box::new(SaveVault), cx);
                     main.back_to_the_list(click, window, cx);
-                }))
-                .busy(unsaved.trying),
+                })),
+            }
+            .busy(unsaved.trying),
             Notice::Password(_) => verb.on_click(self.edits(Begin::In(EntryField::Password))),
         })
     }

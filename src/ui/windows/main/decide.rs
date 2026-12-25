@@ -27,9 +27,10 @@ use super::decided;
 use super::differences::{Asking, CodeLine, Press, Reading, Stops};
 use super::entry::{ALWAYS, PagePane, says_of_a_copy};
 use super::list::difference_tile;
+use crate::app::OpenVaultId;
 use crate::app::services::one_time_code::{self, Copying};
 use crate::keepass::merge::Side;
-use crate::keepass::merge::question::What;
+use crate::keepass::merge::question::{Thing, What};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{Edge, EntryTile, FieldLine, LiveLine};
@@ -434,6 +435,23 @@ impl MainView {
         if matches!(click, ClickEvent::Mouse(_)) {
             self.noticed.rests.for_another_page();
         }
+    }
+
+    /// To the question about the entry that is read or edited, or else to the
+    /// first one without an answer. Returns whether there is one.
+    pub(super) fn go_and_decide(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let entry = self.edited().or_else(|| self.shown().cloned());
+        let state = self.state.read(cx);
+        let shown = state.open_vault().map(|vault| vault.id());
+        let vault = shown.and_then(|shown| OpenVaultId::of(shown.session()));
+        let Some(all) = vault.and_then(|vault| state.differences(vault)) else {
+            return false;
+        };
+        let id = entry.and_then(|key| uuid::Uuid::parse_str(key.as_str()).ok());
+        let about = id.map(Thing::Entry);
+        let about = about.filter(|thing| all.question(thing).is_some());
+        self.open_differences(about.as_ref(), window, cx);
+        true
     }
 
     /// The next question without an answer. The keyboard is on its row, and

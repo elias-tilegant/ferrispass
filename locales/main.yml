@@ -197,6 +197,10 @@ main:
     waiting:
       en: Syncs with the next save
       de: Abgleich beim Sichern
+    # Until somebody has decided under “Differences” what stays.
+    undecided:
+      en: Sync is waiting
+      de: Abgleich wartet
     not_saved:
       en: Not saved
       de: Nicht gesichert

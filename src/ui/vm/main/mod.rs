@@ -103,6 +103,7 @@ use crate::app::confirmed::{Confirmed, SignInTarget};
 use crate::app::read::{KnownVault, OpenVault, SnapshotId, VaultSession};
 use crate::app::{AppState, SaveStatus};
 use crate::i18n::{Language, current_language};
+use crate::keepass::SaveTrouble;
 use crate::tr;
 use crate::ui::ds::components::{ListSelection, move_selection};
 use crate::ui::vm::news::NewsLine;
@@ -997,12 +998,20 @@ impl MainWindowVm {
         self.page.as_ref().and_then(|(key, _)| key.unsaved)
     }
 
-    /// The same while the page does not say it: that of an entry does, and the
-    /// overview of "Security" has a row for it.
+    /// Whether "Differences" shows, and what is asked there is why the last
+    /// save failed. The sentence under its list says that.
+    pub fn question_is_why(&self) -> bool {
+        let trouble = self.unsaved().map(|unsaved| unsaved.trouble);
+        self.differences().is_some() && trouble == Some(SaveTrouble::BothChanged)
+    }
+
+    /// The same while the page does not say it: that of an entry does, the
+    /// overview of "Security" has a row for it, and see
+    /// [`Self::question_is_why`].
     pub fn unsaved_beside_the_page(&self) -> Option<Unsaved> {
         let on_the_page = match self.page() {
             Some(Page::Entry(_)) => true,
-            Some(Page::Apart) => self.overview_says_unsaved(),
+            Some(Page::Apart) => self.overview_says_unsaved() || self.question_is_why(),
             _ => false,
         };
         self.unsaved().filter(|_| !on_the_page)
@@ -1067,11 +1076,15 @@ impl MainWindowVm {
             trouble,
             trying: matches!(state.save_status(), SaveStatus::Saving),
         });
+        let open = differences::open_differences(state, index.id);
         let sync = if answers_are_saved {
             SyncState::Saving
         } else {
             let why = state.sync_failure();
-            SyncState::of(unsaved.is_some(), state.sync_status(), why)
+            match SyncState::of(unsaved.is_some(), state.sync_status(), why) {
+                SyncState::Waiting if open.is_some() => SyncState::Undecided,
+                sync => sync,
+            }
         };
         let language = current_language();
         let news = NewsLine::of(
@@ -1087,7 +1100,6 @@ impl MainWindowVm {
             care_changed = true;
         }
         let came_back = self.care.came_back.take();
-        let open = differences::open_differences(state, index.id);
         let sidebar = self.refresh_sidebar(&index, language, &vaults, sync, open, news);
         let name = self.sidebar().map(|sidebar| sidebar.vault.clone());
         let name = name.unwrap_or_default();

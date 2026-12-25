@@ -176,3 +176,46 @@ fn what_is_held_goes_with_its_vault(cx: &mut TestAppContext) {
         }
     });
 }
+
+/// A vault behind the one that is shown says that somebody has to decide, and
+/// another window can lead to its questions once it is in front.
+#[gpui::test]
+fn another_window_leads_to_the_questions(cx: &mut TestAppContext) {
+    let (work, private) = (
+        Path::new("/nowhere/work.kdbx"),
+        Path::new("/nowhere/private.kdbx"),
+    );
+    let state = cx.new(|_| AppState::default());
+    state.update(cx, |state, cx| {
+        let vault = asked_about(state, questions(1), cx);
+        let decides = |state: &AppState| {
+            let known = state.known_vaults().into_iter();
+            let paths = known.filter(|vault| vault.decides).map(|vault| vault.path);
+            paths.collect::<Vec<_>>()
+        };
+        assert!(state.has_to_decide(work) && decides(state) == [work]);
+        assert!(state.show_differences(work, cx));
+        assert!(state.take_wanted_differences());
+        assert!(!state.take_wanted_differences(), "once");
+
+        state.park_active();
+        let snapshot = VaultSnapshot::new(VaultGroup::default());
+        let other = VaultDocument::new(Database::new(), snapshot, "pw".to_string(), None);
+        state.open_for_test(private.to_path_buf(), other);
+        assert_eq!(decides(state), [work]);
+        assert!(!state.show_differences(private, cx));
+        assert!(!state.take_wanted_differences(), "nothing is asked there");
+        assert!(state.show_differences(work, cx));
+        assert!(!state.take_wanted_differences(), "another vault is shown");
+        assert!(state.switch_to_unlocked(work, cx));
+        assert!(!state.take_wanted_differences(), "that was before");
+
+        let thing = state.differences(vault).expect("one").questions()[0]
+            .thing
+            .clone();
+        let stamp = state.differences(vault).expect("one").stamp();
+        state.answer_for_test(vault, &[thing], Side::Local, stamp);
+        assert!(!state.has_to_decide(work) && decides(state).is_empty());
+        assert!(!state.show_differences(work, cx), "it is on its way");
+    });
+}

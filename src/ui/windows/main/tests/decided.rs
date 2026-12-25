@@ -51,14 +51,11 @@ impl App {
         cx.run_until_parked();
     }
 
-    /// The window asks from now on, and the save meets the other change.
+    /// The save meets the other change.
     #[track_caller]
-    fn asks_in_the_window(&self, cx: &mut TestAppContext) {
+    pub(super) fn meets_the_other_change(&self, cx: &mut TestAppContext) {
         let vault = self.vault_id(cx);
-        self.state.update(cx, |state, cx| {
-            state.ask_in_the_window();
-            state.save_on_request(cx);
-        });
+        self.state.update(cx, |state, cx| state.save_on_request(cx));
         cx.run_until_parked();
         let asks = |state: &AppState, _: &gpui::App| state.differences(vault).is_some();
         assert!(self.state.read_with(cx, asks));
@@ -154,7 +151,7 @@ fn what_is_not_saved_can_be_tried_again(cx: &mut TestAppContext) {
 fn the_page_says_that_the_file_has_it(cx: &mut TestAppContext) {
     let (app, folder) = both_changed(cx);
     app.lock_screen_is_gone(cx);
-    app.asks_in_the_window(cx);
+    app.meets_the_other_change(cx);
     let entry = app.id(cx, "Mailbox");
     app.goes_to_the_differences(cx);
     app.focus_the_answers(cx);
@@ -234,7 +231,7 @@ fn all_decided_leads_on(cx: &mut TestAppContext) {
 fn wants_to_edit(cx: &mut TestAppContext, field: Option<EntryField>) -> (App, tempfile::TempDir) {
     let (app, folder) = both_changed(cx);
     app.lock_screen_is_gone(cx);
-    app.asks_in_the_window(cx);
+    app.meets_the_other_change(cx);
     app.pick(cx, "Mailbox");
     app.wait(cx, A_MOMENT);
     match field {

@@ -463,11 +463,13 @@ impl MainView {
 
     /// Something in the app changed: the vault, a dialog, the sync.
     fn state_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (session, covered, asked) = self.state.update(cx, |state, _| {
+        let (session, covered, asked, decides) = self.state.update(cx, |state, _| {
+            let covered = state.overlay().lies_over_the_new_window();
             (
                 state.open_vault().map(|vault| vault.id()),
-                state.overlay().lies_over_the_new_window(),
+                covered,
                 state.take_show_request(),
+                !covered && state.take_wanted_differences(),
             )
         });
         let was_covered = std::mem::replace(&mut self.covered, covered);
@@ -528,6 +530,9 @@ impl MainView {
                 Some(field) => field.input.update(cx, |input, cx| input.focus(window, cx)),
                 None => self.take_focus(window, cx),
             }
+        }
+        if decides {
+            self.open_differences(None, window, cx);
         }
     }
 

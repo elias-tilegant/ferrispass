@@ -175,9 +175,6 @@ pub(super) struct Editor {
     refused: Option<SharedString>,
     /// Something was changed since the last save.
     touched: bool,
-    /// The question on the screen, which of two versions stays, is about this
-    /// entry.
-    is_asked_about: bool,
 
     room: HangRoom,
     scroll: ScrollHandle,
@@ -284,7 +281,6 @@ impl Editor {
             bar_shown: Drawn::default(),
             refused: None,
             touched: false,
-            is_asked_about: false,
             room: HangRoom::default(),
             scroll: ScrollHandle::new(),
             folder_search,
@@ -466,7 +462,6 @@ impl Editor {
             state: _,
             saving: _,
             told: _,
-            is_asked_about: _,
             // Where somebody wants to go.
             asks: _,
             asks_about_the_rest: _,

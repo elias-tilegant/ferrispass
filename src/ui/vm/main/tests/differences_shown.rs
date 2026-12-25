@@ -7,7 +7,7 @@ use std::time::Instant;
 use proptest::prelude::*;
 use uuid::Uuid;
 
-use super::super::differences::{Outcome, TheQuestion, Value};
+use super::super::differences::{Other, Outcome, TheQuestion, Value};
 use super::differences::{
     LATER_CODE_KEY, LATER_PASSWORD, a_secret_changes, all_different, deleted, one_of_each,
     settings, two_passwords, two_secrets,
@@ -335,7 +335,7 @@ impl Window {
         self.vm.difference().expect("a page").outcome.as_ref()
     }
 
-    fn at_the_foot(&self) -> Option<SharedString> {
+    pub(super) fn at_the_foot(&self) -> Option<SharedString> {
         self.vm.sidebar().expect("a sidebar").sync_text.clone()
     }
 }
@@ -428,6 +428,30 @@ fn two_versions_that_do_not_go_together_are_no_question() {
     assert!(window.vm.difference().is_none() && window.vm.all_decided().is_none());
     let unsaved = window.vm.unsaved_beside_the_page();
     assert_eq!(unsaved.map(|unsaved| unsaved.trouble), Some(why));
+}
+
+/// What is asked about the file is why nothing gets into it. The page says that
+/// in its own words, so the line over the list does not say it once more, and
+/// the foot does. Any other reason is said as everywhere.
+#[test]
+fn the_question_about_the_file_is_why_it_is_not_saved() {
+    let mut window = asks(vec![two_passwords(), settings(false)]);
+    window.decide(|all| all.other = Other::File);
+    for (trouble, is_why) in [
+        (SaveTrouble::BothChanged, true),
+        (SaveTrouble::NoRoom, false),
+    ] {
+        window.state.fail_save_for_test(trouble);
+        window.refresh();
+        assert_eq!(window.vm.question_is_why(), is_why, "{trouble:?}");
+        assert_eq!(window.vm.unsaved_beside_the_page().is_none(), is_why);
+        assert_eq!(window.at_the_foot().as_deref(), Some("Not saved"));
+    }
+    window.state.fail_save_for_test(SaveTrouble::BothChanged);
+    window.vm.close();
+    window.refresh();
+    assert!(!window.vm.question_is_why());
+    assert!(window.vm.unsaved_beside_the_page().is_some());
 }
 
 /// The page says "Today", so it is built anew on another day, and in another

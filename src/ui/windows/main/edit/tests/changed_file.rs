@@ -1,5 +1,5 @@
-//! The question which of two versions stays, when another program has changed
-//! the file of the vault while an entry is edited.
+//! Another program has changed the file of the vault while an entry is edited.
+//! The form says that nothing is saved, and leads to "Differences".
 
 use ::keepass::db::{Database, fields};
 use ::keepass::{DatabaseKey, db::EntryId};
@@ -8,6 +8,8 @@ use super::*;
 use crate::app::EditorState;
 use crate::keepass::SaveTrouble;
 use crate::keepass::merge::Side;
+use crate::ui::vm::main::Apart;
+use crate::ui::windows::main::differences::Press;
 
 fn id_of(database: &Database, title: &str) -> EntryId {
     let mut entries = database.iter_all_entries();
@@ -74,35 +76,43 @@ impl Saved {
         self.another_program(|theirs| change(theirs, "Mailbox", "Post", at));
     }
 
+    /// Answers the one question on the page.
     fn choose(&self, cx: &mut TestAppContext, side: Side) {
-        self.app.state.update(cx, |state, cx| {
-            assert_eq!(state.overlay(), &Overlay::FileConflict);
-            state.set_all_conflict_picks(side, cx);
-            state.apply_file_conflict(cx);
-        });
+        let app = &self.app;
+        assert!(asks_on_the_page(app, cx) && !app.is_editing(cx));
+        app.wait(cx, QUESTION_RESTS);
+        app.presses(cx, Press::Answer(side));
         cx.run_until_parked();
     }
 }
 
+fn asks_on_the_page(app: &App, cx: &mut TestAppContext) -> bool {
+    matches!(app.apart(cx), Some(Apart::Differences(_)))
+}
+
 const BOTH_CHANGED: EditorState = EditorState::NotSaved(SaveTrouble::BothChanged);
 
-/// The question lies over the form, which stays until it has its answer. Then
-/// the page shows the version somebody has chosen, and nothing asks again.
+/// The form stays until somebody goes to the question, from its own button.
+/// Then the entry has the version they have chosen, and nothing asks again.
 fn the_page_shows_the_choice(side: Side, name: &str, cx: &mut TestAppContext) {
     let saved = Saved::with_a_file(cx);
     let app = &saved.app;
     saved.both_name_it(cx);
     cx.run_until_parked();
-    assert_eq!(app.overlay(cx), Overlay::FileConflict);
+    assert_eq!((app.overlay(cx), app.apart(cx)), (Overlay::None, None));
     assert_eq!(app.form(cx, |form| form.state), BOTH_CHANGED);
+    let words = app.form(cx, Editor::save_words);
+    assert_eq!(words, Some(tr!("save.choose")));
+    app.wait(cx, QUESTION_RESTS);
+    app.keys(cx, "cmd-s");
     saved.choose(cx, side);
-    assert_eq!(app.overlay(cx), Overlay::None);
-    assert!(!app.is_editing(cx));
-    assert_eq!(app.shown(cx), Some(app.id(cx, name)));
     assert_eq!(app.titles(cx)[1], name);
     assert_eq!(saved.titles()[1], name);
     // Nobody has touched this field here, so it is theirs with either answer.
     assert_eq!(saved.user_of(name).as_deref(), Some("theirs"));
+    app.wait(cx, QUESTION_RESTS);
+    app.keys(cx, "enter");
+    assert_eq!(app.shown(cx), Some(app.id(cx, name)));
     app.wait(cx, QUESTION_RESTS);
     app.keys(cx, "cmd-e");
     assert!(app.is_editing(cx), "the keyboard is where it should be");
@@ -114,12 +124,13 @@ fn the_form_waits_for_the_choice(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_other_version_closes_the_form(cx: &mut TestAppContext) {
+fn the_other_version_can_be_chosen(cx: &mut TestAppContext) {
     the_page_shows_the_choice(Side::Remote, "Post", cx);
 }
 
 /// Whoever types on while the file is written is not interrupted. The form
-/// says what is the matter, and the next save asks.
+/// says what is the matter. Its button saves what they typed first, and then
+/// leads to the question.
 #[gpui::test]
 fn the_question_waits_for_who_types_on(cx: &mut TestAppContext) {
     let saved = Saved::with_a_file(cx);
@@ -143,23 +154,28 @@ fn the_question_waits_for_who_types_on(cx: &mut TestAppContext) {
 
     // The button in the sidebar leads to the question, and not over the form
     // while that has something to lose.
+    let words = |cx: &mut TestAppContext| app.form(cx, Editor::save_words);
+    assert_eq!(words(cx), Some(tr!("main.edit.save")));
     app.with(cx, |view, window, cx| {
         view.about_the_failed_save(window, cx)
     });
     cx.run_until_parked();
     assert!(app.asks_to_save(cx));
     app.answers(cx, "cmd-s");
-    assert!(!app.asks_to_save(cx));
+    assert!(!app.asks_to_save(cx) && app.is_editing(cx));
+    assert_eq!(words(cx), Some(tr!("save.choose")));
+    app.wait(cx, QUESTION_RESTS);
+    app.tap(cx, "enter");
     saved.choose(cx, Side::Local);
-    assert!(!app.is_editing(cx));
     assert_eq!(saved.titles(), ["Alarm", "MailboxX", "Savings!"]);
     assert_eq!(saved.user_of("MailboxX").as_deref(), Some("nora"));
 }
 
-/// The question is about another entry, and with its answer the one in the
-/// form is gone. Nobody has chosen that, so the form stays and says so.
+/// The question is about another entry, and the form of this one leads there as
+/// well: nothing gets into the file before. What was saved here is lost with
+/// neither answer.
 #[gpui::test]
-fn what_the_answer_takes_away_is_said(cx: &mut TestAppContext) {
+fn the_question_can_be_about_another_entry(cx: &mut TestAppContext) {
     let saved = Saved::with_a_file(cx);
     let app = &saved.app;
     let alarm = app.id(cx, "Alarm");
@@ -172,33 +188,31 @@ fn what_the_answer_takes_away_is_said(cx: &mut TestAppContext) {
     app.typed(cx, "X");
     app.begins_to_save(cx);
     let at = saved.changed_at(cx, "Siren");
-    let later = saved.changed_at(cx, "MailboxX") + chrono::TimeDelta::seconds(5);
-    saved.another_program(|theirs| {
-        change(theirs, "Alarm", "Bell", at);
-        change(theirs, "Mailbox", "Post", later);
-    });
+    saved.another_program(|theirs| change(theirs, "Alarm", "Bell", at));
     cx.run_until_parked();
+    assert_eq!(app.form(cx, |form| form.state), BOTH_CHANGED);
+    app.wait(cx, QUESTION_RESTS);
+    app.keys(cx, "cmd-s");
     saved.choose(cx, Side::Remote);
-    assert_eq!(app.titles(cx), ["Bell", "Post", "Savings!"]);
-    let state = app.form(cx, |form| form.state);
-    assert_eq!(state, EditorState::Replaced { is_gone: false });
-    assert!(app.form(cx, Editor::replaced).is_some());
-    assert_eq!(app.value(cx, EntryField::Title), "MailboxX");
+    assert_eq!(app.titles(cx), ["Bell", "MailboxX", "Savings!"]);
+    assert_eq!(saved.titles(), ["Bell", "MailboxX", "Savings!"]);
 }
 
-/// What leads away while the question is on the screen asks where somebody can
-/// see it, and the change stays in the open vault.
+/// Whoever goes on with something else leaves the question where it is, and the
+/// change stays in the open vault.
 #[gpui::test]
-fn leaving_from_the_question_loses_nothing(cx: &mut TestAppContext) {
+fn leaving_the_question_loses_nothing(cx: &mut TestAppContext) {
     let saved = Saved::with_a_file(cx);
     let app = &saved.app;
     saved.both_name_it(cx);
     cx.run_until_parked();
-    assert_eq!(app.overlay(cx), Overlay::FileConflict);
     app.keys(cx, "cmd-n");
-    assert_eq!(app.overlay(cx), Overlay::None);
     assert!(app.form(cx, |form| form.session.is_new()));
     app.keys(cx, "escape");
     assert_eq!(app.titles(cx), ["Alarm", "MailboxX", "Savings!"]);
-    assert_eq!(app.unsaved(cx), 1, "and the next save asks again");
+    assert_eq!(app.unsaved(cx), 1);
+    app.with(cx, |view, window, cx| {
+        view.about_the_failed_save(window, cx)
+    });
+    assert!(asks_on_the_page(app, cx));
 }
