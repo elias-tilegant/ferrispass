@@ -138,7 +138,7 @@ The menu in the head of the list has the kinds, then the entries with a one-time
 
 Three kinds of sentences have three places, and nothing comes up in the corner of the window.
 
-- The answer to something somebody has just done stands where it was done: in the head of the list, or below the password field. `AppShell::answer` finds the place.
+- The answer to something somebody has just done stands where it was done: in the head of the list, or below the password field. `AppShell::answer` finds the place. A vault without an entry has no list. The slip of the notices answers there, before every notice that waits, for as long as the head of the list would. The answer belongs to the window and not to the state, so it goes with a lock, another vault and the first entry: it can name something out of the vault, and no lock screen may do that.
 - What comes by itself or later is a notice: a copy that could not be deleted, a vault that is still in the list, what a lock took away. It lies on a slip of paper under the sheet, and at the foot of the lock screen, until somebody closes it or its reason is gone. The state keeps the notices (`src/app/state/notices.rs`), so a lock and a window that closes lose none. The oldest shows first and says how many there are. Two about the same matter are one. The slip never takes the keyboard, and Escape closes it only while the keyboard is on it. It comes under a hand that may be about to press something else, so its buttons and Escape mean it only if the press began after it had lain there for 300 ms, and a double click closes one.
 - What Auto-Type did, or why it did nothing, still comes up in the corner. Somebody has pressed a key in another program then.
 

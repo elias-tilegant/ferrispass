@@ -11,26 +11,125 @@ use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::services::settings::{SettingsEvent, SettingsStore, keep_in_memory};
 use crate::platform::finder::shown;
 use crate::ui::ds::components::main_window::heard::{self, Heard};
-use crate::ui::windows::main::tests::{App, consultant, open, open_locked, vault};
+use crate::ui::windows::main::tests::{App, consultant, new, open, open_locked, vault};
 
 const COPY: &str = "/nowhere/Vaults/Copy.kdbx";
+const ANSWER: &str = "That is no vault.";
 
 /// Nothing else could: there is no list, and so no head of one.
 #[gpui::test]
 fn it_answers_in_a_vault_without_an_entry(cx: &mut TestAppContext) {
     let app = open(cx, vault(|_| {}));
-    app.view
-        .update(cx, |view, cx| view.say("That is no vault.", cx));
-    cx.run_until_parked();
-    assert_eq!(says(&app, cx).as_deref(), Some("That is no vault."));
+    answer(&app, cx);
+    assert_eq!(says(&app, cx).as_deref(), Some(ANSWER));
 
     let mut cx = cx.new_app();
     let cx = &mut cx;
     let app = open(cx, consultant());
-    app.view
-        .update(cx, |view, cx| view.say("That is no vault.", cx));
-    cx.run_until_parked();
+    answer(&app, cx);
     assert_eq!(says(&app, cx), None, "the head of the list says it");
+}
+
+/// What has waited is there again once the answer is over, and is not new.
+#[gpui::test]
+fn an_answer_lies_before_what_waits(cx: &mut TestAppContext) {
+    let app = open(cx, vault(|_| {}));
+    leave(&app, cx, "one", About::Nothing);
+    leave(&app, cx, "two", About::Nothing);
+    assert!(counts(&app, cx, 2));
+    type Ends = fn(&App, &mut TestAppContext);
+    let ways: [(&str, Ends); 3] = [
+        ("the cross", press_the_cross),
+        ("Escape", |app, cx| {
+            tab_to_the_slip(app, cx);
+            look(app, cx);
+            app.keys(cx, "escape");
+        }),
+        ("the next press", |app, cx| {
+            app.with(cx, |view, window, cx| view.acted(window, cx));
+        }),
+    ];
+    for (what, ends) in ways {
+        answer(&app, cx);
+        answer(&app, cx);
+        assert_eq!(says(&app, cx).as_deref(), Some(ANSWER), "{what}");
+        assert!(read_out(&app, cx, ANSWER), "{what}");
+        assert!((1..4).all(|waiting| !counts(&app, cx, waiting)), "{what}");
+        ends(&app, cx);
+        assert_eq!(says(&app, cx).as_deref(), Some("one"), "{what}");
+        assert!(counts(&app, cx, 2) && !read_out(&app, cx, "one"), "{what}");
+    }
+}
+
+/// Nobody has heard of it yet.
+#[gpui::test]
+fn what_came_behind_an_answer_is_read_out_after_it(cx: &mut TestAppContext) {
+    let app = open(cx, vault(|_| {}));
+    for text in ["one", "two"] {
+        answer(&app, cx);
+        leave(&app, cx, text, About::Nothing);
+        assert_eq!(says(&app, cx).as_deref(), Some(ANSWER));
+        match text {
+            "one" => press_the_cross(&app, cx),
+            _ => app.lock(cx),
+        }
+        assert!(read_out(&app, cx, text), "{text}");
+        press_the_cross(&app, cx);
+    }
+}
+
+/// VoiceOver reads a text that is new, and one with the same words only if it
+/// is another one to GPUI.
+#[gpui::test]
+fn the_same_answer_is_read_out_again(cx: &mut TestAppContext) {
+    let app = open(cx, vault(|_| {}));
+    let text = |cx: &mut TestAppContext| {
+        answer(&app, cx);
+        let heard = heard(&app, cx);
+        let text = heard.into_iter().find(|node| node.value == ANSWER);
+        text.expect("the slip says it")
+    };
+    let (first, second) = (text(cx), text(cx));
+    assert_eq!(second.live, Some(accesskit::Live::Polite));
+    assert_ne!(first.key, second.key);
+}
+
+/// It is about what somebody did in this vault, and can name something in it.
+#[gpui::test]
+fn an_answer_goes_with_its_vault(cx: &mut TestAppContext) {
+    let app = open(cx, vault(|_| {}));
+    type Goes = fn(&App, &mut TestAppContext);
+    let ways: [(&str, Goes); 3] = [
+        ("a lock", |app, cx| app.lock(cx)),
+        ("another vault", |app, cx| {
+            app.unlock(cx, "Home", vault(|_| {}))
+        }),
+        ("the first entry", |app, cx| {
+            app.the_sync_does(cx, |database| {
+                new("Mailbox").add(&mut database.root_mut());
+            });
+        }),
+    ];
+    for (what, goes) in ways {
+        answer(&app, cx);
+        assert_eq!(says(&app, cx).as_deref(), Some(ANSWER), "{what}");
+        goes(&app, cx);
+        let is_there = |cx: &mut TestAppContext| {
+            let said = heard(&app, cx);
+            said.iter()
+                .flat_map(Heard::texts)
+                .any(|text| text == ANSWER)
+        };
+        assert!(!is_there(cx), "{what}");
+        app.unlock(cx, what, vault(|_| {}));
+        assert!(!is_there(cx), "{what}, and not afterwards");
+    }
+}
+
+/// The window says it as an answer to something somebody has just done.
+fn answer(app: &App, cx: &mut TestAppContext) {
+    app.view.update(cx, |view, cx| view.say(ANSWER, cx));
+    cx.run_until_parked();
 }
 
 fn leave(app: &App, cx: &mut TestAppContext, text: &'static str, about: About) {
@@ -48,8 +147,13 @@ fn heard(app: &App, cx: &mut TestAppContext) -> Vec<Heard> {
 /// The text on the slip, if there is one.
 fn says(app: &App, cx: &mut TestAppContext) -> Option<String> {
     app.at(cx, "fp-slip")?;
-    let first = app.state.read_with(cx, |state, _| {
-        state.notice().map(|(notice, _)| notice.text.to_string())
+    let first = app.with(cx, |view, _, cx| {
+        let on = match view.session {
+            Some(_) => LiesOn::Ground,
+            None => LiesOn::Paper,
+        };
+        let first = view.host.notices.read(cx).first(on, cx);
+        first.map(|(notice, _)| notice.text.to_string())
     });
     let first = first.expect("a slip has something to say");
     let heard = heard(app, cx);
@@ -403,17 +507,18 @@ fn a_copy_that_stays_is_shown_in_finder(cx: &mut TestAppContext) {
 #[gpui::test]
 fn it_says_how_many_wait(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
-    let counts = |cx: &mut TestAppContext, waiting: usize| {
-        let count = tr!("notice.count", count = waiting);
-        let said = heard(&app, cx);
-        said.iter().flat_map(Heard::texts).any(|it| it == &*count)
-    };
     leave(&app, cx, "one", About::Nothing);
-    assert!(!counts(cx, 1));
+    assert!(!counts(&app, cx, 1));
     leave(&app, cx, "two", About::Nothing);
-    assert!(counts(cx, 2));
+    assert!(counts(&app, cx, 2));
     press_the_cross(&app, cx);
-    assert!(!counts(cx, 1) && !counts(cx, 2));
+    assert!(!counts(&app, cx, 1) && !counts(&app, cx, 2));
+}
+
+fn counts(app: &App, cx: &mut TestAppContext, waiting: usize) -> bool {
+    let count = tr!("notice.count", count = waiting);
+    let said = heard(app, cx);
+    said.iter().flat_map(Heard::texts).any(|it| it == &*count)
 }
 
 /// A removal that does not even begin says why, on the same slip.

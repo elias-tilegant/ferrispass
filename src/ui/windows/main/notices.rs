@@ -2,6 +2,10 @@
 //! the sheet and at the foot of the lock screen. The state keeps the notices;
 //! this is how one of them is shown, and what its buttons do.
 //!
+//! A vault without an entry has no list whose head could answer, so the slip
+//! does that as well. Such an answer belongs to the window and not to the
+//! state: it can name something out of the vault, and goes with it.
+//!
 //! It never takes the keyboard. Escape closes it only while the keyboard is on
 //! it, and in both places Escape means something else otherwise.
 //!
@@ -14,8 +18,8 @@ use std::time::Instant;
 
 use gpui::{
     App, ClickEvent, Context, DispatchPhase, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Styled as _,
-    Subscription, Window, canvas, div, px,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels, SharedString,
+    Styled as _, Subscription, Window, canvas, div, px,
 };
 
 use super::MainView;
@@ -43,8 +47,13 @@ pub(crate) struct Notices {
     cross: FocusHandle,
     shows: FocusHandle,
     removes: FocusHandle,
-    /// The number of the notice that is shown, and the screen it came on.
-    came: Option<(u64, LiesOn)>,
+    /// The number of the first notice that waits, once it was shown, and the
+    /// screen it came on. None after it has made room for an answer: it is
+    /// not new when it is back.
+    came: Option<(u64, Option<LiesOn>)>,
+    /// The answer to what somebody has just done, before every notice.
+    answer: Option<Notice>,
+    answers: u64,
     /// What the last slip said, and from when on a press means it.
     drawn: Drawn<Notice>,
     /// The frame on the screen has a slip.
@@ -91,6 +100,8 @@ impl Notices {
             shows: cx.focus_handle(),
             removes: cx.focus_handle(),
             came: None,
+            answer: None,
+            answers: 0,
             drawn: Drawn::default(),
             has_slip: false,
             had_slip: false,
@@ -125,6 +136,56 @@ impl Notices {
         .size_full()
     }
 
+    /// The window answers in the place of the list, or its answer is over.
+    /// Each has a number of its own, so that the same words are read out once
+    /// more. Those of the state count up, and these count down.
+    pub(super) fn answers(&mut self, words: Option<SharedString>, cx: &mut Context<Self>) {
+        if words.is_none() && self.answer.is_none() {
+            return;
+        }
+        if self.answer.is_none() {
+            let lies_there = self.on_the_screen().map(|notice| notice.number);
+            let was_read = self.came.map(|(number, _)| number);
+            let was_read = was_read.filter(|number| lies_there == Some(*number));
+            self.came = was_read.map(|number| (number, None));
+        }
+        self.answer = words.map(|text| {
+            self.answers += 1;
+            Notice {
+                number: u64::MAX - self.answers,
+                text,
+                about: About::Nothing,
+            }
+        });
+        self.changed(cx);
+    }
+
+    pub(super) fn has_an_answer(&self) -> bool {
+        self.answer.is_some()
+    }
+
+    /// The window looks after the slip and the keyboard whenever the state
+    /// changes.
+    fn changed(&self, cx: &mut Context<Self>) {
+        self.state.update(cx, |_, cx| cx.notify());
+    }
+
+    /// What there is to say on this screen, and how many wait with it.
+    fn first<'a>(&'a self, on: LiesOn, cx: &'a App) -> Option<(&'a Notice, usize)> {
+        let answer = self.answer.as_ref().filter(|_| on == LiesOn::Ground);
+        let answer = answer.map(|answer| (answer, 1));
+        answer.or_else(|| self.state.read(cx).notice())
+    }
+
+    /// Somebody has read it.
+    fn close(&mut self, number: u64, cx: &mut Context<Self>) {
+        if self.answer.take_if(|it| it.number == number).is_some() {
+            return self.changed(cx);
+        }
+        self.state
+            .update(cx, |state, cx| state.close_notice(number, cx));
+    }
+
     fn on_the_screen(&self) -> Option<&Notice> {
         self.drawn.what().filter(|_| self.has_slip)
     }
@@ -145,25 +206,25 @@ impl Notices {
         true
     }
 
-    /// Whether a press that began at `at` means what there is to say now.
-    fn is_meant(&self, at: Instant, cx: &App) -> bool {
-        let notice = self.state.read(cx).notice().map(|(notice, _)| notice);
+    /// Whether a press on the slip of this screen that began at `at` means what
+    /// there is to say now.
+    fn is_meant(&self, on: LiesOn, at: Instant, cx: &App) -> bool {
+        let notice = self.first(on, cx).map(|(notice, _)| notice);
         self.drawn.is_meant(notice, at)
     }
 
     /// The same for `click`.
-    fn means_it(this: &Entity<Self>, click: &ClickEvent, cx: &App) -> bool {
+    fn means_it(this: &Entity<Self>, on: LiesOn, click: &ClickEvent, cx: &App) -> bool {
         let (it, now) = (this.read(cx), cx.background_executor().now());
-        it.is_meant(it.presses.began(click, now).at, cx)
+        it.is_meant(on, it.presses.began(click, now).at, cx)
     }
 
     /// Escape, with the keyboard on the slip.
-    fn escape(this: &Entity<Self>, number: u64, cx: &mut App) {
+    fn escape(this: &Entity<Self>, on: LiesOn, number: u64, cx: &mut App) {
         let it = this.read(cx);
         let pressed_at = it.presses.key_went_down_at();
-        if pressed_at.is_some_and(|at| it.is_meant(at, cx)) {
-            let state = it.state.clone();
-            state.update(cx, |state, cx| state.close_notice(number, cx));
+        if pressed_at.is_some_and(|at| it.is_meant(on, at, cx)) {
+            this.update(cx, |it, cx| it.close(number, cx));
         }
     }
 
@@ -176,17 +237,19 @@ impl Notices {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let notice = self.state.read(cx).notice().map(|(notice, _)| notice);
-        let number = notice.map(|notice| notice.number);
-        let does = notice.and_then(|notice| Does::about(&notice.about));
+        let waits = self.state.read(cx).notice();
+        let waits = waits.map(|(notice, _)| notice.number);
+        if self.came.map(|(number, _)| number) != waits {
+            let first = self.first(on, cx).map(|(notice, _)| notice.number);
+            let shown = first.filter(|_| first == waits);
+            self.came = shown.map(|number| (number, Some(on)));
+        }
+        let Some((notice, _)) = self.first(on, cx) else {
+            return self.has_the_keyboard(window, cx);
+        };
+        let does = Does::about(&notice.about);
         let shows = matches!(does, Some(Does::Show(_)));
         let removes = matches!(does, Some(Does::Remove(_)));
-        if self.came.map(|(number, _)| number) != number {
-            self.came = number.map(|number| (number, on));
-        }
-        if number.is_none() {
-            return self.has_the_keyboard(window, cx);
-        }
         if (!shows && self.shows.is_focused(window))
             || (!removes && self.removes.is_focused(window))
         {
@@ -225,30 +288,31 @@ impl Notices {
         cx: &App,
     ) -> Option<Laid> {
         let notices = this.read(cx);
-        let (notice, waiting) = notices.state.read(cx).notice()?;
+        let (notice, waiting) = notices.first(on, cx)?;
         let number = notice.number;
-        let (it, state) = (this.clone(), notices.state.clone());
+        let is_answer = notices.answer.as_ref() == Some(notice);
+        let it = this.clone();
         let tool = Tool::new("notice-close", FpIcon::Close, tr!("notice.close"))
             .focus_handle(notices.cross.clone())
             .on_click(move |click, _, cx| {
-                if Self::means_it(&it, click, cx) {
-                    state.update(cx, |state, cx| state.close_notice(number, cx));
+                if Self::means_it(&it, on, click, cx) {
+                    it.update(cx, |it, cx| it.close(number, cx));
                 }
             });
         // By its number, so that VoiceOver reads the same words once more when
         // they are the answer to a press.
         let (id, name) = (("notice", number), tr!("notice.name"));
         let slip = Slip::new(id, on, name, notice.text.clone(), tool)
-            .read_out(notices.came == Some((number, on)))
-            .verb(verb(this, &notice.about, cx))
+            .read_out(is_answer || notices.came == Some((number, Some(on))))
+            .verb(verb(this, on, &notice.about, cx))
             .count((waiting > 1).then(|| tr!("notice.count", count = waiting)))
             .track_focus(&notices.focus);
         let height = slip.height(wide, window) + px(GROUND_MARGIN);
         let (main, locked) = (this.clone(), this.clone());
         let slip = div()
             .w_full()
-            .on_action(move |_: &MainEscape, _, cx| Self::escape(&main, number, cx))
-            .on_action(move |_: &CancelUnlock, _, cx| Self::escape(&locked, number, cx))
+            .on_action(move |_: &MainEscape, _, cx| Self::escape(&main, on, number, cx))
+            .on_action(move |_: &CancelUnlock, _, cx| Self::escape(&locked, on, number, cx))
             .child(Self::notes_the_frame(this, notice))
             .child(slip)
             .into_any_element();
@@ -286,7 +350,7 @@ impl<'a> Does<'a> {
     }
 }
 
-fn verb(this: &Entity<Notices>, about: &About, cx: &App) -> Option<QuietVerb> {
+fn verb(this: &Entity<Notices>, on: LiesOn, about: &About, cx: &App) -> Option<QuietVerb> {
     let it = this.clone();
     let notices = this.read(cx);
     let state = notices.state.clone();
@@ -296,7 +360,7 @@ fn verb(this: &Entity<Notices>, about: &About, cx: &App) -> Option<QuietVerb> {
             QuietVerb::new("notice-show", tr!("vault_settings.file.show"))
                 .focus_handle(notices.shows.clone())
                 .on_click(move |click, window, cx| {
-                    if Notices::means_it(&it, click, cx) {
+                    if Notices::means_it(&it, on, click, cx) {
                         show(&state, &file, window, cx);
                     }
                 })
@@ -306,7 +370,7 @@ fn verb(this: &Entity<Notices>, about: &About, cx: &App) -> Option<QuietVerb> {
             QuietVerb::new("notice-again", tr!("vault_settings.remove.again"))
                 .focus_handle(notices.removes.clone())
                 .on_click(move |click, _, cx| {
-                    if Notices::means_it(&it, click, cx) {
+                    if Notices::means_it(&it, on, click, cx) {
                         remove_again(&state, &vault, cx);
                     }
                 })

@@ -88,11 +88,11 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 
+use crate::app::AppState;
 use crate::app::actions::menus_follow_the_language;
 use crate::app::read::SnapshotId;
 use crate::app::services::clipboard::{ClipboardEvent, ClipboardService};
 use crate::app::services::copy_clock::CopyClock;
-use crate::app::{About, AppState};
 use crate::keepass::HistorySeen;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
@@ -522,6 +522,7 @@ impl MainView {
         self.vm.refresh(self.state.read(cx), &Self::surroundings());
         self.close_menu(window, cx);
         self.leave_news(cx);
+        self.slip_answers(None, cx);
         // The card has the name of an entry on it.
         cx.stop_active_drag(window);
         if self.carrying.take().is_some() {
@@ -769,7 +770,7 @@ impl MainView {
         }
         self.ends_later(cx);
         self.care_settled(window, cx);
-        self.news_without_a_list(cx);
+        self.answer_on_the_slip(cx);
     }
 
     /// The question whether to delete something for good is about that as it
@@ -818,7 +819,7 @@ impl MainView {
     /// The same, after somebody did something. What an earlier press led to
     /// is no longer the news.
     fn acted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.news.is_some() {
+        if self.news.is_some() || self.host.notices.read(cx).has_an_answer() {
             self.set_news(None, None, cx);
         }
         let told = &mut self.told;
@@ -863,23 +864,22 @@ impl MainView {
     /// no value.
     pub(crate) fn say(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.set_news(Some(words.into()), None, cx);
-        self.news_without_a_list(cx);
     }
 
-    /// A vault without an entry has no list whose head could say it, so the
-    /// slip does.
-    fn news_without_a_list(&mut self, cx: &mut Context<Self>) {
+    /// A vault without an entry has no list whose head could say the news, so
+    /// the slip does, for as long as the head would.
+    fn answer_on_the_slip(&mut self, cx: &mut Context<Self>) {
         if !self.starts() {
-            return;
+            self.slip_answers(None, cx);
+        } else if let Some(words) = self.news.take() {
+            self.news_in_short = None;
+            self.slip_answers(Some(words), cx);
         }
-        let Some(words) = self.news.take() else {
-            return;
-        };
-        self.news_in_short = None;
-        self.state.update(cx, |state, cx| {
-            state.leave_notice(words, About::Nothing);
-            cx.notify();
-        });
+    }
+
+    fn slip_answers(&self, words: Option<SharedString>, cx: &mut Context<Self>) {
+        let notices = &self.host.notices;
+        notices.update(cx, |notices, cx| notices.answers(words, cx));
     }
 
     /// The news and what is short for it come and go together. A page in the
@@ -894,6 +894,10 @@ impl MainView {
             self.leave_news(cx);
         }
         (self.news, self.news_in_short) = (news, in_short);
+        match self.news {
+            Some(_) => self.answer_on_the_slip(cx),
+            None => self.slip_answers(None, cx),
+        }
         self.draw_head(cx);
     }
 
