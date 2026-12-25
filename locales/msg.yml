@@ -31,7 +31,7 @@ msg:
     de: Zwei Fassungen brauchen deine Entscheidung. Solange das offen ist, wird „%{vault}“ nicht abgeglichen.
   concurrent_change:
     en: If a password was changed both here and there, FerrisPass asks you. It also asks about anything else that only you can decide. For everything else, the newer version counts.
-    de: Wurde ein Passwort hier und dort geändert, fragt FerrisPass dich. Was sonst nur du entscheiden kannst, auch. Bei allem anderen gilt das Neuere.
+    de: Wurde ein Passwort hier und dort geändert, fragt FerrisPass dich. Das gilt auch für alles andere, was nur du entscheiden kannst. Sonst zählt das Neuere.
   own_version_replaced:
     en: Your change to “%{entry}” from %{time} was replaced by a newer one. It is under “Earlier versions”.
     de: Deine Änderung von %{time} an „%{entry}“ wurde durch eine neuere ersetzt. Sie liegt unter „Frühere Versionen“.
