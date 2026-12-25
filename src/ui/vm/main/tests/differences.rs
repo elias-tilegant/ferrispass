@@ -15,7 +15,7 @@ use super::*;
 use crate::i18n::fmt;
 use crate::keepass::append_version;
 use crate::keepass::merge::question::{
-    Both, Difference, Known, Question, Reason, Thing, What, Which, Why,
+    Both, Difference, Known, Question, Reason, Setting, Thing, What, Which, Why,
 };
 use crate::keepass::merge::{Side, compare};
 use crate::sync::config::SyncProvider;
@@ -161,11 +161,19 @@ pub(crate) fn around() -> Around {
         open: 1,
         all: 1,
         shared: None,
+        next: None,
     }
 }
 
+/// With usual blanks. Where a line may not end is a test of its own.
 fn all(says: &[SharedString]) -> String {
-    says.join(" ")
+    says.join(" ").replace('\u{a0}', " ")
+}
+
+/// What stands below the answers while they count.
+fn below(page: &DifferencePage) -> String {
+    let says: Vec<_> = page.fate.iter().chain([&page.saved]).cloned().collect();
+    all(&says)
 }
 
 /// Both values of a row, with dots in place of a secret.
@@ -330,7 +338,7 @@ fn two_passwords_are_the_usual_case() {
     assert_eq!(
         all(&asks.why),
         format!(
-            "On this Mac it was changed today at {here}, in iCloud Drive today at {there}. \
+            "Changed today: here at {here}, in iCloud Drive at {there}. \
              The later one need not be the right one."
         )
     );
@@ -350,7 +358,7 @@ fn two_passwords_are_the_usual_case() {
     assert_eq!(labels, ["From this Mac", "From iCloud Drive"]);
     assert_eq!(asks.answers[1].says, "Keep the password from iCloud Drive");
     assert_eq!(
-        all(&asks.fate),
+        below(&asks),
         "The other one stays under Earlier versions. Your click saves it."
     );
     assert_eq!(asks.look_first, None);
@@ -362,7 +370,7 @@ fn two_passwords_are_the_usual_case() {
         assert_eq!(
             all(&asks.why),
             format!(
-                "Auf diesem Mac heute um {here} geändert, in iCloud Drive heute um {there}. \
+                "Heute geändert: hier um {here}, in iCloud Drive um {there}. \
                  Das spätere muss nicht das richtige sein."
             )
         );
@@ -373,7 +381,7 @@ fn two_passwords_are_the_usual_case() {
         assert_eq!(asks.question, "Welches Passwort soll bleiben?");
         assert_eq!(asks.answers[1].label, "Aus iCloud Drive");
         assert_eq!(
-            all(&asks.fate),
+            below(&asks),
             "Das andere bleibt unter Frühere Versionen. Mit dem Klick wird gesichert."
         );
     });
@@ -452,7 +460,9 @@ fn a_file_is_called_a_file() {
     let asks = page(&question, &file);
     let labels = asks.fields[0].sides.each_ref().map(|side| &side.label);
     assert_eq!(labels, ["In FerrisPass", "In the file"]);
-    assert!(asks.why[0].starts_with("In FerrisPass it was changed today"));
+    let [here, there] = today().map(|at| fmt::time(&at));
+    let says = format!("Changed today: here at {here}, in the file at {there}.");
+    assert_eq!(all(&asks.why[..1]), says);
     assert_eq!(asks.answers[0].label, "From FerrisPass");
     assert_eq!(asks.answers[1].says, "Keep the password from the file");
     assert_eq!(between(Other::File), "Between FerrisPass and the file");
@@ -489,11 +499,10 @@ fn the_reason_says_what_is_known_about_the_time() {
     let far_day = fmt::day_and_year(far.expect("a time").date_naive());
     let some = Some(at(23, 9, 15));
     let two = format!(
-        "On this Mac it was changed yesterday at {early}, in iCloud Drive today at {early}. \
+        "Changed here yesterday at {early}, in iCloud Drive today at {early}. \
          The later one need not be the right one."
     );
-    let none =
-        "On both sides the last change has no time. FerrisPass can't tell which one is newer.";
+    let none = "FerrisPass can't tell which one is newer.";
     for (number, why, says) in [
         (
             1,
@@ -506,16 +515,18 @@ fn the_reason_says_what_is_known_about_the_time() {
         (
             2,
             because(Reason::NoTime(Which::There), some, None),
-            "In iCloud Drive the last change has no time. \
-             FerrisPass can't tell which one is newer."
-                .into(),
+            format!(
+                "Changed here today at {early}, in iCloud Drive at an unknown time. \
+                 FerrisPass can't tell which one is newer."
+            ),
         ),
         (
             3,
             because(Reason::NoTime(Which::Here), None, some),
-            "On this Mac the last change has no time. \
-             FerrisPass can't tell which one is newer."
-                .into(),
+            format!(
+                "Changed in iCloud Drive today at {early}, here at an unknown time. \
+                 FerrisPass can't tell which one is newer."
+            ),
         ),
         (
             4,
@@ -564,14 +575,57 @@ fn the_reason_says_what_is_known_about_the_time() {
     // Before yesterday it is a date.
     question.content = Some(because(Reason::BothChanged, Some(at(20, 9, 15)), some));
     let day = fmt::day(at(20, 9, 15).date_naive());
-    let why = page(&question, &around()).why;
-    assert!(why[0].contains(&format!("changed on {day} at {early},")));
+    let why = all(&page(&question, &around()).why);
+    assert!(why.starts_with(&format!("Changed here on {day} at {early}, in ")));
     // The year is said once it is another one.
     let last_year = Local.with_ymd_and_hms(2025, 12, 31, 9, 15, 0).single();
     question.content = Some(because(Reason::BothChanged, last_year, some));
     let day = fmt::day_and_year(last_year.expect("a time").date_naive());
-    let why = page(&question, &around()).why;
-    assert!(why[0].contains(&format!("changed on {day} at {early},")));
+    let why = all(&page(&question, &around()).why);
+    assert!(why.starts_with(&format!("Changed here on {day} at {early}, in ")));
+}
+
+/// One day for both is said once, and one minute for both is one time. Between
+/// "at" and the time no line ends.
+#[test]
+fn a_day_is_said_once() {
+    let mut question = two_passwords();
+    let mut first = |here: DateTime<Local>, there: DateTime<Local>| {
+        question.content = Some(because(Reason::BothChanged, Some(here), Some(there)));
+        let why = page(&question, &around()).why;
+        assert_eq!(why.len(), 2);
+        why[0].to_string()
+    };
+    let [early, late] = [(9, 15), (18, 20)];
+    let on = |day: u32| [early, late].map(|(hour, minute)| at(day, hour, minute));
+    let [then, after] = on(20).map(|at| fmt::time(&at));
+    let [early, late] = on(22);
+    assert_eq!(
+        first(early, late),
+        format!("Changed yesterday: here at\u{a0}{then}, in iCloud Drive at\u{a0}{after}.")
+    );
+    let [early, late] = on(20);
+    let day = fmt::day(early.date_naive());
+    assert_eq!(
+        first(late, early),
+        format!("Changed on {day}: here at\u{a0}{after}, in iCloud Drive at\u{a0}{then}.")
+    );
+    assert_eq!(
+        first(early, early + Duration::seconds(20)),
+        format!("It was changed on both sides on {day} at\u{a0}{then}.")
+    );
+    in_german(|| {
+        assert_eq!(
+            first(late, early),
+            format!("Am {day} geändert: hier um\u{a0}{after}, in iCloud Drive um\u{a0}{then}.")
+        );
+        let [early, _] = on(22);
+        let today = at(23, 9, 15);
+        assert_eq!(
+            first(early, today),
+            format!("Geändert hier gestern um\u{a0}{then}, in iCloud Drive heute um\u{a0}{then}.")
+        );
+    });
 }
 
 /// An answer to something that is another one by now does not count any more,
@@ -784,7 +838,7 @@ fn an_entry_in_two_folders_asks_where_it_belongs() {
     let labels = asks.answers.each_ref().map(|answer| answer.label.clone());
     assert_eq!(labels, ["As on this Mac", "As in iCloud Drive"]);
     assert_eq!(
-        all(&asks.fate),
+        below(&asks),
         "You can move it at any time. Your click saves it."
     );
     assert_eq!(asks.look_first, None);
@@ -811,12 +865,12 @@ fn a_folder_beside_a_password_is_not_kept() {
         asks.fate[0],
         "The other details stay under Earlier versions, the other folder does not."
     );
-    assert_eq!(asks.fate.len(), 2);
+    assert_eq!(asks.fate.len(), 1);
     // Without earlier versions the folder is only one more thing that is gone.
     let mut question = question;
     question.other_stays.there = false;
     let asks = page(&question, &around());
-    assert_eq!(asks.fate[2], "The other folder is not kept.");
+    assert_eq!(asks.fate[1], "The other folder is not kept.");
     assert!(asks.look_first.is_some());
 }
 
@@ -827,7 +881,8 @@ fn what_becomes_of_the_other_side_is_said_for_each_side() {
     let mut copies = copies();
     copies.passwords(today());
     let mut question = copies.asked();
-    let few = "This vault does not keep enough earlier versions.";
+    let few = "this vault keeps too few earlier versions.";
+    let gone = format!("What you don't take is gone afterwards: {few}");
     for (number, stays, answer, says, looks_first) in [
         (
             1,
@@ -836,25 +891,19 @@ fn what_becomes_of_the_other_side_is_said_for_each_side() {
             "The other one stays under Earlier versions.".to_string(),
             false,
         ),
-        (
-            2,
-            [false, false],
-            None,
-            format!("The other one is gone then. {few}"),
-            true,
-        ),
+        (2, [false, false], None, gone.clone(), true),
         (
             3,
             [true, false],
             None,
-            format!("What comes from iCloud Drive is gone if you don't take it. {few}"),
+            format!("What comes from iCloud Drive is gone if you don't take it: {few}"),
             true,
         ),
         (
             4,
             [false, true],
             None,
-            format!("What comes from this Mac is gone if you don't take it. {few}"),
+            format!("What comes from this Mac is gone if you don't take it: {few}"),
             true,
         ),
         (
@@ -864,13 +913,7 @@ fn what_becomes_of_the_other_side_is_said_for_each_side() {
             "The one from this Mac stays under Earlier versions.".to_string(),
             false,
         ),
-        (
-            6,
-            [true, false],
-            Some(Side::Local),
-            format!("The other one is gone then. {few}"),
-            true,
-        ),
+        (6, [true, false], Some(Side::Local), gone, true),
     ] {
         question.other_stays = Both {
             here: stays[0],
@@ -879,8 +922,7 @@ fn what_becomes_of_the_other_side_is_said_for_each_side() {
         let mut around = around();
         around.answer = answer;
         let page = page(&question, &around);
-        let (_, fate) = page.fate.split_last().expect("when it is saved");
-        assert_eq!(all(fate), says, "case {number}");
+        assert_eq!(all(&page.fate), says, "case {number}");
         assert_eq!(page.look_first.is_some(), looks_first, "case {number}");
         let chosen = page.answers.each_ref().map(|answer| answer.chosen);
         let expected = [Side::Local, Side::Remote].map(|side| answer == Some(side));
@@ -929,7 +971,7 @@ fn the_page_says_when_it_is_saved() {
             ..around()
         };
         let page = page(&question, &around);
-        assert_eq!(page.fate.last().map(|last| &**last), Some(says));
+        assert_eq!(page.saved, says);
     }
 }
 
@@ -947,8 +989,8 @@ fn a_deleted_entry_shows_what_it_holds() {
             (
                 "Changed here, deleted in iCloud Drive",
                 format!(
-                    "On this Mac it was changed today at {then}, \
-                     in iCloud Drive it was deleted for good today at {after}."
+                    "Changed here today at {then}, \
+                     deleted for good in iCloud Drive at {after}."
                 ),
                 "Deleted in iCloud Drive",
                 Side::Local,
@@ -957,8 +999,8 @@ fn a_deleted_entry_shows_what_it_holds() {
             (
                 "Deleted here, changed in iCloud Drive",
                 format!(
-                    "In iCloud Drive it was changed today at {then}, \
-                     on this Mac it was deleted for good today at {after}."
+                    "Changed in iCloud Drive today at {then}, \
+                     deleted for good here at {after}."
                 ),
                 "Deleted on this Mac",
                 Side::Remote,
@@ -966,6 +1008,20 @@ fn a_deleted_entry_shows_what_it_holds() {
         };
         assert_eq!(asks.what, heading);
         assert_eq!(all(&asks.why), why);
+        in_german(|| {
+            let says = if deleted_there {
+                format!(
+                    "Geändert hier heute um {then}, \
+                     in iCloud Drive um {after} endgültig gelöscht."
+                )
+            } else {
+                format!(
+                    "Geändert in iCloud Drive heute um {then}, \
+                     hier um {after} endgültig gelöscht."
+                )
+            };
+            assert_eq!(all(&page(&question, &around()).why), says);
+        });
         assert_eq!(line(&question, None, ICLOUD).what, short);
         assert!(asks.fields.is_empty() && !asks.is_either_way);
         let holds = asks.once.iter();
@@ -982,7 +1038,7 @@ fn a_deleted_entry_shows_what_it_holds() {
         assert_eq!(asks.answers[0].side, keeps);
         assert_ne!(asks.answers[1].side, keeps);
         assert_eq!(
-            all(&asks.fate),
+            below(&asks),
             "You can bring it back from the Trash. Your click saves it."
         );
         assert_eq!(asks.look_first, None);
@@ -1042,8 +1098,8 @@ fn a_folder_says_whom_it_touches() {
         assert_eq!(asks.fields[0].name, field, "{number}");
         assert_eq!(asks.why.last().map(|last| &**last), Some(says), "{number}");
         assert_eq!(
-            all(&asks.fate[..2]),
-            "The other one is gone then. Folders have no earlier versions."
+            all(&asks.fate),
+            "What you don't take is gone afterwards. Folders have no earlier versions."
         );
         assert!(asks.look_first.is_some(), "{number}");
     }
@@ -1061,19 +1117,25 @@ fn a_setting_is_called_by_its_name() {
     assert_eq!(row(&asks, 0), ["10 per entry", "2,000 per entry"]);
     assert_eq!(asks.question, "Which number should apply?");
     assert_eq!(
-        asks.why.last().map(|last| &**last),
-        Some("This is how many the vault keeps of each entry.")
+        all(&asks.why),
+        "This is how many the vault keeps of each entry. \
+         FerrisPass can't tell which number is newer."
     );
     assert_eq!(
-        all(&asks.fate[..3]),
-        "The other one is gone then. Settings have no earlier versions. \
-         With 10, FerrisPass deletes the oldest versions of an entry that has more."
+        all(&asks.fate),
+        "With 10, FerrisPass deletes the oldest versions of an entry that has more."
     );
+    assert!(asks.look_first.is_some());
     assert_eq!(asks.place, None);
     in_german(|| {
         let asks = page(&settings(false), &around());
+        assert_eq!(
+            all(&asks.why),
+            "So viele hebt der Tresor von jedem Eintrag auf. \
+             Welche Zahl neuer ist, weiß FerrisPass nicht."
+        );
         let says = "Bei 10 löscht FerrisPass die ältesten Versionen, wenn ein Eintrag mehr hat.";
-        assert_eq!(asks.fate[2], says);
+        assert_eq!(all(&asks.fate), says);
     });
     let question = settings(true);
     let asks = page(&question, &around());
@@ -1081,6 +1143,25 @@ fn a_setting_is_called_by_its_name() {
     assert_eq!(asks.what, "Two settings are different");
     assert_eq!(row(&asks, 1), ["1 day", "30 days"]);
     assert_eq!(asks.question, "Which settings should stay?");
+}
+
+/// A setting can be set again at any time, so nothing warns of the other value.
+/// What another program has put into the vault nobody can type in again.
+#[test]
+fn only_what_is_lost_has_a_warning() {
+    let mut question = settings(false);
+    let [difference] = &mut question.differences[..] else {
+        panic!("one difference");
+    };
+    difference.what = What::EarlierVersionsDays;
+    let asks = page(&question, &around());
+    assert!(asks.fate.is_empty() && asks.look_first.is_none());
+    assert_eq!(below(&asks), "Your click saves it.");
+    question.thing = Thing::Setting(Setting::OtherProgram("KPXC".into()));
+    question.differences[0].what = What::OtherPrograms;
+    let asks = page(&question, &around());
+    assert_eq!(all(&asks.fate), "What you don't take is gone afterwards.");
+    assert!(asks.look_first.is_some());
 }
 
 /// The heading counts settings in letters, whose names would be a sentence of
@@ -1311,7 +1392,8 @@ pub(super) fn everything_said(page: &DifferencePage) -> Vec<SharedString> {
     };
     let mut says = vec![page.name.clone(), page.what.clone(), page.question.clone()];
     says.extend(page.why.iter().chain(&page.fate).cloned());
-    says.extend(page.look_first.clone());
+    says.extend(page.look_first.iter().chain([&page.saved]).cloned());
+    says.extend(page.next.iter().map(|next| next.label.clone()));
     for field in &page.fields {
         says.push(field.name.clone());
         says.extend(field.sides.iter().flat_map(side));
@@ -1399,7 +1481,7 @@ fn any_question_is_asked_in_whole_sentences() {
             let is_whole = !says.contains("%{") && !says.contains("  ");
             prop_assert!(is_whole);
         }
-        for sentence in page.why.iter().chain(&page.fate) {
+        for sentence in page.why.iter().chain(&page.fate).chain([&page.saved]) {
             prop_assert!(sentence.ends_with('.'));
         }
         prop_assert_eq!(page.fields.len(), question.differences.len());

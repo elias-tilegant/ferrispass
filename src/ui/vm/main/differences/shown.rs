@@ -14,7 +14,7 @@ use gpui::SharedString;
 use zeroize::Zeroizing;
 
 use super::super::{Apart, EntryKey, MainWindowVm, RevealBy, Surroundings};
-use super::{Around, DifferencePage, ToDecide, Value, page};
+use super::{Around, DifferencePage, Next, ToDecide, Value, page};
 use crate::app::AppState;
 use crate::i18n::{Language, current_language};
 use crate::keepass::merge::Side;
@@ -163,7 +163,9 @@ impl MainWindowVm {
         let Some(question) = all.question(&thing) else {
             return before.is_some();
         };
-        let page = Rc::new(page(question, &all.around(state, around, &thing)));
+        let mut around = all.around(state, around, &thing);
+        around.next = self.next_question(&thing);
+        let page = Rc::new(page(question, &around));
         let same = before.as_ref().filter(|before| before.key == key);
         let same = same.filter(|before| before.page.asks_the_same(&page));
         let number = same.map_or_else(another_number, |before| before.number);
@@ -181,6 +183,11 @@ impl MainWindowVm {
             page,
         });
         is_new
+    }
+
+    fn next_question(&self, thing: &Thing) -> Option<Next> {
+        let list = self.care.differences.as_ref()?;
+        list.page.next_after(thing, list.vault.session())
     }
 
     /// The row of "Differences" that is selected. A search goes through the
@@ -304,6 +311,7 @@ impl ToDecide {
             open: self.questions.iter().filter(is_open).count(),
             all: self.questions.len(),
             shared: shared.map(|vault| VaultNames::of(state).name(vault.path())),
+            next: None,
         }
     }
 }

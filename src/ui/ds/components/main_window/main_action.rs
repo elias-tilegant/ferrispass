@@ -305,6 +305,7 @@ pub struct MainAction {
     calm: bool,
     why_not: Option<SharedString>,
     alone: bool,
+    last: bool,
     second: Option<QuietVerb>,
     state: Option<StateLine>,
 }
@@ -324,6 +325,7 @@ impl MainAction {
             calm: false,
             why_not: None,
             alone: false,
+            last: false,
             second: None,
             state: None,
         }
@@ -366,6 +368,12 @@ impl MainAction {
     /// nor a line under it.
     pub fn alone(mut self) -> Self {
         self.alone = true;
+        self
+    }
+
+    /// Nothing is ever said under it, so there is no room for that.
+    pub fn last(mut self) -> Self {
+        self.last = true;
         self
     }
 
@@ -498,6 +506,15 @@ impl RenderOnce for MainAction {
             return div().w_full().child(capsule);
         }
         let shape = self.shape;
+        if self.last {
+            // Under two answers, which have all of a narrow entry.
+            return if narrow {
+                div().w_full().child(capsule)
+            } else {
+                let button = in_its_width(shape, capsule, None);
+                line(shape, None, 0., button, Hairline::None, cx)
+            };
+        }
         let mut state = self.state;
         let asked = state.as_mut().and_then(|state| state.question.take());
         let hangs = |value: Div| line(shape, None, 0., value, Hairline::None, cx);

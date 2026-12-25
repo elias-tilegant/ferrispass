@@ -10,6 +10,7 @@ use zeroize::Zeroizing;
 
 use super::super::differences::{Asking, CodeLine, Press, Reading, id_of, own_picture};
 use super::*;
+use crate::app::read::VaultSession;
 use crate::app::settings::TextSize;
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, What};
@@ -17,7 +18,8 @@ use crate::ui::ds;
 use crate::ui::ds::components::main_window::{EntryShape, EntryTile, heard};
 use crate::ui::ds::components::probe;
 use crate::ui::ds::icons::FpIcon;
-use crate::ui::vm::main::differences::{DifferencePage, page};
+use crate::ui::vm::main::EntryKey;
+use crate::ui::vm::main::differences::{DifferencePage, Next, page};
 use crate::ui::vm::main::tests::differences as asked;
 
 /// What somebody pressed, in order.
@@ -186,6 +188,7 @@ fn said(press: &Press) -> (&'static str, Option<Side>, bool) {
         Press::Answer(side) => ("answer", Some(*side), false),
         Press::OpenWebsite => ("website", None, false),
         Press::ToTheEnd => ("end", None, false),
+        Press::GoOn => ("next", None, false),
         Press::Later => ("later", None, false),
     }
 }
@@ -451,6 +454,44 @@ fn what_was_seen_once_does_not_wait_again(cx: &mut TestAppContext) {
     }
 }
 
+/// What leads on stands below the answers and what becomes of the other side,
+/// as wide as the two answers are, once one is given and there is another
+/// question. Its name says which one, however short the word on it is.
+#[gpui::test]
+fn what_leads_on_stands_below_the_answers(cx: &mut TestAppContext) {
+    let mut around = asked::around();
+    around.next = Some(Next {
+        key: EntryKey::of_a_thing(VaultSession::default(), &asked::settings(false).thing),
+        label: "Continue with Photo album".into(),
+    });
+    for (width, height, apart) in [(628., 760., 18.), (360., 760., 12.), (628., 560., 12.)] {
+        let look = Look {
+            width,
+            height,
+            ..LOOK
+        };
+        let at = format!("{width} x {height}");
+        around.answer = None;
+        let mut open = drawn(cx, page(&asked::two_passwords(), &around), look);
+        let heard = open.heard();
+        assert!(!heard::names(&heard).contains(&"Continue with Photo album"));
+        around.answer = Some(Side::Local);
+        let mut page = drawn(cx, page(&asked::two_passwords(), &around), look);
+        let answers = page.cx.debug_bounds("fp-answers").expect("the answers");
+        let button = page.cx.debug_bounds("fp-main-action").expect("a button");
+        assert_eq!(button.top() - answers.bottom(), px(apart), "{at}");
+        let first = page.cx.debug_bounds("fp-answer-0").expect("an answer");
+        assert_eq!(button.left(), first.left(), "{at}");
+        let presses = page.press_all();
+        let of = |what: Press| presses.iter().position(|press| *press == what);
+        let answer = of(Press::Answer(Side::Remote)).expect("the last answer");
+        assert_eq!(of(Press::GoOn), Some(answer + 1), "{at}");
+        let heard = page.heard();
+        let named = |node: &&heard::Heard| node.name == "Continue with Photo album";
+        assert_eq!(heard.iter().filter(named).count(), 1, "{at}");
+    }
+}
+
 /// While something is below, Tab reaches how much it is right before the
 /// answers.
 #[gpui::test]
@@ -494,7 +535,7 @@ fn a_folder_and_the_vault_have_their_own_picture(_: &mut TestAppContext) {
     let of = |question: Question| own_picture(&question.thing);
     assert_eq!(of(asked::two_passwords()), None);
     assert_eq!(of(another_name()), Some(FpIcon::Folder));
-    assert_eq!(of(asked::settings(false)), Some(FpIcon::VaultPersonal));
+    assert_eq!(of(asked::settings(false)), Some(FpIcon::Sliders));
 }
 
 /// Of something deleted the answer that keeps it stands first, and the other

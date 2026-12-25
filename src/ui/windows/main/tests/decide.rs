@@ -11,6 +11,7 @@ use super::*;
 use crate::app::actions::{CopyPassword, CopyUsername, MainShowPassword};
 use crate::app::services::one_time_code::{self, test_clock};
 use crate::app::settings::{TextSize, ThemeChoice};
+use crate::i18n::{Language, shown_in};
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, What};
 use crate::keepass::one_time_code_at;
@@ -558,28 +559,177 @@ fn the_keyboard_does_not_stay_on_what_is_gone(cx: &mut TestAppContext) {
     assert!(app.is_on_the_list(cx));
 }
 
+/// Once a question has an answer, Return leads to the next one without, and
+/// after the last to those above. The keyboard stays in the list, and never is
+/// on an answer nobody has given.
+#[gpui::test]
+fn return_goes_on_with_the_next(cx: &mut TestAppContext) {
+    let (_, questions) = asked::one_of_each();
+    let count = questions.len();
+    let app = asks(cx, questions);
+    let first = app.page_says(cx);
+    app.keys(cx, "enter");
+    assert_eq!(app.page_says(cx), first, "nothing is decided yet");
+    app.keys(cx, "down down");
+    let mut seen = vec![app.page_says(cx)];
+    for _ in 1..count {
+        app.wait(cx, QUESTION_RESTS);
+        app.presses(cx, Press::Answer(Side::Local));
+        app.keys(cx, "enter");
+        assert_eq!(
+            app.page_says(cx),
+            seen.last().cloned().flatten(),
+            "too soon"
+        );
+        app.wait(cx, QUESTION_RESTS);
+        app.keys(cx, "enter");
+        assert!(app.is_on_the_list(cx));
+        assert_eq!(app.answer_on_the_page(cx), None);
+        let says = app.page_says(cx);
+        assert!(
+            !seen.contains(&says) || says.as_deref() == Some("NHP 100: Two different passwords")
+        );
+        seen.push(says);
+    }
+    assert_eq!(seen[count - 2], first, "from the last one to the top");
+    app.wait(cx, QUESTION_RESTS);
+    app.presses(cx, Press::Answer(Side::Remote));
+    app.wait(cx, QUESTION_RESTS);
+    app.keys(cx, "enter");
+    assert_eq!(
+        app.answer_on_the_page(cx),
+        Some(Side::Remote),
+        "all of them"
+    );
+    assert!(app.at(cx, "fp-main-action").is_none());
+}
+
+/// The button that leads on comes up with an answer. The second half of a
+/// double click on the answer does not press it, and the first press on the
+/// next page answers nothing there.
+#[gpui::test]
+fn the_button_leads_to_the_next(cx: &mut TestAppContext) {
+    let app = asks(cx, vec![asked::two_passwords(), asked::settings(false)]);
+    assert!(app.at(cx, "fp-main-action").is_none());
+    app.click_on(cx, "fp-answer-0");
+    let first = app.page_says(cx);
+    app.click_on(cx, "fp-main-action");
+    assert_eq!(app.page_says(cx), first);
+    app.wait(cx, QUESTION_RESTS);
+    app.click_on(cx, "fp-main-action");
+    assert!(
+        app.page_says(cx)
+            .is_some_and(|says| says.contains("numbers"))
+    );
+    assert!(app.is_on_the_list(cx));
+    app.click_on(cx, "fp-answer-0");
+    assert_eq!(app.answer_on_the_page(cx), None);
+}
+
+/// Return on the answer that was given goes on as well, and on the other one
+/// it changes the answer. The space bar only answers.
+#[gpui::test]
+fn return_on_the_answer_goes_on(cx: &mut TestAppContext) {
+    let app = asks(cx, vec![asked::two_passwords(), asked::settings(false)]);
+    let first = app.page_says(cx);
+    // Past the website, to the first answer.
+    app.focus_copy_of(cx, &What::Password, Side::Remote);
+    app.keys(cx, "tab tab");
+    for (side, key) in [
+        (Side::Local, "enter"),
+        (Side::Local, "space"),
+        (Side::Remote, "enter"),
+        (Side::Remote, "space"),
+    ] {
+        let to = match side {
+            Side::Local => "left",
+            Side::Remote => "right",
+        };
+        app.keys(cx, to);
+        app.tap(cx, key);
+        assert_eq!(app.answer_on_the_page(cx), Some(side));
+        assert_eq!(app.page_says(cx), first);
+        assert!(!app.is_on_the_list(cx));
+        app.wait(cx, QUESTION_RESTS);
+    }
+    app.tap(cx, "enter");
+    assert_ne!(app.page_says(cx), first);
+    assert!(app.is_on_the_list(cx));
+}
+
+/// While a form is open over the page, no key and no press means the question
+/// behind it, and what was copied from it is said elsewhere.
+#[gpui::test]
+fn a_form_is_over_the_question(cx: &mut TestAppContext) {
+    let app = asks(cx, vec![asked::two_passwords(), asked::settings(false)]);
+    app.presses(cx, Press::Copy(What::Password, Side::Local));
+    app.view
+        .read_with(cx, |view, _| assert!(view.copy_elsewhere().is_none()));
+    app.presses(cx, Press::Answer(Side::Local));
+    app.wait(cx, A_MOMENT);
+    let first = app.page_says(cx);
+    app.keys(cx, "cmd-n");
+    assert!(app.is_editing(cx));
+    app.view.read_with(cx, |view, _| {
+        assert!(view.the_question().is_none());
+        assert!(view.copy_elsewhere().is_some());
+    });
+    for press in [
+        Press::Answer(Side::Remote),
+        Press::GoOn,
+        Press::Later,
+        Press::Show(What::Password, Side::Local),
+    ] {
+        app.presses(cx, press);
+        assert!(app.is_editing(cx));
+        assert_eq!(app.page_says(cx), first);
+        assert_eq!(app.answer_on_the_page(cx), Some(Side::Local));
+    }
+    app.shows_passwords(cx, false, false);
+    app.keys(cx, "a b c");
+    app.with(cx, |view, window, cx| {
+        view.open_differences(None, window, cx)
+    });
+    assert!(app.is_editing(cx) && app.asks_to_save(cx));
+}
+
+/// How wide the widest label of an answer is in the font of the app, measured
+/// on a Mac at both text sizes. The tests have a font of their own, in which
+/// every letter is as wide as an M.
+const WIDEST_LABEL: [(TextSize, f32); 2] = [(TextSize::Standard, 112.), (TextSize::Large, 127.)];
+
 /// In the smallest window the usual question is on the screen with both sides
-/// and both answers, at the large text size too.
+/// and both answers, in both languages and at the large text size too. There
+/// is room for the answers beside each other.
 #[gpui::test]
 fn the_usual_question_fits_the_smallest_window(cx: &mut TestAppContext) {
     let _mode = ds::tests::lock_mode();
-    let app = asks(cx, vec![asked::two_passwords()]);
     let window = gpui::size(px(LEAST_SIZE.0), px(LEAST_SIZE.1));
+    let app = asks(cx, vec![asked::two_passwords()]);
     app.see(cx).simulate_resize(window);
-    for text in [TextSize::Standard, TextSize::Large] {
+    for (language, (text, widest)) in [Language::English, Language::German]
+        .into_iter()
+        .flat_map(|language| WIDEST_LABEL.map(|label| (language, label)))
+    {
         let look = Appearance {
             choice: ThemeChoice::Light,
             prefs: A11yPrefs::default(),
             text_size: ds::text_size_points(text),
         };
         cx.update(|cx| ds::apply(cx, look));
-        cx.run_until_parked();
-        // The last covered line is that of the other side.
-        let other = app.at(cx, "fp-field-dots").expect("a password");
-        let asks = app.at(cx, "fp-question").expect("the question");
-        let answers = app.at(cx, "fp-answers").expect("the answers");
-        assert!(other.bottom() < asks.top(), "{text:?}");
-        assert!(answers.bottom() <= window.height, "{text:?}");
+        shown_in::with(language, || {
+            app.is_asked(cx, vec![asked::two_passwords()], HashMap::new());
+            // The last covered line is that of the other side.
+            let other = app.at(cx, "fp-field-dots").expect("a password");
+            let asks = app.at(cx, "fp-question").expect("the question");
+            let answers = app.at(cx, "fp-answers").expect("the answers");
+            assert!(other.bottom() < asks.top(), "{language:?}, {text:?}");
+            assert!(answers.bottom() <= window.height, "{language:?}, {text:?}");
+            let gap = px(8. * look.text_size / 13.);
+            let half = (asks.size.width - gap) / 2.;
+            let room = half - px(widest) - px(2. * 13.);
+            assert!(room > px(0.), "{language:?}, {text:?}: {room:?}");
+        });
     }
 }
 

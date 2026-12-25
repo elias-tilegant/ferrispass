@@ -72,6 +72,10 @@ differences:
     en: "%{field} %{from}"
     de: "%{field} %{from}"
   "on":
+    # This side, next to the name of the other one.
+    here:
+      en: here
+      de: hier
     mac:
       en: on this Mac
       de: auf diesem Mac
@@ -97,17 +101,22 @@ differences:
     file:
       en: In the file
       de: In der Datei
-  # In the middle of a sentence.
+  # In the middle of a sentence. No line ends between "at" and the time: the
+  # blank there is one that does not break.
   when:
     today:
-      en: today at %{time}
-      de: heute um %{time}
+      en: "today at\u00a0%{time}"
+      de: "heute um\u00a0%{time}"
     yesterday:
-      en: yesterday at %{time}
-      de: gestern um %{time}
+      en: "yesterday at\u00a0%{time}"
+      de: "gestern um\u00a0%{time}"
     day:
-      en: on %{date} at %{time}
-      de: am %{date} um %{time}
+      en: "on %{date} at\u00a0%{time}"
+      de: "am %{date} um\u00a0%{time}"
+    # The day has just been said.
+    that_day:
+      en: "at\u00a0%{time}"
+      de: "um\u00a0%{time}"
   # The two groups of a list with a hundred entries or more.
   head:
     secrets:
@@ -199,15 +208,24 @@ differences:
     same_time:
       en: It was changed on both sides %{when}.
       de: Auf beiden Seiten %{when} geändert.
-    two_times:
-      en: "%{on_first} it was changed %{when}, %{on} %{when_there}."
-      de: "%{on_first} %{when} geändert, %{on} %{when_there}."
-    no_time:
-      en: "%{on_first} the last change has no time."
-      de: "%{on_first} hat die letzte Änderung keine Zeit."
-    no_times:
-      en: On both sides the last change has no time.
-      de: Auf beiden Seiten hat die letzte Änderung keine Zeit.
+    # On two days, and then on one, which is said once.
+    two_days:
+      en: "Changed %{on} %{when}, %{on_there} %{when_there}."
+      de: "Geändert %{on} %{when}, %{on_there} %{when_there}."
+    one_day:
+      today:
+        en: "Changed today: %{on} %{when}, %{on_there} %{when_there}."
+        de: "Heute geändert: %{on} %{when}, %{on_there} %{when_there}."
+      yesterday:
+        en: "Changed yesterday: %{on} %{when}, %{on_there} %{when_there}."
+        de: "Gestern geändert: %{on} %{when}, %{on_there} %{when_there}."
+      day:
+        en: "Changed on %{date}: %{on} %{when}, %{on_there} %{when_there}."
+        de: "Am %{date} geändert: %{on} %{when}, %{on_there} %{when_there}."
+    # Only one of the two is written down.
+    one_time:
+      en: "Changed %{on} %{when}, %{on_there} at an unknown time."
+      de: "Geändert %{on} %{when}, %{on_there} zu unbekannter Zeit."
     future:
       en: "%{on_first} the last change is dated %{date}."
       de: "%{on_first} ist die letzte Änderung auf den %{date} datiert."
@@ -217,6 +235,9 @@ differences:
     cannot_tell_password:
       en: FerrisPass can't tell which one is newer.
       de: Welches neuer ist, weiß FerrisPass nicht.
+    cannot_tell_number:
+      en: FerrisPass can't tell which number is newer.
+      de: Welche Zahl neuer ist, weiß FerrisPass nicht.
     cannot_tell:
       en: FerrisPass can't tell which is newer.
       de: Was neuer ist, weiß FerrisPass nicht.
@@ -230,8 +251,8 @@ differences:
       en: "%{on_first} it was deleted for good %{when}."
       de: "%{on_first} %{when} endgültig gelöscht."
     changed_and_deleted:
-      en: "%{on_first} it was changed %{when}, %{on} it was deleted for good %{when_there}."
-      de: "%{on_first} %{when} geändert, %{on} %{when_there} endgültig gelöscht."
+      en: "Changed %{on} %{when}, deleted for good %{on_there} %{when_there}."
+      de: "Geändert %{on} %{when}, %{on_there} %{when_there} endgültig gelöscht."
     same_count:
       en: Both sides have the same number, but not the same files.
       de: Auf beiden Seiten gleich viele, aber nicht dieselben.
@@ -447,18 +468,15 @@ differences:
       en: Those %{from} stay under Earlier versions.
       de: Die %{from} bleiben unter Frühere Versionen.
     gone:
-      en: The other one is gone then.
-      de: Das andere ist dann weg.
-    all_gone:
-      en: The others are gone then.
-      de: Die anderen sind dann weg.
+      en: What you don't take is gone afterwards.
+      de: Was du nicht nimmst, ist danach weg.
+    gone_too_few:
+      en: "What you don't take is gone afterwards: this vault keeps too few earlier versions."
+      de: "Was du nicht nimmst, ist danach weg: Dieser Tresor hebt zu wenige frühere Versionen auf."
     # One side stays among the earlier versions, and this one would not.
-    gone_from:
-      en: What comes %{from} is gone if you don't take it.
-      de: Was %{from} kommt, ist weg, wenn du es nicht nimmst.
-    too_few_versions:
-      en: This vault does not keep enough earlier versions.
-      de: Dieser Tresor hebt nicht genug frühere Versionen auf.
+    gone_from_too_few:
+      en: "What comes %{from} is gone if you don't take it: this vault keeps too few earlier versions."
+      de: "Was %{from} kommt, ist weg, wenn du es nicht nimmst: Dieser Tresor hebt zu wenige frühere Versionen auf."
     folder_goes:
       en: The other folder is not kept.
       de: Der andere Ordner wird nicht aufgehoben.
@@ -466,9 +484,6 @@ differences:
     stay_but_folder:
       en: The other details stay under Earlier versions, the other folder does not.
       de: Die anderen Angaben bleiben unter Frühere Versionen, der andere Ordner nicht.
-    no_versions_of_settings:
-      en: Settings have no earlier versions.
-      de: Für Einstellungen gibt es keine frühere Version.
     oldest_go:
       en: With %{count}, FerrisPass deletes the oldest versions of an entry that has more.
       de: Bei %{count} löscht FerrisPass die ältesten Versionen, wenn ein Eintrag mehr hat.
@@ -485,7 +500,7 @@ differences:
     look_first:
       en: Look at all of it first.
       de: Sieh dir erst alles an.
-  # After it: when it is saved.
+  # After it: when it is saved. Not as long as the answers wait.
   saved:
     at_once:
       en: Your click saves it.

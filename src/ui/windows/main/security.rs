@@ -363,9 +363,12 @@ impl MainView {
         }
     }
 
-    /// Return in the list of one of the pages: what the large button does. It
+    /// Return in the list of one of the pages: what its large button does. It
     /// answers no question, and does nothing on a page without that button.
     pub(super) fn press_return_apart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.the_question().is_some() {
+            return self.press_return_in_question(window, cx);
+        }
         let now = cx.background_executor().now();
         if let Some(does) = self.means_the_advice(now, window, cx) {
             self.run_advice(does, window, cx);
@@ -405,7 +408,16 @@ impl MainView {
     }
 
     fn go_on_with(&mut self, next: &EntryInVault, window: &mut Window, cx: &mut Context<Self>) {
-        self.pick(&EntryKey::from(next.clone()), window, cx);
+        self.go_on_with_row(&EntryKey::from(next.clone()), window, cx);
+    }
+
+    pub(super) fn go_on_with_row(
+        &mut self,
+        next: &EntryKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pick(next, window, cx);
         self.rows_pane.update(cx, |rows, cx| {
             rows.bring_into_view();
             cx.notify();

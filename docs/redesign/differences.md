@@ -50,6 +50,10 @@ On the right stands what differs, one side above the other: this Mac first, then
 
 **An answer** counts after the question has stood there for 300 ms, also when somebody chose it by hand. Nobody has read it before that, and the second half of a double click must not answer the next one. When a side changes meanwhile, a press that was on its way does nothing. Where the side nobody takes would be gone, the answers wait until all of the page was on the screen once, and a press on one leads to the rest. An answer can be changed. It is only marked for now, and nothing is written.
 
+Below an answer that was given a button leads on to the next question without one, first down the list and then from its top. The keyboard is on the row of that question, so nobody presses an answer there without having looked. When every question has an answer the button is gone.
+
+A sentence warns of the other side only where it would be gone. A setting can be set again at any time, so nothing is said about its other value. If fewer earlier versions per entry would delete some, that is said, and so it is for data of another program, which nobody can type in again.
+
 **Leaving.** "Later" and Escape go back to where somebody came from, with the search and the entry they had. Another question begins at the top of its page. If the question on the page goes away by itself, by a sync for instance, the keyboard goes to the list and not to the next question's buttons.
 
 | Key | Does |
@@ -59,9 +63,10 @@ On the right stands what differs, one side above the other: this Mac first, then
 | ⌘Y | Shows both passwords for 6 seconds |
 | ⌘C | Copies the user, if there is only one |
 | ⇧⌘C | Copies the password whose buttons have the keyboard. While none has it, the command is gray, since nothing says which side is meant. With only one password, as of a deleted entry, it copies that one |
+| Return | Goes on with the next question, once this one has an answer |
 | Esc | Later |
 
-Return answers nothing. ⌘E, ⌘⌫ and the other keys for an entry do nothing here, and the menu bar shows them gray.
+Return never answers from the list. ⌘E, ⌘⌫ and the other keys for an entry do nothing here, and the menu bar shows them gray.
 
 ## Limits
 

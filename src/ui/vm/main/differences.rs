@@ -14,7 +14,7 @@ use chrono::{DateTime, Datelike as _, Days, Local, NaiveDate, NaiveDateTime};
 use gpui::SharedString;
 
 use super::named::enumerated;
-use super::names;
+use super::{EntryKey, names};
 use crate::i18n::{current_language, fmt};
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{
@@ -68,6 +68,17 @@ pub struct Around {
     pub all: usize,
     /// The name of a vault others see too.
     pub shared: Option<SharedString>,
+    /// Where it goes on once there is an answer.
+    pub next: Option<Next>,
+}
+
+/// The question to go on with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Next {
+    /// Its row in the list.
+    pub key: EntryKey,
+    /// "Continue with Photo album".
+    pub label: SharedString,
 }
 
 /// One line of the list.
@@ -105,12 +116,17 @@ pub struct DifferencePage {
     pub doubt: Option<DoubtVm>,
     pub question: SharedString,
     pub answers: [AnswerVm; 2],
-    /// What becomes of the side nobody takes, and then when it is saved.
+    /// What becomes of the side nobody takes, where there is something to say
+    /// about it.
     pub fate: Vec<SharedString>,
     /// Something can be gone after an answer. It has a sign, and the answers
     /// wait until all of the page was on the screen. Until then this sentence
     /// stands before the others.
     pub look_first: Option<SharedString>,
+    /// When an answer is saved. It stands last, once one can be given.
+    pub saved: SharedString,
+    /// Only with an answer.
+    pub next: Option<Next>,
 }
 
 /// One field with both of its values.
@@ -203,6 +219,14 @@ fn on(other: Other, side: Side) -> SharedString {
     }
 }
 
+/// The same next to the name of the other side: this one is "here".
+fn here_or_on(other: Other, side: Side) -> SharedString {
+    match side {
+        Side::Local => tr!("differences.on.here"),
+        Side::Remote => on(other, side),
+    }
+}
+
 /// "On this Mac", at the start of one.
 fn on_first(other: Other, side: Side) -> SharedString {
     match (other, side) {
@@ -215,22 +239,50 @@ fn on_first(other: Other, side: Side) -> SharedString {
     }
 }
 
-/// "today at 10:42". The model has the time of the world, the page that of
-/// this Mac.
-fn when(at: NaiveDateTime, now: DateTime<Local>) -> SharedString {
-    let at = at.and_utc().with_timezone(&now.timezone());
-    let time = fmt::time(&at);
-    let (day, today) = (at.date_naive(), now.date_naive());
-    if day == today {
-        tr!("differences.when.today", time = time)
-    } else if Some(day) == today.checked_sub_days(Days::new(1)) {
-        tr!("differences.when.yesterday", time = time)
-    } else {
-        tr!(
-            "differences.when.day",
-            date = in_words(day, today),
-            time = time
-        )
+/// The day and the time of a change, as this Mac counts them. The model has
+/// the time of the world.
+#[derive(PartialEq)]
+struct Moment {
+    day: NaiveDate,
+    today: NaiveDate,
+    time: String,
+}
+
+impl Moment {
+    fn of(at: NaiveDateTime, now: DateTime<Local>) -> Self {
+        let at = at.and_utc().with_timezone(&now.timezone());
+        Self {
+            day: at.date_naive(),
+            today: now.date_naive(),
+            // "1:40 PM" is one word for a line of text.
+            time: fmt::time(&at).replace(' ', "\u{a0}"),
+        }
+    }
+
+    fn is_yesterday(&self) -> bool {
+        Some(self.day) == self.today.checked_sub_days(Days::new(1))
+    }
+
+    /// "today at 10:42".
+    fn when(&self) -> SharedString {
+        let time = &self.time;
+        if self.day == self.today {
+            tr!("differences.when.today", time = time)
+        } else if self.is_yesterday() {
+            tr!("differences.when.yesterday", time = time)
+        } else {
+            let date = in_words(self.day, self.today);
+            tr!("differences.when.day", date = date, time = time)
+        }
+    }
+
+    /// The same after `before`, whose day is not said again.
+    fn when_after(&self, before: &Self) -> SharedString {
+        if self.day == before.day {
+            tr!("differences.when.that_day", time = &self.time)
+        } else {
+            self.when()
+        }
     }
 }
 
@@ -392,10 +444,13 @@ fn names_of(question: &Question, first: usize) -> SharedString {
     enumerated(parts, more).unwrap_or_default()
 }
 
-/// Whether only the place of something is asked about.
+/// Whether nothing but this is asked about.
+fn is_only(question: &Question, what: &What) -> bool {
+    question.deleted.is_none() && matches!(&question.differences[..], [one] if one.what == *what)
+}
+
 fn is_only_place(question: &Question) -> bool {
-    question.deleted.is_none()
-        && matches!(&question.differences[..], [one] if one.what == What::Folder)
+    is_only(question, &What::Folder)
 }
 
 pub fn page(question: &Question, around: &Around) -> DifferencePage {
@@ -404,8 +459,7 @@ pub fn page(question: &Question, around: &Around) -> DifferencePage {
     let fields: Vec<TwoSides> = fields
         .map(|difference| two_sides(difference, question, around))
         .collect();
-    let (mut fate, lost) = fate(question, around);
-    fate.push(saved(around));
+    let (fate, lost) = fate(question, around);
     DifferencePage {
         thing: question.thing.clone(),
         name: name_of(question),
@@ -421,6 +475,8 @@ pub fn page(question: &Question, around: &Around) -> DifferencePage {
         answers: answers(question, around),
         fate,
         look_first: lost.then(|| tr!("differences.fate.look_first")),
+        saved: saved(around),
+        next: around.next.clone().filter(|_| around.answer.is_some()),
     }
 }
 
@@ -575,6 +631,9 @@ fn why(question: &Question, around: &Around) -> Vec<SharedString> {
         }
         return says;
     }
+    if is_only(question, &What::EarlierVersions) {
+        says.push(tr!("differences.why.versions_kept"));
+    }
     if let Some(why) = question.content.or(question.place) {
         says.extend(times(question, why, around));
     }
@@ -592,20 +651,19 @@ fn why(question: &Question, around: &Around) -> Vec<SharedString> {
 
 fn deleted(deletion: &Deletion, around: &Around) -> SharedString {
     let has_it = opposite(deletion.on);
-    let gone = deletion.at.map(|at| when(at, around.now));
-    let changed = deletion.changed.map(|at| when(at, around.now));
-    match (changed, gone) {
+    let moment = |at: NaiveDateTime| Moment::of(at, around.now);
+    match (deletion.changed.map(moment), deletion.at.map(moment)) {
         (Some(changed), Some(gone)) => tr!(
             "differences.why.changed_and_deleted",
-            on_first = on_first(around.other, has_it),
-            when = changed,
-            on = on(around.other, deletion.on),
-            when_there = gone
+            on = here_or_on(around.other, has_it),
+            when = changed.when(),
+            on_there = here_or_on(around.other, deletion.on),
+            when_there = gone.when_after(&changed)
         ),
         (None, Some(gone)) => tr!(
             "differences.why.deleted",
             on_first = on_first(around.other, deletion.on),
-            when = gone
+            when = gone.when()
         ),
         (_, None) => tr!("differences.why.cannot_tell_folder"),
     }
@@ -616,14 +674,20 @@ fn times(question: &Question, why: Why, around: &Around) -> Vec<SharedString> {
     let Around { other, now, .. } = *around;
     let cannot_tell = if is_only_place(question) {
         tr!("differences.why.cannot_tell_folder")
-    } else if matches!(&question.differences[..], [one] if one.what == What::Password) {
+    } else if is_only(question, &What::Password) {
         tr!("differences.why.cannot_tell_password")
+    } else if is_only(question, &What::EarlierVersions) {
+        tr!("differences.why.cannot_tell_number")
     } else {
         tr!("differences.why.cannot_tell")
     };
-    let no_time = |which: Which| match side_of(which) {
-        Some(side) => tr!("differences.why.no_time", on_first = on_first(other, side)),
-        None => tr!("differences.why.no_times"),
+    let one_time = |side: Side, at: NaiveDateTime| {
+        tr!(
+            "differences.why.one_time",
+            on = here_or_on(other, side),
+            when = Moment::of(at, now).when(),
+            on_there = here_or_on(other, opposite(side))
+        )
     };
     let first = match (why.reason, why.times.here, why.times.there) {
         (Reason::Future(which), here, there) => {
@@ -643,25 +707,69 @@ fn times(question: &Question, why: Why, around: &Around) -> Vec<SharedString> {
                 None => tr!("differences.why.both_future"),
             }
         }
-        (Reason::NoTime(which), _, _) => no_time(which),
-        (_, None, None) => no_time(Which::BothSides),
-        (_, None, Some(_)) => no_time(Which::Here),
-        (_, Some(_), None) => no_time(Which::There),
-        (_, Some(here), Some(there)) if here == there => {
-            tr!("differences.why.same_time", when = when(here, now))
-        }
+        // That nothing is written down says no more than what follows from it.
+        (_, None, None) => return vec![cannot_tell],
+        (_, None, Some(there)) => one_time(Side::Remote, there),
+        (_, Some(here), None) => one_time(Side::Local, here),
         (_, Some(here), Some(there)) => {
-            let says = tr!(
-                "differences.why.two_times",
-                on_first = on_first(other, Side::Local),
-                when = when(here, now),
-                on = on(other, Side::Remote),
-                when_there = when(there, now)
-            );
-            return vec![says, tr!("differences.why.later")];
+            let [here, there] = [here, there].map(|at| Moment::of(at, now));
+            if here != there {
+                return vec![
+                    two_times(other, &here, &there),
+                    tr!("differences.why.later"),
+                ];
+            }
+            // That of a setting is the time of all of them.
+            if matches!(question.thing, Thing::Setting(_)) {
+                return vec![cannot_tell];
+            }
+            tr!("differences.why.same_time", when = here.when())
         }
     };
     vec![first, cannot_tell]
+}
+
+/// "Changed today: here at 10:42, in iCloud Drive at 9:15." The day is said
+/// once where it is one for both.
+fn two_times(other: Other, here: &Moment, there: &Moment) -> SharedString {
+    let [on, on_there] = SIDES.map(|side| here_or_on(other, side));
+    let (when, when_there) = (here.when(), there.when());
+    if here.day != there.day {
+        return tr!(
+            "differences.why.two_days",
+            on = on,
+            when = when,
+            on_there = on_there,
+            when_there = when_there
+        );
+    }
+    let [when, when_there] = [here, there].map(|at| at.when_after(here));
+    if here.day == here.today {
+        tr!(
+            "differences.why.one_day.today",
+            on = on,
+            when = when,
+            on_there = on_there,
+            when_there = when_there
+        )
+    } else if here.is_yesterday() {
+        tr!(
+            "differences.why.one_day.yesterday",
+            on = on,
+            when = when,
+            on_there = on_there,
+            when_there = when_there
+        )
+    } else {
+        tr!(
+            "differences.why.one_day.day",
+            date = in_words(here.day, here.today),
+            on = on,
+            when = when,
+            on_there = on_there,
+            when_there = when_there
+        )
+    }
 }
 
 /// The one side that is meant, or `None` for both.
@@ -678,16 +786,12 @@ fn side_of(which: Which) -> Option<Side> {
 fn about_these(question: &Question) -> Vec<SharedString> {
     let has = |what: What| question.differences.iter().any(|one| one.what == what);
     let mut says = Vec::new();
-    if let [one] = &question.differences[..] {
-        match (&one.what, &one.values.here, &one.values.there) {
-            (
-                What::Attachments,
-                Shown::Attachments { count: here, .. },
-                Shown::Attachments { count: there, .. },
-            ) if here == there => says.push(tr!("differences.why.same_count")),
-            (What::EarlierVersions, _, _) => says.push(tr!("differences.why.versions_kept")),
-            _ => {}
-        }
+    if let [one] = &question.differences[..]
+        && let Shown::Attachments { count: here, .. } = &one.values.here
+        && let Shown::Attachments { count: there, .. } = &one.values.there
+        && here == there
+    {
+        says.push(tr!("differences.why.same_count"));
     }
     if !matches!(question.thing, Thing::Folder(_)) {
         return says;
@@ -797,61 +901,53 @@ fn fate(question: &Question, around: &Around) -> (Vec<SharedString>, bool) {
     if is_only_place(question) {
         return (vec![tr!("differences.fate.can_move")], false);
     }
-    let is_one = question.differences.len() == 1;
-    let gone = || {
-        if is_one {
-            tr!("differences.fate.gone")
-        } else {
-            tr!("differences.fate.all_gone")
-        }
-    };
     match &question.thing {
         Thing::Entry(_) => {
             let all_stay = question.other_stays.here && question.other_stays.there;
             if question.place.is_some() && all_stay {
                 return (vec![tr!("differences.fate.stay_but_folder")], false);
             }
-            let (mut says, lost) = fate_of_an_entry(question, around, is_one, gone);
-            if question.place.is_some() {
-                says.push(tr!("differences.fate.folder_goes"));
-            }
-            (says, lost)
+            let (says, lost) = fate_of_an_entry(question, around);
+            let place = question.place.map(|_| tr!("differences.fate.folder_goes"));
+            ([says].into_iter().chain(place).collect(), lost)
         }
-        Thing::Folder(_) => (vec![gone(), tr!("msg.folder_no_history")], true),
+        Thing::Folder(_) => {
+            let gone = tr!("differences.fate.gone");
+            (vec![gone, tr!("msg.folder_no_history")], true)
+        }
+        // Nobody can type in again what another program has put there.
+        Thing::Setting(Setting::OtherProgram(_)) => (vec![tr!("differences.fate.gone")], true),
+        // The other value can be set again at any time. Only versions of
+        // entries can be gone.
         Thing::Setting(_) => {
-            let mut says = vec![gone(), tr!("differences.fate.no_versions_of_settings")];
-            says.extend(oldest_go(question));
-            (says, true)
+            let says: Vec<_> = oldest_go(question).into_iter().collect();
+            let lost = !says.is_empty();
+            (says, lost)
         }
     }
 }
 
-fn fate_of_an_entry(
-    question: &Question,
-    around: &Around,
-    is_one: bool,
-    gone: impl Fn() -> SharedString,
-) -> (Vec<SharedString>, bool) {
-    let too_few = || tr!("differences.fate.too_few_versions");
+fn fate_of_an_entry(question: &Question, around: &Around) -> (SharedString, bool) {
+    let is_one = question.differences.len() == 1;
+    let gone = || (tr!("differences.fate.gone_too_few"), true);
     let stays = |side: Side| *question.other_stays.on(side);
     if let Some(taken) = around.answer {
         let left = opposite(taken);
         let from = from(around.other, left);
         return match (stays(left), is_one) {
-            (true, true) => (vec![tr!("differences.fate.stays_from", from = from)], false),
-            (true, false) => (vec![tr!("differences.fate.stay_from", from = from)], false),
-            (false, _) => (vec![gone(), too_few()], true),
+            (true, true) => (tr!("differences.fate.stays_from", from = from), false),
+            (true, false) => (tr!("differences.fate.stay_from", from = from), false),
+            (false, _) => gone(),
         };
     }
     match SIDES.map(stays) {
-        [true, true] if is_one => (vec![tr!("differences.fate.stays")], false),
-        [true, true] => (vec![tr!("differences.fate.stay")], false),
-        [false, false] => (vec![gone(), too_few()], true),
+        [true, true] if is_one => (tr!("differences.fate.stays"), false),
+        [true, true] => (tr!("differences.fate.stay"), false),
+        [false, false] => gone(),
         [here, _] => {
             let goes = if here { Side::Remote } else { Side::Local };
             let from = from(around.other, goes);
-            let says = tr!("differences.fate.gone_from", from = from);
-            (vec![says, too_few()], true)
+            (tr!("differences.fate.gone_from_too_few", from = from), true)
         }
     }
 }

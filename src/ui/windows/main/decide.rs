@@ -6,7 +6,8 @@
 //! that works on an entry does anything here. The page has a few keys of its
 //! own: ⌘Y shows both passwords, and ⌘C and ⇧⌘C copy the user and the password
 //! where there is only one. Of two passwords, ⇧⌘C copies the one whose buttons
-//! have the keyboard.
+//! have the keyboard. Return goes on with the next question once this one has
+//! an answer.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -14,7 +15,8 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement as _, ParentElement as _, SharedString, Styled as _, WeakEntity, Window, div, px,
+    IntoElement as _, KeyboardButton, KeyboardClickEvent, ParentElement as _, SharedString,
+    Styled as _, WeakEntity, Window, div, px,
 };
 use zeroize::Zeroizing;
 
@@ -30,7 +32,6 @@ use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{EntryTile, FieldLine, LiveLine};
 use crate::ui::ds::icons::FpIcon;
-use crate::ui::vm::main::Apart;
 use crate::ui::vm::main::differences::{DifferencePage, Value};
 use crate::ui::vm::panel::{PanelError, web_url};
 
@@ -237,6 +238,10 @@ impl PagePane {
     }
 }
 
+fn is_return(click: &ClickEvent) -> bool {
+    matches!(click, ClickEvent::Keyboard(key) if key.button == KeyboardButton::Enter)
+}
+
 impl MainView {
     /// Another question is on the page, or none is any more. It begins at its
     /// top. When nobody here led to it, the keyboard does not stay on a button
@@ -304,8 +309,14 @@ impl MainView {
             return self.decide_later(click, window, cx);
         }
         let began = self.began(click, cx).at;
+        // Return on the answer that was given does what Return does on the page.
+        let press = match press {
+            Press::Answer(side) if is_return(click) && self.has_answer(side) => Press::GoOn,
+            press => press,
+        };
+        // What leads on comes up under the mouse with an answer.
         let is_meant = match press {
-            Press::Answer(_) => self.means_the_answers(began, window, cx),
+            Press::Answer(_) | Press::GoOn => self.means_the_answers(began, window, cx),
             _ => self.means_the_question(began, window, cx),
         };
         if !is_meant {
@@ -328,15 +339,36 @@ impl MainView {
                 pane.scroll_handle().scroll_to_bottom();
                 cx.notify();
             }),
+            Press::GoOn => self.go_on_deciding(click, window, cx),
             Press::Later => {}
         }
         self.back_to_the_list(click, window, cx);
     }
 
+    fn has_answer(&self, side: Side) -> bool {
+        let page = self.vm.difference();
+        let mut answers = page.iter().flat_map(|page| &page.answers);
+        answers.any(|answer| answer.side == side && answer.chosen)
+    }
+
+    /// The next question without an answer. The keyboard is on its row, and
+    /// never on one of its answers.
+    fn go_on_deciding(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let next = self.vm.difference().and_then(|page| page.next.clone());
+        let Some(next) = next else {
+            return;
+        };
+        self.go_on_with_row(&next.key, window, cx);
+        if matches!(click, ClickEvent::Mouse(_)) {
+            self.noticed.rests.for_another_page();
+        }
+    }
+
     /// "Later" decides nothing and goes back to where somebody came from.
     fn decide_later(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // The page can have ended by itself since the last frame.
-        if !matches!(self.vm.apart(), Some(Apart::Differences(_))) {
+        // The page can have ended by itself since the last frame, or have a
+        // form over it.
+        if self.the_question().is_none() {
             return;
         }
         self.go_back(window, cx);
@@ -379,6 +411,12 @@ impl MainView {
         if self.means_the_question(now, window, cx) && self.vm.difference().is_some_and(has_one) {
             self.copy_side(what, Side::Local, window, cx);
         }
+    }
+
+    /// Return in the list, or anywhere on the page that has no use for it.
+    pub(super) fn press_return_in_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let click = ClickEvent::Keyboard(KeyboardClickEvent::default());
+        self.press_in_question(Press::GoOn, &click, window, cx);
     }
 
     // ------------------------------------------------------------ copying --

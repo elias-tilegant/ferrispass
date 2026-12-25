@@ -15,7 +15,7 @@ use gpui::SharedString;
 use super::super::index::{Index, Indexed, ListKind};
 use super::super::rows::ListItem;
 use super::super::{EntryKey, names};
-use super::{DifferenceLine, Other, answered, between, line_in, order};
+use super::{DifferenceLine, Next, Other, answered, between, line_in, order};
 use crate::app::kinds::Sid;
 use crate::app::read::VaultSession;
 use crate::domain::FaviconImage;
@@ -155,6 +155,19 @@ impl DifferencesVm {
         let open = self.rows.iter().find(|row| row.line.from.is_none());
         let first = open.or(self.rows.first())?;
         Some(EntryKey::of_a_thing(vault, &first.line.thing))
+    }
+
+    /// The question to go on with after the one about `thing`: the next one
+    /// below it without an answer, and after the last one the first of them.
+    pub(in super::super) fn next_after(&self, thing: &Thing, vault: VaultSession) -> Option<Next> {
+        let at = self.rows.iter().position(|row| row.line.thing == *thing)?;
+        let (above, below) = self.rows.split_at(at);
+        let mut others = below.iter().skip(1).chain(above);
+        let next = &others.find(|row| row.line.from.is_none())?.line;
+        Some(Next {
+            key: EntryKey::of_a_thing(vault, &next.thing),
+            label: tr!("security.saved.next", entry = next.name),
+        })
     }
 
     /// `index` is the one of this vault.

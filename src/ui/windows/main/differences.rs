@@ -23,7 +23,8 @@ use crate::keepass::merge::question::{Thing, What};
 use crate::platform::key_repeat;
 use crate::ui::ds::components::main_window::{
     Answer, Answers, Doubt, Edge, EitherWay, EntryColumn, EntryShape, EntryTile, EntryTitle,
-    EntryTop, FieldLine, FieldName, HeldBlock, MoreBelow, NoteText, QuietVerb, WhyAsked, differ_at,
+    EntryTop, FieldLine, FieldName, HeldBlock, MainAction, MoreBelow, NoteText, QuietVerb,
+    WhyAsked, differ_at,
 };
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
@@ -41,6 +42,8 @@ pub(super) enum Press {
     OpenWebsite,
     /// Leads to the end of the page, where all of it was on the screen.
     ToTheEnd,
+    /// Leads to the next question, once this one has an answer.
+    GoOn,
     Later,
 }
 
@@ -163,12 +166,12 @@ pub(super) fn id_of(kind: &'static str, what: &What, side: Side) -> ElementId {
     (kind, hasher.finish()).into()
 }
 
-/// The picture of a folder and of the vault, whose settings have none.
+/// The picture of a folder and of a setting of the vault.
 pub(super) fn own_picture(thing: &Thing) -> Option<FpIcon> {
     match thing {
         Thing::Entry(_) => None,
         Thing::Folder(_) => Some(FpIcon::Folder),
-        Thing::Setting(_) => Some(FpIcon::VaultPersonal),
+        Thing::Setting(_) => Some(FpIcon::Sliders),
     }
 }
 
@@ -248,6 +251,10 @@ impl Asking<'_> {
                     window.defer(cx, |window, _| window.refresh());
                 }
             });
+        let asks = match self.goes_on() {
+            Some(next) => asks.child(next),
+            None => asks,
+        };
         let column = EntryColumn::new("main-difference", tr!("differences.name"), shape)
             .verbs([later.into_any_element()])
             .scroll(self.scroll)
@@ -473,10 +480,28 @@ impl Asking<'_> {
             }
         });
         let look_first = page.look_first.clone().filter(|_| waits);
+        let saved = (!waits).then(|| page.saved.clone());
+        let says = look_first.into_iter().chain(page.fate.iter().cloned());
         Answers::new("difference-answers", self.shape, page.question.clone(), two)
             .wait(waits)
             .loses(page.look_first.is_some())
-            .fate(look_first.into_iter().chain(page.fate.iter().cloned()))
+            .fate(says.chain(saved))
+    }
+
+    /// What leads on, the one copper thing of the page.
+    fn goes_on(&self) -> Option<gpui::Div> {
+        let next = self.page.next.as_ref()?;
+        let button = MainAction::new("difference-next", self.shape, next.label.clone())
+            // The list shows which one is next, so half a name says no more.
+            .short(tr!("security.saved.next_short"))
+            .last()
+            .on_click(self.on(Press::GoOn));
+        let above = if self.shape.brief() {
+            dimension::SPACE_12
+        } else {
+            18.
+        };
+        Some(div().pt(u(above)).child(button))
     }
 
     /// Before all of a page was on the screen that can lose something, an

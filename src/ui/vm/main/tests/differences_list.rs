@@ -199,6 +199,46 @@ fn one_question_is_always_selected() {
     assert_eq!(window.list().rows().count(), 4, "the entries of the vault");
 }
 
+/// An answer leads to the next question without one, below it first and then
+/// from the top, whichever have an answer. Without an answer, and after the
+/// last one, nothing leads anywhere.
+#[test]
+fn an_answer_leads_to_the_next_open_one() {
+    let mut window = asked();
+    window.go_to_differences();
+    let keys: Vec<EntryKey> = window.list().keys().cloned().collect();
+    let things: Vec<Thing> = (window.list().items.iter())
+        .map(|item| match item {
+            ListItem::Difference(row) => row.line.thing.clone(),
+            _ => panic!("only questions"),
+        })
+        .collect();
+    let count = keys.len();
+    for answered in 0..1_u32 << count {
+        let has_answer = |at: usize| answered >> at & 1 == 1;
+        let answers = (0..count).filter(|at| has_answer(*at));
+        let answers = answers.map(|at| (things[at].clone(), Side::Remote));
+        window.decide(|all| all.answers = answers.collect());
+        for (at, key) in keys.iter().enumerate() {
+            window.vm.pick(key);
+            window.refresh();
+            let page = window.vm.difference().expect("a question");
+            let mut others = (at + 1..count).chain(0..at);
+            let expected = others.find(|at| !has_answer(*at));
+            let expected = expected.filter(|_| has_answer(at));
+            let next = page.next.as_ref();
+            assert!(
+                next.map(|next| &next.key) == expected.map(|at| &keys[at]),
+                "{answered:b}, {at}"
+            );
+            if let Some((next, at)) = next.zip(expected) {
+                let name = ROWS[at].split(": ").next().expect("a name");
+                assert_eq!(next.label, format!("Continue with {name}"));
+            }
+        }
+    }
+}
+
 /// A search goes through the vault, and the question is there again after it.
 #[test]
 fn a_search_comes_back_to_the_question() {

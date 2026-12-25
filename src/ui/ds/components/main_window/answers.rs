@@ -37,12 +37,10 @@ use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, u};
 /// The height of an answer in the small form of a page, in points.
 const SMALL: f32 = 36.;
 
-/// The room at each side of a label, in points. With less, the two answers
+/// The room at each side of a label, in pixels at every text size: the ends
+/// are round, and that is as far as they bend. With less, the two answers
 /// stand below each other.
 const SIDE: f32 = 13.;
-
-/// Between the check of the chosen answer and its label, in points.
-const CHECK_GAP: f32 = dimension::SPACE_4;
 
 /// Between two answers beside each other and below each other, in points.
 const GAP: (f32, f32) = (dimension::SPACE_8, dimension::SPACE_6);
@@ -294,10 +292,7 @@ impl RenderOnce for Pair {
             })
             .fold(px(0.), |one, other| one.max(other));
         let half = self.shape.half(GAP.0, window.rem_size());
-        // With the room for a check, so that an answer moves nothing.
-        let check = IconSize::Standard16.points() + CHECK_GAP;
-        let least = widest + u(2. * SIDE + check).to_pixels(window.rem_size());
-        let below = half.is_some_and(|half| least > half);
+        let below = half.is_some_and(|half| widest + px(2. * SIDE) > half);
 
         let focus = self
             .two
@@ -395,7 +390,6 @@ fn capsule(
         .w_full()
         .items_center()
         .justify_center()
-        .gap(u(CHECK_GAP))
         .h(u(height))
         .px(u(dimension::SPACE_8))
         .rounded_full()
@@ -403,12 +397,6 @@ fn capsule(
         .when(word, |this| this.font_weight(MEDIUM))
         .when(!word && !flat, |this| this.bg(colors.bg_entry_hover.hsla))
         .when(!flat, |this| this.hover(move |style| style.bg(hover)))
-        .children(chosen.then(|| {
-            glyph(FpIcon::Check, IconSize::Standard16)
-                .debug_selector(|| "fp-answer-check".into())
-                .flex_none()
-                .text_color(ink)
-        }))
         .child(CutValue::at_end(label))
         .when(!word || chosen, |this| {
             this.child(
@@ -603,44 +591,31 @@ mod tests {
         assert_eq!(*given.borrow(), [1, 0, 1]);
     }
 
-    /// The chosen answer has a check before its label, so that neither color
-    /// nor the width of a line says it alone. It moves neither answer, however
-    /// little room there is.
+    /// They stand below each other only without that much room at the sides of
+    /// a label, and a chosen one needs no more of it than before.
     #[gpui::test]
-    fn the_chosen_answer_has_a_check(cx: &mut TestAppContext) {
-        type Look = (Option<usize>, fn(Answers) -> Answers);
-        for width in (300..=420).step_by(10).chain([628]) {
-            let look = (width as f32, 760., 13.);
-            let mut places = Vec::new();
-            let looks: [Look; 3] = [
-                (None, |answers| answers),
-                (Some(0), |mut answers| {
-                    answers.two[0].chosen = true;
-                    answers
-                }),
-                (Some(1), |mut answers| {
+    fn an_answer_moves_neither_of_them(cx: &mut TestAppContext) {
+        let mut beside = Vec::new();
+        for (width, text) in (300..=420).step_by(4).flat_map(|at| [(at, 13.), (at, 15.)]) {
+            let look = (width as f32, 760., text);
+            let answered: [fn(Answers) -> Answers; 2] = [
+                |answers| answers,
+                |mut answers| {
                     answers.two[1].chosen = true;
                     answers
-                }),
+                },
             ];
-            for (chosen, chosen_so) in looks {
-                let (cx, _) = drawn(cx, look, LABELS, chosen_so);
-                let two = both(cx);
-                places.push(two);
-                let check = cx.debug_bounds("fp-answer-check");
-                assert_eq!(check.is_some(), chosen.is_some(), "{width} wide");
-                let (Some(check), Some(at)) = (check, chosen) else {
-                    continue;
-                };
-                // Its room is counted, so it takes none from the edge.
-                assert!(
-                    check.left() - two[at].left() >= px(SIDE - 0.5),
-                    "{width} wide"
-                );
-                assert!(check.right() < two[at].center().x, "{width} wide");
-            }
-            assert!(places.iter().all(|two| *two == places[0]), "{width} wide");
+            let [open, chosen] = answered.map(|answered| {
+                let (cx, _) = drawn(cx, look, LABELS, answered);
+                both(cx)
+            });
+            assert_eq!(open, chosen, "{look:?}");
+            let [one, other] = open;
+            beside.push((width, one.top() == other.top()));
         }
+        // Both ways of standing are among these widths.
+        assert!(beside.iter().any(|(_, beside)| *beside));
+        assert!(beside.iter().any(|(_, beside)| !beside));
     }
 
     /// The edges say how an answer stands: one line around each, a strong one
