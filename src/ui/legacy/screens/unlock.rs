@@ -46,7 +46,7 @@ use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use crate::ui::vm::lock::{Ask, CostQuestion, KeyFile, PasswordField, Stage, Way};
 use crate::ui::widgets::interaction::Labelled as _;
 use crate::ui::widgets::secret_input::SecretInput;
-use crate::ui::windows::main::Laid;
+use crate::ui::windows::main::{Laid, STRIP};
 
 /// How wide the content is, in points at text size 13.
 const CONTENT_WIDTH: f32 = 440.0;
@@ -66,7 +66,7 @@ const RESTING_HEIGHT: f32 = 294.0;
 /// on, or with the key file field, and the space below it. Measured with the
 /// fonts of the app: 430, and 431 with large text, where lines are rounded.
 const TALLEST: f32 = 432.0;
-/// The least space above the figure.
+/// The least space between the figure and the edge of the window.
 const LEAST_ABOVE: f32 = dimension::SPACE_16;
 /// The space above the title and above what a state adds, and the least of
 /// each.
@@ -86,7 +86,7 @@ pub fn render(
     cx: &mut Context<AppShell>,
 ) -> AnyElement {
     let notice = shell.notice_on_the_lock_screen(window, cx);
-    let place = place(notice.as_ref(), window);
+    let place = place(shell, notice.as_ref(), window);
     let figure = if screen.uncovered {
         Ferris::breathing("lock-ferris")
     } else {
@@ -140,9 +140,10 @@ pub fn leaving(
     cx: &Context<AppShell>,
 ) -> AnyElement {
     let notice = shell.notice_on_the_lock_screen(window, cx);
-    let place = place(notice.as_ref(), window);
+    let place = place(shell, notice.as_ref(), window);
     let heading = wake_up.text(heading(title(cx), Some(name(vault, false, cx))), cx);
     let scene = frame()
+        .child(div().flex_none().h(u(bar_above(shell))))
         .child(content(&place, wake_up.figure(place.figure, cx), heading))
         .child(strip())
         // The slip lies under the sheet by now.
@@ -187,30 +188,43 @@ pub(super) fn scrolls(
 /// Where the figure and the title stand, in points at text size 13.
 pub(super) struct Place {
     above: f32,
+    least_above: f32,
     /// How wide the figure is.
     pub(super) figure: f32,
     over_title: f32,
     over_action: f32,
 }
 
-/// The place of the figure in this window, the same for every state. A notice
-/// at the foot takes its room from the window.
-pub(super) fn place(notice: Option<&Laid>, window: &Window) -> Place {
-    let height = window.viewport_size().height - notice.map_or(px(0.), Laid::height);
-    place_in(height / u(1.0).to_pixels(window.rem_size()))
+/// What a window without a title bar has in its place, above the screen.
+fn bar_above(shell: &AppShell) -> f32 {
+    if shell.has_the_new_window() {
+        STRIP
+    } else {
+        0.0
+    }
 }
 
-/// The same for a window that is this high.
-fn place_in(height: f32) -> Place {
-    let middle = (height - RESTING_HEIGHT) / 2.0;
+/// The place of the figure in this window, the same for every state. A notice
+/// at the foot takes its room from the window.
+pub(super) fn place(shell: &AppShell, notice: Option<&Laid>, window: &Window) -> Place {
+    let height = window.viewport_size().height - notice.map_or(px(0.), Laid::height);
+    let height = height / u(1.0).to_pixels(window.rem_size());
+    place_in(height, bar_above(shell))
+}
+
+/// The same for a window that is this high, below a bar of this height.
+fn place_in(height: f32, bar: f32) -> Place {
+    let middle = (height - RESTING_HEIGHT) / 2.0 - bar;
     // What is left above the figure when the largest state stands below it.
-    let room = height - FOOTER_HEIGHT - TALLEST;
-    let missing = (LEAST_ABOVE - room).max(0.0);
+    let room = height - bar - FOOTER_HEIGHT - TALLEST;
+    let least_above = (LEAST_ABOVE - bar).max(0.0);
+    let missing = (least_above - room).max(0.0);
     let figure = missing.min((LOCK_SCREEN_WIDTH - SMALLEST_FIGURE) / FIGURE_RATIO);
     let air = [OVER_TITLE, OVER_ACTION].map(|[most, least]| most - least);
     let closer = ((missing - figure) / (air[0] + air[1])).min(1.0);
     Place {
-        above: middle.min(room + figure).max(LEAST_ABOVE),
+        above: middle.min(room + figure).max(least_above),
+        least_above,
         figure: LOCK_SCREEN_WIDTH - figure * FIGURE_RATIO,
         over_title: OVER_TITLE[0] - closer * air[0],
         over_action: OVER_ACTION[0] - closer * air[1],
@@ -228,7 +242,7 @@ pub(super) fn content(place: &Place, figure: impl IntoElement, heading: Div) -> 
         .w_full()
         .items_center()
         // Gives way first when a state needs more room than the window has.
-        .child(div().h(u(place.above)).min_h(u(LEAST_ABOVE)))
+        .child(div().h(u(place.above)).min_h(u(place.least_above)))
         .child(figure)
         .child(space(place.over_title))
         .child(heading)
@@ -728,22 +742,27 @@ mod tests {
     };
 
     /// The space above gives way first, then the figure, then the space below
-    /// it. The largest state fits until all of them are at their least.
+    /// it. The largest state fits until all of them are at their least. A bar
+    /// above the screen does not move the figure in the window.
     #[test]
     fn a_low_window_takes_the_space_in_turn() {
         let fixed = TALLEST - LOCK_SCREEN_WIDTH / FIGURE_RATIO - OVER_TITLE[0] - OVER_ACTION[0];
         let mut ways = [0; 4];
-        for height in 300..900 {
-            let place = place_in(height as f32);
-            let is_low = place.above <= LEAST_ABOVE;
+        for (height, bar) in (300..900).flat_map(|height| [(height, 0.0), (height, STRIP)]) {
+            let place = place_in(height as f32, bar);
+            let is_low = place.above <= place.least_above;
             let is_small = place.figure <= SMALLEST_FIGURE + 0.01;
             let is_close = place.over_title <= OVER_TITLE[1] + 0.01;
+            if !is_low {
+                let stands = place_in(height as f32, 0.0).above;
+                assert!((bar + place.above - stands).abs() < 0.01, "{height}");
+            }
             assert_eq!(is_close, place.over_action <= OVER_ACTION[1] + 0.01);
             assert!(is_low || place.figure == LOCK_SCREEN_WIDTH, "{height}");
             assert!(is_small || place.over_title == OVER_TITLE[0], "{height}");
             assert!(is_small || place.over_action == OVER_ACTION[0], "{height}");
             let space = place.above + place.over_title + place.over_action;
-            let needs = space + place.figure / FIGURE_RATIO + fixed + FOOTER_HEIGHT;
+            let needs = bar + space + place.figure / FIGURE_RATIO + fixed + FOOTER_HEIGHT;
             assert!(
                 is_close || needs < height as f32 + 0.01,
                 "{height}: {needs}"

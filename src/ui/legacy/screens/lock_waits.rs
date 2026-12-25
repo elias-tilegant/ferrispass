@@ -28,7 +28,7 @@ pub fn render(
     window: &mut Window,
     cx: &mut Context<AppShell>,
 ) -> AnyElement {
-    let place = place(None, window);
+    let place = place(shell, None, window);
     let figure = Ferris::asleep().after(shell.ride()).width(place.figure);
     let names = screen.names();
     let names = names.as_ref().map(|(names, paths)| (names, paths));

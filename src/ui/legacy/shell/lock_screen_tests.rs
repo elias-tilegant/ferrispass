@@ -1093,6 +1093,7 @@ fn the_new_window_takes_keys_at_once_and_uses_no_entry(cx: &mut TestAppContext) 
         write_vault_with(&lock.path, &["Mailbox", "Portal", "Router"]);
         let view = lock.in_window(cx, |shell, window, cx| shell.use_new_main_view(window, cx));
         cx.run_until_parked();
+        let figure = lock.bounds(cx, "fp-ferris").expect("the figure");
         match way {
             "touch id" => lock.unlock_with_touch_id(cx),
             "click" => lock.send(cx, "pw", Input::Pointer),
@@ -1100,6 +1101,10 @@ fn the_new_window_takes_keys_at_once_and_uses_no_entry(cx: &mut TestAppContext) 
         }
         assert!(lock.is_open(cx), "{way}");
         assert_eq!(lock.leaving(cx), way != "return", "{way}");
+        if way == "touch id" {
+            let fades = lock.bounds(cx, "fp-ferris").expect("the figure");
+            assert_eq!(fades.origin.y, figure.origin.y, "it stays where it is");
+        }
         let shown = |cx: &TestAppContext| view.read_with(cx, |view, _| view.shown_title());
         cx.simulate_keystrokes(lock.handle(), "down");
         assert_eq!(shown(cx).as_deref(), Some("Mailbox"), "{way}");
