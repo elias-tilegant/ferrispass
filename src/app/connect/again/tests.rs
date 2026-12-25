@@ -83,7 +83,7 @@ fn what_goes_wrong_has_a_page_of_its_own() {
         let mut again = at_the_code();
         again.to_the_browser();
         assert!(!again.not_stored(&why));
-        assert_eq!(again.page(), page, "{why}");
+        assert_eq!(again.page(), page, "expected {page:?}");
         assert_eq!(other(&again), page == Page::Other);
         assert!(again.once_more());
         assert_eq!((again.page(), again.other()), (Page::Wait, None));

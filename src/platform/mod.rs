@@ -18,6 +18,8 @@ pub mod on_display;
 #[cfg(target_os = "macos")]
 pub mod paper;
 pub mod person;
+#[cfg(all(target_os = "macos", not(test)))]
+pub mod save_panel;
 pub mod secret_fd;
 pub mod secure_input;
 pub mod status_item;
