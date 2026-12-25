@@ -275,50 +275,195 @@ fn what_nobody_was_asked_goes_to_the_other_side() {
 }
 
 /// Deleted for good elsewhere, and the edit is newer, so the entry stays. It
-/// keeps its earlier versions however many tries it takes, and is in the Trash
-/// once the edit is given up.
+/// keeps its earlier versions however many tries it takes. Once the edit is
+/// given up it is in the Trash, says what it did before, and goes back to the
+/// folder it was in then.
 #[test]
 fn an_entry_that_is_gone_elsewhere_keeps_its_versions() {
-    for tries in [1, 2] {
+    for (tries, limit) in [(1, 10), (2, 10), (1, 0), (2, 0)] {
         let mut bench = bench();
         let entry = bench.entry.clone();
-        let changed = bench
-            .doc
-            .change_entry(&entry, |it| it.password = "newer".to_string().into());
-        changed.expect("the entry");
+        let root = bench.doc.database.root().id().to_string();
+        let other = bench.doc.create_group(&root, "Other").expect("a folder");
+        bench.doc.database.meta.history_max_items = Some(limit);
+        let newer = |it: &mut EntryDraft| it.password = "newer".to_string().into();
+        bench.doc.change_entry(&entry, newer).expect("the entry");
         bench.doc.note_in_file(bench.doc.generation());
+        let folder = bench.doc.held(&entry).expect("the entry").group;
         let mut theirs = bench.doc.copy_without_unsaved_edits();
         theirs.delete_entry_permanent(&entry).expect("it goes");
         let mut editing = bench.doc.edit_entry(&entry).expect("the entry");
         // More than one, so that the last one is later than the deletion.
+        bench.folder = other;
         for password in ["a", "b", "c"] {
             bench.save(&mut editing, password);
         }
         let (merged, _) = merge(&bench.doc, &theirs, Side::Local);
         bench.doc.replace_database(merged);
-        assert!(
-            bench
-                .doc
-                .copy_without_unsaved_edits()
-                .entry_id(&entry)
-                .is_none()
-        );
+        let without = bench.doc.copy_without_unsaved_edits();
+        assert!(without.entry_id(&entry).is_none());
         if tries == 2 {
             save_anyway(&mut bench, &mut editing, "again");
         }
-        assert_eq!(
-            bench.passwords().1,
-            ["newer", "in the file"],
-            "after {tries}"
-        );
+        let versions: &[&str] = &["newer", "in the file"][..if limit == 0 { 0 } else { 2 }];
+        assert_eq!(bench.passwords().1, versions, "after {tries}");
         bench.give_up(&mut editing);
-        assert_eq!(
-            bench.passwords().1,
-            ["newer", "in the file"],
-            "given up after {tries}"
-        );
+        let (password, earlier) = bench.passwords();
+        assert_eq!(password, "newer", "room for {limit}, {tries} tries");
+        assert_eq!(earlier, versions.get(1..).unwrap_or_default());
         let held = bench.doc.held(&entry).expect("the entry");
         assert!(held.was_in_trash, "somebody else wanted to be rid of it");
+        assert_eq!(held.previous_group, Some(folder));
+    }
+}
+
+/// The entry was starred after the edit, so it was changed in the same second
+/// with the edit and without it, and theirs is of that second too. Somebody
+/// takes their own password, but nobody asks them about the one from before
+/// that. So once the edit is given up, theirs stands as after any question that
+/// nobody was asked.
+#[test]
+fn an_answer_about_the_edit_is_none_about_the_entry_without_it() {
+    for (limit, versions) in [(10, &["old", "old"][..]), (0, &[])] {
+        let case = Case {
+            what: "",
+            limit,
+            ours: &[("old", Some(100))],
+            tries: &[("mine", 200)],
+            theirs: &[("old", Some(100))],
+            side: Side::Local,
+        };
+        let (mut bench, mut editing, mut theirs) = case.begins();
+        let entry = bench.entry.clone();
+        bench.doc.toggle_starred(&entry).expect("the entry");
+        let time = bench.doc.held(&entry).expect("the entry").times;
+        let id = theirs.entry_id(&entry).expect("the entry");
+        let mut other = theirs.database.entry_mut(id).expect("the entry");
+        history::archive(&mut other);
+        other.set_protected("Password", "theirs");
+        other.times.last_modification = time.last_modification;
+        theirs.refresh_snapshot();
+        let (merged, is_asked) = merge(&bench.doc, &theirs, case.side);
+        assert!(is_asked);
+        bench.doc.replace_database(merged);
+        assert_eq!(bench.passwords().0, "mine");
+        bench.give_up(&mut editing);
+        let (password, earlier) = bench.passwords();
+        assert_eq!(password, "theirs", "room for {limit}");
+        assert_eq!(earlier, versions);
+    }
+}
+
+/// What the merge makes of the vault, if it fails without the edits.
+fn merge_alone(vault: &VaultDocument, theirs: &VaultDocument, side: Side) -> DecodedDatabase {
+    let (merged, _) = merge(vault, theirs, side);
+    DecodedDatabase {
+        without: Some(Err(ApplyError::DifferentRoots)),
+        ..merged
+    }
+}
+
+/// The merge fails without the edit. If theirs has won against that, it stands
+/// as it is and is not taken apart, and what the file had is an earlier version,
+/// also if the vault has no room for that with the edit. Nothing that was typed
+/// is left, whoever has won.
+#[test]
+fn nothing_is_lost_if_a_merge_fails_without_the_edit() {
+    const LATER: &[State] = &[("old", Some(100)), ("theirs", Some(300))];
+    const UNKNOWN: &[State] = &[("between", Some(250)), ("theirs", Some(300))];
+    const THE_SAME: &[State] = &[("old", Some(100)), ("theirs", Some(200))];
+    for (theirs, side, limit, expected) in [
+        (LATER, Side::Local, 10, ["theirs", "old"].as_slice()),
+        (UNKNOWN, Side::Local, 2, &["theirs", "between", "old"]),
+        (THE_SAME, Side::Remote, 10, &["theirs", "old"]),
+        (THE_SAME, Side::Local, 10, &["old", "theirs", "old"]),
+    ] {
+        let case = Case {
+            what: "",
+            limit,
+            ours: &[("old", Some(100))],
+            tries: &[],
+            theirs,
+            side,
+        };
+        let (mut bench, mut editing, mut theirs) = case.begins();
+        let entry = bench.entry.clone();
+        let mut mine = editing.in_vault().expect("opened").fields().clone();
+        mine.password = "mine".to_string().into();
+        mine.username = "the new name".into();
+        let folder = bench.folder.clone();
+        let saved = bench
+            .doc
+            .save_editing(&mut editing, &mine, &folder, None, false);
+        assert!(matches!(saved, Ok(EditOutcome::Done(_))), "{saved:?}");
+        let id = theirs.entry_id(&entry).expect("the entry");
+        let mut other = theirs.database.entry_mut(id).expect("the entry");
+        // Both sides have set the same name.
+        other.set_unprotected("UserName", "the new name");
+        let start = other.times.last_modification.expect("a time");
+        let at = TimeDelta::seconds(200 - case.theirs[1].1.expect("a time"));
+        theirs.refresh_snapshot();
+        let time = Some(start + at);
+        let mut now = bench.doc.database.entry_mut(id).expect("the entry");
+        now.times.last_modification = time;
+        bench.doc.database.is_seen();
+        let edit = bench.doc.unsaved.get_mut(&entry).expect("the edit");
+        edit.with.times.last_modification = time;
+
+        let merged = merge_alone(&bench.doc, &theirs, side);
+        bench.doc.replace_database(merged);
+        bench.give_up(&mut editing);
+        let (password, earlier) = bench.passwords();
+        let is: Vec<String> = std::iter::once(password).chain(earlier).collect();
+        assert_eq!(is, expected);
+        let name = bench.doc.open_entry(&entry).expect("the entry");
+        let name = name.fields().username == "the new name";
+        assert_eq!(name, expected[0] == "theirs", "theirs is one thing");
+    }
+}
+
+/// The edit has pushed a version with a picture out of the list, and a merge
+/// drops a picture that nothing in the vault has. Both are there again once the
+/// edit is given up.
+#[test]
+fn a_picture_comes_back_with_its_version() {
+    for is_gone_elsewhere in [false, true] {
+        let mut bench = bench();
+        let entry = bench.entry.clone();
+        bench.doc.database.meta.history_max_items = Some(1);
+        for picture in ["one", "two"] {
+            let set = bench.doc.set_entry_custom_icon(&entry, picture.into());
+            set.expect("the entry");
+        }
+        bench.doc.note_in_file(bench.doc.generation());
+        let before = random::looks(&bench.doc, &entry);
+        assert_eq!(before.len(), 2);
+        let mut theirs = bench.doc.copy_without_unsaved_edits();
+        if is_gone_elsewhere {
+            theirs.delete_entry_permanent(&entry).expect("it goes");
+        } else {
+            // Or the merge finds the picture there.
+            let id = theirs.entry_id(&entry).expect("the entry");
+            theirs.database.entry_mut(id).expect("the entry").history = None;
+            theirs.refresh_snapshot();
+        }
+        let mut editing = bench.doc.edit_entry(&entry).expect("the entry");
+        for password in ["a", "b", "c"] {
+            bench.save(&mut editing, password);
+        }
+        let merged = if is_gone_elsewhere {
+            merge(&bench.doc, &theirs, Side::Local).0
+        } else {
+            merge_alone(&bench.doc, &theirs, Side::Local)
+        };
+        bench.doc.replace_database(merged);
+        bench.give_up(&mut editing);
+        let after = random::looks(&bench.doc, &entry);
+        assert_eq!(after.len(), 2, "gone elsewhere: {is_gone_elsewhere}");
+        for (after, before) in after.into_iter().zip(before) {
+            let (after, before) = (after.without_times(), before.without_times());
+            assert_eq!(after.differs_in(&before), [""; 0], "{is_gone_elsewhere}");
+        }
     }
 }
 
@@ -352,33 +497,32 @@ fn the_next_edit_starts_from_the_entry_without_the_last_one() {
 }
 
 /// Theirs is earlier than the try and so becomes a version of the entry with
-/// the edit. What no editor shows is in it as well, and all of that is there
-/// again once the edit is given up.
+/// the edit, if the vault keeps any. What no editor shows is in it as well, and
+/// all of that is there again once the edit is given up.
 #[test]
 fn what_no_editor_shows_comes_from_the_other_side_too() {
     let theirs = [("old", Some(100)), ("theirs", Some(150))];
     let case = CASES.iter().find(|case| case.theirs == theirs);
-    let (mut bench, mut editing, mut theirs) = case.expect("the case").begins();
-    let entry = bench.entry.clone();
-    let id = theirs.entry_id(&entry).expect("the entry");
-    let mut other = theirs.database.entry_mut(id).expect("the entry");
-    other.set_icon_custom_new(b"a picture".to_vec());
-    other.override_url = Some("cmd://theirs".into());
-    theirs.refresh_snapshot();
-    let expected = random::looks(&theirs, &entry);
-    let (merged, _) = merge(&bench.doc, &theirs, Side::Local);
-    bench.doc.replace_database(merged);
-    assert!(random::looks(&bench.doc, &entry)[0] != expected[0]);
-    // Nor does any other change in between take it away.
-    bench
-        .doc
-        .create_group(&theirs.database.root().id().to_string(), "Other")
-        .expect("a folder");
-    bench.give_up(&mut editing);
-    assert_eq!(
-        random::looks(&bench.doc, &entry)[0].differs_in(&expected[0]),
-        [""; 0]
-    );
+    let case = case.expect("the case");
+    for limit in [10, 0] {
+        let (mut bench, mut editing, mut theirs) = Case { limit, ..*case }.begins();
+        let entry = bench.entry.clone();
+        let id = theirs.entry_id(&entry).expect("the entry");
+        let mut other = theirs.database.entry_mut(id).expect("the entry");
+        other.set_icon_custom_new(b"a picture".to_vec());
+        other.override_url = Some("cmd://theirs".into());
+        theirs.refresh_snapshot();
+        let expected = &random::looks(&theirs, &entry)[0];
+        let (merged, _) = merge(&bench.doc, &theirs, Side::Local);
+        bench.doc.replace_database(merged);
+        assert!(random::looks(&bench.doc, &entry)[0] != *expected);
+        // Nor does any other change in between take it away.
+        let root = theirs.database.root().id().to_string();
+        bench.doc.create_group(&root, "Other").expect("a folder");
+        bench.give_up(&mut editing);
+        let is = &random::looks(&bench.doc, &entry)[0];
+        assert_eq!(is.differs_in(expected), [""; 0], "room for {limit}");
+    }
 }
 
 /// The entry went into the Trash in the very second it was changed elsewhere.

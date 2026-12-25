@@ -42,9 +42,10 @@ pub(in crate::keepass::document) struct Unsaved {
     /// there would be none: the edit made it, or it was deleted for good
     /// elsewhere and is only here because of the edit.
     pub(super) without: Option<Held>,
-    /// The entry was there before the edit. So giving it up takes nothing away
-    /// for good, also if there would be no entry without it.
-    pub(super) was_there: bool,
+    /// What the entry was without the edit when it was deleted for good
+    /// elsewhere, so that giving up can put that into the Trash. `None` as long
+    /// as there is an entry without the edit, and if there never was one.
+    pub(super) deleted: Option<Held>,
     /// The earlier versions that no try has made, the newest one first. That can
     /// be more than the vault has room for.
     earlier: Vec<Version>,
@@ -454,7 +455,7 @@ impl Unsaved {
         Self {
             number: generation,
             without: None,
-            was_there: false,
+            deleted: None,
             earlier: Vec::new(),
             with,
             tries: Vec::new(),
@@ -499,7 +500,6 @@ impl Unsaved {
         };
         Self {
             without: Some(now.clone()),
-            was_there: true,
             on_top_of: Some(before),
             earlier: versions,
             step,
@@ -525,7 +525,8 @@ impl Unsaved {
 
     /// Every file this has, so that the same contents are in memory once.
     pub(in crate::keepass::document) fn files(&self) -> impl Iterator<Item = &EntryFile> {
-        let states = self.without.iter().chain([&self.with]);
+        let states = self.without.iter().chain(&self.deleted);
+        let states = states.chain([&self.with]);
         let versions = self.earlier.iter().chain(&self.tries);
         let files = states.flat_map(|held| &held.files);
         files.chain(versions.flat_map(|version| &version.files))
@@ -562,6 +563,36 @@ impl Unsaved {
         let place = self.earlier.iter().position(is_older);
         self.earlier
             .insert(place.unwrap_or(self.earlier.len()), version);
+    }
+
+    /// The entry once the edit is given up and there would be none without it.
+    /// `now` is how it lies in the Trash. If it was there before the edit, that
+    /// is what it says again, and it goes back to where it was then.
+    pub(super) fn in_the_trash(&self, now: Held) -> State {
+        let mut versions = self.earlier.clone();
+        let Some(before) = &self.deleted else {
+            return (now, versions);
+        };
+        if let Some(at) = versions.iter().position(|it| before.is_version(it)) {
+            versions.remove(at);
+        }
+        let came_from = (!before.was_in_trash).then_some(before.group);
+        let mut held = Held {
+            group: now.group,
+            was_in_trash: now.was_in_trash,
+            previous_group: came_from.or(before.previous_group),
+            times: now.times,
+            ..before.clone()
+        };
+        (held.times.expires, held.times.expiry) = held.written.expiry;
+        (held, versions)
+    }
+
+    /// The icons of all that can come back when the edit is given up.
+    pub(super) fn icons(&mut self) -> impl Iterator<Item = &mut Option<Icon>> {
+        let states = self.without.iter_mut().chain(&mut self.deleted);
+        let versions = self.earlier.iter_mut().map(|version| &mut version.icon);
+        states.map(|held| &mut held.rest.icon).chain(versions)
     }
 
     /// Whether the file misses nothing any more: something else has taken away
@@ -615,24 +646,52 @@ impl Unsaved {
             }
             // Deleted elsewhere, and only here because of the edit. It has a
             // past that is no part of the edit.
-            None if self.without.is_some() => {
-                for version in self.not_from_a_try(now.as_ref()) {
-                    self.keep(version);
+            None => {
+                if let Some(before) = self.without.clone() {
+                    for version in self.not_from_a_try(now.as_ref()) {
+                        self.keep(version);
+                    }
+                    self.deleted = Some(before);
                 }
                 None
             }
-            None => None,
         };
         self.is_now(now, without, generation);
     }
 
     /// A merge has come into the vault that has failed without the edits. What
-    /// the entry is without this one is worked out as after any other change.
-    /// But theirs can be a version of it that it has only because the edit is
-    /// newer, and that one must not go with the edit.
+    /// the entry is without this one is worked out as after any other change,
+    /// but nothing of theirs may go with the edit. If theirs has won against
+    /// it, theirs stands without it too. If not, it can be a version that the
+    /// entry has only because the edit is newer.
     pub(super) fn follow_a_merge_alone(&mut self, now: Option<State>, vault: &VaultDocument) {
-        let versions = self.not_from_a_try(now.as_ref());
+        let mut versions = self.not_from_a_try(now.as_ref());
+        let theirs = now.as_ref().map(|(held, _)| held);
+        let theirs = theirs.filter(|it| {
+            it.times.last_modification != self.with.times.last_modification
+                && !it.says_the_same_as(&self.with)
+        });
+        let theirs = theirs.cloned();
+        if theirs.is_some()
+            && let Some(before) = &self.without
+            && let Some((_, others)) = &now
+        {
+            versions.extend(others.first().map(|it| before.version_like(&it.entry)));
+        }
         self.follow(now, vault);
+        if let Some(theirs) = theirs
+            && let Some(without) = &mut self.without
+        {
+            let mut times = theirs.times;
+            times.location_changed = without.times.location_changed;
+            *without = Held {
+                written: theirs.written,
+                files: theirs.files,
+                rest: theirs.rest,
+                times,
+                ..without.clone()
+            };
+        }
         for version in versions {
             if !self.is_there_anyway(&version, self.without.as_ref()) {
                 self.keep(version);
@@ -681,6 +740,7 @@ impl Unsaved {
         let tries = versions.into_iter().filter(|it| self.is_a_try(it));
         let tries = tries.filter(|it| !self.is_there_anyway(it, without.as_ref()));
         self.tries = tries.collect();
+        self.deleted = self.deleted.take().filter(|_| without.is_none());
         self.without = without;
         let password = self.without.as_ref().map_or("", Held::password);
         self.step = self.step.take().filter(|step| *step.password == *password);
