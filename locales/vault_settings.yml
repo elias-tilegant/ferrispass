@@ -221,6 +221,27 @@ vault_settings:
     start_over:
       en: Your vault is still on this Mac. Disconnect, then set sync up again.
       de: Dein Tresor ist noch auf diesem Mac. Trenne den Abgleich und richte ihn dann neu ein.
+    # Microsoft refuses it to this account. Trying again does not help before
+    # somebody has changed that.
+    no_access:
+      en: "%{account} cannot get to the file in %{place}."
+      de: "%{account} kommt an die Datei in %{place} nicht heran."
+    may_not_change:
+      en: "%{account} isn’t allowed to change the file in %{place}."
+      de: "%{account} darf die Datei in %{place} nicht ändern."
+    ask_to_edit:
+      en: Whoever owns it can let you edit it.
+      de: Die Person, der sie gehört, kann sie dir zum Bearbeiten freigeben.
+    # After it, and after the same about the access.
+    then_it_goes_on:
+      en: After that, sync goes on with the next save.
+      de: Danach geht der Abgleich beim nächsten Sichern weiter.
+    no_room:
+      en: "%{place} is full."
+      de: "%{place} ist voll."
+    make_room:
+      en: Free up space there, for example by emptying the recycle bin, and sync again.
+      de: Schaff dort Platz, leer zum Beispiel den Papierkorb, und gleiche dann noch einmal ab.
     # The copy does not open with what opens the vault here: a password, both,
     # or a key file alone.
     other_password:

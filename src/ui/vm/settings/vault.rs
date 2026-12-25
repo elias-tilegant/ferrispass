@@ -623,6 +623,17 @@ impl Facts {
         let ahead = (sync.ahead && self.file_is_there && !is_moving)
             .then(|| tr!("vault_settings.sync.ahead"));
         let not_synced = || tr!("vault_settings.sync.failed");
+        // Neither has a button: it is somebody else who can change that.
+        let refused = |what, ask| {
+            let then = self.file_is_there;
+            let then = then.then(|| tr!("vault_settings.sync.then_it_goes_on"));
+            (
+                not_synced(),
+                Sign::Attention,
+                vec![Some(what), Some(ask), then],
+                None,
+            )
+        };
         let decision = || tr!("vault_settings.sync.decision");
         let (name, sign, about, act) = match sync.stage {
             SyncStage::UpToDate => {
@@ -696,6 +707,33 @@ impl Facts {
                     (self.file_is_there).then(|| tr!("vault_settings.sync.start_over")),
                 ],
                 None,
+            ),
+            SyncStage::Failed(SyncFailure::NoAccess) => {
+                let account = display_untrusted(account);
+                let what = tr!(
+                    "vault_settings.sync.no_access",
+                    account = account,
+                    place = place
+                );
+                refused(what, tr!("connect.no_access.ask"))
+            }
+            SyncStage::Failed(SyncFailure::MayNotChange) => {
+                let account = display_untrusted(account);
+                let what = tr!(
+                    "vault_settings.sync.may_not_change",
+                    account = account,
+                    place = place
+                );
+                refused(what, tr!("vault_settings.sync.ask_to_edit"))
+            }
+            SyncStage::Failed(SyncFailure::NoRoom) => (
+                not_synced(),
+                Sign::Attention,
+                vec![
+                    Some(tr!("vault_settings.sync.no_room", place = place)),
+                    Some(tr!("vault_settings.sync.make_room")),
+                ],
+                Some(Act::SyncNow),
             ),
             SyncStage::Failed(SyncFailure::Other) => (
                 not_synced(),
@@ -772,7 +810,12 @@ impl Facts {
                 | SyncStage::Conflict
                 | SyncStage::Question(_)
                 | SyncStage::Waiting
-                | SyncStage::Failed(SyncFailure::FileGone)
+                | SyncStage::Failed(
+                    SyncFailure::FileGone
+                        | SyncFailure::NoAccess
+                        | SyncFailure::MayNotChange
+                        | SyncFailure::NoRoom
+                )
         );
         let what_follows = match self.often {
             Some(_) => (works && self.file_is_there).then(|| {

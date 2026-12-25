@@ -68,6 +68,10 @@ pub enum ServiceError {
     /// to the file.
     #[error("{0} cannot open the file of this vault in SharePoint or OneDrive")]
     FileRefused(String),
+    /// Only the upload was refused. Nobody has asked whether the account can
+    /// read the file.
+    #[error("the account is not allowed to change the file of this vault: {0}")]
+    MayNotChange(#[source] GraphError),
     #[error("the sync settings of this vault have changed meanwhile. Try again.")]
     SettingsChanged,
     #[error("remote vault response did not identify the downloaded revision")]
@@ -927,7 +931,11 @@ pub fn upload_after_save(
         local_bytes,
         Some(&config.last_etag),
         token,
-    )?;
+    )
+    .map_err(|error| match error.is_no_permission() {
+        true => ServiceError::MayNotChange(error),
+        false => error.into(),
+    })?;
     match outcome {
         UploadOutcome::Ok { new_etag, item } => Ok(UploadAfterSave::Synced {
             new_etag,

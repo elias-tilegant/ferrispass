@@ -60,7 +60,7 @@ pub enum GraphError {
         kind: crate::sync::http::NetworkErrorKind,
         detail: String,
     },
-    /// `code` is what Graph calls it, if it does. See [`refused`].
+    /// `code` is what Graph calls it, if it does. See [`name_of`].
     #[error("graph returned HTTP {status}{}", match .code { Some(code) => format!(" ({code})"), None => String::new() })]
     Status { status: u16, code: Option<String> },
     /// Graph asked us to slow down (429, or 503 with a `Retry-After`).
@@ -81,6 +81,29 @@ pub enum GraphError {
     MissingField(&'static str),
     #[error("no drive on this site matches library name '{0}'")]
     DriveNotFound(String),
+}
+
+/// From the list of errors that Microsoft keeps for OneDrive and SharePoint.
+const NO_PERMISSION: &str = "accessDenied";
+const NO_ROOM: &str = "quotaLimitReached";
+/// "Resource is temporarily read-only." It says nothing about the account.
+const READ_ONLY_FOR_NOW: &str = "serviceReadOnly";
+
+impl GraphError {
+    /// The storage is full.
+    pub fn is_no_room(&self) -> bool {
+        match self {
+            Self::Status { status: 507, .. } => true,
+            Self::Status { code, .. } => code.as_deref() == Some(NO_ROOM),
+            _ => false,
+        }
+    }
+
+    /// The account lacks the permission for what was asked. A 403 alone does
+    /// not say that: a rule about the device or the network has one as well.
+    pub fn is_no_permission(&self) -> bool {
+        matches!(self, Self::Status { status: 403, code: Some(code) } if code == NO_PERMISSION)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -483,9 +506,20 @@ async fn reqwest_success(response: reqwest::Response) -> Result<reqwest::Respons
 /// storage behind such an address, and an upload session is one.
 fn refused(status: u16, body: &str) -> GraphError {
     let said: Value = serde_json::from_str(body).unwrap_or_default();
-    let code = said["error"]["code"].as_str().and_then(http::name_of_error);
-    let code = code.map(str::to_owned);
+    let code = name_of(&said["error"]).map(str::to_owned);
     GraphError::Status { status, code }
+}
+
+/// Errors lie in each other, and the inner ones say more. Microsoft asks for the
+/// innermost that an app knows. Without one the outermost has to do.
+fn name_of(error: &Value) -> Option<&str> {
+    fn inner<'a>(error: &&'a Value) -> Option<&'a Value> {
+        error.get("innererror").or(error.get("innerError"))
+    }
+    let names = std::iter::successors(Some(error), inner).map(|error| error["code"].as_str());
+    let known = [NO_PERMISSION, NO_ROOM, READ_ONLY_FOR_NOW];
+    let innermost = names.flatten().filter(|name| known.contains(name)).last();
+    innermost.or(error["code"].as_str().and_then(http::name_of_error))
 }
 
 fn map_reqwest_error(error: reqwest::Error) -> GraphError {
@@ -999,6 +1033,32 @@ mod tests {
             r#"{"error": 5}"#,
         ] {
             assert_eq!(refused(403, odd).to_string(), without, "{odd}");
+        }
+    }
+
+    /// The body of an error with the codes of [`refused`], from the outside in.
+    fn nested(spelling: &str, codes: &[&str]) -> String {
+        let nest = |inner, code: &&str| serde_json::json!({"code": code, spelling: inner});
+        let error = codes.iter().rev().fold(Value::Null, nest);
+        serde_json::json!({ "error": error }).to_string()
+    }
+
+    /// "Apps should loop through all the nested error codes that are available
+    /// and use the most detailed one that they understand."
+    #[test]
+    fn the_innermost_code_that_is_known_counts() {
+        for spelling in ["innererror", "innerError"] {
+            let code = |codes: &[&str]| match refused(403, &nested(spelling, codes)) {
+                GraphError::Status { code, .. } => code.unwrap_or_default(),
+                _ => panic!("another error"),
+            };
+            assert_eq!(code(&["accessDenied"]), "accessDenied");
+            assert_eq!(code(&["accessDenied", "accessRestricted"]), "accessDenied");
+            assert_eq!(code(&["notAllowed", "newInTheService"]), "notAllowed");
+            assert_eq!(code(&["notAllowed", "quotaLimitReached"]), NO_ROOM);
+            let read_only = ["accessDenied", "somethingElse", "serviceReadOnly"];
+            assert_eq!(code(&read_only), READ_ONLY_FOR_NOW);
+            assert_eq!(code(&["", "accessDenied"]), "accessDenied");
         }
     }
 

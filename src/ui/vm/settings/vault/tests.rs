@@ -129,6 +129,9 @@ fn stages() -> Vec<SyncStage> {
         SyncStage::Waiting,
         SyncStage::Failed(SyncFailure::Offline),
         SyncStage::Failed(SyncFailure::FileGone),
+        SyncStage::Failed(SyncFailure::NoAccess),
+        SyncStage::Failed(SyncFailure::MayNotChange),
+        SyncStage::Failed(SyncFailure::NoRoom),
         SyncStage::Failed(SyncFailure::Other),
     ]
 }
@@ -400,6 +403,8 @@ fn each_state_of_the_sync_has_the_button_that_helps() {
     let helps = |stage| match stage {
         SyncStage::Connecting | SyncStage::Running => None,
         SyncStage::Failed(SyncFailure::FileGone) | SyncStage::Waiting => None,
+        // Somebody else has to allow it first.
+        SyncStage::Failed(SyncFailure::NoAccess | SyncFailure::MayNotChange) => None,
         SyncStage::SignInNeeded => Some(Act::SignIn),
         SyncStage::Conflict => Some(Act::LookAtVersions),
         SyncStage::Question(SyncQuestion::Cost { .. }) => Some(Act::LookAtCost),
@@ -412,9 +417,10 @@ fn each_state_of_the_sync_has_the_button_that_helps() {
         let sign = match stage {
             SyncStage::UpToDate => Sign::Good,
             SyncStage::Conflict | SyncStage::Question(SyncQuestion::Cost { .. }) => Sign::Decision,
-            SyncStage::SignInNeeded
-            | SyncStage::Question(SyncQuestion::OtherPassword)
-            | SyncStage::Failed(SyncFailure::FileGone | SyncFailure::Other) => Sign::Attention,
+            SyncStage::SignInNeeded | SyncStage::Question(SyncQuestion::OtherPassword) => {
+                Sign::Attention
+            }
+            SyncStage::Failed(why) if why != SyncFailure::Offline => Sign::Attention,
             _ => Sign::None,
         };
         assert_eq!(row.sign, sign, "{stage:?}");
@@ -479,6 +485,29 @@ fn the_state_of_the_sync_reads_like_the_design() {
             "Die Datei liegt nicht mehr in iCloud Drive. Dein Tresor ist noch auf diesem Mac. \
              Trenne den Abgleich und richte ihn dann neu ein.",
         ),
+        (
+            SharePoint,
+            SyncStage::Failed(SyncFailure::NoAccess),
+            "Nicht abgeglichen",
+            "anna@example.invalid kommt an die Datei in SharePoint nicht heran. \
+             Gehört sie jemand anderem, bitte dort um Zugriff. \
+             Danach geht der Abgleich beim nächsten Sichern weiter.",
+        ),
+        (
+            SharePoint,
+            SyncStage::Failed(SyncFailure::MayNotChange),
+            "Nicht abgeglichen",
+            "anna@example.invalid darf die Datei in SharePoint nicht ändern. \
+             Die Person, der sie gehört, kann sie dir zum Bearbeiten freigeben. \
+             Danach geht der Abgleich beim nächsten Sichern weiter.",
+        ),
+        (
+            SharePoint,
+            SyncStage::Failed(SyncFailure::NoRoom),
+            "Nicht abgeglichen",
+            "SharePoint ist voll. Schaff dort Platz, leer zum Beispiel den Papierkorb, \
+             und gleiche dann noch einmal ab.",
+        ),
     ];
     for (place, stage, name, about) in cases {
         assert_eq!(shown(place, stage), (name.into(), about.into()));
@@ -501,6 +530,18 @@ fn a_copy_that_is_gone_is_not_the_vault() {
         format!("{gone} Your vault is still on this Mac. Disconnect, then set sync up again.")
     );
     assert_eq!(said(false), gone);
+}
+
+/// Without a file nothing is saved, and then no sync follows it.
+#[test]
+fn nobody_is_told_to_wait_for_a_save_without_a_file() {
+    for why in [SyncFailure::NoAccess, SyncFailure::MayNotChange] {
+        let mut facts = synced(SyncProvider::SharePoint, SyncStage::Failed(why));
+        let promised = |facts: &Facts| about(&sync_row(facts)).contains("next save");
+        assert!(promised(&facts), "{why:?}");
+        facts.file_is_there = false;
+        assert!(!promised(&facts), "{why:?}");
+    }
 }
 
 /// The question about two versions has one name everywhere. The one about the
