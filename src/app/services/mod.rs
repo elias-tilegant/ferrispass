@@ -8,8 +8,9 @@
 //! Microsoft with a code, also the one for a vault that has synced before, the
 //! first copy of a vault in a cloud, the files the Finder hands over, the launch
 //! files, what macOS has allowed FerrisPass, the command for Terminal, the menu
-//! of the icon in the Dock, and the menu bar templates in a process-wide cache. The rules for copying a one-time
-//! code, and the clock the codes are made from, are here too.
+//! of the icon in the Dock, and the menu bar templates in a process-wide cache.
+//! The rules for copying a one-time code, and the clock the codes are made
+//! from, are here too.
 
 pub mod activity;
 pub mod clipboard;
