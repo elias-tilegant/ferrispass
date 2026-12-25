@@ -7,6 +7,7 @@
 //! times only where those say nothing.
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
 use chrono::{NaiveDateTime, TimeDelta};
 use keepass::db::{EntryId, EntryRef, GroupId, GroupRef, Times};
@@ -196,7 +197,7 @@ impl Judge<'_> {
             Line::new(&versions[0], our_contents),
             Line::new(&versions[1], their_contents),
         ]);
-        let mut settled_by_versions: Vec<Part<&str>> = Vec::new();
+        let mut settled_by_versions: BTreeSet<Part<&str>> = BTreeSet::new();
         let mut weighed = weigh(
             [&here, &there],
             (later, changed),
@@ -205,7 +206,7 @@ impl Judge<'_> {
                 let story = lines.about(part, is_secret);
                 let ahead = story.as_ref().and_then(|story| story.ahead);
                 if ahead.is_some() {
-                    settled_by_versions.push(part);
+                    settled_by_versions.insert(part);
                 }
                 story
             },
@@ -245,16 +246,15 @@ impl Judge<'_> {
                 let by_the_entry = Some(lead).filter(|_| !secret(part));
                 lines.got_later(part).or(by_the_entry)
             });
-            let before = weighed.mix.picks.len();
             let mix = mix.filter(|mix| {
                 [Side::Local, Side::Remote].into_iter().all(|side| {
-                    let mut taken = mix.picks[before..].iter();
-                    taken.all(|(_, from)| *from == side)
+                    let mut taken = weighed.asked.iter().map(|part| mix.picks.get(part));
+                    taken.all(|from| from == Some(&side))
                         || stays(entries, side, mix, &mut self.contents)
                 })
             });
             if let Some(mix) = mix {
-                let asked = Vec::new();
+                let asked = BTreeSet::new();
                 weighed = Weighed { mix, asked };
             }
         }
@@ -374,11 +374,11 @@ pub(super) fn stays<S>(
     mix: &Mix<S>,
     contents: &mut [Contents; 2],
 ) -> bool {
-    let mut picks = mix.picks.iter();
+    let mut picks = mix.picks.values();
     // A move that nobody believes stays as a version of its own as well.
     let moved = entries.map(|entry| entry.times.location_changed);
     let is_mixed = mix.tags.is_some()
-        || picks.any(|(_, side)| *side == loses)
+        || picks.any(|side| *side == loses)
         || moved.into_iter().flatten().any(is_future_dated);
     history::would_stay(entries, loses, is_mixed, contents)
 }

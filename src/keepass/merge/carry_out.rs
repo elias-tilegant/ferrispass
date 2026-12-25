@@ -86,7 +86,6 @@ pub(super) fn entries(
                 let mut mix = mix.clone();
                 mix.picks
                     .extend(parts.iter().map(|part| (part.clone(), side)));
-                mix.picks.sort_unstable();
                 let at = resolution_time(times(ours, theirs, |times| times.last_modification));
                 write(ours, theirs, id, (&mix, *lead), at, contents)?;
                 given.push((id.uuid(), at, Answer::about_versions(*versions, side)));

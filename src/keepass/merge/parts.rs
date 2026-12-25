@@ -247,7 +247,7 @@ pub(super) fn is_secret(part: Part<&str>, versions: &[&EntryRef<'_>]) -> bool {
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Mix<S> {
     /// Which side each part that differs comes from.
-    pub picks: Vec<(Part<S>, Side)>,
+    pub picks: BTreeMap<Part<S>, Side>,
     /// The tags, where both sides have changed them. Those changes go
     /// together.
     pub tags: Option<Vec<String>>,
@@ -256,7 +256,7 @@ pub(super) struct Mix<S> {
 impl<S> Default for Mix<S> {
     fn default() -> Self {
         Self {
-            picks: Vec::new(),
+            picks: BTreeMap::new(),
             tags: None,
         }
     }
@@ -268,7 +268,7 @@ impl<S> Mix<S> {
         if self.tags.is_some() {
             return None;
         }
-        let all_from = |side| self.picks.iter().all(|(_, from)| *from == side);
+        let all_from = |side| self.picks.values().all(|from| *from == side);
         [Side::Local, Side::Remote]
             .into_iter()
             .find(|side| all_from(*side))
@@ -279,7 +279,7 @@ impl<S> Mix<S> {
 pub(super) struct Weighed<'a> {
     pub mix: Mix<&'a str>,
     /// What a person has to decide.
-    pub asked: Vec<Part<&'a str>>,
+    pub asked: BTreeSet<Part<&'a str>>,
 }
 
 /// Every part that is not the same on both sides.
@@ -305,18 +305,18 @@ pub(super) fn weigh<'a>(
     secret: &dyn Fn(Part<&str>) -> bool,
     mut about: impl FnMut(Part<&'a str>, bool) -> Option<Story<'a>>,
 ) -> Weighed<'a> {
-    let mut picks: Vec<(Part<&'a str>, Side)> = Vec::new();
+    let mut picks: BTreeMap<Part<&'a str>, Side> = BTreeMap::new();
     let mut tags = None;
-    let mut asked: Vec<Part<&'a str>> = Vec::new();
+    let mut asked: BTreeSet<Part<&'a str>> = BTreeSet::new();
     for part in differing(ours, theirs) {
         // Whether a field is hidden goes with the field if only one side has
         // it. It would be settled for one side while the field is asked about.
         if let Part::Hidden(key) = part {
             let field = Part::Field(key);
             if ours.contains_key(&field) != theirs.contains_key(&field) {
-                match picks.iter().find(|(part, _)| *part == field) {
-                    Some((_, side)) => picks.push((part, *side)),
-                    None => asked.push(part),
+                match picks.get(&field).copied() {
+                    Some(side) => drop(picks.insert(part, side)),
+                    None => drop(asked.insert(part)),
                 }
                 continue;
             }
@@ -337,8 +337,8 @@ pub(super) fn weigh<'a>(
             None => changed.or(later.filter(|_| !is_secret)),
         };
         match side {
-            Some(side) => picks.push((part, side)),
-            None => asked.push(part),
+            Some(side) => drop(picks.insert(part, side)),
+            None => drop(asked.insert(part)),
         }
     }
     let mix = Mix { picks, tags };
@@ -380,7 +380,9 @@ impl<'a> Weighed<'a> {
 
     /// Ask about these parts too.
     pub(super) fn ask(mut self, parts: &[Part<&'a str>]) -> Self {
-        self.mix.picks.retain(|(part, _)| !parts.contains(part));
+        for part in parts {
+            self.mix.picks.remove(part);
+        }
         self.asked.extend(parts);
         self.with_what_belongs_to_it()
     }
@@ -392,18 +394,15 @@ impl<'a> Weighed<'a> {
             let to = part.belongs_to();
             to.is_some_and(|to| self.asked.contains(&to))
         };
-        let every = picks.iter().map(|(part, _)| *part);
-        let with: Vec<_> = every.filter(belongs).collect();
-        picks.retain(|(part, _)| !with.contains(part));
-        self.asked.extend(with);
-        let mut keys = picks.iter().filter(|(part, _)| *part == Part::OneTimeKey);
-        let key = keys.next().map(|(_, side)| *side);
-        for (part, side) in picks {
-            if *part == Part::Field(COUNTER) {
-                *side = key.unwrap_or(*side);
-            }
+        let with: Vec<_> = picks.keys().copied().filter(belongs).collect();
+        for part in &with {
+            picks.remove(part);
         }
-        self.asked.sort_unstable();
+        self.asked.extend(with);
+        let key = picks.get(&Part::OneTimeKey).copied();
+        if let (Some(key), Some(side)) = (key, picks.get_mut(&Part::Field(COUNTER))) {
+            *side = key;
+        }
         self
     }
 }

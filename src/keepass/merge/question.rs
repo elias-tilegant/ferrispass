@@ -29,7 +29,7 @@ pub struct Known {
     /// Which parts of an entry these questions were about, as long as the app
     /// remembers it. It is not written down: a field can have a name that says
     /// something.
-    pub(super) parts: HashMap<Thing, Vec<Part<String>>>,
+    pub(super) parts: HashMap<Thing, BTreeSet<Part<String>>>,
 }
 
 /// Numbers only. What it holds are ids and names of fields.
@@ -91,7 +91,7 @@ impl Known {
             (question.thing.clone(), open)
         });
         self.open = open.collect();
-        let parts = questions().map(|one| (one.thing.clone(), one.parts.clone()));
+        let parts = questions().map(|one| (one.thing.clone(), one.parts.iter().cloned().collect()));
         self.parts = parts.collect();
     }
 

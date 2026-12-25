@@ -180,8 +180,7 @@ const EVERY: [Versions; 6] = [
 
 /// The shortest of three runs, so that something else on this Mac does not
 /// count.
-fn time_for(many: usize, kind: Versions) -> [Duration; 2] {
-    let [mut ours, theirs] = with_versions(many, kind);
+fn time_for([mut ours, theirs]: [Database; 2]) -> [Duration; 2] {
     ours.meta.history_max_items = Some(-1);
     let report = diff(&ours, &theirs);
     let mut answers = Answers::default();
@@ -211,11 +210,82 @@ fn time_for(many: usize, kind: Versions) -> [Duration; 2] {
 #[test]
 fn many_versions_take_as_long_as_they_are_many() {
     for kind in EVERY {
-        let [few, many] = [200, 2_000].map(|many| time_for(many, kind));
-        eprintln!("{kind:?}: {few:?} and {many:?}");
-        for (few, many) in few.into_iter().zip(many) {
-            assert!(many < few * 40, "{kind:?}: {few:?} and {many:?}");
+        is_as_long_as_many(&format!("{kind:?}"), 200, |many| with_versions(many, kind));
+    }
+}
+
+fn is_as_long_as_many(what: &str, few: usize, vaults: impl Fn(usize) -> [Database; 2]) {
+    let [few, many] = [few, 10 * few].map(|many| time_for(vaults(many)));
+    eprintln!("{what}: {few:?} and {many:?}");
+    for (few, many) in few.into_iter().zip(many) {
+        assert!(many < few * 40, "{what}: {few:?} and {many:?}");
+    }
+}
+
+/// What a prepared file can have a hundred thousand of.
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    Fields,
+    /// Each on one side only.
+    OtherFields,
+    PluginData,
+    Settings,
+    Icons,
+}
+
+/// One entry, or the vault itself, with many of a kind that somebody is asked
+/// about.
+fn with_many(many: usize, kind: Kind) -> [Database; 2] {
+    let start = Times::now() - TimeDelta::days(30);
+    let mut db = Database::new();
+    let id = db.root_mut().add_entry().id();
+    let mut icons = Vec::new();
+    if let Kind::Icons = kind {
+        let mut entry = db.entry_mut(id).expect("the entry");
+        let pictures = (0..many).map(|number| number.to_le_bytes().to_vec());
+        icons.extend(pictures.map(|picture| entry.set_icon_custom_new(picture).id()));
+    }
+    [0, 1].map(|side| {
+        let mut db = db.clone();
+        for id in &icons {
+            db.custom_icon_mut(*id).expect("the icon").name = Some(format!("{side}"));
         }
+        let item = || CustomDataItem {
+            value: Some(CustomDataValue::String(format!("{side}"))),
+            last_modification_time: None,
+        };
+        let mut entry = db.entry_mut(id).expect("the entry");
+        entry.times.last_modification = Some(start);
+        for number in 0..many {
+            let key = format!("Number {number}");
+            match kind {
+                Kind::Fields => entry.set_protected(key, format!("not-a-secret-{side}")),
+                Kind::OtherFields => entry.set_protected(format!("{key} {side}"), "not-a-secret"),
+                Kind::PluginData => drop(entry.custom_data.insert(key, item())),
+                Kind::Settings | Kind::Icons => break,
+            }
+        }
+        if let Kind::Settings = kind {
+            let data = (0..many).map(|number| (format!("Number {number}"), item()));
+            db.meta.custom_data.extend(data);
+        }
+        db
+    })
+}
+
+/// The same for everything else in a vault. Only attachments take longer, the
+/// more there are: for each new one the library looks for a free number from
+/// the first one on.
+#[test]
+fn many_of_one_kind_take_as_long_as_they_are_many() {
+    for kind in [
+        Kind::Fields,
+        Kind::OtherFields,
+        Kind::PluginData,
+        Kind::Settings,
+        Kind::Icons,
+    ] {
+        is_as_long_as_many(&format!("{kind:?}"), 500, |many| with_many(many, kind));
     }
 }
 

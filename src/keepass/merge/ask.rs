@@ -1,5 +1,7 @@
 //! Puts a question together from what the merge cannot decide.
 
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
 use keepass::db::{
     AutoType, CustomDataValue, Database, EntryRef, GroupId, GroupRef, MemoryProtection, Times,
     Value, fields,
@@ -15,7 +17,7 @@ use super::question::{
 };
 use super::{
     Contents, DEFAULT_ENTRY_ICON, DEFAULT_GROUP_ICON, IconShown, MetaField, Side,
-    compared_custom_data, custom_icon_id_from, expiry_in_force, group_ancestry, timestamp_winner,
+    compared_custom_data, expiry_in_force, group_ancestry, timestamp_winner,
 };
 use crate::autotype::sequence::{self, Token};
 use crate::keepass::document::{history_cap, history_size_cap};
@@ -150,13 +152,16 @@ fn entry_row(entry: &EntryRef<'_>, what: &What, parts: &[Part<String>]) -> Shown
             Shown::Names(tags)
         }
         What::Attachments => {
-            let is_meant = |name: &str| {
-                let mut parts = parts.iter();
-                parts.any(|part| matches!(part, Part::Attachment(meant) if meant == name))
-            };
+            let meant: HashSet<&str> = parts
+                .iter()
+                .filter_map(|part| match part {
+                    Part::Attachment(name) => Some(name.as_str()),
+                    _ => None,
+                })
+                .collect();
             let mut differing: Vec<(String, usize)> = entry
                 .named_attachments()
-                .filter(|(name, _)| is_meant(name))
+                .filter(|(name, _)| meant.contains(name))
                 .map(|(name, attachment)| (name.to_string(), attachment.data.get().len()))
                 .collect();
             differing.sort_unstable();
@@ -243,14 +248,11 @@ fn told_apart(values: Both<Shown>, held: [&str; 2]) -> Both<Shown> {
 }
 
 /// The rows of a page, each once, with the parts it is about.
-fn rows(parts: impl IntoIterator<Item = Part<String>>) -> Vec<(What, Vec<Part<String>>)> {
-    let mut rows: Vec<(What, Vec<Part<String>>)> = Vec::new();
+fn rows(parts: impl IntoIterator<Item = Part<String>>) -> BTreeMap<What, Vec<Part<String>>> {
+    let mut rows: BTreeMap<What, Vec<Part<String>>> = BTreeMap::new();
     for part in parts {
         for what in rows_of(&part) {
-            match rows.iter_mut().find(|(row, _)| *row == what) {
-                Some((_, parts)) => parts.push(part.clone()),
-                None => rows.push((what, vec![part.clone()])),
-            }
+            rows.entry(what).or_default().push(part.clone());
         }
     }
     rows
@@ -343,17 +345,13 @@ pub(super) fn about_entry(
         settled.push((What::Folder, folder(from)));
     }
     let every = here.keys().chain(there.keys()).map(|part| part.owned());
-    let every: std::collections::BTreeSet<Part<String>> = every.collect();
+    let every: BTreeSet<Part<String>> = every.collect();
+    let is_asked: HashSet<What> = differences.iter().map(|one| one.what.clone()).collect();
     for (what, parts) in rows(every) {
-        if differences.iter().any(|one| one.what == what) {
+        if is_asked.contains(&what) {
             continue;
         }
-        let from = parts.iter().find_map(|part| {
-            let mut picks = mix.picks.iter();
-            picks
-                .find(|(picked, _)| picked == part)
-                .map(|(_, side)| *side)
-        });
+        let from = parts.iter().find_map(|part| mix.picks.get(part).copied());
         let from = if from == Some(Side::Remote) {
             theirs
         } else {
@@ -614,7 +612,7 @@ pub(super) fn setting_of(field: &MetaField) -> Setting {
         MetaField::EntryTemplatesGroup => Setting::Templates,
         MetaField::Settings => Setting::Rest,
         MetaField::CustomData(key) => Setting::OtherProgram(key.clone()),
-        MetaField::CustomIcon(id) => Setting::IconName(Uuid::parse_str(id).unwrap_or_default()),
+        MetaField::CustomIcon(id) => Setting::IconName(id.uuid()),
     }
 }
 
@@ -680,7 +678,7 @@ pub(super) fn about_setting(sides: [&Database; 2], field: &MetaField, is_open: b
     let name = match field {
         MetaField::CustomIcon(id) => {
             let named = sides.map(|db| {
-                let icon = custom_icon_id_from(db, id).and_then(|id| db.custom_icon(id));
+                let icon = db.custom_icon(*id);
                 icon.and_then(|icon| icon.name.clone()).unwrap_or_default()
             });
             differences.push(Difference {

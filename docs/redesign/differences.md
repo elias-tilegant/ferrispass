@@ -105,6 +105,10 @@ Nothing is lost by these. The other one is among the earlier versions, as far as
 - A program that drops plugin data drops the markers too. Then an answer is a change like any other.
 - Two deletions of one entry in one second leave one record.
 
+### A prepared file
+
+- Many fields, versions, settings or icons take as long as they are many. Many attachments on one entry take longer: the library looks for a free number from the first one on for each of them. And one attachment under many names is copied once for each name while a merge is worked out. In the result it is one again.
+
 ## To check on a Mac
 
 1. Change the same password on two Macs, one after the other without a sync in between, and sync both. The second one asks and shows only the password. After the answer the other password is among the earlier versions.

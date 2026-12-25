@@ -561,10 +561,11 @@ fn metadata_conflict(
         known.open_about(&Thing::Setting(setting)).content
     });
     let mut questions: Vec<Question> = Vec::new();
+    let mut asked: HashSet<&MetaField> = HashSet::new();
     for divergence in &tied {
         // Several rows share `Settings`, and the fields under it move as one.
-        let thing = Thing::Setting(ask::setting_of(&divergence.field));
-        if questions.iter().all(|question| question.thing != thing) {
+        if asked.insert(&divergence.field) {
+            let thing = Thing::Setting(ask::setting_of(&divergence.field));
             let is_open = known.open_about(&thing).content;
             let question = ask::about_setting([local, remote], &divergence.field, is_open);
             questions.push(question);
@@ -739,7 +740,7 @@ struct MetaDivergence {
 
 /// What the merge decides in one go. Several rows share `Settings`: KDBX
 /// gives those fields no change time of their own, so they move together.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum MetaField {
     Name,
     Description,
@@ -750,7 +751,7 @@ enum MetaField {
     CustomData(String),
     /// One custom icon's display name, by icon id. The image itself travels
     /// with the reference to it; only the name can diverge on its own.
-    CustomIcon(String),
+    CustomIcon(CustomIconId),
 }
 
 /// Every database setting the two copies disagree about, with the side the
@@ -1039,7 +1040,7 @@ fn meta_divergences(local: &Database, remote: &Database) -> Vec<MetaDivergence> 
         }
         push(
             &mut out,
-            MetaField::CustomIcon(ours.id().to_string()),
+            MetaField::CustomIcon(ours.id()),
             // The id, which the file already carries, rather than anything
             // derived from the image: a digest of vault content on screen is
             // an oracle against that content.
@@ -1097,8 +1098,12 @@ fn meta_divergences(local: &Database, remote: &Database) -> Vec<MetaDivergence> 
                 ),
             },
             MetaField::CustomIcon(id) => rank(
-                custom_icon_with_id(local, id).and_then(|icon| icon.last_modification_time),
-                custom_icon_with_id(remote, id).and_then(|icon| icon.last_modification_time),
+                local
+                    .custom_icon(*id)
+                    .and_then(|icon| icon.last_modification_time),
+                remote
+                    .custom_icon(*id)
+                    .and_then(|icon| icon.last_modification_time),
             ),
         };
     }
@@ -1754,10 +1759,12 @@ pub fn apply(
     // Groups the same way. Without this the fork ranks them by timestamp,
     // which is exactly what a tie or a future date defeats, and the losing
     // side's name, notes, tags or settings are gone on the next upload.
+    let folders = merged.iter_all_groups().map(|it| (it.id().uuid(), it.id()));
+    let folders: HashMap<Uuid, GroupId> = folders.collect();
     for question in report.questions() {
         if let (Thing::Folder(id), None) = (&question.thing, &question.deleted)
             && let Some(winner) = answers.of(&question.thing)
-            && let Some(id) = group_with_uuid(&merged, *id)
+            && let Some(id) = folders.get(id).copied()
         {
             let asked = [question.content.is_some(), question.place.is_some()];
             let folder = decide::FolderPlan { id, winner };
@@ -1769,11 +1776,11 @@ pub fn apply(
         carry_out::folder([&mut merged, &mut source], *folder, asked, None)?;
     }
     // The database's own settings, each with its own answer.
+    let asked = report.questions().iter().map(|question| &question.thing);
+    let asked: HashSet<&Thing> = asked.collect();
     force_metadata_winners(&mut merged, &mut source, |setting| {
         let thing = Thing::Setting(setting);
-        let mut questions = report.questions().iter();
-        let is_asked = questions.any(|question| question.thing == thing);
-        answers.of(&thing).filter(|_| is_asked)
+        answers.of(&thing).filter(|_| asked.contains(&thing))
     });
     reconcile_unsurfaced_metadata(&mut merged, &mut source)?;
     carry_out::moves_of_folders(&mut merged, &mut source);
@@ -3092,13 +3099,11 @@ fn force_metadata_winners(
     source: &mut Database,
     answer: impl Fn(question::Setting) -> Option<Side>,
 ) {
-    let mut tied: Vec<(MetaField, Side)> = Vec::new();
+    // Several rows share `Settings`, and the fields under it move as one.
+    let mut tied: HashMap<MetaField, Side> = HashMap::new();
     for divergence in meta_divergences(merged, source) {
-        // Several rows share `Settings`, and the fields under it move as one.
-        if let Some(side) = answer(ask::setting_of(&divergence.field))
-            && tied.iter().all(|(field, _)| *field != divergence.field)
-        {
-            tied.push((divergence.field, side));
+        if let Some(side) = answer(ask::setting_of(&divergence.field)) {
+            tied.insert(divergence.field, side);
         }
     }
     for (field, winner) in &tied {
@@ -3117,10 +3122,10 @@ fn copy_meta_field(merged_db: &mut Database, source_db: &Database, field: &MetaF
     // A tied custom icon name belongs to the icon table, not to the metadata
     // block, and the borrows below are of the meta halves alone.
     if let MetaField::CustomIcon(id) = field {
-        let name = custom_icon_with_id(source_db, id).and_then(|icon| icon.name.clone());
-        if let Some(id) = custom_icon_id_from(merged_db, id)
-            && let Some(mut icon) = merged_db.custom_icon_mut(id)
-        {
+        let name = source_db
+            .custom_icon(*id)
+            .and_then(|icon| icon.name.clone());
+        if let Some(mut icon) = merged_db.custom_icon_mut(*id) {
             icon.name = name;
         }
         return;
@@ -3180,17 +3185,15 @@ fn meta_clock(database: &Database, field: &MetaField) -> Option<NaiveDateTime> {
             .custom_data
             .get(key)
             .and_then(|item| item.last_modification_time),
-        MetaField::CustomIcon(id) => {
-            custom_icon_with_id(database, id).and_then(|icon| icon.last_modification_time)
-        }
+        MetaField::CustomIcon(id) => database
+            .custom_icon(*id)
+            .and_then(|icon| icon.last_modification_time),
     }
 }
 
 fn set_meta_clock(database: &mut Database, field: &MetaField, at: NaiveDateTime) {
     if let MetaField::CustomIcon(id) = field {
-        if let Some(id) = custom_icon_id_from(database, id)
-            && let Some(mut icon) = database.custom_icon_mut(id)
-        {
+        if let Some(mut icon) = database.custom_icon_mut(*id) {
             icon.last_modification_time = Some(at);
         }
         return;
@@ -3210,21 +3213,6 @@ fn set_meta_clock(database: &mut Database, field: &MetaField, at: NaiveDateTime)
         }
         MetaField::CustomIcon(_) => unreachable!("handled above, before the meta borrow"),
     }
-}
-
-/// Custom icons are keyed by an opaque id the divergence carries as text.
-fn custom_icon_id_from(database: &Database, id: &str) -> Option<CustomIconId> {
-    database
-        .iter_all_custom_icons()
-        .map(|icon| icon.id())
-        .find(|candidate| candidate.to_string() == id)
-}
-
-fn custom_icon_with_id<'a>(
-    database: &'a Database,
-    id: &str,
-) -> Option<keepass::db::CustomIconRef<'a>> {
-    custom_icon_id_from(database, id).and_then(|id| database.custom_icon(id))
 }
 
 /// The user-authored half of a group, the same set `group_content_differs`
