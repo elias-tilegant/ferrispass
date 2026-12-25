@@ -7,9 +7,11 @@ use ::keepass::db::Value;
 use gpui::{MouseClickEvent, accesskit::Live};
 use tempfile::TempDir;
 
+use super::super::files::OnItsWay;
 use super::super::list::Says;
 use super::super::versions::FromVersion;
 use super::*;
+use crate::app::services::save_file::asks;
 use crate::app::services::save_file::system::{one_came_up, panel, the_next_does_not_open};
 use crate::keepass::append_version;
 use crate::ui::ds::components::main_window::heard;
@@ -355,6 +357,27 @@ fn a_press_means_the_version_that_was_drawn(cx: &mut TestAppContext) {
     assert!(heard::read_out(&all).contains(&(answer, Live::Polite)));
 }
 
+/// Two versions can have a file of the same name.
+#[gpui::test]
+fn a_press_means_its_own_version(cx: &mut TestAppContext) {
+    let bench = bench(cx);
+    bench.app.the_sync_does(cx, |database| {
+        change_entry(database, "Bicycle", |mut entry| {
+            append_version(&mut entry);
+            put(&mut entry, "Contract.pdf", "the newest contract");
+        });
+    });
+    bench.app.wait(cx, A_MOMENT);
+    let version = bench.open_the_version(cx);
+    let lines = bench.lines(cx);
+    bench.app.keys(cx, "escape");
+    bench.app.click_on(cx, "fp-version-1");
+    bench.app.wait(cx, A_MOMENT);
+    assert!(bench.version(cx).is_some_and(|other| other != version));
+    bench.press(cx, Some(version), &lines[0]);
+    assert!(panel().is_none());
+}
+
 /// There is one panel, and a line that is on its way takes no second press.
 #[gpui::test]
 fn a_second_press_does_nothing(cx: &mut TestAppContext) {
@@ -373,6 +396,40 @@ fn a_second_press_does_nothing(cx: &mut TestAppContext) {
     panel().expect("the panel").answer(None);
     cx.run_until_parked();
     assert_eq!(bench.says(cx).0, [""; 0]);
+}
+
+/// While a file is being written, its line takes no press. The panel has closed,
+/// so another file can be saved.
+#[gpui::test]
+fn only_the_line_that_is_on_its_way_takes_no_press(cx: &mut TestAppContext) {
+    let bench = bench(cx);
+    let lines = bench.lines(cx);
+    bench.press(cx, None, &lines[0]);
+    let place = bench.folder.path().join("Contract.pdf");
+    panel().expect("the panel").answer(Some(place));
+    let goes_on = |cx: &mut TestAppContext| {
+        let view = &bench.app.view;
+        view.read_with(cx, |view, _| view.files.iter().any(OnItsWay::goes_on))
+    };
+    while cx.update(|cx| asks(cx)) && cx.executor().tick() {}
+    assert!(goes_on(cx), "it is being written");
+    // Nothing else runs between the two presses.
+    let press = |cx: &mut TestAppContext, line: &FileLine| {
+        let pressed = bench.app.window.update(cx, |_, window, cx| {
+            bench.app.view.update(cx, |view, cx| {
+                view.save_file(&by_key(), &bench.key, None, line, window, cx);
+                view.files.len()
+            })
+        });
+        pressed.expect("the window")
+    };
+    assert_eq!(press(cx, &lines[0]), 1);
+    assert_eq!(press(cx, &lines[2]), 2);
+    cx.run_until_parked();
+    assert_eq!(bench.saved("Contract.pdf"), "the new contract");
+    assert_eq!(panel().expect("the second").name, "Receipt.pdf");
+    panel().expect("the second").answer(None);
+    cx.run_until_parked();
 }
 
 /// While the panel asks, a press on another line does nothing at all: that line
@@ -465,6 +522,49 @@ fn a_refusal_that_comes_late_names_the_file(cx: &mut TestAppContext) {
         assert_eq!(bench.says(cx).1, news);
         bench.app.pick(cx, "Bicycle");
         assert_eq!(bench.says(cx).0, [""; 0], "not on its page");
+    }
+}
+
+/// What is on the screen by then can have a file of the same name, and says
+/// nothing of the other one.
+#[gpui::test]
+fn a_refusal_stands_under_no_other_line(cx: &mut TestAppContext) {
+    let bench = bench(cx);
+    bench.app.the_sync_does(cx, |database| {
+        for title in ["Bicycle", "Garden"] {
+            change_entry(database, title, |mut entry| {
+                put(&mut entry, "Contract.pdf", "one of the same name");
+                entry.times.last_modification = None;
+                append_version(&mut entry);
+                entry.times.last_modification = None;
+            });
+        }
+    });
+    let vault = bench.folder.path().join("Home.kdbx");
+    fs::write(&vault, [0x03, 0xD9, 0xA2, 0x9A, 0x67]).expect("written");
+    let news = format!("“Contract.pdf” was not saved. {IS_A_VAULT}");
+    type Way = fn(&Bench, &mut TestAppContext);
+    let ways: [(&str, Way); 3] = [
+        ("another entry", |bench, cx| {
+            bench.app.pick(cx, "Garden");
+        }),
+        ("a version", |bench, cx| {
+            bench.open_the_version(cx);
+        }),
+        ("the form", |bench, cx| {
+            bench.app.keys(cx, "cmd-e");
+            assert!(bench.app.is_editing(cx));
+        }),
+    ];
+    for (name, way) in ways {
+        bench.app.pick(cx, "Garden");
+        bench.app.pick(cx, "Bicycle");
+        bench.app.wait(cx, A_MOMENT);
+        let lines = bench.lines(cx);
+        bench.press(cx, None, &lines[0]);
+        way(&bench, cx);
+        bench.choose(cx, "Home.kdbx");
+        assert_eq!(bench.says(cx).1.as_ref(), Some(&news), "{name}");
     }
 }
 
@@ -586,6 +686,155 @@ fn a_lock_ends_it(cx: &mut TestAppContext) {
     assert_eq!(bench.says(cx), (vec![], None));
 }
 
+/// The lines after the fifth are folded again once somebody comes back, and one
+/// that is not there says nothing.
+#[gpui::test]
+fn a_refusal_needs_its_line(cx: &mut TestAppContext) {
+    let bench = bench(cx);
+    bench.app.the_sync_does(cx, |database| {
+        change_entry(database, "Bicycle", |mut entry| {
+            for number in 0..9 {
+                put(&mut entry, &format!("Bill {number}.txt"), "paid");
+            }
+        });
+    });
+    let vault = bench.folder.path().join("Home.kdbx");
+    fs::write(&vault, [0x03, 0xD9, 0xA2, 0x9A, 0x67]).expect("written");
+    bench.app.wait(cx, A_MOMENT);
+    bench.app.with(cx, |view, window, cx| {
+        view.more_files(&by_key(), &bench.key, None, window, cx);
+    });
+    let folded = bench.lines(cx)[7].clone();
+    bench.press(cx, None, &folded);
+    bench.app.pick(cx, "Garden");
+    bench.app.pick(cx, "Bicycle");
+    assert_eq!(bench.lines(cx).len(), 5);
+    bench.choose(cx, "Home.kdbx");
+    let news = format!("“{}” was not saved. {IS_A_VAULT}", folded.name);
+    assert_eq!(bench.says(cx).1, Some(news));
+}
+
+/// The button is gray until the file is saved or the panel is closed, also when
+/// a sync changes the entry meanwhile.
+#[gpui::test]
+fn the_button_waits_with_its_file(cx: &mut TestAppContext) {
+    let bench = bench(cx);
+    let lines = bench.lines(cx);
+    let takes_a_press = |cx: &mut TestAppContext| {
+        let all = heard::again(&mut bench.app.see(cx));
+        let verbs = all.iter().filter(|node| node.name.starts_with("Save “"));
+        verbs.map(|node| node.pressable).collect::<Vec<_>>()
+    };
+    assert_eq!(takes_a_press(cx), [true; 3]);
+    bench.press(cx, None, &lines[0]);
+    assert_eq!(takes_a_press(cx), [false, true, true]);
+    bench.app.the_sync_does(cx, a_new_contract);
+    assert_eq!(takes_a_press(cx), [false, true, true]);
+    panel().expect("the panel").answer(None);
+    cx.run_until_parked();
+    assert_eq!(takes_a_press(cx), [true; 3]);
+}
+
+/// "Files" stands once, beside the first of them.
+#[gpui::test]
+fn the_files_have_one_label(cx: &mut TestAppContext) {
+    let bench = bench(cx);
+    let all = heard::again(&mut bench.app.see(cx));
+    let values = all.iter().map(|node| node.value.as_str());
+    let files: Vec<&str> = values
+        .filter(|it| [".pdf", ".jpg"].iter().any(|end| it.contains(end)))
+        .collect();
+    assert_eq!(
+        files,
+        ["Files, Contract.pdf", "Picture.jpg, empty", "Receipt.pdf"]
+    );
+}
+
+/// The answer to a press goes with the next one, and what became of a sign-in
+/// stays. It stands on the page of its entry alone.
+#[gpui::test]
+fn an_answer_stands_with_its_entry(cx: &mut TestAppContext) {
+    let bench = bench(cx);
+    let other = bench.app.id(cx, "Garden");
+    bench.app.with(cx, |view, window, cx| {
+        let failed = Told::Failed("It did not work.".into());
+        view.tell(&bench.key, failed.clone(), cx);
+        view.acted(window, cx);
+        assert!(view.told.as_ref().is_some_and(|told| told.1 == failed));
+        view.tell(&bench.key, Told::HasChanged, cx);
+    });
+    assert!(bench.has_changed(cx));
+    bench.app.with(cx, |view, window, cx| {
+        view.acted(window, cx);
+        assert!(view.told.is_none());
+        view.tell(&other, Told::HasChanged, cx);
+    });
+    assert!(!bench.has_changed(cx));
+}
+
+/// The file of the line is gone, and its button with it.
+#[gpui::test]
+fn the_keyboard_does_not_stay_on_a_line_that_is_gone(cx: &mut TestAppContext) {
+    let bench = bench(cx);
+    let gone = bench.lines(cx)[0].clone();
+    bench.app.keys(cx, "tab");
+    assert!(!bench.app.list_has_the_keyboard(cx));
+    bench.app.with(cx, |view, window, cx| {
+        view.state.update(cx, |state, _| {
+            state.document_for_test().synced_for_test(|database| {
+                change_entry(database, "Bicycle", |mut entry| {
+                    entry.remove_attachment_by_name("Contract.pdf");
+                });
+            });
+        });
+        view.save_file(&by_key(), &bench.key, None, &gone, window, cx);
+        // Not only with the next frame, when the window looks for a lost one.
+        assert!(view.list_focus.is_focused(window));
+    });
+    assert!(bench.has_changed(cx));
+}
+
+/// Each page shows the rest of its own files, and a press that was drawn for
+/// another one shows none.
+#[gpui::test]
+fn the_rest_belongs_to_one_page(cx: &mut TestAppContext) {
+    let bench = bench(cx);
+    bench.app.the_sync_does(cx, |database| {
+        change_entry(database, "Bicycle", |mut entry| {
+            for number in 0..9 {
+                put(&mut entry, &format!("Bill {number}.txt"), "paid");
+            }
+            append_version(&mut entry);
+        });
+    });
+    bench.app.wait(cx, A_MOMENT);
+    let other = bench.app.id(cx, "Garden");
+    for (key, count) in [(&other, 5), (&bench.key, 12)] {
+        bench.app.with(cx, |view, window, cx| {
+            view.more_files(&by_key(), key, None, window, cx);
+        });
+        assert_eq!(bench.lines(cx).len(), count);
+    }
+    bench.open_the_version(cx);
+    assert_eq!(bench.lines(cx).len(), 5);
+}
+
+/// Which files somebody has saved is not for whoever sits here next.
+#[gpui::test]
+fn a_lock_forgets_the_files(cx: &mut TestAppContext) {
+    let bench = bench(cx);
+    let lines = bench.lines(cx);
+    bench.press(cx, None, &lines[0]);
+    bench.choose(cx, "Mine.pdf");
+    let kept = |cx: &mut TestAppContext| {
+        let view = &bench.app.view;
+        view.read_with(cx, |view, _| view.files.len())
+    };
+    assert_eq!(kept(cx), 1);
+    bench.app.lock(cx);
+    assert_eq!(kept(cx), 0);
+}
+
 /// The rest of the files comes with a press, and the keyboard goes on with
 /// the first of them.
 #[gpui::test]
@@ -599,8 +848,8 @@ fn the_keyboard_goes_on_with_the_rest(cx: &mut TestAppContext) {
         });
     });
     assert_eq!(bench.lines(cx).len(), 5);
-    bench.app.keys(cx, "tab");
     for by_mouse in [false, true] {
+        bench.app.keys(cx, "tab");
         bench.app.wait(cx, A_MOMENT);
         let click = match by_mouse {
             true => ClickEvent::Mouse(MouseClickEvent::default()),

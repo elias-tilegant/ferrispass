@@ -95,10 +95,10 @@ pub struct FileLines {
     pub as_of: Option<DateTime<Utc>>,
 }
 
-/// Of which page all the files are shown, or many of them.
+/// Of which page of the entry all the files are shown, or many of them. Another
+/// entry ends it, see `select`.
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Unfolded {
-    pub(super) key: EntryKey,
     pub(super) version: Option<usize>,
     pub(super) most: usize,
 }
@@ -110,7 +110,7 @@ pub(super) fn read(
     as_of: Option<DateTime<Utc>>,
     unfolded: Option<&Unfolded>,
 ) -> FileLines {
-    let unfolded = unfolded.filter(|it| it.key == *key && it.version == version);
+    let unfolded = unfolded.filter(|it| it.version == version);
     let most = unfolded.map_or(AT_FIRST, |it| it.most);
     let mut lines = Vec::new();
     let count = vault.name_files(key.as_str(), version, most, |name, is_empty| {
@@ -142,7 +142,6 @@ impl MainWindowVm {
         let version = self.open_version_page().map(|(_, number)| number);
         let page = self.page_with_files();
         self.unfolded = page.map(|page| Unfolded {
-            key: page.key.clone(),
             version,
             most: page.files.lines.len() + AT_ONCE,
         });

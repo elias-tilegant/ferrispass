@@ -211,6 +211,7 @@ fn valued(at: usize, shape: EntryShape, fact: Fact, cx: &App) -> Div {
     })
     .children(fact.aside.map(|words| {
         div()
+            .debug_selector(|| "fp-fact-aside".into())
             .flex_none()
             .text_color(colors.text_secondary.hsla)
             .child(words)
@@ -692,6 +693,22 @@ mod tests {
                 .width
         });
         assert!(marks[0] > marks[1] && marks[1] == px(16.), "{marks:?}");
+    }
+
+    /// The name gives way to the word beside it.
+    #[gpui::test]
+    fn the_word_beside_a_long_name_is_whole(cx: &mut TestAppContext) {
+        let [short, long] = ["List.txt", CONTRACT].map(|name| {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(13.));
+                let shape = EntryShape::of(EntryStep::Narrow);
+                let facts = Facts::new("facts", shape, [file(name).aside("empty")]);
+                div().w(px(300.)).child(facts).into_any_element()
+            });
+            let word = cx.debug_bounds("fp-fact-aside").expect("the word");
+            word.size.width
+        });
+        assert_eq!(short, long);
     }
 
     /// The reason has its own line, and the next row starts below it.

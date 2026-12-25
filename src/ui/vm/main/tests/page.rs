@@ -1202,6 +1202,33 @@ fn the_rest_of_the_files_comes_with_a_press() {
     assert_eq!(files(&window).0.len(), 5);
 }
 
+/// A line is the same one when other files come before it, so what it says
+/// stays with it.
+#[test]
+fn a_file_keeps_its_number() {
+    let mut window = page_of(new("Fahrrad"));
+    let attach = |window: &mut Window, name: &str| {
+        window.change(|document| {
+            document.synced_for_test(|database| {
+                let id = database.iter_all_entries().next().map(|entry| entry.id());
+                let mut entry = database.entry_mut(id.expect("it")).expect("the entry");
+                entry.add_attachment(name, ::keepass::db::Value::protected(vec![1]));
+            });
+        });
+        window.refresh();
+    };
+    let of = |window: &Window, name: &str| {
+        let mut lines = window.entry().files.lines.iter();
+        let line = lines.find(|line| line.name == name).expect("its line");
+        (line.id.at, line.id.number())
+    };
+    attach(&mut window, "Vertrag.pdf");
+    let (at, number) = of(&window, "Vertrag.pdf");
+    attach(&mut window, "Foto.jpg");
+    assert_eq!(of(&window, "Vertrag.pdf"), (at + 1, number));
+    assert_ne!(of(&window, "Foto.jpg").1, number);
+}
+
 /// Of a very long name the page has only the start. It is cleaned before it says
 /// that it goes on. Two names that differ after the cut are two files.
 #[test]

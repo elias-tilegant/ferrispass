@@ -140,7 +140,7 @@ impl MainView {
         let has_its_line = self.has_a_line(&self.files[at]);
         let is = match step {
             Step::Writes => Some(Is::Written),
-            Step::Ended(Ended::Saved(_)) if has_its_line => Some(Is::Saved),
+            Step::Ended(Ended::Saved(_)) => Some(Is::Saved),
             Step::Ended(Ended::Failed(why)) if has_its_line => Some(Is::NotSaved(why)),
             Step::Ended(Ended::Failed(why)) => {
                 let whole = self.files[at].name.clone();
@@ -149,7 +149,7 @@ impl MainView {
                 self.set_news(Some(words(whole)), Some(in_short), cx);
                 None
             }
-            Step::Ended(Ended::Saved(_) | Ended::Stopped) => None,
+            Step::Ended(Ended::Stopped) => None,
         };
         match is {
             Some(is) => self.files[at].is = is,

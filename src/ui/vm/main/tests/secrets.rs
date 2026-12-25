@@ -52,15 +52,6 @@ impl Texts {
         self.say(id);
     }
 
-    fn unfolded(&mut self, unfolded: &Unfolded) {
-        let Unfolded {
-            key,
-            version: _,
-            most: _,
-        } = unfolded;
-        self.key(key);
-    }
-
     fn window(&mut self, vm: &MainWindowVm) {
         let MainWindowVm {
             place,
@@ -92,7 +83,8 @@ impl Texts {
         if let Some(versions) = versions {
             self.versions(versions);
         }
-        unfolded.iter().for_each(|it| self.unfolded(it));
+        // Which version, and how many of its files.
+        let _: &Option<Unfolded> = unfolded;
         self.place(place);
         self.say(query);
         self.narrow(filter);
@@ -149,7 +141,7 @@ impl Texts {
                 says_evening: _,
             } = key;
             self.list_key(list);
-            unfolded.iter().for_each(|it| self.unfolded(it));
+            let _: &Option<Unfolded> = unfolded;
             choice.iter().for_each(|choice| self.choice(choice));
             self.vaults(vaults);
             self.page(page);
