@@ -195,6 +195,31 @@ fn an_entry_whose_folder_was_taken_out_of_the_trash_is_asked_about() {
     assert!(without_a_word(&never_heard, &gone, id).entry(id).is_none());
 }
 
+/// The same, moved before by a clock that was ahead. The device that deletes
+/// it does not believe that time and has kept its own. One of its versions has
+/// the other one.
+#[test]
+fn an_entry_moved_by_a_clock_ahead_is_asked_about_if_its_folder_was_taken_out() {
+    let (mut never_heard, id) = vault();
+    let work = folder(&never_heard, "Work");
+    let moved_at = |db: &mut Database, minute| {
+        let mut entry = db.entry_mut(id).expect("it");
+        entry.times.location_changed = Some(at(minute));
+    };
+    moved_at(&mut never_heard, FAR_AHEAD);
+    set(&mut never_heard, id, 3, fields::NOTES, "a note");
+    let mut base = never_heard.clone();
+    let (bin, root) = (trash(&base), base.root().id());
+    relocate_folder(&mut base, work, 4, bin);
+    let (mut ours, mut gone) = (base.clone(), base);
+    relocate_folder(&mut ours, work, 6, root);
+    moved_at(&mut gone, 1);
+    delete_for_good(&mut gone, id, 8);
+    let question = asked(&ours, &gone, &Known::default());
+    assert!(question.deleted.is_some_and(|deletion| deletion.is_moved));
+    assert!(without_a_word(&never_heard, &gone, id).entry(id).is_none());
+}
+
 /// Taken out of the trash on a device that was offline. It is older than the
 /// last exchange of the one that deleted it, and arrives after it.
 #[test]

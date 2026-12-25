@@ -585,7 +585,8 @@ impl Search<'_> {
 
     /// Whether the deletions knew that it is where it is. If the place has the
     /// time it had when it was deleted, and is another one, a program that does
-    /// not date a move has taken it out.
+    /// not date a move has taken it out. Or the time was not believed there:
+    /// then only an earlier version has it, and it is later.
     fn is_place_known(
         &self,
         records: &Records<'_>,
@@ -596,7 +597,11 @@ impl Search<'_> {
     ) -> bool {
         let time = seconds(moved);
         let is_out = records.every.iter().any(|record| {
-            let is_as_deleted = record.moved == time && (time != 0 || record.version == version);
+            let is_as_deleted = if time == 0 {
+                record.moved == 0 && record.version == version
+            } else {
+                record.knew_move(time) && record.moved <= time
+            };
             is_as_deleted
                 && match record.thrown {
                     Some(Thrown::Itself) => true,
