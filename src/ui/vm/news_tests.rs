@@ -350,7 +350,9 @@ fn the_head_of_an_update_says_how_it_stands() {
         (
             failed(&info, kept),
             is_not,
-            "Die App, wie sie war, liegt als Kopie unter /Applications/.old/FerrisPass.app.".into(),
+            "Die App, wie sie war, liegt als Kopie unter /Applications/.old/FerrisPass.app. \
+             Startet FerrisPass nicht mehr, zieh diese Kopie an den alten Platz."
+                .into(),
             Some((Act::ShowCopy, "Im Finder zeigen")),
         ),
     ] {

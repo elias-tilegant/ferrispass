@@ -28,6 +28,7 @@ use crate::app::time::wall_clock;
 use crate::app::{APP_VERSION, AppState};
 use crate::i18n::fmt;
 use crate::news::{self, shown_text};
+use crate::platform::finder;
 use crate::platform::login_item::LoginItem;
 use crate::tr;
 use crate::update::{LastLook, Trouble, UpdateStatus};
@@ -40,6 +41,8 @@ pub struct Facts {
     pub list: ListDensity,
     pub login: LoginFacts,
     pub update: UpdateStatus,
+    /// The copy of the app that an install has kept is in its place.
+    pub has_copy: bool,
     pub last_look: Option<LastLook>,
     pub look_at_launch: bool,
     pub command: TerminalCommand,
@@ -118,12 +121,14 @@ impl Facts {
         let command = CommandService::handle(cx);
         let (settings, command) = (settings.read(cx).get(), command.read(cx));
         let state = state.read(cx);
+        let update = state.update_status().clone();
         Self {
             theme: settings.theme,
             text_size: settings.text_size,
             list: settings.list_density,
             login,
-            update: state.update_status().clone(),
+            has_copy: update.kept().is_some_and(finder::can_show),
+            update,
             last_look: state.last_update_look().cloned(),
             look_at_launch: settings.auto_update_check_enabled,
             command: command.now().clone(),
@@ -173,7 +178,12 @@ impl Facts {
                 ),
             },
             login: login(self.login),
-            updates: updates(&self.update, self.last_look.as_ref(), &self.now),
+            updates: updates(
+                &self.update,
+                self.has_copy,
+                self.last_look.as_ref(),
+                &self.now,
+            ),
             look_at_launch: Switch {
                 name: tr!("app_settings.updates.at_launch"),
                 about: Note::plain(tr!("app_settings.updates.at_launch_about")),
@@ -267,7 +277,12 @@ fn sentences(all: impl IntoIterator<Item = SharedString>) -> SharedString {
     all.into_iter().collect::<Vec<_>>().join(" ").into()
 }
 
-fn updates(status: &UpdateStatus, look: Option<&LastLook>, now: &DateTime<Local>) -> Updates {
+fn updates(
+    status: &UpdateStatus,
+    has_copy: bool,
+    look: Option<&LastLook>,
+    now: &DateTime<Local>,
+) -> Updates {
     let mut row = Updates {
         name: tr!("app_settings.updates.installed", version = running()),
         about: Note::plain(SharedString::default()),
@@ -347,7 +362,7 @@ fn updates(status: &UpdateStatus, look: Option<&LastLook>, now: &DateTime<Local>
                 "app_settings.updates.failed",
                 version = shown_text(&info.version)
             );
-            row.about = Note::bad(what_went_wrong(trouble));
+            row.about = Note::bad(what_went_wrong(trouble, has_copy));
             if !status.is_unresolved() {
                 row.buttons = vec![again()];
             }
@@ -357,8 +372,9 @@ fn updates(status: &UpdateStatus, look: Option<&LastLook>, now: &DateTime<Local>
 }
 
 /// Why there is no new version, and which one there still is: except when
-/// nobody knows.
-pub(crate) fn what_went_wrong(trouble: &Trouble) -> SharedString {
+/// nobody knows. Then it says where the copy of the app is that was kept, and
+/// while it `has_copy`, what somebody can do with it.
+pub(crate) fn what_went_wrong(trouble: &Trouble, has_copy: bool) -> SharedString {
     let still = || tr!("app_settings.updates.failed_about", version = running());
     match trouble {
         Trouble::NotReached => sentences([tr!("app_settings.updates.not_reached"), still()]),
@@ -366,7 +382,9 @@ pub(crate) fn what_went_wrong(trouble: &Trouble) -> SharedString {
         Trouble::WrongPlace => sentences([tr!("app_settings.updates.wrong_place"), still()]),
         Trouble::NotReplaced => still(),
         Trouble::Unresolved { kept } => {
-            tr!("app_settings.updates.unresolved", path = kept.display())
+            let is_at = tr!("app_settings.updates.unresolved", path = kept.display());
+            let put_back = has_copy.then(|| tr!("app_settings.updates.put_back"));
+            sentences([is_at].into_iter().chain(put_back))
         }
     }
 }
@@ -416,7 +434,7 @@ mod tests {
     }
 
     fn row(status: UpdateStatus, look: Option<&LastLook>) -> Updates {
-        updates(&status, look, &wall_clock().into())
+        updates(&status, true, look, &wall_clock().into())
     }
 
     fn actions(row: &Updates) -> Vec<UpdateAction> {
@@ -561,10 +579,16 @@ mod tests {
                     assert_eq!(actions(&row), [UpdateAction::Again]);
                 }
                 let kept = PathBuf::from("/Applications/.FerrisPass-old");
-                let row = row(failed(Trouble::Unresolved { kept }), None);
+                let unresolved = Trouble::Unresolved { kept };
+                let row = row(failed(unresolved.clone()), None);
                 assert!(!row.about.text.contains(&running()));
                 assert!(row.about.text.contains("/Applications/.FerrisPass-old"));
                 assert!(row.buttons.is_empty(), "another try would lose the path");
+
+                let put_back = tr!("app_settings.updates.put_back");
+                assert!(row.about.text.ends_with(put_back.as_ref()));
+                let gone = updates(&failed(unresolved), false, None, &wall_clock().into());
+                assert!(gone.about.text.ends_with("/.FerrisPass-old."));
             });
         }
     }

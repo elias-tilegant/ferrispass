@@ -170,10 +170,8 @@ impl NewsPage {
             texts: about_the_holes.into_iter().map(Into::into).collect(),
             to_do: one_text(&left),
         });
-        let mut head = Self::head_of(&offer, &shown_text(&info.version));
-        if matches!(&offer, Offer::Failed(Trouble::Unresolved { kept }) if !can_show(kept)) {
-            head.act = None;
-        }
+        let has_copy = status.kept().is_some_and(can_show);
+        let head = Self::head_of(&offer, &shown_text(&info.version), has_copy);
         Some(Self {
             to_do: if notice.is_some() { None } else { to_do(&left) },
             notices: notice.into_iter().collect(),
@@ -182,7 +180,7 @@ impl NewsPage {
         })
     }
 
-    fn head_of(offer: &Offer, version: &str) -> Self {
+    fn head_of(offer: &Offer, version: &str, has_copy: bool) -> Self {
         let running = shown(&news::running());
         let title = match offer {
             Offer::There | Offer::Asks | Offer::NotSure(_) => {
@@ -198,7 +196,7 @@ impl NewsPage {
             Offer::Asks => tr!("app_settings.updates.asking"),
             Offer::Loads(_) => tr!("app_settings.updates.loading_about"),
             Offer::Ready => tr!("app_settings.updates.ready_about"),
-            Offer::NotSure(trouble) | Offer::Failed(trouble) => what_went_wrong(trouble),
+            Offer::NotSure(trouble) | Offer::Failed(trouble) => what_went_wrong(trouble, has_copy),
         });
         if let Offer::Failed(Trouble::Unresolved { kept }) = offer {
             page.path = Some(kept.display().to_string().into());
@@ -212,7 +210,8 @@ impl NewsPage {
                 },
             });
         }
-        page.act = offer.act().map(|act| {
+        let act = offer.act().filter(|act| *act != Act::ShowCopy || has_copy);
+        page.act = act.map(|act| {
             let words = match act {
                 Act::Install => tr!("app_settings.updates.install"),
                 Act::Restart => tr!("app_settings.updates.restart"),
@@ -377,7 +376,7 @@ impl NewsLine {
             let words = if failed {
                 tr!("main.update.failed")
             } else {
-                NewsPage::head_of(&offer, &shown_text(&info.version)).title
+                NewsPage::head_of(&offer, &shown_text(&info.version), false).title
             };
             return Some(Self::OfferIsOpen { words, failed });
         }

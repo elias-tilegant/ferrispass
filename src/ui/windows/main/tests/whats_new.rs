@@ -745,6 +745,10 @@ fn the_copy_that_was_kept_can_be_found(cx: &mut TestAppContext) {
             Some(words.to_string())
         })
     };
+    let sentence =
+        |cx: &mut TestAppContext| pane.read_with(cx, |pane, _| pane.words().sentence.clone());
+    let put_back = "If FerrisPass no longer starts, drag this copy to its old place.";
+    assert!(sentence(cx).is_some_and(|words| words.ends_with(put_back)));
     assert_eq!(act(cx).as_deref(), Some("Show in Finder"));
     app.tap(cx, "enter");
     assert_eq!(shown::take(), [] as [PathBuf; 0], "Return is not its key");
@@ -757,9 +761,7 @@ fn the_copy_that_was_kept_can_be_found(cx: &mut TestAppContext) {
     assert_eq!(shown::take(), [] as [PathBuf; 0]);
     assert_eq!(act(cx), None);
     assert_eq!(app.at(cx, "fp-main-action"), None);
-    let sentence =
-        |cx: &mut TestAppContext| pane.read_with(cx, |pane, _| pane.words().sentence.clone());
-    assert!(sentence(cx).is_some_and(|words| words.contains(kept)));
+    assert!(sentence(cx).is_some_and(|words| words.ends_with(&format!("{kept}."))));
 
     shown::there_is(&[kept]);
     app.see(cx).deactivate_window();
