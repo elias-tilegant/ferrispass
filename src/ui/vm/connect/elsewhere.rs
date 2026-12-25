@@ -10,6 +10,7 @@ use gpui::SharedString;
 
 use super::copy::folder_in_icloud;
 use super::{Act, Block, Facts, ICLOUD, Leg, Needs, Page, Route, Stage, Step, file_name, place_of};
+use crate::app::{SyncQuestion, SyncStage};
 use crate::sync::config::SyncProvider;
 use crate::tr;
 use crate::ui::vm::panel::display_untrusted;
@@ -53,9 +54,7 @@ pub fn page(facts: &Facts) -> Page {
             place: Some(name),
             is_there: true,
             first: match (settings, &facts.sync) {
-                (Some(_), Some(sync)) if sync.stage == crate::app::SyncStage::UpToDate => {
-                    Leg::Connected
-                }
+                (Some(_), Some(sync)) if sync.stage == SyncStage::UpToDate => Leg::Connected,
                 _ => Leg::Plain,
             },
             second: Some(Leg::Plain),
@@ -98,8 +97,12 @@ pub(super) fn steps(place: &Place, facts: &Facts) -> Vec<Step> {
             );
             let name = file_name(file);
             let says = match file.parent().and_then(folder_in_icloud) {
-                Some(folder) => tr!("connect.elsewhere.take", file = name, folder = folder),
-                None => tr!("connect.elsewhere.take_at_the_top", file = name),
+                Some(folder) => tr!(
+                    "connect.elsewhere.take.in_a_folder",
+                    file = name,
+                    folder = folder
+                ),
+                None => tr!("connect.elsewhere.take.at_the_top", file = name),
             };
             steps.push(Step::with_file(says, name));
         }
@@ -122,12 +125,33 @@ pub(super) fn steps(place: &Place, facts: &Facts) -> Vec<Step> {
     }
     let verb = tr!("lock.key_file.use");
     steps.push(match facts.needs() {
-        Needs::Password => Step::new(tr!("connect.elsewhere.password")),
-        Needs::Both => Step::new(tr!("connect.elsewhere.password"))
-            .second(tr!("connect.elsewhere.with_key_file", verb = verb)),
+        Needs::Password => password(facts, None),
+        Needs::Both => password(
+            facts,
+            Some(tr!("connect.elsewhere.with_key_file", verb = verb)),
+        ),
         Needs::KeyFile => Step::new(tr!("connect.elsewhere.key_file_alone", verb = verb)),
     });
     steps
+}
+
+/// The master password, and which one it is.
+fn password(facts: &Facts, key_file: Option<SharedString>) -> Step {
+    let own = SyncStage::Question(SyncQuestion::OtherPassword);
+    let sync = facts.sync.as_ref();
+    let (says, old) = match sync.map(|sync| (sync.stage == own, sync.old_password)) {
+        Some((true, _)) => (tr!("connect.elsewhere.its_password"), None),
+        Some((_, true)) => (
+            tr!("connect.elsewhere.password"),
+            Some(tr!("connect.elsewhere.old_password")),
+        ),
+        _ => (tr!("connect.elsewhere.password"), None),
+    };
+    let more: Vec<_> = old.into_iter().chain(key_file).collect();
+    match more.is_empty() {
+        true => Step::new(says),
+        false => Step::new(says).second(more.join(" ").into()),
+    }
 }
 
 /// The name of a command in a sentence, without the sign that it asks for more.

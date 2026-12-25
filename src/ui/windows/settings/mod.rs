@@ -647,7 +647,11 @@ fn show_in_the_main_window(cx: &mut App, then: impl FnOnce(&mut App) + 'static) 
 /// The same with the vault at `path` in it, and `then` if it is unlocked. A
 /// locked one shows its lock screen, and that is all: it can have been locked
 /// since somebody pressed the button.
-fn with_the_vault_shown(path: &Path, cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
+pub(super) fn with_the_vault_shown(
+    path: &Path,
+    cx: &mut App,
+    then: impl FnOnce(&mut App) + 'static,
+) {
     let path = path.to_path_buf();
     show_in_the_main_window(cx, move |cx| {
         let is_open = crate::app::with_shared_state(cx, |state, cx| {

@@ -135,6 +135,36 @@ impl RenderOnce for Steps {
     }
 }
 
+/// The line over what belongs to it on a page: what somebody chooses, or what
+/// the steps are for.
+#[derive(IntoElement)]
+pub struct Heading(SharedString);
+
+impl Heading {
+    pub fn new(words: impl Into<SharedString>) -> Self {
+        Self(words.into())
+    }
+}
+
+impl RenderOnce for Heading {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let words = self.0;
+        spoken(
+            div()
+                .id("start-heading")
+                .role(Role::Heading)
+                .aria_level(2)
+                .aria_label(words.clone()),
+        )
+        .debug_selector(|| "fp-start-heading".into())
+        .flex_none()
+        .w_full()
+        .pb(u(dimension::SPACE_8))
+        .text_style(TextStyle::Headline)
+        .child(words)
+    }
+}
+
 /// What FerrisPass does, and how many of these are done. VoiceOver reads the
 /// one that has just begun.
 #[derive(IntoElement)]

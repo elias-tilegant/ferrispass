@@ -1,0 +1,214 @@
+//! How a [`Page`] looks. What it says is decided in `ui::vm::connect`.
+
+use gpui::{Context, ParentElement as _, SharedString, Styled as _, Window, div};
+
+use super::ConnectView;
+use crate::tr;
+use crate::ui::ds::components::Ferris;
+use crate::ui::ds::components::main_window::{EntryShape, MainAction, QuietVerb, VaultMark};
+use crate::ui::ds::components::start::{
+    CodeKeys, Doing, Heading, Hint, Letter, Route, Stage, StartFacts, StartFrame, StartPage, Steps,
+    WaitingLine, Way, Ways,
+};
+use crate::ui::ds::typography::u;
+use crate::ui::vm::connect::{self as vm, Act, Block, Main, Page, WayOut};
+
+/// Between two things on a page.
+const BETWEEN: f32 = 12.;
+const ABOVE_A_HINT: f32 = 14.;
+
+/// Ferris asleep, as wide as over the field for a password.
+const ASLEEP: f32 = 200.;
+
+impl ConnectView {
+    pub(super) fn frame(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
+        let page = self.page(self.pointed_at(window), cx);
+        let about = page.stage.clone();
+        let is_wrong = page.is_wrong;
+        let way_out = page.way_out;
+        let name = self.facts.as_ref().map(|facts| facts.name.clone());
+        let has_foot = page.main.is_some();
+        let sheet = self.sheet(page, window, cx);
+        let frame = match about {
+            vm::Stage::Low => StartFrame::new(Stage::Low, sheet),
+            vm::Stage::Route(route) => {
+                let stage = if has_foot { Stage::Way } else { Stage::Rest };
+                StartFrame::new(stage, sheet).scene(way(route))
+            }
+            vm::Stage::Code(letters) => StartFrame::new(Stage::High, sheet)
+                .scene(CodeKeys::new(tr!("join.code.name"), letters)),
+            vm::Stage::Asleep => StartFrame::new(Stage::Asleep, sheet)
+                .scene(Ferris::asleep().on_the_ground().width(ASLEEP)),
+        };
+        let frame = frame
+            .still(is_wrong)
+            .about(VaultMark::own(), name.unwrap_or_default());
+        match way_out {
+            Some(way @ WayOut::Back) => frame.back(
+                tr!("common.back"),
+                cx.listener(move |view, _, window, cx| view.goes_out(way, window, cx)),
+            ),
+            Some(way @ WayOut::Cancel) => frame.cancel(
+                tr!("connect.cancel"),
+                cx.listener(move |view, _, window, cx| view.goes_out(way, window, cx)),
+            ),
+            None => frame,
+        }
+    }
+
+    /// The way that somebody points at, with the pointer or with the keys.
+    pub(super) fn pointed_at(&self, window: &Window) -> Option<Act> {
+        let by_key = window.last_input_was_keyboard();
+        let ways = [Act::ICloudDrive, Act::OneDrive];
+        let focused = self.ways.iter().position(|way| way.is_focused(window));
+        let focused = focused.filter(|_| by_key).map(|at| ways[at]);
+        focused.or(self.points_at)
+    }
+
+    fn sheet(&self, page: Page, window: &Window, cx: &mut Context<Self>) -> StartPage {
+        let mut sheet = StartPage::new(page.title);
+        if let Some(lead) = page.lead {
+            sheet = sheet.lead(lead);
+        }
+        if let Some(strong) = page.strong {
+            sheet = sheet.strong(&strong);
+        }
+        sheet = match page.blocks.as_slice() {
+            [Block::Waiting(..)] => sheet.in_the_middle(),
+            blocks if blocks.iter().any(|it| matches!(it, Block::Steps(_))) => sheet.with_steps(),
+            [Block::Facts(_), ..] => sheet.with_facts(),
+            _ => sheet,
+        };
+        for (n, block) in page.blocks.into_iter().enumerate() {
+            sheet = match block {
+                Block::Heading(words) => sheet.child(Heading::new(words)),
+                Block::Ways(ways) => sheet.child(self.choices(ways, cx)),
+                Block::Facts(all) => sheet.child(facts(all)),
+                Block::Steps(steps) => sheet.child(self.steps(steps, cx)),
+                Block::Doing(steps, done) => sheet.child(Doing::new(steps, done)),
+                Block::Waiting(waits, left) => sheet.child(WaitingLine::new(waits, left)),
+                Block::Letter(letter) => sheet.child(Letter::new(
+                    tr!("join.blocked.letter.title"),
+                    letter.text,
+                    letter.facts,
+                )),
+                Block::Small(words) => sheet.child(
+                    div()
+                        .flex_none()
+                        .pt(u(BETWEEN))
+                        .child(Hint::plain(("connect-small", n), words)),
+                ),
+                Block::Attention(words) => sheet.child(
+                    div()
+                        .flex_none()
+                        .pt(u(ABOVE_A_HINT))
+                        .child(Hint::attention(("connect-attention", n), words)),
+                ),
+            };
+        }
+        let Some(main) = page.main else {
+            return sheet.ends_with_its_words();
+        };
+        let others = page.others.into_iter();
+        let others: Vec<_> = others
+            .map(|(act, label)| self.verb(act, label, cx))
+            .collect();
+        sheet
+            .action(self.main_action(main, window, cx))
+            .others(others)
+    }
+
+    fn main_action(&self, main: Main, window: &Window, cx: &mut Context<Self>) -> MainAction {
+        let act = main.act;
+        let has_copied = act.is_some_and(|act| self.has_copied(act));
+        let label = match has_copied {
+            true => tr!("join.code.copied"),
+            false => main.label,
+        };
+        let is_calm = act.is_none() || !main.has_return || !window.is_window_active();
+        let action = MainAction::new("connect-main", EntryShape::default(), label).calm(is_calm);
+        action.on_click(cx.listener(move |view, _, window, cx| {
+            if let Some(act) = act {
+                view.run(act, window, cx);
+            }
+        }))
+    }
+
+    fn verb(&self, act: Act, label: SharedString, cx: &mut Context<Self>) -> QuietVerb {
+        let label = match self.has_copied(act) {
+            true => tr!("join.code.copied"),
+            false => label,
+        };
+        QuietVerb::new(name_of(act), label)
+            .on_click(cx.listener(move |view, _, window, cx| view.run(act, window, cx)))
+    }
+
+    fn choices(&self, ways: Vec<vm::Way>, cx: &mut Context<Self>) -> Ways {
+        let ways = ways.into_iter().zip(1..).zip(&self.ways);
+        Ways::new(ways.map(|((way, key), focus)| {
+            let act = way.act;
+            Way::new(
+                key,
+                way.name,
+                cx.listener(move |view, _, window, cx| view.run(act, window, cx)),
+            )
+            .text(way.about)
+            .focus(focus)
+            .on_hover(cx.listener(move |view, over: &bool, _, cx| {
+                if *over {
+                    view.points_at = Some(act);
+                } else if view.points_at == Some(act) {
+                    view.points_at = None;
+                }
+                cx.notify();
+            }))
+        }))
+    }
+
+    fn steps(&self, steps: Vec<vm::Step>, cx: &mut Context<Self>) -> Steps {
+        steps.into_iter().fold(Steps::new(), |all, step| {
+            let mut all = all.step(step.says);
+            if let Some(file) = step.file {
+                all = all.file(file);
+            }
+            if let Some(second) = step.second {
+                all = all.second(second);
+            }
+            match step.does {
+                Some((act, label)) => all.verb(self.verb(act, label, cx)),
+                None => all,
+            }
+        })
+    }
+}
+
+/// What a button is for, whatever it is called and wherever it stands.
+fn name_of(act: Act) -> SharedString {
+    format!("connect-{act:?}").into()
+}
+
+fn way(route: vm::Route) -> Route {
+    let says = route.says();
+    let way = Route::new(says, tr!("connect.route.this_mac"), route.first);
+    let way = match route.place {
+        Some(place) => way.place(place, route.is_there),
+        None => way,
+    };
+    match route.second {
+        Some(leg) => way.others(leg, tr!("connect.route.other_macs")),
+        None => way,
+    }
+}
+
+fn facts(facts: Vec<vm::Fact>) -> StartFacts {
+    facts.into_iter().fold(StartFacts::new(), |all, fact| {
+        let mut all = all.fact(fact.name, fact.says);
+        if fact.is_a_file {
+            all = all.is_a_file();
+        }
+        match fact.second {
+            Some(second) => all.second(second),
+            None => all,
+        }
+    })
+}

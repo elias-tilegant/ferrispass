@@ -259,6 +259,15 @@ pub enum WayOut {
 }
 
 impl Page {
+    /// What the ways on the page lead to, in their order.
+    pub fn ways(&self) -> Vec<Act> {
+        let ways = self.blocks.iter().filter_map(|block| match block {
+            Block::Ways(ways) => Some(ways),
+            _ => None,
+        });
+        ways.flatten().map(|way| way.act).collect()
+    }
+
     fn new(stage: Stage, title: SharedString) -> Self {
         Self {
             stage,
@@ -448,9 +457,13 @@ pub fn place_of(settings: &SyncConfig) -> SharedString {
 fn code_page(code: &Code, is_in_browser: bool, account: Option<&str>, now: SystemTime) -> Page {
     let page = page_name(&code.address);
     let account = account.map(display_untrusted);
+    let text = tr!("join.code.text", page = page);
     let text = match &account {
-        Some(account) => tr!("connect.code.with_account", page = page, account = account),
-        None => tr!("join.code.text", page = page),
+        Some(account) => {
+            let which = tr!("connect.code.with_account", account = account);
+            format!("{text} {which}").into()
+        }
+        None => text,
     };
     let left = tp!("join.code.valid", minutes_left(code, now).unwrap_or(0));
     let stage = Stage::Code(code.code.clone().into());
@@ -480,12 +493,15 @@ fn expired_page() -> Page {
         .main(Act::NewCode, tr!("join.code.new"))
 }
 
-/// Microsoft let nobody in. `kept_by` is the address of the organization that
-/// keeps the file, `asks` whether somebody wants the text for the IT although
-/// nobody knows of an organization.
-fn blocked_page(refusal: Option<Refusal>, kept_by: Option<&str>, asks: bool) -> Page {
+/// Microsoft let nobody in. `settings` are of the copy, if there is one, and
+/// `asks` says whether somebody wants the text for the IT although nobody knows
+/// of an organization.
+fn blocked_page(refusal: Option<Refusal>, settings: Option<&SyncConfig>, asks: bool) -> Page {
+    let link = settings.and_then(|it| FileLink::from_pasted(&it.remote_url));
+    let kept_by = link.and_then(|link| link.organization());
     let is_managed = refusal == Some(Refusal::ForTheAdministrator);
-    let blocked = join::blocked(kept_by, None, is_managed || asks);
+    let has_a_copy = settings.is_some();
+    let blocked = join::blocked(kept_by.as_deref(), None, is_managed || asks, has_a_copy);
     let page = Page::new(Stage::Low, blocked.title).lead(blocked.text);
     let anew = tr!("join.blocked.sign_in_again");
     let page = match blocked.way {
@@ -505,7 +521,7 @@ fn blocked_page(refusal: Option<Refusal>, kept_by: Option<&str>, asks: bool) -> 
 }
 
 fn try_again(page: Page) -> Page {
-    page.main(Act::TryAgain, tr!("join.no_access.again"))
+    page.main(Act::TryAgain, tr!("join.looking.again"))
 }
 
 /// The name a file has on the page.

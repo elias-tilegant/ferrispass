@@ -90,13 +90,13 @@ impl Microsoft {
     }
 }
 
-struct Bench {
+pub(crate) struct Bench {
     microsoft: Rc<Microsoft>,
     keychain: Rc<Keychain>,
     folder: tempfile::TempDir,
     state: Entity<AppState>,
     /// The id of the account. All settings of a test process lie in one folder.
-    me: String,
+    pub(crate) me: String,
     /// All vaults have the same file.
     revision: Option<String>,
     _server: Serving,
@@ -104,7 +104,7 @@ struct Bench {
 
 /// Two vaults of one account whose sign-in has run out, and a third one in front
 /// of them that syncs with nothing.
-fn bench(test: &str, cx: &mut TestAppContext) -> Bench {
+pub(crate) fn bench(test: &str, cx: &mut TestAppContext) -> Bench {
     let microsoft = Rc::new(Microsoft {
         person: RefCell::default(),
         odd: Cell::default(),
@@ -139,7 +139,7 @@ fn bench(test: &str, cx: &mut TestAppContext) -> Bench {
 }
 
 impl Bench {
-    fn vault(&self, name: &str) -> PathBuf {
+    pub(crate) fn vault(&self, name: &str) -> PathBuf {
         self.folder.path().join(format!("{name}.kdbx"))
     }
 
@@ -174,7 +174,12 @@ impl Bench {
         service
     }
 
-    fn signs_in(&self, who: &str) {
+    /// How often Microsoft was asked for anything.
+    pub(crate) fn asked(&self) -> usize {
+        self.microsoft.asked.borrow().len()
+    }
+
+    pub(crate) fn signs_in(&self, who: &str) {
         self.microsoft.person.replace(Some(who.into()));
     }
 

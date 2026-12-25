@@ -18,12 +18,12 @@ use crate::sync::tokens::fake as keychain;
 use crate::ui::windows::panel::tests::run_in_own_home;
 
 /// A OneDrive with an empty folder FerrisPass.
-struct Microsoft {
+pub(crate) struct Microsoft {
     /// The one account it knows. All settings of a test process lie in one
     /// folder, so each test has its own.
     me: String,
     /// Somebody was in the browser.
-    has_signed_in: Cell<bool>,
+    pub(crate) has_signed_in: Cell<bool>,
     /// The names that are taken there.
     files: RefCell<Vec<String>>,
     /// The account was invited to the organization.
@@ -35,7 +35,7 @@ struct Microsoft {
     has_received: Cell<bool>,
     /// The vault it has, as far as text says that.
     holds: RefCell<String>,
-    codes: Cell<usize>,
+    pub(crate) codes: Cell<usize>,
 }
 
 const SESSION: &str = "https://upload.example/session";
@@ -93,17 +93,24 @@ impl Microsoft {
     }
 }
 
-struct Bench {
-    microsoft: Rc<Microsoft>,
+pub(crate) struct Bench {
+    pub(crate) microsoft: Rc<Microsoft>,
     keychain: Rc<keychain::Keychain>,
     folder: tempfile::TempDir,
-    state: Entity<AppState>,
+    pub(crate) state: Entity<AppState>,
     service: Option<Entity<CopyService>>,
     _server: Serving,
 }
 
 /// "Haus" is open and syncs with nothing. The folder "drive" is iCloud Drive.
 fn bench(test: &str, cx: &mut TestAppContext) -> Bench {
+    let mut app = without_a_window(test, cx);
+    app.open(cx);
+    app
+}
+
+/// The same before anybody asks for a copy.
+pub(crate) fn without_a_window(test: &str, cx: &mut TestAppContext) -> Bench {
     let microsoft = Rc::new(Microsoft {
         me: format!("first-copy-{test}"),
         has_signed_in: Cell::new(false),
@@ -116,7 +123,7 @@ fn bench(test: &str, cx: &mut TestAppContext) -> Bench {
         codes: Cell::new(0),
     });
     let here = microsoft.clone();
-    let mut app = Bench {
+    let app = Bench {
         microsoft,
         keychain: keychain::empty(),
         folder: tempfile::tempdir().unwrap(),
@@ -132,12 +139,11 @@ fn bench(test: &str, cx: &mut TestAppContext) -> Bench {
     });
     AppState::make_file_for_test(&app.vault());
     app.unlock(cx);
-    app.open(cx);
     app
 }
 
 impl Bench {
-    fn vault(&self) -> PathBuf {
+    pub(crate) fn vault(&self) -> PathBuf {
         self.folder.path().join("Haus.kdbx")
     }
 
@@ -222,7 +228,7 @@ impl Bench {
             .read_with(cx, |service, _| service.copy().page())
     }
 
-    fn settings(&self) -> Option<SyncConfig> {
+    pub(crate) fn settings(&self) -> Option<SyncConfig> {
         config::load(&self.vault()).unwrap()
     }
 
@@ -300,7 +306,7 @@ impl Bench {
     }
 
     /// The settings of all tests lie in one folder.
-    fn end(self) {
+    pub(crate) fn end(self) {
         let _ = config::delete(&self.vault());
     }
 }

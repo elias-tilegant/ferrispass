@@ -45,7 +45,7 @@ pub use page::{Hint, StartPage};
 pub use route::{Leg, Route};
 pub use row::{StartRow, WaitingLine};
 pub use slip::Slip;
-pub use steps::{Doing, Steps};
+pub use steps::{Doing, Heading, Steps};
 pub use words::{SideCell, Slot, SlotMark, WordSlots, WordTiles, WrittenPassword};
 
 /// How far a row of a list stands out on both sides, so that its glyph and

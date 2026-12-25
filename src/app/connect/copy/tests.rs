@@ -37,6 +37,89 @@ fn in_onedrive() -> FirstCopy {
     copy
 }
 
+/// A copy at every page, in both clouds where the page has them. The vault and
+/// the account are called `name`.
+pub(crate) fn every_page(name: &str) -> Vec<FirstCopy> {
+    type Step<'a> = &'a dyn Fn(&mut FirstCopy);
+    let mut all = Vec::new();
+    let mut at = |steps: &[Step]| {
+        let mut copy = FirstCopy::new(format!("/Users/n/{name}.kdbx").into());
+        steps.iter().for_each(|step| step(&mut copy));
+        all.push(copy);
+    };
+    let one_drive: Step = &|copy| {
+        copy.one_drive();
+    };
+    let nobody: Step = &|copy| copy.nobody_is_known();
+    let sign_in: Step = &|copy| {
+        copy.sign_in();
+    };
+    let has_code: Step = &|copy| copy.code_came(code());
+    let browser: Step = &|copy| {
+        copy.to_the_browser();
+    };
+    let in_the_browser = [one_drive, nobody, sign_in, has_code, browser];
+    for steps in 0..=in_the_browser.len() {
+        at(&in_the_browser[..steps]);
+    }
+    for stop in [Stop::CodeExpired, Stop::Blocked, Stop::Offline, Stop::Other] {
+        let ends: Step = &|copy| {
+            copy.not_signed_in(stop);
+        };
+        at(&[one_drive, nobody, sign_in, has_code, browser, ends]);
+    }
+    let says_no: Step = &|copy| copy.browser_says_no();
+    at(&[one_drive, nobody, sign_in, has_code, browser, says_no]);
+    at(&[&|copy| copy.icloud(None)]);
+
+    let second = || Some(format!("{name} 2.kdbx"));
+    let icloud: Step = &|copy| copy.icloud(drive());
+    let signed_in: Step = &|copy| {
+        copy.one_drive();
+        copy.signed_in(name.into());
+    };
+    let create: Step = &|copy| {
+        copy.create();
+    };
+    let taken: Step = &|copy| copy.not_made(&NotMade::NameIsTaken.into(), second());
+    for cloud in [icloud, signed_in] {
+        at(&[cloud]);
+        at(&[cloud, create]);
+        at(&[cloud, create, taken]);
+        at(&[cloud, create, taken, &|copy| copy.take_second()]);
+        at(&[cloud, create, &|copy| copy.not_made(&stays(), None)]);
+        let made: Step = &|copy| copy.made();
+        at(&[cloud, create, made]);
+        at(&[cloud, create, made, &|copy| copy.synced(true)]);
+        at(&[cloud, create, made, &|copy| copy.synced(false)]);
+    }
+    at(&[icloud, &|copy| {
+        copy.elsewhere(Path::new("/Users/n/Haus.kdbx"), false)
+    }]);
+    for kind in [io::ErrorKind::StorageFull, io::ErrorKind::PermissionDenied] {
+        at(&[icloud, create, &|copy| copy.not_made(&io_error(kind), None)]);
+    }
+    let made = || {
+        let there = SyncConfig::new_icloud("/v".into(), "/t".into(), String::new(), String::new());
+        NotCopied::WithoutSignIn {
+            why: ServiceError::SettingsChanged,
+            made: Box::new(there),
+        }
+    };
+    let failures: [&dyn Fn() -> NotCopied; 6] = [
+        &|| NotMade::NoRoom.into(),
+        &|| NotMade::FolderIsTaken.into(),
+        &|| NotMade::NobodyKnows.into(),
+        &|| status(403),
+        &|| status(500),
+        &made,
+    ];
+    for why in failures {
+        at(&[signed_in, create, &|copy| copy.not_made(&why(), None)]);
+    }
+    all
+}
+
 fn io_error(kind: io::ErrorKind) -> NotCopied {
     let error = ICloudError::Io {
         path: "/drive".into(),

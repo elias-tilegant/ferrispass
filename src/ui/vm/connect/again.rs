@@ -14,7 +14,6 @@ use super::{
 use crate::app::connect::again::{Again, Page as At};
 use crate::app::{SyncFailure, SyncQuestion, SyncStage};
 use crate::i18n::fmt;
-use crate::sync::link::FileLink;
 use crate::tr;
 use crate::ui::vm::panel::display_untrusted;
 use crate::ui::vm::settings::vault::when;
@@ -57,16 +56,11 @@ fn page_at(again: &Again, facts: &Facts, shown: Shown, now: SystemTime) -> Page 
             try_again(page)
         }
         At::Other => other(again, account, facts),
-        At::Blocked => {
-            let link = again.settings().map(|it| it.remote_url.as_str());
-            let kept_by = link.and_then(FileLink::from_pasted);
-            let kept_by = kept_by.and_then(|link| link.organization());
-            blocked_page(again.refusal(), kept_by.as_deref(), shown.asks_the_it)
-        }
+        At::Blocked => blocked_page(again.refusal(), again.settings(), shown.asks_the_it),
         At::NoAccess => {
             let file = Fact::new(tr!("connect.no_access.file"), facts.name.clone())
                 .second(tr!("connect.no_access.ask"));
-            cut(facts, tr!("connect.no_access.title"))
+            cut(facts, tr!("join.no_access.title"))
                 .lead(tr!("connect.no_access.vault"))
                 .block(Block::Facts(
                     account_line(account).into_iter().chain([file]).collect(),
@@ -97,12 +91,12 @@ fn begins(letters: SharedString, account: Option<&str>, facts: &Facts) -> Page {
     let page = Page::new(Stage::Code(letters), tr!("connect.again.title"))
         .lead(tr!("connect.again.text"))
         .block(Block::Facts(until_then(account, facts)));
-    match facts.others.as_slice() {
-        [] => page,
-        others => page.block(Block::Small(tr!(
-            "connect.again.others",
-            names = others.join(", ")
-        ))),
+    let others = facts.others.iter();
+    let others = others.map(|vault| tr!("connect.again.name", vault = vault));
+    let names = others.collect::<Vec<_>>().join(", ");
+    match names.is_empty() {
+        true => page,
+        false => page.block(Block::Small(tr!("connect.again.others", names = names))),
     }
 }
 
@@ -112,11 +106,11 @@ fn until_then(account: Option<&str>, facts: &Facts) -> Vec<Fact> {
     let says = match sync.map(|sync| (sync.ahead, sync.last)) {
         Some((true, Some(last))) => {
             let when = when(&last, &facts.now);
-            tr!("connect.again.ahead_since", when = when)
+            tr!("connect.again.safe.ahead_since", when = when)
         }
-        Some((true, None)) => tr!("connect.again.ahead"),
+        Some((true, None)) => tr!("connect.again.safe.ahead"),
         // A locked vault does not say what it has that the copy lacks.
-        Some((false, _)) | None => tr!("connect.again.changes"),
+        Some((false, _)) | None => tr!("connect.again.safe.changes"),
     };
     let until_then = Fact::new(tr!("connect.again.until_then"), says);
     account_line(account)
@@ -147,11 +141,11 @@ fn other(again: &Again, account: Option<&str>, facts: &Facts) -> Page {
 fn done(facts: &Facts, shown: Shown) -> Page {
     if !facts.is_open {
         return Page::new(Stage::Asleep, tr!("connect.again.locked.title"))
-            .lead(tr!("connect.again.locked.text"))
+            .lead(tr!("connect.again.worked.locked"))
             .main(Act::Unlock, tr!("vault_settings.locked.unlock"))
             .other(Act::Done, tr!("connect.late.later"));
     }
-    let signed_in = tr!("connect.again.signed_in");
+    let signed_in = tr!("join.looking.title");
     let Some(sync) = &facts.sync else {
         // Disconnected since then.
         return Page::new(Stage::Low, signed_in).main(Act::Done, tr!("connect.done.close"));
@@ -196,15 +190,17 @@ fn done(facts: &Facts, shown: Shown) -> Page {
         SyncStage::Ready => close(connected(signed_in)),
         SyncStage::Waiting => close(connected(signed_in).lead(tr!("save.sync_waits"))),
         SyncStage::Conflict | SyncStage::Question(_) if needs_the_main_window(sync.stage) => {
-            close(connected(signed_in).lead(tr!("connect.again.main_window")))
+            close(connected(signed_in).lead(tr!("connect.again.worked.main_window")))
         }
         SyncStage::SignInNeeded => stopped(tr!("connect.again.refused"))
             .main(Act::SignInForIt, tr!("join.blocked.sign_in_again"))
             .other(Act::Done, tr!("connect.late.later")),
-        SyncStage::Failed(SyncFailure::Offline) => try_again(stopped(tr!("connect.again.offline")))
-            .other(Act::Done, tr!("connect.late.later")),
+        SyncStage::Failed(SyncFailure::Offline) => {
+            try_again(stopped(tr!("connect.again.worked.offline")))
+                .other(Act::Done, tr!("connect.late.later"))
+        }
         SyncStage::Failed(_) | SyncStage::Conflict | SyncStage::Question(_) => {
-            try_again(stopped(tr!("connect.again.not_synced")))
+            try_again(stopped(tr!("connect.again.worked.not_synced")))
                 .other(Act::Done, tr!("connect.late.later"))
         }
     }

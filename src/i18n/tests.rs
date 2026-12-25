@@ -1681,7 +1681,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 15] = [
+const MEANT_ALIKE: [&[&str]; 19] = [
     // The old editor and the new one ask about the same thing. The new one
     // says since when, and the old one goes.
     &["editor.changed.password", "main.edit.changed_elsewhere"],
@@ -1716,7 +1716,11 @@ const MEANT_ALIKE: [&[&str]; 15] = [
     // A file and a key, and what each should have been.
     &["lock.error.not_a_vault", "main.edit.key_wrong"],
     // A place inside a sentence, and a line of its own.
-    &["start.where", "vault_settings.file.folder"],
+    &[
+        "connect.plan.in_icloud",
+        "start.where",
+        "vault_settings.file.folder",
+    ],
     // What becomes of the entry as it is when an earlier version comes back.
     &[
         "versions.keeps_now",
@@ -1742,6 +1746,13 @@ const MEANT_ALIKE: [&[&str]; 15] = [
         "vault_settings.disconnect.sign_in_stays",
         "vault_settings.disconnect.unreadable",
     ],
+    // The title of a page, and a line that says all of it.
+    &["connect.offline.title", "join.trouble.offline"],
+    &["connect.failed.title", "join.trouble.unknown"],
+    // An account, and a master password.
+    &["connect.again.other.title", "start.confirm.wrong.own"],
+    // What the settings lead to, and the page that says how.
+    &["connect.elsewhere.title", "vault_settings.elsewhere.name"],
 ];
 
 /// How many words two texts may share at their start before they count as
@@ -1750,7 +1761,14 @@ const SAME_OPENING: usize = 4;
 
 /// One message in several forms, of which a page shows the one that fits. To
 /// the rule they are one text, as the two forms of a plural are.
-const FORMS: [&str; 2] = ["start.ready.vault", "start.where"];
+const FORMS: [&str; 6] = [
+    "connect.again.safe",
+    "connect.again.worked",
+    "connect.elsewhere.take",
+    "connect.plan.needs",
+    "start.ready.vault",
+    "start.where",
+];
 
 /// The editor and the samples of its parts in the gallery say the same until
 /// the editor is drawn. Then the samples have its words, and theirs go.

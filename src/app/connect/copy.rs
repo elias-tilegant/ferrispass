@@ -505,4 +505,4 @@ fn name_there(file: &Path) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

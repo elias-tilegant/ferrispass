@@ -25,6 +25,9 @@ pub struct Shown {
     pub points_at: Option<Act>,
     /// Somebody wants the text for the IT.
     pub asks_the_it: bool,
+    /// Microsoft was asked a moment ago whether somebody is still signed in.
+    /// The page that says so would only flash up, so the one before stays.
+    pub has_just_asked: bool,
 }
 
 pub fn page(copy: &FirstCopy, facts: &Facts, shown: Shown, now: SystemTime) -> Page {
@@ -34,6 +37,7 @@ pub fn page(copy: &FirstCopy, facts: &Facts, shown: Shown, now: SystemTime) -> P
         At::Done | At::Late | At::NotSignedIn => page,
         At::Making | At::Syncing if !copy.can_cancel() => page,
         At::Where | At::Making | At::Syncing => page.cancel(),
+        At::Known if shown.has_just_asked => page.cancel(),
         _ => page.back(),
     }
 }
@@ -43,6 +47,7 @@ fn page_at(copy: &FirstCopy, facts: &Facts, shown: Shown, now: SystemTime) -> Pa
     match copy.page() {
         At::Where => first(shown),
         At::ICloudOff => icloud_off(),
+        At::Known if shown.has_just_asked => first(shown),
         At::Known => known(),
         At::SignIn => sign_in(),
         At::Wait => wait_page(),
@@ -194,11 +199,11 @@ fn plan(copy: &FirstCopy, facts: &Facts) -> Page {
         (true, _) => (tr!("connect.second.title"), tr!("connect.second.text")),
         (_, true) => (
             tr!("connect.plan.icloud.title"),
-            tr!("connect.plan.icloud.text"),
+            tr!("connect.plan.encrypted", company = "Apple"),
         ),
         (_, false) => (
             tr!("connect.plan.onedrive.title"),
-            tr!("connect.plan.onedrive.text"),
+            tr!("connect.plan.encrypted", company = "Microsoft"),
         ),
     };
     let needs = match (copy.is_second(), in_icloud, facts.needs()) {
@@ -285,8 +290,9 @@ fn late(copy: &FirstCopy, facts: &Facts) -> Page {
     let stage = Route::to(place(copy), true, Leg::Interrupted, Leg::Open);
     let there = Fact::file(tr!("connect.there"), copy.name()).second(folder(copy));
     let here = Fact::new(tr!("connect.here"), tr!("connect.late.here"));
+    let then = tr!("connect.late.by_itself");
     let page = Page::new(stage, tr!("connect.late.title"))
-        .lead(tr!("connect.late.text"))
+        .lead(tr!("connect.late.text", then = then))
         .block(Block::Facts(vec![here, there]))
         .wrong();
     // A locked vault does not sync.
@@ -300,8 +306,9 @@ fn late(copy: &FirstCopy, facts: &Facts) -> Page {
 fn not_signed_in(copy: &FirstCopy) -> Page {
     let stage = Route::to(place(copy), true, Leg::Interrupted, Leg::Open);
     let there = Fact::file(tr!("connect.there"), copy.name()).second(folder(copy));
+    let then = tr!("connect.not_signed_in.then");
     Page::new(stage, tr!("connect.not_signed_in.title"))
-        .lead(tr!("connect.not_signed_in.text"))
+        .lead(tr!("connect.late.text", then = then))
         .block(Block::Facts(vec![there]))
         .main(Act::SignInForIt, tr!("join.blocked.sign_in_again"))
         .other(Act::Done, tr!("connect.late.later"))
@@ -379,21 +386,24 @@ fn account(copy: &FirstCopy) -> Option<Fact> {
 }
 
 fn no_access(copy: &FirstCopy) -> Page {
-    let page = cut(copy, tr!("connect.no_access.title"))
+    let page = cut(copy, tr!("join.no_access.title"))
         .lead(tr!("connect.no_access.text"))
         .block(Block::Facts(account(copy).into_iter().collect()))
         .main(Act::OtherAccount, tr!("join.no_access.use_another"));
-    page.other(Act::TryAgain, tr!("join.no_access.again"))
+    page.other(Act::TryAgain, tr!("join.looking.again"))
 }
 
 fn offline(copy: &FirstCopy) -> Page {
-    let sync = match copy.account() {
-        Some(_) => tr!("connect.offline.signed_in"),
-        None => tr!("connect.offline.not_set_up"),
-    };
+    let sync = Fact::new(
+        tr!("vault_settings.section.sync"),
+        tr!("connect.offline.not_set_up"),
+    );
     let facts = vec![
         Fact::new(tr!("connect.here"), tr!("connect.offline.here")),
-        Fact::new(tr!("vault_settings.section.sync"), sync),
+        match copy.account() {
+            Some(_) => sync.second(tr!("connect.offline.signed_in")),
+            None => sync,
+        },
     ];
     let page = cut(copy, tr!("connect.offline.title"))
         .lead(tr!("connect.offline.text"))
@@ -402,7 +412,7 @@ fn offline(copy: &FirstCopy) -> Page {
 }
 
 fn failed(copy: &FirstCopy) -> Page {
-    let page = cut(copy, tr!("connect.failed.title")).lead(tr!("connect.failed.copy"));
+    let page = cut(copy, tr!("connect.failed.title")).lead(tr!("connect.nothing.made"));
     try_again(page)
 }
 
