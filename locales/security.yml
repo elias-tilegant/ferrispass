@@ -168,8 +168,8 @@ security:
           de: "%{count} weiteren"
     # Behind the reason, in a vault other people read as well.
     shared:
-      en: This affects everyone in %{vault}.
-      de: Das betrifft alle in %{vault}.
+      en: This affects everyone in “%{vault}”.
+      de: Das betrifft alle in „%{vault}“.
   number:
     two:
       en: two

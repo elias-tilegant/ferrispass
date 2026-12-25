@@ -499,8 +499,8 @@ save:
         de: Standardsymbol
   # A short notice after a save that went through by itself.
   merged:
-    en: Another app had changed %{vault} as well. Both are saved now.
-    de: Ein anderes Programm hatte %{vault} auch geändert. Jetzt ist beides gesichert.
+    en: Another app had changed “%{vault}” as well. Both are saved now.
+    de: Ein anderes Programm hatte „%{vault}“ auch geändert. Jetzt ist beides gesichert.
   # Below main.sync.waiting, in the settings: a sync stopped that found
   # something new in the cloud while the question about two versions was on the
   # screen.
@@ -510,8 +510,8 @@ save:
   # The first attempt to quit while changes are not saved. The second one goes
   # through.
   quit_loses:
-    en: The last changes to %{vault} are not in its file yet. If you quit FerrisPass now anyway, they are lost.
-    de: Die letzten Änderungen an %{vault} stehen noch nicht in der Datei. Beendest du FerrisPass jetzt trotzdem, gehen sie verloren.
+    en: The last changes to “%{vault}” are not in its file yet. If you quit FerrisPass now anyway, they are lost.
+    de: Die letzten Änderungen an „%{vault}“ stehen noch nicht in der Datei. Beendest du FerrisPass jetzt trotzdem, gehen sie verloren.
   # The same for more than one, with their file names one after the other.
   quit_loses_several:
     en: "These vaults have changes that are not in their files yet: %{vaults}. If you quit FerrisPass now anyway, the changes are lost."

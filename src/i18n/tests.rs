@@ -1405,6 +1405,18 @@ fn quotes_as_in(language: Language, text: &str) -> bool {
     !open && !single.is_match(text)
 }
 
+/// Whether a vault, an entry, a folder and a file that a sentence names are in
+/// quotation marks. A title, a button and a row can be the name alone.
+fn names_stand_out(text: &str) -> bool {
+    let count = |pattern| {
+        let pattern = Regex::new(pattern).expect("the names");
+        pattern.find_iter(text).count()
+    };
+    !text.ends_with('.')
+        || count(r"%\{(vault|entry|folder|file)\}")
+            == count(r"[“„]%\{(vault|entry|folder|file)\}[”“]")
+}
+
 impl Linter {
     fn new(file: &GlossaryFile) -> Self {
         let style = &file.style;
@@ -1485,6 +1497,8 @@ impl Linter {
         }
         if !quotes_as_in(language, text) {
             found.push("a name stands in “x” in English and in „x“ in German".to_string());
+        } else if !names_stand_out(text) {
+            found.push("a name in a sentence stands in quotation marks".to_string());
         }
         if text.contains('!') && matches_any(&self.no_exclamation, key) {
             found.push("no exclamation mark in this kind of text".to_string());
@@ -1708,6 +1722,8 @@ fn the_glossary_rules_fire_in_both_languages() {
         "save.x",
         "„%{vault}“ ist nicht gesichert, „A“ und „B“ schon.",
     );
+    // Outside of a sentence a name can stand for itself.
+    passes(en, "save.x", "%{vault} in %{folder}");
     for text in [
         "'%{vault}' is saved.",
         "‘%{vault}’ is saved.",
@@ -1716,6 +1732,8 @@ fn the_glossary_rules_fire_in_both_languages() {
         "„%{vault}“ is saved.",
         "“%{vault} is saved.",
         "%{vault}” is saved.",
+        "%{vault} is saved.",
+        "“%{entry}” is in %{folder} now.",
     ] {
         fires(en, "save.x", text, "stands in");
     }
@@ -1726,6 +1744,7 @@ fn the_glossary_rules_fire_in_both_languages() {
         "“%{vault}” ist gesichert.",
         "„%{vault}” ist gesichert.",
         "„%{vault} ist gesichert.",
+        "Das betrifft alle in %{vault}.",
     ] {
         fires(de, "save.x", text, "stands in");
     }

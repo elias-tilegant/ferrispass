@@ -912,8 +912,8 @@ main:
       en: Go to %{field}
       de: Zum Feld %{field}
     applies_to:
-      en: Once saved, this applies to all in %{vault}.
-      de: Gilt nach dem Sichern für alle in %{vault}.
+      en: Once saved, this applies to all in “%{vault}”.
+      de: Gilt nach dem Sichern für alle in „%{vault}“.
     # Something is not what is saved, and the way back.
     changed:
       en: changed

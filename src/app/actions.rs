@@ -1107,8 +1107,8 @@ mod tests {
             ),
             (
                 QuitWaits::WithAWarning(vaults[..1].to_vec()),
-                "The last changes to Privat.kdbx are not",
-                "Die letzten Änderungen an Privat.kdbx stehen",
+                "The last changes to “Privat.kdbx” are not",
+                "Die letzten Änderungen an „Privat.kdbx“ stehen",
             ),
             (
                 QuitWaits::WithAWarning(vaults.to_vec()),

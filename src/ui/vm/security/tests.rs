@@ -416,7 +416,7 @@ fn a_notice_has_its_two_steps() {
         shown("Parking"),
         [
             "Password expires in 8 days",
-            "This affects everyone in Team Harbor.",
+            "This affects everyone in “Team Harbor”.",
             "1. Change it where you sign in with it",
             "2. Enter the new one here / Save only after it has been accepted there.",
             ">> Change password",
@@ -453,7 +453,10 @@ fn the_steps_in_german() {
         let steps = &notice(&page).steps;
         assert_eq!(&*steps[0].spoken, "Schritt 1 von 2, Auf der Website ändern");
         select(&mut page, &state, "Parking");
-        assert_eq!(beside_entry(&page)[1], "Das betrifft alle in Team Harbor.");
+        assert_eq!(
+            beside_entry(&page)[1],
+            "Das betrifft alle in „Team Harbor“."
+        );
     });
 }
 

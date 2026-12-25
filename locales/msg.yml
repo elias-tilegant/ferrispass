@@ -24,11 +24,11 @@ msg:
     en: You don't have access to the SharePoint site “%{site}”. Ask the person who invited you to add you.
     de: Du hast keinen Zugriff auf die SharePoint-Seite „%{site}“. Bitte die Person, die dich eingeladen hat, dich hinzuzufügen.
   no_access_write:
-    en: You can only read %{vault}. Your change to “%{entry}” is only on this Mac.
-    de: Du darfst %{vault} nur lesen. Deine Änderung an „%{entry}“ liegt nur auf diesem Mac.
+    en: You can only read “%{vault}”. Your change to “%{entry}” is only on this Mac.
+    de: Du darfst „%{vault}“ nur lesen. Deine Änderung an „%{entry}“ liegt nur auf diesem Mac.
   decision_needed:
-    en: Two versions need your decision. Until that is settled, %{vault} does not sync.
-    de: Zwei Fassungen brauchen deine Entscheidung. Solange das offen ist, wird %{vault} nicht abgeglichen.
+    en: Two versions need your decision. Until that is settled, “%{vault}” does not sync.
+    de: Zwei Fassungen brauchen deine Entscheidung. Solange das offen ist, wird „%{vault}“ nicht abgeglichen.
   concurrent_change:
     en: If two people change the same entry at the same time, we ask you. Otherwise the newer version counts, and the older one stays under “Earlier versions”.
     de: Haben zwei denselben Eintrag zur selben Zeit geändert, fragen wir dich. Sonst gilt die neuere Fassung, die ältere bleibt unter „Frühere Versionen“.

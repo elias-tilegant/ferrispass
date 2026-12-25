@@ -11,8 +11,8 @@ lock:
   # A notice in a window that opens after the lock, when a save the lock was
   # waiting for has failed meanwhile.
   not_saved:
-    en: The last changes to %{vault} are not in its file yet. FerrisPass still has them, so don't quit it yet.
-    de: Die letzten Änderungen an %{vault} stehen noch nicht in der Datei. FerrisPass hat sie noch, beende es also noch nicht.
+    en: The last changes to “%{vault}” are not in its file yet. FerrisPass still has them, so don't quit it yet.
+    de: Die letzten Änderungen an „%{vault}“ stehen noch nicht in der Datei. FerrisPass hat sie noch, beende es also noch nicht.
   # The vault's name, when another one the app knows has the same name.
   vault_in_folder:
     en: "%{vault} in %{folder}"
@@ -215,8 +215,8 @@ lock:
       de: Touch ID ist für diesen Tresor nicht mehr eingerichtet. Gib das Master-Passwort ein.
     # The quick access panel says it without the name, under quick.locked.
     file_missing:
-      en: The file %{vault} is no longer where it was. Put it back, connect its disk, or choose it in its new place.
-      de: Die Datei %{vault} liegt nicht mehr dort, wo sie war. Leg sie zurück, schließ ihr Laufwerk an oder wähl sie an ihrem neuen Ort aus.
+      en: The file “%{vault}” is no longer where it was. Put it back, connect its disk, or choose it in its new place.
+      de: Die Datei „%{vault}“ liegt nicht mehr dort, wo sie war. Leg sie zurück, schließ ihr Laufwerk an oder wähl sie an ihrem neuen Ort aus.
     # "Forget Touch ID" failed.
     touch_id_kept:
       en: The password is still in the keychain, and Touch ID stays on for this vault. Try again.
