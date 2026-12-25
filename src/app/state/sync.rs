@@ -109,27 +109,11 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |state, cx| {
-                let Some(queued) = state.syncs_in_flight.remove(&callback_path) else {
+                let Some(pending) = state.push_came_back(&callback_path, session, cx) else {
                     return;
                 };
-                if queued.owner != session {
-                    state.syncs_in_flight.insert(callback_path, queued);
-                    return;
-                }
-
-                // Lock + reopen creates a new owner even for the same path.
-                // Never apply the old token/etag/conflict to that session;
-                // only hand off an explicitly queued request owned by it.
-                if !state.sync_session_is_current(&callback_path, session) {
-                    if let Some(pending) = queued.pending {
-                        state.start_queued_sync(&callback_path, pending, cx);
-                    }
-                    return;
-                }
-
                 let conflict_interactive = interactive
-                    || queued
-                        .pending
+                    || pending
                         .as_ref()
                         .is_some_and(|pending| pending.session == session && pending.interactive);
                 match result {
@@ -166,7 +150,7 @@ impl AppState {
                                 // Saves that completed while this push ran
                                 // queued behind it - run the one follow-up
                                 // push that carries their bytes.
-                                if let Some(pending) = queued.pending {
+                                if let Some(pending) = pending {
                                     state.start_queued_sync(&callback_path, pending, cx);
                                 }
                             }
@@ -214,7 +198,34 @@ impl AppState {
         .detach();
     }
 
-    fn start_queued_sync(
+    /// Ends the push that `session` had on its way for `target`, and gives
+    /// back the request that waited for it. `None` when what comes back is
+    /// nobody's business any more.
+    fn push_came_back(
+        &mut self,
+        target: &Path,
+        session: SyncSession,
+        cx: &mut Context<Self>,
+    ) -> Option<Option<QueuedSyncRequest>> {
+        let queued = self.syncs_in_flight.remove(target)?;
+        if queued.owner != session {
+            self.syncs_in_flight.insert(target.to_path_buf(), queued);
+            return None;
+        }
+
+        // Lock + reopen creates a new owner even for the same path.
+        // Never apply the old token/etag/conflict to that session;
+        // only hand off an explicitly queued request owned by it.
+        if !self.sync_session_is_current(target, session) {
+            if let Some(pending) = queued.pending {
+                self.start_queued_sync(target, pending, cx);
+            }
+            return None;
+        }
+        Some(queued.pending)
+    }
+
+    pub(super) fn start_queued_sync(
         &mut self,
         target: &Path,
         request: QueuedSyncRequest,
@@ -1129,12 +1140,30 @@ impl AppState {
             //
             // Settings and token as they are now: somebody can have signed in
             // again while the merged vault was being written.
-            let inputs = this.update(cx, |state, _| {
-                let still_bound = state.sync_session_is_current(&callback_path, session);
-                let inputs = still_bound.then(|| state.snapshot_sync_inputs(&callback_path));
-                Some((inputs.flatten()?, state.sign_ins))
+            //
+            // One push per vault at a time, this one as well. An edit that is
+            // saved meanwhile would go out beside it, compare itself with the
+            // cloud from before the merge, and be forgotten when this one
+            // came back and called the vault synced.
+            let inputs = this.update(cx, |state, cx| {
+                if !state.sync_session_is_current(&callback_path, session) {
+                    return None;
+                }
+                if state.syncs_in_flight.contains_key(&callback_path) {
+                    let merged = PublishedBytes {
+                        bytes: published_bytes,
+                        key,
+                    };
+                    state.sync_now_for_path_inner(&callback_path, session, true, Some(merged), cx);
+                    return None;
+                }
+                let inputs = state.snapshot_sync_inputs(&callback_path)?;
+                state
+                    .syncs_in_flight
+                    .insert(callback_path.clone(), QueuedSync::new(session));
+                Some((inputs, state.sign_ins, published_bytes))
             });
-            let Ok(Some(((mut task_config, token), sign_ins))) = inputs else {
+            let Ok(Some(((mut task_config, token), sign_ins, published_bytes))) = inputs else {
                 return;
             };
 
@@ -1156,9 +1185,9 @@ impl AppState {
 
             let result = network_task.await;
             let _ = this.update(cx, |state, cx| {
-                if !state.sync_session_is_current(&callback_path, session) {
+                let Some(pending) = state.push_came_back(&callback_path, session, cx) else {
                     return;
-                }
+                };
                 match result {
                 Ok((outcome, fresh_token, uploaded_revision)) => {
                     state.with_sync_binding_mut_for_session(
@@ -1198,6 +1227,9 @@ impl AppState {
                             {
                                 state.overlay = Overlay::None;
                                 cx.notify();
+                            }
+                            if let Some(pending) = pending {
+                                state.start_queued_sync(&callback_path, pending, cx);
                             }
                         }
                         UploadAfterSave::Conflict {

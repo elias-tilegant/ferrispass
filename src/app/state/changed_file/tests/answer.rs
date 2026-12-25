@@ -376,6 +376,92 @@ fn an_edit_right_after_an_answer_to_the_sync_keeps_it(cx: &mut TestAppContext) {
     }
 }
 
+/// The answer is in the file and on its way into the cloud when somebody saves
+/// something else. That goes out after it, and not beside it, where it would
+/// meet the cloud as it was before the answer.
+#[cfg(target_os = "macos")]
+#[gpui::test(iterations = 5)]
+fn what_is_saved_while_an_answer_goes_out_follows_it(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "what_is_saved_while_an_answer_goes_out_follows_it",
+    ) {
+        return;
+    }
+    let app = bench(cx);
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    let file = app.open("vault.kdbx", cx);
+    let cloud = app.connect(&file, drive.path(), cx);
+    app.change_three_things(&cloud, cx);
+    app.save(cx);
+    app.state.update(cx, |state, cx| {
+        state.set_all_conflict_picks(Side::Remote, cx);
+        state.apply_conflict_resolution(cx);
+        assert!(!state.saves_in_flight.is_empty(), "it is not written yet");
+    });
+    while app
+        .state
+        .read_with(cx, |state, _| !state.saves_in_flight.is_empty())
+    {
+        assert!(cx.executor().tick(), "the save never ended");
+    }
+    app.state.read_with(cx, |state, _| {
+        assert!(state.syncs_in_flight.contains_key(&file.path));
+    });
+    app.edit(file.mail, "later", cx);
+    app.is_saved(&file, cx);
+    app.state.read_with(cx, |state, _| {
+        assert_eq!(state.overlay(), &Overlay::None, "asked again");
+        assert!(matches!(state.sync_status, SyncStatus::Synced { .. }));
+        assert!(state.syncs_in_flight.is_empty());
+    });
+    for copy in [&file, &cloud] {
+        copy.has_the_answer(Side::Remote, "after the edit");
+        assert_eq!(username(&copy.saved(), file.mail).as_deref(), Some("later"));
+    }
+}
+
+/// The other way round: something else is on its way into the cloud when the
+/// answer has been written.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn an_answer_waits_for_what_is_on_its_way(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "an_answer_waits_for_what_is_on_its_way") {
+        return;
+    }
+    let app = bench(cx);
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    let file = app.open("vault.kdbx", cx);
+    let cloud = app.connect(&file, drive.path(), cx);
+    app.change_three_things(&cloud, cx);
+    app.save(cx);
+    let theirs = cloud.read();
+    app.state.update(cx, |state, cx| {
+        let owner = state.sync_session_for(&file.path).expect("it is synced");
+        state
+            .syncs_in_flight
+            .insert(file.path.clone(), QueuedSync::new(owner));
+        state.set_all_conflict_picks(Side::Local, cx);
+        state.apply_conflict_resolution(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(cloud.read(), theirs, "it went out beside the other one");
+    app.state.update(cx, |state, cx| {
+        let first = state.syncs_in_flight.remove(&file.path);
+        let waiting = first.and_then(|first| first.pending);
+        state.start_queued_sync(&file.path, waiting.expect("the answer waits"), cx);
+    });
+    cx.run_until_parked();
+    app.is_saved(&file, cx);
+    app.state.read_with(cx, |state, _| {
+        assert_eq!(state.overlay(), &Overlay::None, "asked again");
+        assert!(matches!(state.sync_status, SyncStatus::Synced { .. }));
+    });
+    for copy in [&file, &cloud] {
+        copy.has_the_answer(Side::Local, "after waiting");
+    }
+}
+
 /// What changed in the vault while the question of the sync was on the screen
 /// is not replaced by the answer. It is asked again, about the vault as it is
 /// by then.
