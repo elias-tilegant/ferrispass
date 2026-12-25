@@ -12,8 +12,8 @@ use gpui::{
 
 use super::control::{QuietVerb, Tool, VerbTone};
 use super::measure::{lines_in, width_in};
-use super::name::wrapped;
 use super::nodes::{announced, spoken};
+use super::prose::prose;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
@@ -112,16 +112,20 @@ impl Slip {
     /// How high it is where it is `wide`, for whatever has to know how much
     /// room is left.
     pub fn height(&self, wide: Pixels, window: &Window) -> Pixels {
-        let points = |points: f32| u(points).to_pixels(window.rem_size());
+        // The layout puts every edge on a pixel of the screen, and a text takes
+        // a whole number of them.
+        let scale = window.scale_factor();
+        let exact = |points: f32| u(points).to_pixels(window.rem_size());
+        let points = |points: f32| (exact(points) * scale).round() / scale;
         let count = self.count.as_ref().map_or(px(0.), |count| {
-            width_in(count, TextStyle::Callout, window) + points(dimension::SPACE_8)
+            width_in(count, TextStyle::Callout, window).ceil() + points(dimension::SPACE_8)
         });
-        let beside = dimension::SPACE_16 + SIGN + 2. * GAP + dimension::HEIGHT_CONTROL;
-        let room = wide - points(beside + dimension::SPACE_12 - 2.) - count;
-        let room = room.min(points(self.on.measure()));
+        let end = points(dimension::HEIGHT_CONTROL) + points(dimension::SPACE_12) - points(2.);
+        let beside = points(dimension::SPACE_16) + points(SIGN) + 2. * points(GAP) + end;
+        let room = (wide - beside - count).min(points(self.on.measure()));
         let lines = lines_in(&self.text, TextStyle::Body, room, window) as f32;
         // GPUI draws a line as high as a whole number of pixels.
-        let text = points(TextStyle::Body.line_height()).round() * lines;
+        let text = exact(TextStyle::Body.line_height()).round() * lines;
         let verb = self.verb.as_ref().map_or(0., |_| dimension::HEIGHT_CONTROL);
         let end = points(dimension::HEIGHT_CONTROL - END_UP);
         (text + points(verb)).max(end) + points(2. * dimension::SPACE_12)
@@ -137,7 +141,7 @@ impl RenderOnce for Slip {
             .max_w(u(self.on.measure()))
             .text_style(TextStyle::Body)
             .text_color(colors.text_primary.hsla)
-            .child(wrapped(self.text.clone()));
+            .child(prose(self.text.clone()));
         let sentence = if self.is_new {
             announced(sentence, self.text, Live::Polite).into_any_element()
         } else {
@@ -251,7 +255,8 @@ mod tests {
         for on in [LiesOn::Ground, LiesOn::Paper] {
             for text in [SHORT, LONG] {
                 for more in [false, true] {
-                    for (wide, rem) in [(420., 16.), (668., 16.), (668., 24.), (1200., 16.)] {
+                    let low = (420..700).step_by(20).map(|wide| (wide as f32, 16.));
+                    for (wide, rem) in low.chain([(668., 24.), (1200., 16.)]) {
                         let says = Rc::new(RefCell::new(px(0.)));
                         let told = says.clone();
                         let cx = probe::window(cx, move |window, _| {
