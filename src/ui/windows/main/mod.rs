@@ -1020,9 +1020,7 @@ impl MainView {
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_shown() && !self.starts() {
             self.close_menu(window, cx);
-            if self.leave_news(cx).is_some() {
-                self.settle(window, cx);
-            }
+            self.leave_news(cx);
             self.search
                 .update(cx, |search, cx| search.focus(window, cx));
         }

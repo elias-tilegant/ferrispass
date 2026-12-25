@@ -93,6 +93,43 @@ fn another_page_in_its_place_ends_it(cx: &mut TestAppContext) {
     assert_eq!(greets(&app, cx), (false, false));
 }
 
+/// An update that was withdrawn has no page. The one that is there stays.
+#[gpui::test]
+fn what_was_withdrawn_takes_no_page_away(cx: &mut TestAppContext) {
+    let app = locked(cx);
+    ask_for(&app, cx, "1.0.1");
+    assert!(!is_there(&app, cx), "nor does it open one");
+    app.dispatch(cx, &OpenWhatsNew);
+    ask_for(&app, cx, "1.0.1");
+    assert!(is_there(&app, cx));
+    assert_eq!(app.overlay(cx), Overlay::News(About::Running));
+    assert_eq!(greets(&app, cx), (false, true));
+    assert!(title_has_the_keys(cx));
+}
+
+/// The lock screen fades over the vault, and the page is there below it: one
+/// that was open before the vault, and one somebody asks for meanwhile.
+#[gpui::test]
+fn the_page_is_there_while_the_lock_screen_fades(cx: &mut TestAppContext) {
+    let app = locked(cx);
+    let fades = |cx: &mut TestAppContext| {
+        let fades = cx.update(|cx| with_shared_shell(cx, |shell, _| shell.lock_screen_fades()));
+        fades.expect("the shell")
+    };
+    app.unlock(cx, "Work", consultant());
+    assert!(fades(cx));
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(fades(cx));
+    assert!(app.at(cx, "fp-news").is_some());
+
+    app.lock(cx);
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(is_there(&app, cx));
+    app.unlock(cx, "Work", consultant());
+    assert_eq!(app.overlay(cx), Overlay::None);
+    assert!(app.at(cx, "fp-news").is_some());
+}
+
 /// The keyboard is on the page, also after the button it was on is gone. A
 /// Return that is held down since before installs nothing.
 #[gpui::test]

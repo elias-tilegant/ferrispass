@@ -42,7 +42,6 @@ impl MainView {
         if open.is_some_and(|open| open.pane.read(cx).is_about(&about)) {
             return self.focus_list(window, cx);
         }
-        self.put_away(window, cx);
         let host = Host {
             alone: false,
             shape: {
@@ -68,13 +67,15 @@ impl MainView {
                 })
             },
         };
+        // Withdrawn since somebody asked. Then nothing here changes.
+        let Some(pane) = NewsPane::new(self.state.clone(), about, host, window, cx) else {
+            return;
+        };
+        self.put_away(window, cx);
         // From one page to the other the keyboard keeps its way back.
         let came_from = match self.leave_news(cx) {
             Some(open) => open.came_from,
             None => self.comes_from(window, cx),
-        };
-        let Some(pane) = NewsPane::new(self.state.clone(), about, host, window, cx) else {
-            return;
         };
         self.hide_secrets(cx);
         self.end_the_question(None, cx);
@@ -110,12 +111,14 @@ impl MainView {
     /// "Back", and Escape: what was there before is there again.
     pub(super) fn close_news(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(open) = self.leave_news(cx) {
-            self.settle(window, cx);
             self.give_back(open.came_from.as_ref(), window, cx);
         }
     }
 
-    /// Takes the page away, for whatever shows in its place now.
+    /// Takes the page away, for whatever shows in its place now. This is the one
+    /// way out, and there is nothing left to do after it: the model knows that
+    /// the line in the sidebar is one to press again, and that what was behind
+    /// the page is there because of something somebody did.
     pub(super) fn leave_news(&mut self, cx: &mut Context<Self>) -> Option<Opened> {
         let open = self.whats_new.take()?;
         open.pane.update(cx, |pane, cx| pane.left(cx));
@@ -128,6 +131,9 @@ impl MainView {
         });
         self.list_pane
             .update(cx, |list, _| list.shown_undo = Drawn::default());
+        self.vm.offers(None);
+        self.vm.refresh(self.state.read(cx), &Self::surroundings());
+        self.notice(true, cx);
         self.draw_all(cx);
         Some(open)
     }

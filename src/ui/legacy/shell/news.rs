@@ -86,10 +86,6 @@ impl AppShell {
         if matches!(&self.news_alone, Some((asked, _)) if *asked == about) {
             return;
         }
-        // The other page, with what it was about.
-        if let Some((_, pane)) = self.news_alone.take() {
-            pane.update(cx, |pane, cx| pane.left(cx));
-        }
         let state = self.state.clone();
         let back = move |cx: &mut App| {
             state.update(cx, |state, cx| {
@@ -110,13 +106,21 @@ impl AppShell {
         };
         let pane = NewsPane::new(self.state.clone(), about.clone(), host, window, cx);
         let Some(pane) = pane else {
-            self.state.update(cx, |state, cx| {
-                state.close_overlay(cx);
+            // Withdrawn since somebody asked. The page that is there stays.
+            let stays = self.news_alone.as_ref().map(|(about, _)| about.clone());
+            self.state.update(cx, |state, cx| match stays {
+                Some(about) => state.open_overlay(Overlay::News(about), cx),
+                None => {
+                    state.close_overlay(cx);
+                }
             });
             return;
         };
         window.focus(&pane.read(cx).title(), cx);
-        self.news_alone = Some((about, pane));
+        // The other page, with what it was about.
+        if let Some((_, other)) = self.news_alone.replace((about, pane)) {
+            other.update(cx, |pane, cx| pane.left(cx));
+        }
     }
 
     /// The page alone in the window, up to its edges.

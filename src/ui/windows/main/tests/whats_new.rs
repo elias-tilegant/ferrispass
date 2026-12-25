@@ -230,6 +230,60 @@ fn a_way_into_the_vault_closes_it(cx: &mut TestAppContext) {
     }
 }
 
+/// Whatever takes the page away, its line in the sidebar can be pressed again
+/// at once, and no place is chosen beside another one.
+#[gpui::test]
+fn every_way_out_gives_the_line_back(cx: &mut TestAppContext) {
+    RUNS.set(Some((1, 0, 0)));
+    fake::reset();
+    let app = open(cx, consultant());
+    let id = app.id(cx, "NHP 100");
+    app.update_is(cx, UpdateStatus::Available(fake::info("1.0.1")));
+    type Way<'a> = &'a dyn Fn(&mut MainView, &mut Window, &mut Context<MainView>);
+    let ways: [Way<'_>; 6] = [
+        &|view, window, cx| view.close_news(window, cx),
+        &|view, _, cx| view.say("It did not work", cx),
+        &|view, window, cx| view.focus_search(window, cx),
+        &|view, window, cx| view.pick(&id, window, cx),
+        &|view, window, cx| view.open_security(window, cx),
+        // Any other one there may be.
+        &|view, _, cx| {
+            view.leave_news(cx);
+        },
+    ];
+    for (number, way) in ways.into_iter().enumerate() {
+        app.ask(cx, offer("1.0.1"));
+        assert!(app.shows_news(cx), "way {number}");
+        assert_eq!(app.line(cx).as_deref(), Some("Version 1.0.1 is here"));
+        app.with(cx, way);
+        assert!(!app.shows_news(cx), "way {number}");
+        let line = app.line(cx);
+        assert_eq!(
+            line.as_deref(),
+            Some("Install version 1.0.1"),
+            "way {number}"
+        );
+    }
+}
+
+/// An update that was withdrawn has no page. The one that is there stays, and
+/// so does the way back from it.
+#[gpui::test]
+fn what_was_withdrawn_takes_no_page_away(cx: &mut TestAppContext) {
+    let app = updated(cx);
+    app.keys(cx, "cmd-f");
+    app.dispatch(cx, &OpenWhatsNew);
+    app.with(cx, |view, window, cx| {
+        view.open_news(offer("1.0.1"), window, cx);
+    });
+    assert!(app.shows_news(cx));
+    assert_eq!(app.news_title(cx), "New in version 1.0");
+    assert_eq!(app.line(cx).as_deref(), Some("New in version 1.0"));
+    app.keys(cx, "escape");
+    let searches = app.with(cx, |view, window, cx| view.search_has_focus(window, cx));
+    assert!(searches);
+}
+
 /// The lock takes the page with it, and so does another vault. The line has
 /// been read then.
 #[gpui::test]
