@@ -34,6 +34,11 @@
     <string>© 2026 Elias Tilegant and FerrisPass contributors. Licensed under GPL-3.0-or-later.</string>
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>de</string>
+    </array>
     <!-- "Open with" in the Finder. FerrisPass does not make itself the
          default for a file that belongs to another app as well. -->
     <key>CFBundleDocumentTypes</key>
