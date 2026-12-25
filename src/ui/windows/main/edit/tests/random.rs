@@ -224,6 +224,17 @@ impl Run {
         })
     }
 
+    /// What the changes in the form are counted against.
+    fn look_against(&self, cx: &mut TestAppContext) -> Look {
+        self.app.form(cx, |form| {
+            let own = OWN_LINES.map(|key| EntryField::Extra(key.to_string()));
+            let fields = FIELDS.iter().chain(&own);
+            let against = form.session.fields_in_file();
+            let text = |field| against.value(field).map(|value| value.text.to_string());
+            (fields.map(|field| text(field).unwrap_or_default())).collect()
+        })
+    }
+
     /// The places in [`Look`] with half a letter that the form has not got
     /// yet. `None` stands for a field no look has.
     fn half_typed(&self, cx: &mut TestAppContext) -> Vec<Option<usize>> {
@@ -818,6 +829,7 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
             let was_editing = run.app.is_editing(cx);
             let form = run.form(cx);
             let look = was_editing.then(|| run.form_look(cx));
+            let against = was_editing.then(|| run.look_against(cx));
             let half = run.half_typed(cx);
             let could_lose = was_editing && run.would_lose(cx);
             let nameless = match was_editing {
@@ -932,10 +944,14 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                         .filter(|(id, look)| before.get(*id) != Some(look));
                     let (id, saved) = changed.next().expect("it changed");
                     assert!(changed.next().is_none(), "another entry: {done:?}");
-                    // What nobody touched stays as a sync has brought it.
+                    // What nobody touched stays as a sync has brought it, and
+                    // so does what somebody has put back.
                     let is_kept = |at: usize| {
                         let old = before.get(id).map(|old| &old[at]);
-                        run.synced && look[at] == run.opened[at] && old == Some(&saved[at])
+                        let is_put_back = against.as_ref().is_some_and(|it| it[at] == look[at])
+                            && run.in_file.get(id).is_some_and(|it| it[at] == saved[at]);
+                        let is_untouched = look[at] == run.opened[at] || is_put_back;
+                        run.synced && is_untouched && old == Some(&saved[at])
                     };
                     if half.is_empty() {
                         let is_right = |at: &usize| has_it(saved, look, *at) || is_kept(*at);
