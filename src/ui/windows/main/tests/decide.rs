@@ -701,7 +701,14 @@ fn a_copy_is_always_told_about(cx: &mut TestAppContext) {
 /// The rings are those of the page. Behind that of an entry none goes on.
 #[gpui::test]
 fn no_ring_goes_on_behind_an_entry(cx: &mut TestAppContext) {
-    let app = asks(cx, vec![asked::all_different()]);
+    let (vault, _) = asked::one_of_each();
+    let app = open(cx, vault);
+    app.lock_screen_is_gone(cx);
+    let shop = app.pick(cx, "Buchladen");
+    app.is_asked(cx, vec![asked::all_different()], HashMap::new());
+    app.with(cx, |view, window, cx| {
+        view.open_differences(None, window, cx)
+    });
     let rings = |cx: &mut TestAppContext| {
         app.view
             .read_with(cx, |view, cx| view.page_pane.read(cx).decides.rings())
@@ -713,6 +720,10 @@ fn no_ring_goes_on_behind_an_entry(cx: &mut TestAppContext) {
     assert_eq!(rings(cx), 0);
     app.keys(cx, "escape");
     assert_eq!(rings(cx), 2);
+    // With nothing drawn between the question and the entry.
+    app.presses(cx, Press::Later);
+    assert_eq!(app.shown(cx), Some(shop));
+    assert_eq!(rings(cx), 0);
 }
 
 /// Whoever comes to a question that is far down sees its row: the one they

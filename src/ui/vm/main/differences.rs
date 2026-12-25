@@ -31,7 +31,7 @@ pub(super) use at_once::loses_nothing;
 pub use at_once::{AllAtOnce, Counted};
 pub use at_the_entry::Undecided;
 pub use list::{DifferenceRow, DifferencesVm, Picture, ToDecide};
-pub use shown::{Asks, TheQuestion};
+pub use shown::TheQuestion;
 pub(super) use shown::{OnThePage, ShownSide};
 pub use values::Value;
 

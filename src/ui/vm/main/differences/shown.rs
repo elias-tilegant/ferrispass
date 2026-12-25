@@ -55,15 +55,6 @@ pub(in super::super) struct ShownSide {
     pub(in super::super) until: Instant,
 }
 
-/// What the page asks about, to tell whether it is still the same.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Asks {
-    /// The question with this number.
-    About(u64),
-    /// All that can be answered at once.
-    AboutAll,
-}
-
 /// The question on the page, for a press that was on its way: it means what was
 /// on the screen, and nothing once an answer or a side is another one.
 #[derive(Clone, PartialEq, Eq)]
@@ -164,12 +155,6 @@ impl MainWindowVm {
     /// can go. With another answer, language or day it is the same number.
     pub fn difference_number(&self) -> Option<u64> {
         Some(self.care.asked.as_ref()?.number)
-    }
-
-    /// What is asked on the page, if it is about differences.
-    pub fn asks_about(&self) -> Option<Asks> {
-        let of_all = self.all_at_once().map(|_| Asks::AboutAll);
-        of_all.or_else(|| self.difference_number().map(Asks::About))
     }
 
     pub fn the_question(&self) -> Option<TheQuestion> {
