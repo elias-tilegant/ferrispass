@@ -27,7 +27,7 @@ use std::rc::Rc;
 use chrono::{DateTime, FixedOffset, Local, NaiveDate, Offset as _, Utc};
 use gpui::SharedString;
 
-use super::differences::{AskedAtOnce, DifferencesVm, Mark, OnThePage};
+use super::differences::{AskedAtOnce, DifferencesVm, Mark, OnThePage, asked_in};
 use super::index::{Index, Indexed};
 use super::rows::{self, ApartRow, EndDoes, EntryRow, ListEnd, ListHead, ListItem, ListVm};
 use super::{Choice, EntryKey, Follow, How, ListKey, MainWindowVm, Narrow, SapGui, Surroundings};
@@ -277,7 +277,7 @@ impl Care {
             return self.differences.take().is_some();
         };
         let language = current_language();
-        let Some(all) = state.differences(vault) else {
+        let Some(all) = asked_in(state, vault) else {
             // All of it is decided, here or by what came from the other side.
             self.differences = None;
             return true;

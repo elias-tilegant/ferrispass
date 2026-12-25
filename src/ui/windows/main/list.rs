@@ -93,7 +93,7 @@ impl MainView {
     /// What is true for all rows of "Differences", which stands under them.
     pub(super) fn what_waits(&self) -> Option<SharedString> {
         let page = self.vm.differences()?;
-        Some(page.waits(&self.vault_name()))
+        page.waits(&self.vault_name())
     }
 
     /// In how many lines it says that.

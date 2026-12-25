@@ -19,18 +19,22 @@ use super::named::enumerated;
 use super::{EntryKey, names};
 use crate::app::differences::{Differences, Phase};
 pub use crate::app::differences::{Other, Then};
-use crate::app::{AppState, SaveStatus};
+use crate::app::{AppState, OpenVaultId, SaveStatus};
 use crate::i18n::{current_language, fmt};
+use crate::keepass::SaveTrouble;
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{
     Both, Deletion, Difference, Kind, Question, Reason, Setting, Shown, Thing, What, Which, Why,
 };
+use crate::ui::vm::save::not_saved;
 use crate::{tp, tr};
 
 pub(super) use at_once::AskedAtOnce;
 pub use at_once::{AllAtOnce, Counted};
 pub use at_the_entry::Undecided;
-pub(super) use at_the_entry::{mark_of_the_questions, open_differences, undecided};
+pub(super) use at_the_entry::{
+    are_being_saved, mark_of_the_questions, open_differences, undecided,
+};
 pub use list::{DifferenceRow, DifferencesVm, Picture};
 pub use shown::{Answering, TheQuestion};
 pub(super) use shown::{OnThePage, ShownSide};
@@ -55,6 +59,13 @@ pub(super) struct Mark {
     phase: Phase,
     /// It has failed, and is tried once more.
     trying: bool,
+}
+
+/// What there is to decide in `vault`. The app keeps a comparison for a moment
+/// after its last question has gone.
+pub(super) fn asked_in(state: &AppState, vault: OpenVaultId) -> Option<Differences<'_>> {
+    let all = state.differences(vault)?;
+    (!all.questions().is_empty()).then_some(all)
 }
 
 impl Mark {
@@ -87,6 +98,45 @@ pub struct Around {
     pub shared: Option<SharedString>,
     /// Where it goes on once there is an answer.
     pub next: Option<Next>,
+    pub outcome: Option<Outcome>,
+}
+
+/// What becomes of the answers once all of them are given. Until they are in
+/// the file the page stays, and nothing on it can be answered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Saving,
+    NotSaved {
+        /// What happened, where the changes are and what helps.
+        says: SharedString,
+        /// The button for one more try, where that can help.
+        again: Option<SharedString>,
+        /// It is tried again just now.
+        trying: bool,
+    },
+}
+
+impl Outcome {
+    fn of(state: &AppState, mark: Mark) -> Option<Self> {
+        let trouble = match mark.phase {
+            Phase::Asking => return None,
+            Phase::Saving => return Some(Self::Saving),
+            Phase::Failed(trouble) => trouble,
+        };
+        // The app calls it the same when it can't put the two together. No
+        // save has failed for that then, and the vault has none of it.
+        let is_blocked =
+            trouble == SaveTrouble::ChangedElsewhere && state.save_trouble() != Some(trouble);
+        Some(Self::NotSaved {
+            says: if is_blocked {
+                tr!("differences.not_merged")
+            } else {
+                not_saved(trouble, false).in_full()
+            },
+            again: (is_blocked || trouble.remedy().saving_again_helps()).then(|| tr!("save.again")),
+            trying: mark.trying,
+        })
+    }
 }
 
 /// The question to go on with.
@@ -144,9 +194,12 @@ pub struct DifferencePage {
     /// sentence stands before the others.
     pub look_first: Option<SharedString>,
     /// When an answer is saved. It stands last, once one can be given.
-    pub saved: SharedString,
+    pub saved: Option<SharedString>,
     /// Only with an answer.
     pub next: Option<Next>,
+    /// There is no answer to give any more. It stands in the place of what an
+    /// answer would do.
+    pub outcome: Option<Outcome>,
 }
 
 /// One field with both of its values.
@@ -493,7 +546,7 @@ pub fn page(question: &Question, around: &Around) -> DifferencePage {
         .collect();
     let (says, loses) = fate(question, around.other, around.answer);
     let (_, can_lose) = fate(question, around.other, None);
-    DifferencePage {
+    let page = DifferencePage {
         thing: question.thing.clone(),
         name: name_of(question),
         place: place(question),
@@ -509,12 +562,26 @@ pub fn page(question: &Question, around: &Around) -> DifferencePage {
         fate: says,
         loses,
         look_first: can_lose.then(|| tr!("differences.fate.look_first")),
-        saved: saved(
+        saved: Some(saved(
             around.answer.is_some() || around.open > 1,
             around.all,
             around.shared.as_ref(),
-        ),
+        )),
         next: around.next.clone().filter(|_| around.answer.is_some()),
+        outcome: None,
+    };
+    if around.outcome.is_none() {
+        return page;
+    }
+    // Nothing on it speaks of an answer somebody could still give.
+    DifferencePage {
+        fate: Vec::new(),
+        loses: false,
+        look_first: None,
+        saved: None,
+        next: None,
+        outcome: around.outcome.clone(),
+        ..page
     }
 }
 

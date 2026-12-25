@@ -24,10 +24,10 @@ use crate::ui::vm::question::QUESTION_RESTS;
 const SIDES: [Side; 2] = [Side::Local, Side::Remote];
 
 /// Longer than an answer has to stand there.
-const A_MOMENT: Duration = Duration::from_millis(400);
+pub(super) const A_MOMENT: Duration = Duration::from_millis(400);
 
 /// The window with these questions, the first of them on the page.
-fn asks(cx: &mut TestAppContext, questions: Vec<Question>) -> App {
+pub(super) fn asks(cx: &mut TestAppContext, questions: Vec<Question>) -> App {
     let (vault, _) = asked::one_of_each();
     let app = open(cx, vault);
     app.lock_screen_is_gone(cx);
@@ -41,7 +41,7 @@ fn asks(cx: &mut TestAppContext, questions: Vec<Question>) -> App {
 
 impl App {
     /// A press on the page, by the mouse.
-    fn presses(&self, cx: &mut TestAppContext, press: Press) {
+    pub(super) fn presses(&self, cx: &mut TestAppContext, press: Press) {
         self.with(cx, |view, window, cx| {
             view.press_in_question(press, &ClickEvent::default(), window, cx);
         });
@@ -102,7 +102,7 @@ impl App {
         })
     }
 
-    fn answer_on_the_page(&self, cx: &mut TestAppContext) -> Option<Side> {
+    pub(super) fn answer_on_the_page(&self, cx: &mut TestAppContext) -> Option<Side> {
         self.view.read_with(cx, |view, _| {
             let page = view.vm.difference().expect("a question");
             let mut answers = page.answers.iter();
@@ -110,12 +110,12 @@ impl App {
         })
     }
 
-    fn is_on_the_list(&self, cx: &mut TestAppContext) -> bool {
+    pub(super) fn is_on_the_list(&self, cx: &mut TestAppContext) -> bool {
         self.with(cx, |view, window, _| view.list_focus.is_focused(window))
     }
 
     /// What the page is about and what differs.
-    fn page_says(&self, cx: &mut TestAppContext) -> Option<String> {
+    pub(super) fn page_says(&self, cx: &mut TestAppContext) -> Option<String> {
         self.view.read_with(cx, |view, _| {
             let page = view.vm.difference()?;
             Some(format!("{}: {}", page.name, page.what))
@@ -886,7 +886,6 @@ fn return_goes_on_with_the_next(cx: &mut TestAppContext) {
         Some(Side::Remote),
         "all of them"
     );
-    assert!(app.at(cx, "fp-main-action").is_none());
 }
 
 /// The button that leads on comes up with an answer. The second half of a

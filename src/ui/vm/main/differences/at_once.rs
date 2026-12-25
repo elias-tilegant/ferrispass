@@ -13,7 +13,7 @@ use gpui::SharedString;
 use super::super::named::enumerated;
 use super::super::{Apart, Choice, MainWindowVm};
 use super::shown::{Answering, shared_as};
-use super::{AnswerVm, Mark, SIDES, are_two, from, is_only_two, name_of, saved, values};
+use super::{AnswerVm, Mark, SIDES, are_two, asked_in, from, is_only_two, name_of, saved, values};
 use crate::app::AppState;
 use crate::app::differences::Differences;
 use crate::i18n::{Language, current_language, fmt};
@@ -244,7 +244,7 @@ impl MainWindowVm {
         let Some(vault) = self.care.vault_in_question() else {
             return false;
         };
-        let (Some(asked), Some(all)) = (&mut self.care.at_once, state.differences(vault)) else {
+        let (Some(asked), Some(all)) = (&mut self.care.at_once, asked_in(state, vault)) else {
             return false;
         };
         let (language, mark) = (current_language(), Mark::of(state, all));

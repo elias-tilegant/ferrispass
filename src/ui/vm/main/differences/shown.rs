@@ -14,7 +14,7 @@ use gpui::SharedString;
 use zeroize::Zeroizing;
 
 use super::super::{Apart, EntryKey, MainWindowVm, RevealBy, Surroundings};
-use super::{Around, DifferencePage, Mark, Next, Value, page};
+use super::{Around, DifferencePage, Mark, Next, Outcome, Value, asked_in, page};
 use crate::app::differences::Differences;
 use crate::app::{AppState, OpenVaultId};
 use crate::i18n::{Language, current_language};
@@ -193,7 +193,7 @@ impl MainWindowVm {
         };
         let (language, today) = (current_language(), around.now.date_naive());
         let vault = self.care.vault_in_question();
-        let all = vault.and_then(|vault| Some((vault, state.differences(vault)?)));
+        let all = vault.and_then(|vault| Some((vault, asked_in(state, vault)?)));
         let Some((vault, all)) = all else {
             return before.is_some();
         };
@@ -211,6 +211,7 @@ impl MainWindowVm {
         };
         let around = Around {
             next: self.next_question(&thing),
+            outcome: Outcome::of(state, mark),
             ..what_is_around(all, state, around, &thing)
         };
         let page = Rc::new(page(question, &around));
@@ -346,10 +347,14 @@ impl MainWindowVm {
 
     // ----------------------------------------------------------- answering --
 
-    /// What `side` as an answer is for. `None` if it is the answer already: a
-    /// second press on it is none, and nothing has to be read again after it.
+    /// What `side` as an answer is for. `None` once nothing can be answered any
+    /// more, and if it is the answer already: a second press on it is none, and
+    /// nothing has to be read again after it.
     pub fn answering(&self, side: Side) -> Option<Answering> {
         let asked = self.care.asked.as_ref()?;
+        if asked.page.outcome.is_some() {
+            return None;
+        }
         let mut answers = asked.page.answers.iter();
         answers.find(|answer| answer.side == side && !answer.chosen)?;
         Some(Answering {
@@ -384,6 +389,7 @@ fn what_is_around(
         all: all.questions().len(),
         shared: shared_as(state),
         next: None,
+        outcome: None,
     }
 }
 

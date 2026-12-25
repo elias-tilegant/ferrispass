@@ -173,6 +173,7 @@ pub(crate) fn around() -> Around {
         all: 1,
         shared: None,
         next: None,
+        outcome: None,
     }
 }
 
@@ -183,7 +184,7 @@ fn all(says: &[SharedString]) -> String {
 
 /// What stands below the answers while they count.
 fn below(page: &DifferencePage) -> String {
-    let says: Vec<_> = page.fate.iter().chain([&page.saved]).cloned().collect();
+    let says: Vec<_> = page.fate.iter().chain(&page.saved).cloned().collect();
     all(&says)
 }
 
@@ -1059,7 +1060,7 @@ fn the_page_says_when_it_is_saved() {
             ..around()
         };
         let page = page(&question, &around);
-        assert_eq!(page.saved, says);
+        assert_eq!(page.saved.as_deref(), Some(says));
     }
 }
 
@@ -1579,7 +1580,7 @@ pub(super) fn everything_said(page: &DifferencePage) -> Vec<SharedString> {
     };
     let mut says = vec![page.name.clone(), page.what.clone(), page.question.clone()];
     says.extend(page.why.iter().chain(&page.fate).cloned());
-    says.extend(page.look_first.iter().chain([&page.saved]).cloned());
+    says.extend(page.look_first.iter().chain(&page.saved).cloned());
     says.extend(page.next.iter().map(|next| next.label.clone()));
     for field in &page.fields {
         says.push(field.name.clone());
@@ -1668,7 +1669,7 @@ fn any_question_is_asked_in_whole_sentences() {
             let is_whole = !says.contains("%{") && !says.contains("  ");
             prop_assert!(is_whole);
         }
-        for sentence in page.why.iter().chain(&page.fate).chain([&page.saved]) {
+        for sentence in page.why.iter().chain(&page.fate).chain(&page.saved) {
             prop_assert!(sentence.ends_with('.'));
         }
         prop_assert_eq!(page.fields.len(), question.differences.len());

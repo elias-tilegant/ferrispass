@@ -198,6 +198,9 @@ pub enum SyncState {
     Silent,
     UpToDate(DateTime<Local>),
     Running,
+    /// Somebody has decided what stays, and that is on its way to the file.
+    /// The sync goes on after it.
+    Saving,
     SignInNeeded,
     /// Both sides changed an entry, and somebody has to choose.
     DecisionNeeded,
@@ -236,7 +239,7 @@ impl SyncState {
     /// Somebody has to do something.
     pub fn needs_somebody(self) -> bool {
         match self {
-            Self::Silent | Self::UpToDate(_) | Self::Running => false,
+            Self::Silent | Self::UpToDate(_) | Self::Running | Self::Saving => false,
             Self::Waiting | Self::Offline => false,
             Self::SignInNeeded | Self::DecisionNeeded | Self::Asks(_) => true,
             Self::Failed | Self::NotSaved => true,
@@ -248,6 +251,7 @@ impl SyncState {
             Self::Silent => return None,
             Self::UpToDate(at) => tr!("main.sync.up_to_date", time = fmt::time(&at)),
             Self::Running => tr!("main.sync.running"),
+            Self::Saving => tr!("main.sync.saving"),
             Self::SignInNeeded => tr!("main.sync.sign_in_needed"),
             Self::DecisionNeeded | Self::Asks(SyncQuestion::Cost { .. }) => {
                 tr!("main.sync.decision")

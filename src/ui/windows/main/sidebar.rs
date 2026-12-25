@@ -292,7 +292,7 @@ impl MainView {
     /// nothing to do but wait.
     fn sync_press(state: SyncState) -> Option<SyncPress> {
         Some(match state {
-            SyncState::Silent | SyncState::Running => return None,
+            SyncState::Silent | SyncState::Running | SyncState::Saving => return None,
             SyncState::UpToDate(_) | SyncState::Offline | SyncState::Failed => {
                 |_, _, window, cx| window.dispatch_action(Box::new(SyncNow), cx)
             }
@@ -648,7 +648,7 @@ impl Render for SidebarPane {
         if let Some(words) = vm.sync_text.as_ref().filter(|_| !said) {
             let mark = match vm.sync {
                 SyncState::UpToDate(_) | SyncState::Silent => Mark::UpToDate,
-                SyncState::Running => Mark::Running,
+                SyncState::Running | SyncState::Saving => Mark::Running,
                 SyncState::SignInNeeded => Mark::SignInNeeded,
                 SyncState::DecisionNeeded | SyncState::Asks(SyncQuestion::Cost { .. }) => {
                     Mark::DecisionNeeded

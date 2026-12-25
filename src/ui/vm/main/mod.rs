@@ -1061,12 +1061,18 @@ impl MainWindowVm {
         self.keep_place(&index, &vault);
         self.name_folder(self.naming.clone());
         let vaults = state.known_vaults();
-        let unsaved = state.save_trouble().map(|trouble| Unsaved {
+        let answers_are_saved = differences::are_being_saved(state, index.id);
+        let trouble = state.save_trouble().filter(|_| !answers_are_saved);
+        let unsaved = trouble.map(|trouble| Unsaved {
             trouble,
             trying: matches!(state.save_status(), SaveStatus::Saving),
         });
-        let why = state.sync_failure();
-        let sync = SyncState::of(unsaved.is_some(), state.sync_status(), why);
+        let sync = if answers_are_saved {
+            SyncState::Saving
+        } else {
+            let why = state.sync_failure();
+            SyncState::of(unsaved.is_some(), state.sync_status(), why)
+        };
         let language = current_language();
         let news = NewsLine::of(
             state.update_status(),

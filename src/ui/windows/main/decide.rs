@@ -33,8 +33,8 @@ use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{Edge, EntryTile, FieldLine, LiveLine};
 use crate::ui::ds::icons::FpIcon;
-use crate::ui::vm::main::Page;
-use crate::ui::vm::main::differences::{DifferencePage, Value};
+use crate::ui::vm::main::differences::{DifferencePage, Outcome, Value};
+use crate::ui::vm::main::{Apart, Page};
 use crate::ui::vm::panel::{PanelError, web_url};
 
 /// What is around the focus on the page.
@@ -432,10 +432,29 @@ impl MainView {
     }
 
     /// The next question without an answer. The keyboard is on its row, and
-    /// never on one of its answers.
+    /// never on one of its answers. Or one more try, if all of them have one
+    /// and the file has none.
     fn go_on_deciding(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let next = self.vm.difference().and_then(|page| page.next.clone());
-        let Some(next) = next else {
+        let Some(page) = self.vm.difference().cloned() else {
+            return;
+        };
+        if let Some(outcome) = &page.outcome {
+            let again = matches!(
+                outcome,
+                Outcome::NotSaved {
+                    again: Some(_),
+                    trying: false,
+                    ..
+                }
+            );
+            if let Some(Apart::Differences(vault)) = self.vm.apart().filter(|_| again) {
+                self.state
+                    .update(cx, |state, cx| state.retry_differences(vault, cx));
+                self.acted(window, cx);
+            }
+            return;
+        }
+        let Some(next) = &page.next else {
             return;
         };
         self.go_on_with_row(&next.key, window, cx);

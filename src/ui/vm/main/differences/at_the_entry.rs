@@ -5,8 +5,8 @@
 use gpui::SharedString;
 use uuid::Uuid;
 
-use super::{Mark, from, heading, is_only_place, is_only_two, saved};
-use crate::app::differences::{Differences, Other};
+use super::{Mark, asked_in, from, heading, is_only_place, is_only_two, saved};
+use crate::app::differences::{Differences, Other, Phase};
 use crate::app::read::SnapshotId;
 use crate::app::{AppState, OpenVaultId};
 use crate::keepass::merge::Side;
@@ -102,7 +102,14 @@ fn which_folder() -> SharedString {
 
 /// What there is to decide in the vault that is shown.
 fn about_the_vault(state: &AppState, shown: SnapshotId) -> Option<Differences<'_>> {
-    state.differences(OpenVaultId::of(shown.session())?)
+    asked_in(state, OpenVaultId::of(shown.session())?)
+}
+
+/// Whether the vault that is shown has its answers and the file does not. A
+/// save that failed before for the questions has not failed any more.
+pub(in super::super) fn are_being_saved(state: &AppState, shown: SnapshotId) -> bool {
+    let all = OpenVaultId::of(shown.session()).and_then(|vault| state.differences(vault));
+    all.is_some_and(|all| all.phase() == Phase::Saving)
 }
 
 /// How many of its questions nobody has answered. `None` without any question.
@@ -114,13 +121,15 @@ pub(in super::super) fn mark_of_the_questions(state: &AppState, shown: SnapshotI
     Some(Mark::of(state, about_the_vault(state, shown)?))
 }
 
-/// What the page of the entry `id` says about its question.
+/// What the page of the entry `id` says about its question, for as long as
+/// somebody can answer it.
 pub(in super::super) fn undecided(
     state: &AppState,
     shown: SnapshotId,
     id: &str,
 ) -> Option<Undecided> {
     let all = about_the_vault(state, shown)?;
+    let all = Some(all).filter(|all| all.phase() == Phase::Asking)?;
     let thing = Thing::Entry(Uuid::parse_str(id).ok()?);
     let is_answered = all.answer(&thing).is_some();
     Some(Undecided::of(

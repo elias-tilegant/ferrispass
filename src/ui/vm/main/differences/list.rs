@@ -17,7 +17,7 @@ use super::super::rows::ListItem;
 use super::super::{EntryKey, names};
 use super::at_once::meant_at_once;
 use super::{DifferenceLine, Next, answered, between, line_in, order, waits};
-use crate::app::differences::{Differences, Other};
+use crate::app::differences::{Differences, Other, Phase};
 use crate::app::kinds::Sid;
 use crate::app::read::VaultSession;
 use crate::domain::FaviconImage;
@@ -38,6 +38,8 @@ pub struct DifferencesVm {
     /// their own.
     secrets: Option<usize>,
     other: Other,
+    /// Somebody can still answer.
+    is_asking: bool,
 }
 
 struct Asked {
@@ -149,6 +151,7 @@ impl DifferencesVm {
             rows,
             secrets,
             other: all.other(),
+            is_asking: all.phase() == Phase::Asking,
         }
     }
 
@@ -167,9 +170,10 @@ impl DifferencesVm {
         meant.map(|row| row.line.thing.clone()).collect()
     }
 
-    /// The sentence under the list of the vault called `vault`.
-    pub fn waits(&self, vault: &SharedString) -> SharedString {
-        waits(self.other, vault)
+    /// The sentence under the list of the vault called `vault`, while it waits
+    /// for somebody.
+    pub fn waits(&self, vault: &SharedString) -> Option<SharedString> {
+        self.is_asking.then(|| waits(self.other, vault))
     }
 
     /// The row to begin with: the first one without an answer.

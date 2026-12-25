@@ -7,14 +7,16 @@ use std::time::Instant;
 use proptest::prelude::*;
 use uuid::Uuid;
 
-use super::super::differences::{TheQuestion, Value};
+use super::super::differences::{Outcome, TheQuestion, Value};
 use super::differences::{
     LATER_CODE_KEY, LATER_PASSWORD, a_secret_changes, all_different, deleted, one_of_each,
     settings, two_passwords, two_secrets,
 };
 use super::*;
+use crate::app::differences::Phase;
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, Reason, Shown, Thing, What};
+use crate::ui::vm::save;
 
 const SIDES: [Side; 2] = [Side::Local, Side::Remote];
 
@@ -327,6 +329,112 @@ fn a_search_asks_nothing() {
     assert!(page.answers.iter().all(|answer| !answer.chosen));
     assert_ne!(window.number(), number, "it has to be read again");
     assert_eq!(window.shown_passwords(now), [false, false]);
+}
+
+impl Window {
+    fn outcome(&self) -> Option<&Outcome> {
+        self.vm.difference().expect("a page").outcome.as_ref()
+    }
+
+    fn at_the_foot(&self) -> Option<SharedString> {
+        self.vm.sidebar().expect("a sidebar").sync_text.clone()
+    }
+}
+
+/// With the last answer the page stays until the file has all of them. What
+/// was taken can be seen, and nothing can be answered or waits for that any
+/// more, also not where the save that met the questions had failed.
+#[test]
+fn nothing_can_be_answered_while_it_is_saved() {
+    let mut window = asks(vec![two_passwords(), settings(false)]);
+    window.answers(Side::Local);
+    window.refresh();
+    window.vm.pick_last();
+    window.refresh();
+    let vault = window.shown_vault();
+    let waits = |window: &Window| {
+        let list = window.vm.differences().expect("the list");
+        list.waits(&"Work".into()).is_some()
+    };
+    assert!(window.outcome().is_none() && waits(&window));
+
+    let (now, number) = (Instant::now(), window.number());
+    window.answers(Side::Remote);
+    for failed_before in [false, true] {
+        if failed_before {
+            window.state.fail_save_for_test(SaveTrouble::BothChanged);
+        }
+        window.refresh();
+        let page = window.vm.difference().expect("a page");
+        assert!(page.outcome == Some(Outcome::Saving) && page.next.is_none());
+        assert!(page.fate.is_empty() && page.saved.is_none() && page.look_first.is_none());
+        let chosen = page.answers.iter().filter(|answer| answer.chosen);
+        assert!(chosen.map(|answer| answer.side).eq([Side::Remote]));
+        assert!(
+            SIDES
+                .iter()
+                .all(|side| window.vm.answering(*side).is_none())
+        );
+        assert!(!waits(&window) && window.vm.unsaved().is_none());
+        assert_eq!(window.at_the_foot().as_deref(), Some("Saving…"));
+        assert_eq!(window.number(), number, "it is the same question");
+    }
+
+    window.vm.pick_first();
+    window.refresh();
+    window.vm.toggle_side(&What::Password, Side::Local, now);
+    assert_eq!(window.shown_passwords(now), [true, false]);
+    window.state.made_up_is_saved(vault);
+    assert!(window.refresh().any());
+    assert!(window.vm.difference().is_none());
+}
+
+/// The reason stands on the page of the question, with a button only where one
+/// more try can help. It is the same page as before.
+#[test]
+fn the_page_says_why_it_is_not_saved() {
+    let mut window = asks(vec![two_passwords()]);
+    let number = window.number();
+    window.answers(Side::Local);
+    window.refresh();
+    for trouble in save::tests::ALL {
+        window.state.fail_save_for_test(trouble);
+        window.refresh();
+        if trouble == SaveTrouble::BothChanged {
+            // That is what somebody has just decided.
+            assert!(window.outcome() == Some(&Outcome::Saving));
+            continue;
+        }
+        let helps = trouble.remedy().saving_again_helps();
+        let expected = Outcome::NotSaved {
+            says: save::not_saved(trouble, false).in_full(),
+            again: helps.then(|| tr!("save.again")),
+            trying: false,
+        };
+        assert!(window.outcome() == Some(&expected), "{trouble:?}");
+        assert_eq!(window.number(), number);
+        assert!(window.vm.answering(Side::Remote).is_none());
+    }
+}
+
+/// The two copies can fail to go together, and then no save has failed. No
+/// sentence speaks of a file that was replaced.
+#[test]
+fn two_versions_that_do_not_go_together_have_their_own_words() {
+    let mut window = asks(vec![two_passwords()]);
+    window.decide(|all| {
+        let thing = all.questions[0].thing.clone();
+        all.answers.insert(thing, Side::Local);
+        all.phase = Phase::Failed(SaveTrouble::ChangedElsewhere);
+    });
+    let Some(Outcome::NotSaved { says, again, .. }) = window.outcome() else {
+        panic!("it is not saved");
+    };
+    assert_eq!(
+        says,
+        "Not saved. FerrisPass couldn’t combine the two versions. Your vault is as it was."
+    );
+    assert!(again.is_some());
 }
 
 /// The page says "Today", so it is built anew on another day, and in another
