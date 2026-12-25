@@ -199,12 +199,9 @@ impl Answered {
         about.filter(|time| *time != 0).collect()
     }
 
-    /// How many versions can have been made in this second. If somebody has
-    /// taken one of two that were made in one second, nothing says which one.
-    /// Then somebody else can have taken the other one.
+    /// How many versions were made in this second.
     pub(super) fn made_in(&self, time: i64) -> usize {
-        let made = |choice: &Choice| if choice.took == choice.against { 2 } else { 1 };
-        self.choices(time).map(made).sum::<usize>().max(1)
+        self.choices(time).count().max(1)
     }
 
     /// Whether the `other` side, if it has decided about a version of this

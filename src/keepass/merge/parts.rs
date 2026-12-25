@@ -309,18 +309,6 @@ pub(super) fn weigh<'a>(
     let mut tags = None;
     let mut asked: BTreeSet<Part<&'a str>> = BTreeSet::new();
     for part in differing(ours, theirs) {
-        // Whether a field is hidden goes with the field if only one side has
-        // it. It would be settled for one side while the field is asked about.
-        if let Part::Hidden(key) = part {
-            let field = Part::Field(key);
-            if ours.contains_key(&field) != theirs.contains_key(&field) {
-                match picks.get(&field).copied() {
-                    Some(side) => drop(picks.insert(part, side)),
-                    None => drop(asked.insert(part)),
-                }
-                continue;
-            }
-        }
         let is_secret = secret(part);
         let side = match about(part, is_secret) {
             Some(Story {
