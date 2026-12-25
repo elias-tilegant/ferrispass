@@ -210,8 +210,11 @@ fn a_shorter_list_ends_at_its_last_row(cx: &mut TestAppContext) {
         }
     });
     app.keys(cx, "escape");
-    assert_eq!(app.title(cx).as_deref(), Some("Entry 002"));
+    // The first frame has rows already. No other one has to come.
     let list = app.at(cx, "fp-entry-list").expect("the list");
+    let row = app.at(cx, "fp-entry-row").expect("a row");
+    assert!(list.top() < row.bottom() && row.top() < list.bottom());
+    assert_eq!(app.title(cx).as_deref(), Some("Entry 002"));
     let last = app.id(cx, "Entry 039");
     let (top, bottom) = app
         .view

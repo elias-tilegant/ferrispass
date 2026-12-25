@@ -204,6 +204,25 @@ fn another_vault_has_a_way_of_its_own() {
     assert_eq!(window.vm.steps_back(), 0, "a lock keeps nothing of it");
 }
 
+/// A lock that comes right after the step back: the list of the vault that is
+/// open next begins at its top.
+#[test]
+fn a_lock_forgets_where_the_rows_were() {
+    let (mut window, _) = one_vault("way-lock", &TITLES);
+    window.go_to_security();
+    assert!(window.vm.go_back());
+    window.state.lock_for_test();
+    window.refresh();
+    let other = PathBuf::from("/nonexistent/ferrispass-window-tests/way-next.kdbx");
+    let next = database(|root| {
+        new("Lamp").login("nora").add(root);
+    });
+    window.state.open_in_front_for_test(&other, next);
+    let refreshed = window.refresh();
+    assert!(refreshed.list && window.titles() == ["Lamp"]);
+    assert_eq!(refreshed.came_back, None);
+}
+
 /// "When someone leaves" can be about a vault the window does not show. An entry
 /// of it brings that vault, and the way back still goes over "Security".
 #[test]

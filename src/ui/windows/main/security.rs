@@ -167,7 +167,7 @@ impl MainView {
             keys,
         };
         let ways = &mut self.security.ways;
-        ways.truncate(self.vm.steps_back());
+        debug_assert_eq!(ways.len(), self.vm.steps_back());
         goes(&mut self.vm);
         if self.vm.steps_back() > ways.len() {
             ways.push(way);
