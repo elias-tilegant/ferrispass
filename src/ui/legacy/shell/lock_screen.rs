@@ -19,6 +19,7 @@ use gpui::{App, ScrollHandle};
 use super::*;
 use crate::app::unlock::failure::UnlockFailure;
 use crate::app::{BiometricAttempt, VaultStatus};
+use crate::tr;
 use crate::ui::ds::components::{BreathPhase, Ride, WakeUp};
 use crate::ui::ds::motion::{self, Input, Shake};
 use crate::ui::vm::lock::{Ask, CostOnScreen, Facts, Progress, Sensor, Stage, shown_name};
@@ -135,9 +136,8 @@ pub(super) struct LockVisit {
     failure: Option<UnlockFailure>,
     /// Touch ID gave a password that no longer fits.
     saved_password_outdated: bool,
-    /// "Forget Touch ID" was pressed, and the keychain still has the
-    /// password.
-    touch_id_kept: bool,
+    /// What became of something other than a try to unlock.
+    answer: Option<SharedString>,
     /// The key file that lay next to the vault. Its path in the field is
     /// not something the person typed.
     key_file_found: Option<PathBuf>,
@@ -239,7 +239,7 @@ impl AppShell {
             cost: prompt.as_ref().and_then(|prompt| prompt.kdf_confirmation),
             failure: prompt.as_ref().and_then(|prompt| prompt.error),
             touch_id_failure: state.biometric_failure().cloned(),
-            touch_id_kept: self.visit.touch_id_kept,
+            answer: self.visit.answer.clone(),
             saved_password_outdated: self.visit.saved_password_outdated,
             vault: self
                 .visit
@@ -435,6 +435,10 @@ impl AppShell {
             self.leaving = None;
             if left.vault.is_some() && left.vault == open {
                 self.wake_ferris(&left, window, cx);
+                // It came while the vault was opening already.
+                if let (Some(words), Some(view)) = (left.answer, &self.main_view) {
+                    view.update(cx, |view, cx| view.say(words, cx));
+                }
             }
             if !self.state.read(cx).overlay().is_active() {
                 window.focus(&self.focus_handle, cx);
@@ -449,7 +453,7 @@ impl AppShell {
         if self.unlock_form_paused(cx) {
             // What opens the vault now is the answer to the dialog.
             self.visit.sent_by = None;
-            self.visit.touch_id_kept = false;
+            self.visit.answer = None;
         }
         let failure = {
             let state = self.state.read(cx);
@@ -457,6 +461,9 @@ impl AppShell {
         };
         if self.visit.failure != failure {
             self.visit.failure = failure;
+            if failure.is_some() {
+                self.visit.answer = None;
+            }
             match failure {
                 Some(UnlockFailure::FileMissing) => {
                     self.visit.file = Some(VaultFile::Missing);
@@ -702,7 +709,7 @@ impl AppShell {
         self.visit.password_wanted = true;
         self.visit.sent_by = Some(motion::last_input(cx));
         self.visit.shake = None;
-        self.visit.touch_id_kept = false;
+        self.visit.answer = None;
     }
 
     /// The typed password did not fit the vault on the screen.
@@ -715,8 +722,36 @@ impl AppShell {
     /// The answer to "Forget Touch ID": whether the password is gone from
     /// the keychain.
     pub(super) fn note_forgetting_touch_id(&mut self, gone: bool, cx: &mut Context<Self>) {
-        self.visit.touch_id_kept = !gone;
+        self.visit.answer = (!gone).then(|| tr!("lock.error.touch_id_kept"));
         cx.notify();
+    }
+
+    /// What somebody types next is about the password again.
+    pub(super) fn password_changed(&mut self, cx: &mut Context<Self>) {
+        let is_typed = !self.password_input.read(cx).value().is_empty();
+        if is_typed && self.visit.answer.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Says what became of something that somebody has just done in this
+    /// window: in the head of the list, or on the lock screen below the
+    /// field. It stays there until the next thing is done.
+    pub(super) fn answer(
+        &mut self,
+        words: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_open = matches!(self.state.read(cx).vault_status(), VaultStatus::Open { .. });
+        match &self.main_view {
+            None => Self::notify_error(window, words, cx),
+            Some(view) if is_open => view.update(cx, |view, cx| view.say(words, cx)),
+            Some(_) => {
+                self.visit.answer = Some(words);
+                cx.notify();
+            }
+        }
     }
 
     /// Whether Return belongs to an element that has focus, such as a quiet

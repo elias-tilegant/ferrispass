@@ -1,8 +1,12 @@
 //! Input field events, the vault switcher, and picking a vault file.
 
+use std::path::Path;
+
 use super::*;
 use crate::app::start::Folders;
+use crate::app::start::flow::is_keepass;
 use crate::platform::key_repeat;
+use crate::ui::vm::start::no_vault;
 use crate::ui::vm::switcher::Stop;
 
 impl AppShell {
@@ -17,6 +21,7 @@ impl AppShell {
             InputEvent::Change => {
                 self.state
                     .update(cx, |state, _| state.held_changed(Held::TypedInMain));
+                self.password_changed(cx);
             }
             InputEvent::PressEnter { .. } => self.submit_password(window, cx),
             _ => {}
@@ -224,6 +229,9 @@ impl AppShell {
                     shell.update(cx, |shell, cx| {
                         // Somebody can have gone on in the window behind the
                         // panel.
+                        if shell.says_it_is_no_vault(&path, window, cx) {
+                            return;
+                        }
                         let chosen = path.clone();
                         let then = Self::after_the_answer(window, cx, |shell, window, cx| {
                             shell.select_vault_path(chosen, window, cx);
@@ -270,6 +278,9 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.says_it_is_no_vault(&file, window, cx) {
+            return;
+        }
         let opens = file.clone();
         let then = Self::after_the_answer(window, cx, |shell, window, cx| {
             shell.open_recent(opens, window, cx);
@@ -277,6 +288,22 @@ impl AppShell {
         if !self.draft_keeps_the_vault(then, cx) {
             self.open_recent(file, window, cx);
         }
+    }
+
+    /// Whether `file` cannot be a vault, and says so then. What is on the
+    /// screen stays, so nothing typed has to go for it.
+    fn says_it_is_no_vault(
+        &mut self,
+        file: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.has_the_new_window() || is_keepass(file) {
+            return false;
+        }
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        self.answer(no_vault(&name), window, cx);
+        true
     }
 
     pub(super) fn select_vault_path(

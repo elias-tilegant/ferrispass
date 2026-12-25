@@ -326,7 +326,7 @@ impl StartView {
             cost: prompt.as_ref().and_then(|prompt| prompt.kdf_confirmation),
             failure: prompt.as_ref().and_then(|prompt| prompt.error),
             touch_id_failure: None,
-            touch_id_kept: false,
+            answer: None,
             saved_password_outdated: false,
             vault: prompt
                 .as_ref()

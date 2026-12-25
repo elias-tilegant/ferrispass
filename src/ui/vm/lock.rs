@@ -91,9 +91,10 @@ pub struct Facts {
     pub cost: Option<KdfCost>,
     pub failure: Option<UnlockFailure>,
     pub touch_id_failure: Option<BiometricError>,
-    /// "Forget Touch ID" was pressed, and the keychain still has the
-    /// password.
-    pub touch_id_kept: bool,
+    /// What became of something else that was done here, such as a file that
+    /// is no vault. It comes before what the last try said, and is no part of
+    /// that: nothing typed is wrong.
+    pub answer: Option<SharedString>,
     /// Touch ID gave a password that no longer fits since the screen came
     /// up. Asking for it again gives the same one.
     pub saved_password_outdated: bool,
@@ -265,9 +266,10 @@ impl Facts {
             Progress::Opening => return Stage::Opening,
             Progress::Idle => {}
         }
-        let kept = self.touch_id_kept.then(|| tr!("lock.error.touch_id_kept"));
+        let answer = self.answer.clone();
+        let answers = answer.is_some();
         if let Some(why) = self.unusable() {
-            return Stage::Unusable { why, error: kept };
+            return Stage::Unusable { why, error: answer };
         }
 
         let about_password = self.failure.is_some_and(is_about_the_password);
@@ -280,7 +282,7 @@ impl Facts {
             || about_password
             || about_key_file;
         // The last thing that was pressed comes first.
-        let error = kept.or_else(|| match (&self.failure, &self.touch_id_failure) {
+        let error = answer.or_else(|| match (&self.failure, &self.touch_id_failure) {
             // Touch ID was asked while something stood in a field, so the
             // field is still there.
             (Some(UnlockFailure::FileMissing), _) if self.file_missing => {
@@ -301,8 +303,8 @@ impl Facts {
             way: if password { Way::MasterPassword } else { way },
             second,
             password: password.then(|| PasswordField {
-                wrong: about_password && !self.touch_id_kept,
-                key_file_wrong: about_key_file && !self.touch_id_kept,
+                wrong: about_password && !answers,
+                key_file_wrong: about_key_file && !answers,
                 caps_lock: self.caps_lock && self.password_focused,
                 written_down: self.wrong_passwords >= WRONG_PASSWORDS_BEFORE_HINT
                     && self.failure.is_some_and(UnlockFailure::is_wrong_password),
@@ -525,7 +527,7 @@ pub(crate) mod tests {
             cost: None,
             failure: None,
             touch_id_failure: None,
-            touch_id_kept: false,
+            answer: None,
             saved_password_outdated: false,
             vault: "Team".into(),
             wrong_passwords: 0,
@@ -799,7 +801,7 @@ pub(crate) mod tests {
                     },
                 );
                 let kept = Facts {
-                    touch_id_kept: true,
+                    answer: Some(tr!("lock.error.touch_id_kept")),
                     ..unusable
                 };
                 let error = Some(tr!("lock.error.touch_id_kept"));
@@ -948,7 +950,7 @@ pub(crate) mod tests {
         });
         assert!(one_of_them.wrong && !one_of_them.key_file_wrong);
         let kept = field(&Facts {
-            touch_id_kept: true,
+            answer: Some(tr!("lock.error.touch_id_kept")),
             ..unreadable
         });
         assert!(!kept.key_file_wrong, "the sentence is about Touch ID");
@@ -1100,7 +1102,7 @@ pub(crate) mod tests {
             assert!(!ask.password.is_some_and(|field| field.wrong));
         }
         let kept = ask(&Facts {
-            touch_id_kept: true,
+            answer: Some(tr!("lock.error.touch_id_kept")),
             ..saved.clone()
         });
         assert_eq!(kept.error, Some(tr!("lock.error.touch_id_kept")));
@@ -1182,7 +1184,7 @@ pub(crate) mod tests {
     #[test]
     fn a_password_that_stays_in_the_keychain_is_said_first() {
         let kept = Facts {
-            touch_id_kept: true,
+            answer: Some(tr!("lock.error.touch_id_kept")),
             failure: Some(UnlockFailure::WrongPassword { key_file: false }),
             ..facts()
         };

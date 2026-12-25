@@ -15,6 +15,7 @@ use crate::ui::ds;
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::ds::typography::TextStyle;
 use crate::ui::vm::main::{EndDoes, Place};
+use crate::ui::vm::start::no_vault;
 use crate::ui::vm::switcher::Stop;
 use crate::ui::windows::main::tests::change_entry;
 use crate::{tp, tr};
@@ -709,4 +710,29 @@ fn an_entry_with_too_much_in_it_is_only_read(cx: &mut TestAppContext) {
         assert!(!view.is_editing());
         assert_eq!(view.news, None);
     });
+}
+
+/// A file that cannot be a vault does not take the place of the open one, so
+/// the form asks nothing. The head of the list says what is wrong with it.
+#[gpui::test]
+fn a_file_that_is_no_vault_asks_nothing(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let vault = app.vault_shown(cx);
+    let says = |cx: &mut TestAppContext| app.view.read_with(cx, |view, _| view.news.clone());
+    for edited in [false, true] {
+        if edited {
+            app.edit_entry(cx, "Mailbox");
+            app.typed(cx, "X");
+        }
+        assert_eq!(says(cx), None);
+        app.shell(cx, |shell, window, cx| {
+            shell.open_vault_from_outside("/nonexistent/Rechnung.pdf".into(), window, cx);
+        });
+        assert_eq!(says(cx), Some(no_vault("Rechnung.pdf")));
+        assert_eq!(app.vault_shown(cx), vault);
+        assert_eq!(app.is_editing(cx), edited);
+        assert!(!app.asks_to_save(cx));
+        app.with(cx, |view, window, cx| view.acted(window, cx));
+    }
+    assert_eq!(app.value(cx, EntryField::Title), "MailboxX");
 }

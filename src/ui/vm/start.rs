@@ -394,13 +394,18 @@ pub fn sheet_page(start: &FirstStart) -> Option<SheetPage> {
     })
 }
 
+/// Why the file with this name cannot be opened.
+pub fn no_vault(file: &str) -> SharedString {
+    match display_untrusted(file) {
+        name if name.is_empty() => tr!("lock.error.not_a_vault"),
+        name => tr!("start.existing.not_keepass", file = name),
+    }
+}
+
 /// The page for choosing a file, below the area to drop it on.
 pub fn file_trouble(start: &FirstStart) -> Option<SharedString> {
     Some(match start.file_trouble()? {
-        FileTrouble::NotKeePass(file) => match display_untrusted(file) {
-            name if name.is_empty() => tr!("lock.error.not_a_vault"),
-            name => tr!("start.existing.not_keepass", file = name),
-        },
+        FileTrouble::NotKeePass(file) => no_vault(file),
         FileTrouble::NotFetched { from_icloud: true } => tr!("start.existing.not_fetched"),
         FileTrouble::NotFetched { from_icloud: false } => tr!("start.existing.not_reached"),
     })

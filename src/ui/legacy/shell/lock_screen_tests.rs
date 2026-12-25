@@ -6,18 +6,22 @@
 use super::*;
 use crate::app::VaultStatus;
 use crate::app::services::clipboard::ClipboardService;
+use crate::app::services::lock as lock_service;
 use crate::app::services::settings::change_in_memory;
 use crate::app::unlock::failure::UnlockFailure;
 use crate::biometric::memory::InMemoryBiometricStore;
 use crate::biometric::registry::{BiometricEnrollment, BiometricRegistry};
 use crate::biometric::{BiometricError, BiometricStore, EnrollmentId};
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
+use crate::i18n::{Language, shown_in};
 use crate::keepass::limits::{Argon2Variant, KdfCost};
 use crate::platform::secure_input::fake::FakeApi;
 use crate::ui::ds::components::BreathPhase;
 use crate::ui::ds::components::ferris::drawings;
+use crate::ui::ds::components::main_window::heard::{self, Heard};
 use crate::ui::ds::motion::{self, Input};
 use crate::ui::vm::lock::{Ask, KeyFile, Stage, Way};
+use crate::ui::vm::start::no_vault;
 use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, WindowHandle};
 use gpui_base::test_support::ElementSnapshot;
 use gpui_component::Root;
@@ -1864,12 +1868,136 @@ fn a_file_that_is_no_vault_leaves_no_field_until_it_has_changed(cx: &mut TestApp
     }
 }
 
+/// The three ways a file comes to the window.
+const WAYS: [&str; 3] = ["the dialog", "the Finder", "a drop"];
+
+impl Lock {
+    /// The new window, on the lock screen.
+    fn in_the_new_window(cx: &mut TestAppContext, touch_id: TouchId) -> Self {
+        let lock = lock(cx, touch_id, true);
+        lock.in_window(cx, |shell, window, cx| shell.use_new_main_view(window, cx));
+        cx.run_until_parked();
+        lock
+    }
+
+    fn bring(&self, cx: &mut TestAppContext, way: &str, file: PathBuf) {
+        match way {
+            "the dialog" => {
+                cx.dispatch_action(self.handle(), crate::app::actions::OpenVault);
+                cx.run_until_parked();
+                cx.simulate_path_prompt_response(|_| Some(vec![file]));
+            }
+            "the Finder" => self.in_window(cx, |shell, window, cx| {
+                shell.open_vault_from_outside(file, window, cx);
+            }),
+            _ => {
+                let position = gpui::point(px(400.), px(300.));
+                let paths = gpui::ExternalPaths([file].into_iter().collect());
+                let mut view = self.view(cx);
+                view.simulate_event(gpui::FileDropEvent::Entered { position, paths });
+                view.simulate_event(gpui::FileDropEvent::Pending { position });
+                view.simulate_event(gpui::FileDropEvent::Submit { position });
+            }
+        }
+        cx.run_until_parked();
+    }
+}
+
+/// A file that cannot be a vault takes nothing away from the lock screen, and
+/// is no reason to call the password wrong. The next letter is about the
+/// password again.
+#[gpui::test]
+fn a_file_that_is_no_vault_is_said_below_the_field(cx: &mut TestAppContext) {
+    app(cx);
+    for language in [Language::English, Language::German] {
+        for way in WAYS {
+            shown_in::with(language, || no_vault_below_the_field(way, cx));
+        }
+    }
+}
+
+fn no_vault_below_the_field(way: &str, cx: &mut TestAppContext) {
+    let words = no_vault("Rechnung.pdf");
+    assert!(words.contains("Rechnung.pdf") && words.contains(".kdbx"));
+    let lock = Lock::in_the_new_window(cx, TouchId::NoSensor);
+    cx.simulate_input(lock.handle(), "half");
+    lock.bring(cx, way, "/nonexistent/Rechnung.pdf".into());
+    let ask = lock.ask(cx);
+    assert_eq!(ask.error.as_ref(), Some(&words), "{way}");
+    assert!(!ask.password.is_some_and(|field| field.wrong), "{way}");
+    let path = (lock.state).read_with(cx, |state, _| state.current_vault_path());
+    assert_eq!(path.as_ref(), Some(&lock.path), "{way}");
+    assert_eq!(lock.typed(cx), 4, "{way}: what was typed stays");
+    assert!(lock.password_has_focus(cx), "{way}");
+    cx.simulate_input(lock.handle(), "x");
+    cx.run_until_parked();
+    assert_eq!(lock.ask(cx).error, None, "{way}");
+}
+
+/// With Touch ID there is no field, and a vault that nothing opens has none
+/// either. Each has a line for it.
+#[gpui::test]
+fn a_file_that_is_no_vault_is_said_without_a_field(cx: &mut TestAppContext) {
+    app(cx);
+    let words = no_vault("Rechnung.pdf");
+    let lock = Lock::in_the_new_window(cx, TouchId::Ready);
+    lock.bring(cx, "a drop", "/nonexistent/Rechnung.pdf".into());
+    assert_eq!(lock.ask(cx).error.as_ref(), Some(&words));
+
+    let lock = Lock::in_the_new_window(cx, TouchId::NoSensor);
+    std::fs::write(&lock.path, b"not a vault").expect("write the file");
+    lock.send(cx, "pw", Input::Keyboard);
+    lock.bring(cx, "a drop", "/nonexistent/Rechnung.pdf".into());
+    let Some(Stage::Unusable { error, .. }) = lock.stage(cx) else {
+        panic!("nothing opens it");
+    };
+    assert_eq!(error, Some(words));
+}
+
+/// The sentence ends with the try it came into: a wrong password comes first,
+/// and the open vault says it in the head of the list. It is not there again
+/// after a lock.
+#[gpui::test]
+fn a_file_that_comes_while_the_vault_opens_is_said_afterwards(cx: &mut TestAppContext) {
+    app(cx);
+    let words = no_vault("Rechnung.pdf");
+    let lock = Lock::in_the_new_window(cx, TouchId::NoSensor);
+    write_vault_with(&lock.path, &["Mailbox"]);
+    let send = |password: &str, cx: &mut TestAppContext| {
+        cx.simulate_input(lock.handle(), password);
+        lock.in_window(cx, |shell, window, cx| {
+            shell.submit_password(window, cx);
+            let state = shell.state.read(cx);
+            assert!(matches!(state.vault_status(), VaultStatus::Opening { .. }));
+            shell.open_vault_from_outside("/nonexistent/Rechnung.pdf".into(), window, cx);
+        });
+        cx.run_until_parked();
+    };
+    send("wrong", cx);
+    let wrong = Some(crate::tr!("msg.wrong_master_password"));
+    assert_eq!(lock.ask(cx).error, wrong);
+
+    lock.in_window(cx, |shell, window, cx| {
+        shell.clear_typed_password(window, cx);
+    });
+    if !in_a_home_of_its_own("a_file_that_comes_while_the_vault_opens_is_said_afterwards") {
+        return;
+    }
+    send("pw", cx);
+    assert!(lock.is_open(cx));
+    let said = heard::again(&mut lock.view(cx));
+    let mut said = said.iter().flat_map(Heard::texts);
+    assert!(said.any(|text| text.contains(words.as_ref())));
+    cx.update(|cx| lock_service::lock_all(LockReason::Menu, cx));
+    cx.run_until_parked();
+    assert_eq!(lock.ask(cx).error, None);
+}
+
 /// Where the figure stands in a window of each size, in each language and
 /// at both text sizes, and how far each state may take it from there.
 mod places {
     use super::*;
     use crate::app::settings::{TextSize, ThemeChoice};
-    use crate::i18n::{Language, shown_in};
     use crate::ui::ds::{self, A11yPrefs, Appearance};
 
     /// The window as it first opens, one of the pictures, and the smallest.

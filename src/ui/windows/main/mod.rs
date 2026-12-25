@@ -841,7 +841,7 @@ impl MainView {
 
     /// Says in the head of the list what could not be done. The text names
     /// no value.
-    fn say(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
+    pub(crate) fn say(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.set_news(Some(words.into()), None, cx);
     }
 
