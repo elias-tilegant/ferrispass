@@ -588,6 +588,26 @@ mod tests {
         assert!((line - end).abs() < px(0.5));
     }
 
+    /// The keyboard was in the block at the edge, and nothing had to scroll for
+    /// it. What stands after the block comes into view with one Tab, and the
+    /// block goes up with the page.
+    #[gpui::test]
+    fn the_page_goes_on_to_what_follows_the_block(cx: &mut TestAppContext) {
+        for (width, stop) in [(628., 10), (300., 10), (628., 0)] {
+            let mut page = long(cx, width, true);
+            page.go_to(stop);
+            assert_eq!(page.scroll.offset().y, px(0.), "it is held");
+            if stop == 10 {
+                page.cx.simulate_keystrokes("tab");
+                page.draw();
+            } else {
+                page.go_to(11);
+            }
+            assert!(page.is_at(11));
+            page.assert_it_shows(11, &format!("{width} wide, from line {stop}"));
+        }
+    }
+
     /// The ring of something that is not on the page moves nothing on it.
     #[gpui::test]
     fn the_page_stays_for_what_is_beside_it(cx: &mut TestAppContext) {

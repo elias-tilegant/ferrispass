@@ -55,6 +55,8 @@ struct AtEdge {
     away: Cell<Pixels>,
     /// Where the last line of the block ends.
     end: Cell<Pixels>,
+    /// What has the keyboard comes before the block.
+    leads_to_it: Cell<bool>,
 }
 
 impl Edge {
@@ -73,7 +75,7 @@ impl Edge {
     /// the screen when this comes to its end.
     pub fn read_on(&self, page: &ScrollHandle, window: &Window) {
         let points = |points| u(points).to_pixels(window.rem_size());
-        let (over, _) = self.room(page.bounds());
+        let over = self.over(page.bounds());
         let line = points(TextStyle::Body.line_height());
         let by = (over.size.height - points(FOLD) - line).max(line);
         let at = page.offset();
@@ -87,15 +89,24 @@ impl Edge {
         self.0.away.get() > px(0.5)
     }
 
-    /// What of `view` the block does not cover in this frame, and how far the
-    /// page goes down until the block is in its place and covers nothing.
-    pub(super) fn room(&self, view: Bounds<Pixels>) -> (Bounds<Pixels>, Option<Pixels>) {
+    /// What of `view` the block does not cover in this frame.
+    fn over(&self, view: Bounds<Pixels>) -> Bounds<Pixels> {
         if !self.holds() {
-            return (view, None);
+            return view;
         }
         let end = point(view.right(), self.0.top.get());
-        let over = Bounds::from_corners(view.origin, end);
-        (over, Some(self.0.away.get()))
+        Bounds::from_corners(view.origin, end)
+    }
+
+    /// Where in `view` what has the keyboard shows, and how far down the page
+    /// goes for it at most. A line before the block is behind it until the
+    /// block is in its place, and nothing is after that. For a line after the
+    /// block the page goes on.
+    pub(super) fn room(&self, view: Bounds<Pixels>) -> (Bounds<Pixels>, Option<Pixels>) {
+        if !self.holds() || !self.0.leads_to_it.get() {
+            return (view, None);
+        }
+        (self.over(view), Some(self.0.away.get()))
     }
 
     /// Where the last line of the block ends in this frame. All of it can be
@@ -273,6 +284,7 @@ impl<P: Fn(Bounds<Pixels>, &mut Window) + 'static> Element for Held<P> {
         // scrolls.
         window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll);
         let ring_behind = window.take_autoscroll();
+        self.edge.0.leads_to_it.set(ring_behind.is_some());
         // Before the answers, for Tab and for VoiceOver.
         let below = self.edge.0.below.get();
         let more = self.more.take();
