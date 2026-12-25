@@ -14,8 +14,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, Focusable as _,
-    IntoElement as _, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window,
+    AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
+    Focusable as _, IntoElement as _, Pixels, ScrollHandle, SharedString, Subscription, Task,
+    WeakEntity, Window, px,
 };
 
 use super::entry::On;
@@ -34,7 +35,7 @@ use crate::ui::ds::components::security::{
 };
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::vm::after_leave::{AfterLeaveVm, StepAction as LeavingAction};
-use crate::ui::vm::main::{Apart, EndDoes, EntryKey, ListKind, Page, PressedBy};
+use crate::ui::vm::main::{Apart, EndDoes, EntryKey, ListKind, MainWindowVm, Page, PressedBy};
 use crate::ui::vm::security::{
     Beside, Check, MainAction, Notice, Overview, SecurityVm, StepAction, Tone,
 };
@@ -48,7 +49,18 @@ pub(super) struct Kept {
     asks_about: Option<OpenVaultId>,
     /// Waits for the moment the pages say something else by themselves.
     pub(super) ends: Option<Task<()>>,
+    /// How the window was at each step of the way back, which the model keeps.
+    pub(super) ways: Vec<Way>,
     _picked: Subscription,
+}
+
+/// How the window was when one of the pages came up.
+pub(super) struct Way {
+    /// So far down were the rows.
+    top: Pixels,
+    selected: Option<EntryKey>,
+    /// Where the keyboard was.
+    keys: Option<FocusHandle>,
 }
 
 impl Kept {
@@ -61,6 +73,7 @@ impl Kept {
             day,
             asks_about: None,
             ends: None,
+            ways: Vec::new(),
             _picked: picked,
         }
     }
@@ -89,18 +102,14 @@ impl Kept {
 }
 
 impl MainView {
-    // ------------------------------------------------------- the two pages --
+    // ----------------------------------------------------------- the pages --
 
     pub(super) fn open_security(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_menu(window, cx);
-        self.vm.go_to_security();
-        self.another_page(window, cx);
+        self.go_apart(MainWindowVm::go_to_security, window, cx);
     }
 
     fn open_leaving(&mut self, vault: OpenVaultId, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_menu(window, cx);
-        self.vm.go_to_leaving(vault);
-        self.another_page(window, cx);
+        self.go_apart(|vm| vm.go_to_leaving(vault), window, cx);
     }
 
     /// Shows "Differences" of the vault that is shown, with the row of `at`, or
@@ -116,33 +125,72 @@ impl MainView {
         let Some(vault) = shown.and_then(|shown| OpenVaultId::of(shown.session())) else {
             return;
         };
-        self.close_menu(window, cx);
-        self.vm.go_to_differences(vault, at);
-        self.another_page(window, cx);
+        self.go_apart(|vm| vm.go_to_differences(vault, at), window, cx);
     }
 
-    fn another_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_news(cx);
+    /// The one way in. It keeps how the window is now for the way back.
+    fn go_apart(
+        &mut self,
+        goes: impl FnOnce(&mut MainWindowVm),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_menu(window, cx);
+        // What was there before the page about a version is behind it.
+        let keys = match self.leave_news(cx) {
+            Some(open) => open.came_from,
+            None => self.comes_from(window, cx),
+        };
+        let way = Way {
+            top: self.rows_pane.read(cx).top(),
+            selected: self.vm.selected().cloned(),
+            keys,
+        };
+        let ways = &mut self.security.ways;
+        ways.truncate(self.vm.steps_back());
+        goes(&mut self.vm);
+        if self.vm.steps_back() > ways.len() {
+            ways.push(way);
+        }
         self.acted(window, cx);
         self.search_follows(window, cx);
         self.rows_pane.update(cx, |rows, _| rows.begin_again());
         self.page_pane.update(cx, |page, _| page.begin_again());
     }
 
-    /// Escape, and "Back" above the list. Returns whether there was a way
-    /// back.
+    /// The model has gone a step back, because somebody wanted to or because
+    /// there is nothing to say on the page any more. The rows are as far down
+    /// as they were, or where the entry next to the one that is gone is.
+    pub(super) fn follow_the_way(
+        &mut self,
+        came_back: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(step) = came_back {
+            let way = self.security.ways.get(step);
+            let moved = way.is_some_and(|way| way.selected.as_ref() != self.vm.selected());
+            let top = way.map_or(px(0.), |way| way.top);
+            self.rows_pane
+                .update(cx, |rows, _| rows.come_back(top, moved));
+            self.page_pane.update(cx, |page, _| page.begin_again());
+            self.search_follows(window, cx);
+        }
+        self.security.ways.truncate(self.vm.steps_back());
+    }
+
+    /// Escape, and "Back" above the list. The keyboard is where it was before
+    /// the page. Returns whether there was a way back.
     pub(super) fn go_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let was = self.vm.apart();
+        let keys = self.security.ways.last().and_then(|way| way.keys.clone());
         if !self.vm.go_back() {
             return false;
         }
-        if self.vm.apart() == was {
-            // From an entry to the overview. The list stays where it is.
-            self.acted(window, cx);
-        } else {
-            self.another_page(window, cx);
-        }
-        self.focus_list(window, cx);
+        // From an entry to the overview the list stays where it is.
+        let keys = keys.filter(|_| self.vm.apart() != was);
+        self.acted(window, cx);
+        self.give_back(keys.as_ref(), window, cx);
         true
     }
 

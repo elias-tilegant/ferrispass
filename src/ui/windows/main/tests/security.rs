@@ -257,12 +257,9 @@ fn escape_takes_one_step_back_at_a_time(cx: &mut TestAppContext) {
         (None, Some(Apart::Security))
     );
     app.keys(cx, "escape");
-    assert_eq!(
-        app.apart(cx),
-        Some(Apart::Security),
-        "there is no step left"
-    );
+    assert_eq!(app.apart(cx), None, "to the place it was opened from");
 
+    app.go_to_security(cx);
     app.pick(cx, "Mail");
     app.keys(cx, "cmd-f b a n k");
     assert_eq!(app.apart(cx), None, "a search goes through the vault");

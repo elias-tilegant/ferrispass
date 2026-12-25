@@ -28,15 +28,15 @@ fn database(fill: impl FnOnce(&mut GroupMut<'_>)) -> Database {
 
 /// Two vaults, each in a window's worth of its own. The one that opens last
 /// is shown.
-struct Two {
-    window: Window,
+pub(super) struct Two {
+    pub(super) window: Window,
     first: OpenVaultId,
     second: OpenVaultId,
 }
 
 /// A consultant's vault and one's own: an expired system in production, two
 /// that share a password across the vaults, and some that are easy to guess.
-fn two_vaults() -> Two {
+pub(super) fn two_vaults() -> Two {
     let mut state = AppState::default();
     let first = state.open_in_front_for_test(
         &PathBuf::from(VAULT),
@@ -87,7 +87,7 @@ fn two_vaults() -> Two {
 /// A shared vault with these entries, each with a password that is easy to
 /// guess. `name` is the file: what this Mac keeps about a vault goes by that,
 /// and the tests run at the same time.
-fn one_vault(name: &str, titles: &[&str]) -> (Window, OpenVaultId) {
+pub(super) fn one_vault(name: &str, titles: &[&str]) -> (Window, OpenVaultId) {
     let path = format!("/nonexistent/ferrispass-window-tests/{name}.kdbx");
     let path = PathBuf::from(path);
     AppState::share_for_test(&path);
@@ -134,7 +134,7 @@ impl Window {
         self.refresh();
     }
 
-    fn go_to_security(&mut self) {
+    pub(super) fn go_to_security(&mut self) {
         self.vm.go_to_security();
         self.refresh();
     }
@@ -152,7 +152,7 @@ impl Window {
         }
     }
 
-    fn pick_listed(&mut self, title: &str) {
+    pub(super) fn pick_listed(&mut self, title: &str) {
         let key = self.listed(title);
         self.vm.pick(&key);
         self.refresh();
@@ -227,7 +227,10 @@ fn the_overview_shows_until_an_entry_is_chosen() {
     assert!(window.vm.go_back());
     window.refresh();
     assert_eq!(window.page(), &Page::Apart);
-    assert!(!window.vm.go_back(), "there is nothing behind the overview");
+    assert!(window.vm.go_back(), "to the place that was there before");
+    window.refresh();
+    assert_eq!(window.vm.apart(), None);
+    assert!(!window.vm.go_back(), "which is no step");
 }
 
 /// A folder that comes back is no way out of the page, although the window

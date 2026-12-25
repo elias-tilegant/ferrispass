@@ -151,6 +151,10 @@ pub struct Refreshed {
     pub sidebar: bool,
     pub list: bool,
     pub page: bool,
+    /// The window is back at this step of the way ([`MainWindowVm::steps_back`]),
+    /// for whoever keeps more about it. Nobody has to have pressed "Back": the
+    /// page can have ended by itself.
+    pub came_back: Option<usize>,
 }
 
 impl Refreshed {
@@ -1050,7 +1054,13 @@ impl MainWindowVm {
             state.is_greeted(),
             self.offered.as_ref(),
         );
-        let care_changed = self.care.refresh(state, around);
+        let mut care_changed = self.care.refresh(state, around);
+        while self.care.is_over() {
+            self.step_back();
+            self.care.refresh(state, around);
+            care_changed = true;
+        }
+        let came_back = self.care.came_back.take();
         let sidebar = self.refresh_sidebar(&index, language, &vaults, sync, news);
         let name = self.sidebar().map(|sidebar| sidebar.vault.clone());
         let name = name.unwrap_or_default();
@@ -1060,8 +1070,9 @@ impl MainWindowVm {
         let page = self.refresh_page(&index, &vault, vaults, unsaved, around);
         Refreshed {
             sidebar,
-            list,
+            list: list || came_back.is_some(),
             page: page || (beside_changed && self.apart().is_some()),
+            came_back,
         }
     }
 
@@ -1073,6 +1084,7 @@ impl MainWindowVm {
             sidebar: self.sidebar.is_some(),
             list: self.list.is_some(),
             page: self.page.is_some(),
+            came_back: None,
         };
         self.remember_place();
         self.care.put_away();
@@ -1147,7 +1159,7 @@ impl MainWindowVm {
     ) -> bool {
         let care = CareRow {
             count: self.care.count(),
-            current: self.care.is_a_visit(),
+            current: self.care.shown.is_some_and(Apart::is_care),
             apart: self.care.shown.is_some(),
         };
         if let Some((key, _)) = &self.sidebar

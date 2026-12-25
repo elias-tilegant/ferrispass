@@ -524,7 +524,6 @@ impl Measured {
             self.edges[at] - above,
             self.edges[at + 1 + ends] + px(FOLD * unit),
         );
-        let last = (self.edges[self.items.len()] + px(ROOM * unit) - view).max(px(0.));
         let wanted = if upper < top {
             upper
         } else if lower > top + view {
@@ -544,7 +543,13 @@ impl Measured {
         } else {
             top
         };
-        wanted.clamp(px(0.), last)
+        wanted.clamp(px(0.), self.last(view))
+    }
+
+    /// How far down a list of this height goes at most.
+    fn last(&self, view: Pixels) -> Pixels {
+        let room = px(ROOM * (self.text_size / TEXT_SIZE_STANDARD));
+        (self.edges[self.items.len()] + room - view).max(px(0.))
     }
 }
 
@@ -562,6 +567,8 @@ pub(super) struct RowsPane {
     measured: Option<Measured>,
     /// The selected row has to come into view with the next frame.
     wanted: bool,
+    /// The list of before comes back with the next frame, so far down.
+    back_at: Option<Pixels>,
     /// How high the head above is, and how much it grew since the last frame.
     head: Option<Pixels>,
     grown: Pixels,
@@ -607,6 +614,7 @@ impl RowsPane {
             scroll: VirtualListScrollHandle::new(),
             measured: None,
             wanted: false,
+            back_at: None,
             head: None,
             grown: px(0.),
             #[cfg(test)]
@@ -631,9 +639,21 @@ impl RowsPane {
     /// Scrolls back to the top. What comes is another list, in which nothing
     /// was in view yet.
     pub fn begin_again(&mut self) {
-        self.wanted = false;
+        (self.wanted, self.back_at) = (false, None);
         self.measured = None;
         self.scroll.set_offset(point(px(0.), px(0.)));
+    }
+
+    /// How far down the list is.
+    pub fn top(&self) -> Pixels {
+        -self.scroll.offset().y
+    }
+
+    /// The list that was here before is here again, as far down as it was.
+    /// `moved`: another row is selected in it by now, and has to be in view.
+    pub fn come_back(&mut self, top: Pixels, moved: bool) {
+        self.begin_again();
+        (self.wanted, self.back_at) = (moved, Some(top));
     }
 
     /// The vault is gone, and what the rows said with it.
@@ -698,7 +718,10 @@ impl RowsPane {
         let (top, view) = (-self.scroll.offset().y, before - grown);
         let mut wanted = std::mem::take(&mut self.wanted);
         let mut to = top;
-        if grown != px(0.) {
+        if let Some(back) = self.back_at.take() {
+            // It was that far down under the head it has now.
+            to = back.min(measured.last(view));
+        } else if grown != px(0.) {
             wanted |= at.is_some_and(|at| measured.shows(at, top, before));
             if top > px(0.) {
                 to = (top + grown).max(px(0.));

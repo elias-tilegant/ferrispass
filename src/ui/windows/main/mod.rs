@@ -543,6 +543,7 @@ impl MainView {
         (*settled, *noticed, *rested) = (Settled::default(), Noticed::default(), true);
         (*flash, *ends, *told_ends, *rest) = Default::default();
         security.ends = None;
+        security.ways.clear();
         search.update(cx, |search, cx| search.set_value("", window, cx));
         sidebar_pane.update(cx, |sidebar, _| sidebar.forget());
         list_pane.update(cx, |list, _| list.forget());
@@ -614,6 +615,7 @@ impl MainView {
         self.vm
             .offers(open.and_then(|open| open.pane.read(cx).offered().cloned()));
         let refreshed = self.vm.refresh(self.state.read(cx), &Self::surroundings());
+        self.follow_the_way(refreshed.came_back, window, cx);
         let now = Settled {
             page: self.shown().cloned(),
             versions: self.vm.shown_versions(),
@@ -678,6 +680,7 @@ impl MainView {
             sidebar,
             list,
             page,
+            came_back: _,
         } = refreshed;
         if sidebar {
             self.rests_on_nothing();

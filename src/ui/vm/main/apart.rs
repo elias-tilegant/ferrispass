@@ -7,6 +7,9 @@
 //! work in it, and an entry of it has the page every entry has. A search leaves
 //! the page where it is: it goes through the vault, and clearing it comes back.
 //!
+//! "Back" shows what was there before as it was: the place or the other page,
+//! the search in it and the entry ([`Before`]).
+//!
 //! "Differences" is about the vault that is shown. Its rows are no entries, and
 //! one of them is always selected: there is nothing to say without one.
 //!
@@ -27,7 +30,7 @@ use gpui::SharedString;
 use super::differences::{DifferencesVm, ToDecide};
 use super::index::{Index, Indexed};
 use super::rows::{self, ApartRow, EndDoes, EntryRow, ListEnd, ListHead, ListItem, ListVm};
-use super::{Choice, EntryKey, Follow, How, MainWindowVm, SapGui, Surroundings};
+use super::{Choice, EntryKey, Follow, How, ListKey, MainWindowVm, Narrow, SapGui, Surroundings};
 use crate::app::read::{SnapshotId, VaultSession};
 use crate::app::{
     AppState, EntryInVault, FileState, HealthStamp, OpenVaultId, VaultHealth, VaultPasswords,
@@ -58,6 +61,28 @@ pub enum Apart {
     Leaving(OpenVaultId),
     /// What two copies of this vault do not agree about.
     Differences(OpenVaultId),
+}
+
+impl Apart {
+    /// Whether it is about entries that need care: "Security" and what is
+    /// behind it.
+    pub(super) fn is_care(self) -> bool {
+        matches!(self, Self::Security | Self::Leaving(_))
+    }
+}
+
+/// What a page that is no place took the place of.
+#[derive(Default)]
+pub(super) struct Before {
+    /// Another one of these pages.
+    pub(super) shown: Option<Apart>,
+    pub(super) query: String,
+    pub(super) filter: Option<Narrow>,
+    pub(super) before_search: Option<Choice>,
+    pub(super) choice: Option<Choice>,
+    /// The entry can be gone when somebody comes back, and the one next to it
+    /// in this list is selected then.
+    pub(super) list: Option<(ListKey, ListVm)>,
 }
 
 impl From<EntryInVault> for EntryKey {
@@ -91,6 +116,11 @@ pub(super) struct Care {
     /// What there is to decide. The app does not keep it yet, so there is
     /// nothing, and no way leads to the page.
     pub(super) to_decide: Option<(OpenVaultId, ToDecide)>,
+    /// The way back, from the place on. It is as long as there are pages at
+    /// most: one that is on it already is where it goes back to.
+    pub(super) before: Vec<Before>,
+    /// The window has gone back to this step of it since the last refresh.
+    pub(super) came_back: Option<usize>,
     /// Where to come back to once another vault is shown.
     pub(super) back_to: Option<(Apart, Option<EntryInVault>)>,
 }
@@ -203,9 +233,12 @@ impl PartialEq for Listed {
 impl Eq for Listed {}
 
 impl Care {
-    /// Whether somebody is at "Security", also on the page behind it.
-    pub fn is_a_visit(&self) -> bool {
-        matches!(self.shown, Some(Apart::Security | Apart::Leaving(_)))
+    /// Whether somebody is at "Security", also behind it or on a page that
+    /// leads back there.
+    fn is_a_visit(&self) -> bool {
+        let on_the_way = self.before.iter().map(|before| before.shown);
+        let mut all = on_the_way.chain([self.shown]).flatten();
+        all.any(Apart::is_care)
     }
 
     /// How many entries need care, in all open vaults.
@@ -218,6 +251,15 @@ impl Care {
         let mut changed = self.security.refresh(state, &what_is_around(around));
         changed |= self.refresh_leaving(state, around);
         changed | self.refresh_differences()
+    }
+
+    /// There is nothing to say on the page any more. Call it after a refresh.
+    pub(super) fn is_over(&self) -> bool {
+        match self.shown {
+            Some(Apart::Leaving(_)) => self.leaving.is_none(),
+            Some(Apart::Differences(_)) => self.differences.is_none(),
+            Some(Apart::Security) | None => false,
+        }
     }
 
     /// The one place that asks what there is to decide.
@@ -233,7 +275,6 @@ impl Care {
         let language = current_language();
         let Some(all) = self.to_decide(vault) else {
             // All of it is decided, here or by what came from the other side.
-            self.shown = None;
             self.differences = None;
             return true;
         };
@@ -281,7 +322,6 @@ impl Care {
         let page = after_leave::after_leave(state, vault, ABILITIES, around.now);
         let Some(page) = page else {
             // It was locked, or nobody else reads it any more.
-            self.shown = Some(Apart::Security);
             self.advised = Advised::default();
             return true;
         };
@@ -337,6 +377,8 @@ impl Care {
         self.leaving = None;
         self.differences = None;
         self.advised = Advised::default();
+        self.before.clear();
+        self.came_back = None;
         if self.back_to.is_none() {
             self.security.leave();
         }
@@ -547,6 +589,7 @@ impl MainWindowVm {
     }
 
     fn go_apart(&mut self, apart: Apart) {
+        self.keep_the_way(apart);
         self.query.clear();
         self.filter = None;
         self.before_search = None;
@@ -556,14 +599,68 @@ impl MainWindowVm {
         self.select(None);
     }
 
-    /// Escape: from an entry to the overview of its page, and from "When
-    /// someone leaves" to "Security". Returns whether there was a way back.
+    /// Keeps what `apart` takes the place of.
+    fn keep_the_way(&mut self, apart: Apart) {
+        let way = &mut self.care.before;
+        if let Some(at) = way.iter().position(|before| before.shown == Some(apart)) {
+            way.truncate(at);
+        } else if self.care.shown != Some(apart) {
+            way.push(Before {
+                shown: self.care.shown,
+                query: std::mem::take(&mut self.query),
+                filter: self.filter.take(),
+                before_search: self.before_search.take(),
+                choice: self.choice.clone(),
+                list: self.list.take(),
+            });
+        }
+    }
+
+    /// How many steps the way back has.
+    pub fn steps_back(&self) -> usize {
+        self.care.before.len()
+    }
+
+    /// Shows what was there before this page, as it was. The next refresh finds
+    /// the neighbor of an entry that is gone by now.
+    pub(super) fn step_back(&mut self) {
+        let before = self.care.before.pop().unwrap_or_else(|| Before {
+            // The window shows another vault than at the first step.
+            shown: match self.care.shown {
+                Some(Apart::Leaving(_)) => Some(Apart::Security),
+                _ => None,
+            },
+            ..Before::default()
+        });
+        if before.shown.is_some() {
+            self.care.shown = before.shown;
+            self.care.back_to = None;
+        } else {
+            self.leave_apart();
+        }
+        if self.is_searching() {
+            // The page has ended by itself behind the search, which stays. The
+            // rest is there when that is over.
+            self.before_search = before.before_search.or(before.choice);
+            return;
+        }
+        self.query = before.query;
+        self.filter = before.filter;
+        self.before_search = before.before_search;
+        self.follow = Follow::default();
+        self.select(before.choice);
+        self.list = before.list;
+        self.care.came_back = Some(self.care.before.len());
+    }
+
+    /// Escape: from an entry of "Security" or "When someone leaves" to the
+    /// overview, and from a page to what was there before it. Returns whether
+    /// there was a way back.
     pub fn go_back(&mut self) -> bool {
         match self.apart() {
-            Some(Apart::Differences(_)) => self.leave_apart(),
-            Some(apart) if self.choice.is_some() => self.go_apart(apart),
-            Some(Apart::Leaving(_)) => self.go_to_security(),
-            Some(Apart::Security) | None => return false,
+            Some(apart) if apart.is_care() && self.choice.is_some() => self.go_apart(apart),
+            Some(_) => self.step_back(),
+            None => return false,
         }
         true
     }

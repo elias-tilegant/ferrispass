@@ -8,7 +8,7 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use super::super::apart::{Advised, Differing, Leaving, Seen};
+use super::super::apart::{Advised, Before, Differing, Leaving, Seen};
 use super::super::differences::{DifferenceLine, DifferenceRow, Picture};
 use super::super::folders::Deleted;
 use super::super::versions;
@@ -731,8 +731,29 @@ impl Texts {
             differences,
             // What the two files hold, which wipes itself. The app keeps it.
             to_decide: _,
+            before,
+            came_back: _,
             back_to,
         } = care;
+        for Before {
+            shown: _,
+            query,
+            filter,
+            before_search,
+            choice,
+            list,
+        } in before
+        {
+            self.say(query);
+            self.narrow(filter);
+            for choice in choice.iter().chain(before_search) {
+                self.choice(choice);
+            }
+            if let Some((key, list)) = list {
+                self.list_key(key);
+                self.list(list);
+            }
+        }
         let page = security.vm().into_iter();
         page.flat_map(|page| said::on_the_page(page))
             .for_each(|text| self.say(text));

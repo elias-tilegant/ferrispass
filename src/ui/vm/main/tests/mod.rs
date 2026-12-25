@@ -18,6 +18,7 @@ mod page;
 mod secrets;
 mod sidebar;
 mod versions;
+mod way_back;
 
 use std::path::PathBuf;
 

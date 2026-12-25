@@ -22,7 +22,7 @@ fn asked() -> Window {
 }
 
 impl Window {
-    fn is_asked(&mut self, questions: Vec<Question>) {
+    pub(super) fn is_asked(&mut self, questions: Vec<Question>) {
         let all = ToDecide {
             questions,
             answers: HashMap::new(),
@@ -38,14 +38,14 @@ impl Window {
     }
 
     /// Something in the questions changes, here or on the other side.
-    fn decide(&mut self, change: impl FnOnce(&mut ToDecide)) {
+    pub(super) fn decide(&mut self, change: impl FnOnce(&mut ToDecide)) -> Refreshed {
         let (_, all) = self.vm.care.to_decide.as_mut().expect("the questions");
         change(all);
         all.stamp += 1;
-        self.refresh();
+        self.refresh()
     }
 
-    fn go_to_differences(&mut self) {
+    pub(super) fn go_to_differences(&mut self) {
         self.vm.go_to_differences(self.shown_vault(), None);
         self.refresh();
     }
