@@ -33,7 +33,7 @@ use gpui::{App, Context, SharedString, Window};
 
 use super::MainView;
 use super::menu::{MenuKind, Runs};
-use crate::ui::vm::main::{Does, EntryKey, Page, SidebarRow, Step, Subject, TheVersions};
+use crate::ui::vm::main::{Apart, Does, EntryKey, Page, SidebarRow, Step, Subject, TheVersions};
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::security::MainAction;
 
@@ -386,6 +386,42 @@ impl MainView {
         self.catch_up(window, cx);
         let drawn = &self.page_pane.read(cx).shown_entry;
         self.sees_the_vault(cx) && drawn.is_meant(self.the_entry().as_ref(), at)
+    }
+
+    /// Whether a key about an entry has none here and says so. The form, the
+    /// earlier versions, a folder and the page about a version are about
+    /// something else. In a vault without an entry there is none to select, and
+    /// when someone leaves, the first thing to choose is a day. Once there is
+    /// one, that page has entries to select like any other.
+    pub(super) fn wants_an_entry(&self) -> bool {
+        let hidden = self.is_editing() || self.shows_news();
+        !hidden
+            && match self.vm.page() {
+                Some(
+                    Page::NothingSelected(_)
+                    | Page::NoFavorites
+                    | Page::EmptyPlace(_)
+                    | Page::NoMatch(_),
+                ) => true,
+                Some(Page::Apart) => match self.vm.apart() {
+                    Some(Apart::Security) => true,
+                    Some(Apart::Leaving(_)) => self
+                        .vm
+                        .leaving()
+                        .is_some_and(|page| page.day.chosen.is_some() && !page.groups.is_empty()),
+                    None => false,
+                },
+                Some(Page::Entry(_) | Page::Versions(_) | Page::Folder(_) | Page::NewVault)
+                | None => false,
+            }
+    }
+
+    /// The way in for that sentence, by a press that began at `at`: somebody
+    /// could see that there is no entry. The view is up to date.
+    pub(super) fn means_no_entry(&self, at: Instant, cx: &App) -> bool {
+        let drawn = &self.page_pane.read(cx).shown_no_entry;
+        let is_there = self.wants_an_entry().then_some(&());
+        self.sees_the_vault(cx) && drawn.is_meant(is_there, at)
     }
 
     /// The way in for the two buttons at the top of a page, and for Return in
