@@ -819,8 +819,10 @@ fn up_to_the_password(app: &Another, cx: &mut TestAppContext) {
 
 /// A real vault in place of what the server of the test sends.
 pub(super) fn make_it_real(copy: &Path, name: &str) {
-    fs::create_dir_all(home()).unwrap();
     let real = home().join(format!("{name} echt.kdbx"));
+    for file in [real.as_path(), copy] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+    }
     let vault = create_vault(&real, name, String::from("ihr Passwort").into());
     drop(vault.expect("a vault"));
     fs::copy(&real, copy).unwrap();

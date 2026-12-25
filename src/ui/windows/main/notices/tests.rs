@@ -391,15 +391,18 @@ fn it_is_read_out_where_it_came(cx: &mut TestAppContext) {
 #[gpui::test]
 fn what_no_frame_has_shown_is_read_out_after_a_lock(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
-    app.with(cx, |view, window, cx| {
-        view.state.update(cx, |state, _| {
+    cx.update(|cx| {
+        app.state.update(cx, |state, _| {
             state.leave_notice("one", About::Nothing);
         });
-        view.host.notices.update(cx, |notices, cx| {
-            notices.follow(LiesOn::Ground, window, cx);
+        let notices = app.view.read(cx).host.notices.clone();
+        let hears = app.window.update(cx, |_, window, cx| {
+            notices.update(cx, |notices, cx| notices.follow(LiesOn::Ground, window, cx));
         });
+        hears.expect("the window");
         lock_all(LockReason::Menu, cx);
     });
+    cx.run_until_parked();
     assert!(read_out(&app, cx, "one"));
 }
 
