@@ -316,8 +316,8 @@ editor:
       en: Restore and save
       de: Wiederherstellen und sichern
     for_good:
-      en: The entry no longer exists, it was deleted forever. What you typed is still here.
-      de: Den Eintrag gibt es nicht mehr, er wurde endgültig gelöscht. Deine Eingabe ist noch da.
+      en: This entry was deleted forever. What you typed is still here.
+      de: Dieser Eintrag wurde endgültig gelöscht. Deine Eingabe ist noch da.
     save_as_new:
       en: Save as a new entry
       de: Als neuen Eintrag sichern
