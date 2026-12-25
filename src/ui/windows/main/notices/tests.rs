@@ -349,19 +349,40 @@ fn it_lies_under_the_sheet(cx: &mut TestAppContext) {
     assert!(says(&app, cx).is_some(), "a click elsewhere closes nothing");
 }
 
-/// VoiceOver says one as it comes, and not again on another screen or while
-/// the window is drawn anew.
+/// VoiceOver says one as it comes, and not again on another screen, back on the
+/// first one or while the window is drawn anew.
 #[gpui::test]
 fn it_is_read_out_where_it_came(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     leave(&app, cx, "one", About::Nothing);
     leave(&app, cx, "two", About::Nothing);
     assert!(read_out(&app, cx, "one") && !read_out(&app, cx, "two"));
-    app.lock(cx);
-    assert_eq!(says(&app, cx).as_deref(), Some("one"), "still there");
-    assert!(!read_out(&app, cx, "one"));
+    type Goes = fn(&App, &mut TestAppContext);
+    let ways: [(&str, Goes); 3] = [
+        ("a lock", |app, cx| app.lock(cx)),
+        ("the vault again", |app, cx| {
+            app.unlock(cx, "Home", consultant());
+            app.lock_screen_is_gone(cx);
+        }),
+        ("another lock", |app, cx| app.lock(cx)),
+    ];
+    for (what, goes) in ways {
+        goes(&app, cx);
+        assert_eq!(says(&app, cx).as_deref(), Some("one"), "{what}");
+        assert!(!read_out(&app, cx, "one"), "{what}");
+    }
     press_the_cross(&app, cx);
     assert!(read_out(&app, cx, "two"), "it comes up here");
+}
+
+/// Nobody has heard of it before the lock screen is there.
+#[gpui::test]
+fn what_came_under_another_screen_is_read_out_after_a_lock(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    another_screen(&app, cx);
+    leave(&app, cx, "one", About::Nothing);
+    app.lock(cx);
+    assert!(read_out(&app, cx, "one"));
 }
 
 /// It is the only word somebody gets of a copy, a disconnect or a lock that has

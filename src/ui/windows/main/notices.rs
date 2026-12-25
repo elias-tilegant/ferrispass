@@ -47,11 +47,11 @@ pub(crate) struct Notices {
     cross: FocusHandle,
     shows: FocusHandle,
     removes: FocusHandle,
-    /// The number of the first notice that waits, once it was shown, and the
-    /// screen it came on. None after it has made room for an answer: it is
-    /// not new when it is back.
-    came: Option<(u64, Option<LiesOn>)>,
-    /// The number of the last of those that a frame has shown.
+    /// The screen on which the first notice that waits is new. None once it was
+    /// read and has made room for an answer or was on another screen: it is not
+    /// new when it is back.
+    new_on: Option<LiesOn>,
+    /// The number of the last notice of the state that a frame has shown.
     read: Option<u64>,
     /// The answer to what somebody has just done, before every notice.
     answer: Option<Notice>,
@@ -101,7 +101,7 @@ impl Notices {
             cross: cx.focus_handle(),
             shows: cx.focus_handle(),
             removes: cx.focus_handle(),
-            came: None,
+            new_on: None,
             read: None,
             answer: None,
             answers: 0,
@@ -147,9 +147,7 @@ impl Notices {
             return;
         }
         self.forget_the_answer();
-        // What was read stays read, whatever lies on the screen by now.
-        let was_read = self.came.filter(|(number, _)| self.read == Some(*number));
-        self.came = was_read.map(|(number, _)| (number, None));
+        self.new_on = None;
         self.answer = words.map(|text| {
             self.answers += 1;
             Notice {
@@ -250,10 +248,10 @@ impl Notices {
     ) -> bool {
         let waits = self.state.read(cx).notice();
         let waits = waits.map(|(notice, _)| notice.number);
-        if self.came.map(|(number, _)| number) != waits {
-            let first = self.first(on, cx).map(|(notice, _)| notice.number);
-            let shown = first.filter(|_| first == waits);
-            self.came = shown.map(|number| (number, Some(on)));
+        if self.read != waits {
+            self.new_on = Some(on);
+        } else if self.new_on != Some(on) {
+            self.new_on = None;
         }
         let Some((notice, _)) = self.first(on, cx) else {
             return self.has_the_keyboard(window, cx);
@@ -317,7 +315,7 @@ impl Notices {
         // they are the answer to a press.
         let (id, name) = (("notice", number), tr!("notice.name"));
         let slip = Slip::new(id, on, name, notice.text.clone(), tool)
-            .read_out(is_answer || notices.came == Some((number, Some(on))))
+            .read_out(is_answer || notices.new_on == Some(on))
             .verb(verb(this, on, &notice.about, cx))
             .count((waiting > 1).then(|| tr!("notice.count", count = waiting)))
             .track_focus(&notices.focus);
