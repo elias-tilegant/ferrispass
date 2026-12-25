@@ -953,6 +953,43 @@ fn a_move_with_a_time_far_ahead_is_asked_about() {
     assert_eq!(merged.entry(id).expect("it").parent().id(), three);
 }
 
+/// Both know the move of the other one. The one that has gone on from there has
+/// the last word, also if its clock is behind.
+#[test]
+fn who_has_moved_it_once_more_wins_with_a_clock_that_is_behind() {
+    let (mut base, id) = vault();
+    let root = base.root().id();
+    let other = base.root_mut().add_group().id();
+    let mut it = base.group_mut(other).expect("it");
+    it.times.last_modification = Some(at(0));
+    it.times.location_changed = Some(at(0));
+    drop(it);
+    let mut theirs = base;
+    relocate(&mut theirs, id, 5, other);
+    relocate(&mut theirs, id, 8, root);
+    let mut ours = theirs.clone();
+    relocate(&mut ours, id, 5, other);
+    let merged = without_a_word(&ours, &theirs, id);
+    assert_eq!(merged.entry(id).expect("it").parent().id(), other);
+}
+
+/// A move nobody believes has lost against one that can be seen. When that day
+/// has come it does not come back.
+#[test]
+fn a_move_that_has_lost_does_not_win_when_its_day_has_come() {
+    let (base, id) = vault();
+    let root = base.root().id();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    let bin = trash(&ours);
+    relocate(&mut ours, id, FAR_AHEAD, bin);
+    relocate(&mut theirs, id, 5, root);
+    let place = |db: &Database| db.entry(id).expect("it").parent().id();
+    let merged = without_a_word(&ours, &theirs, id);
+    assert_eq!(place(&merged), root);
+    let _clock = At::minute(FAR_AHEAD + 20);
+    assert_eq!(place(&without_a_word(&ours, &merged, id)), root);
+}
+
 /// Thrown away here, moved there, and nothing says which was last.
 #[test]
 fn what_one_side_can_see_stays_where_it_can_be_seen() {

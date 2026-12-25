@@ -555,3 +555,34 @@ fn apply_diff(ours: &Database, theirs: &Database) -> Database {
     assert_eq!(report.questions(), []);
     apply(ours, theirs, &Answers::default(), &report).expect("the merge")
 }
+
+/// What a time has settled is not asked about, because something else is.
+#[test]
+fn a_note_that_time_has_settled_is_not_asked_about_with_the_password() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    for (db, minute, value) in [(&mut ours, 5, "ours"), (&mut theirs, 6, "theirs")] {
+        change(db, id, minute, |entry| {
+            entry.set_protected(fields::PASSWORD, value);
+            entry.set_unprotected(fields::NOTES, value);
+        });
+    }
+    let open = StillOpen::new(ours, theirs, id);
+    assert_eq!(whats(&open.first), [What::Password]);
+    open.is_as_before("with a note");
+}
+
+/// Of a question nobody has answered only the id is written down. An icon is
+/// not worth a question then either.
+#[test]
+fn an_icon_is_not_asked_about_after_a_start_of_the_app() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    for (db, minute, value, icon) in [(&mut ours, 5, "ours", 3), (&mut theirs, 6, "theirs", 4)] {
+        set(db, id, minute, fields::URL, value);
+        db.entry_mut(id).expect("it").set_icon_builtin(icon);
+    }
+    let known = Known::new(None, [(Thing::Entry(id.uuid()), CONTENT)]);
+    let question = asked(&ours, &theirs, &known);
+    assert_eq!(whats(&question), [What::Website]);
+}

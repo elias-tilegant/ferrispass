@@ -463,3 +463,103 @@ fn what_is_open_here_is_asked_about_although_the_deletion_names_it() {
     assert_eq!(diff(&ours, &gone).questions(), []);
     assert!(asked(&ours, &gone, &known).deleted.is_some());
 }
+
+/// Another program has deleted it, after somebody else has only moved it.
+#[test]
+fn a_move_since_the_last_exchange_is_asked_about_when_nothing_says_what_was_known() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    let root = ours.root().id();
+    let mut entry = ours.entry_mut(id).expect("it");
+    entry.move_to(root).expect("a folder");
+    entry.times.location_changed = Some(at(5));
+    drop(entry);
+    delete_elsewhere(&mut theirs, id, 7);
+    let known = |minute| Known {
+        together: Some(at(minute)),
+        ..Known::default()
+    };
+    assert!(asked(&ours, &theirs, &known(2)).deleted.is_some());
+    assert_eq!(compare(&ours, &theirs, &known(6)).questions(), []);
+}
+
+/// The clock of the Mac that has changed it can be behind the one that dated
+/// the last exchange.
+#[test]
+fn a_change_by_a_clock_that_is_behind_is_not_deleted_without_a_word() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    delete_elsewhere(&mut ours, id, 40);
+    set(&mut theirs, id, 25, fields::PASSWORD, "new");
+    let known = |minute| Known {
+        together: Some(at(minute)),
+        ..Known::default()
+    };
+    let is_asked = |known: Known| {
+        let report = compare(&ours, &theirs, &known);
+        !report.questions().is_empty()
+    };
+    assert!(is_asked(known(30)));
+    assert!(!is_asked(known(36)));
+}
+
+/// They would push all the others out.
+#[test]
+fn a_record_with_a_time_no_calendar_has_counts_for_nothing() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    set(&mut ours, id, 5, fields::PASSWORD, "second");
+    delete_for_good(&mut theirs, id, 7);
+    for at in 0..1_000 {
+        let key = format!("FerrisPass.Deleted.{}.{}", id.uuid(), i64::MAX - at);
+        let item = CustomDataItem {
+            value: Some(CustomDataValue::String("version 1 moved 1".into())),
+            last_modification_time: None,
+        };
+        theirs.meta.custom_data.insert(key, item);
+    }
+    let merged = answered(&ours, &theirs, &Known::default(), Side::Local);
+    let real = format!(
+        "FerrisPass.Deleted.{}.{}",
+        id.uuid(),
+        at(7).and_utc().timestamp()
+    );
+    assert!(merged.meta.custom_data.contains_key(&real));
+}
+
+/// One has kept a folder that was deleted elsewhere, another one has agreed to
+/// that. Those are two opposite answers, as with an entry.
+#[test]
+fn to_keep_a_folder_and_to_delete_it_are_asked_about() {
+    let (mut base, id) = vault();
+    let (bin, work, root) = (trash(&base), folder(&base, "Work"), base.root().id());
+    base.entry_mut(id).expect("it").move_to(root).expect("it");
+    let to = base.root_mut().add_group().id();
+    let mut it = base.group_mut(to).expect("it");
+    it.times.last_modification = Some(at(0));
+    it.times.location_changed = Some(at(0));
+    drop(it);
+    let mut gone = base.clone();
+    let record = deleted::Record::of_folder(&gone.group(work).expect("it"), at(8));
+    gone.group_mut(work).expect("it").remove();
+    gone.deleted_objects.insert(work.uuid(), Some(at(8)));
+    deleted::note(&mut gone, [(work.uuid(), record)]);
+    let mut folder = base.group_mut(work).expect("it");
+    folder.move_to(to).expect("it");
+    folder.times.location_changed = Some(at(5));
+    drop(folder);
+    let question = asked(&base, &gone, &Known::default());
+    assert!(question.deleted.is_some());
+    let [kept, went] = [(20, Side::Local), (30, Side::Remote)].map(|(minute, side)| {
+        let _clock = At::minute(minute);
+        answered(&base, &gone, &Known::default(), side)
+    });
+    let above = |db: &Database| {
+        let folder = db.group(work).expect("the folder");
+        folder.parent().expect("a folder").id()
+    };
+    assert_eq!([above(&kept), above(&went)], [to, bin]);
+    let _clock = At::minute(40);
+    let question = asked(&kept, &went, &Known::default());
+    assert_eq!(question.thing, Thing::Folder(work.uuid()));
+}

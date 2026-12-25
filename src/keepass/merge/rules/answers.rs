@@ -455,3 +455,87 @@ fn what_nobody_can_read_does_not_go_back_and_forth() {
     let mut keys = versions.flat_map(|version| version.custom_data.clone().into_keys());
     assert_eq!(keys.find(|key| key.starts_with("FerrisPass.")), None);
 }
+
+/// Two people have answered a question about the password in two ways. What only
+/// one of them has changed since is no part of that.
+#[test]
+fn what_two_answers_have_in_common_is_not_asked_about() {
+    let (ours, theirs, id) = two_passwords(None);
+    let here = answered_at(20, &ours, &theirs, Side::Local);
+    let mut there = answered_at(30, &ours, &theirs, Side::Remote);
+    change(&mut there, id, 40, |entry| {
+        entry.set_protected("PIN", "1234")
+    });
+    for (one, two) in [(&here, &there), (&there, &here)] {
+        let question = asked(one, two, &NOBODY_KNOWS());
+        assert_eq!(whats(&question), [What::Password]);
+    }
+}
+
+/// Two answers about the password that are not about the same two. The code was
+/// the same in all of what the one had to choose from, so it is no answer about
+/// that.
+#[test]
+fn an_answer_says_nothing_about_what_was_the_same() {
+    let (mut base, id) = vault();
+    let mut entry = base.entry_mut(id).expect("it");
+    entry.set_protected("PIN", "1234");
+    drop(entry);
+    let [mut one, mut two, mut three] = [base.clone(), base.clone(), base];
+    set(&mut one, id, 5, fields::PASSWORD, "one");
+    change(&mut two, id, 10, |entry| {
+        entry.set_protected(fields::PASSWORD, "two");
+        entry.set_protected("PIN", "5678");
+    });
+    set(&mut three, id, 4, fields::PASSWORD, "three");
+    let here = answered_at(20, &one, &three, Side::Local);
+    let there = answered_at(30, &two, &three, Side::Local);
+    for (one, two) in [(&here, &there), (&there, &here)] {
+        let question = asked(one, two, &NOBODY_KNOWS());
+        assert_eq!(whats(&question), [What::Password]);
+    }
+}
+
+/// Two versions of one second, and somebody has taken one of them on each of
+/// two devices. Both answers sound the same, and there are two versions of the
+/// next second. Who decides between those has decided against both.
+#[test]
+fn an_answer_about_two_versions_of_one_second_counts_when_one_has_made_room() {
+    let (mut base, id) = vault();
+    base.meta.history_max_items = Some(1);
+    let (mut ours, mut theirs) = (base.clone(), base);
+    set(&mut ours, id, 5, fields::PASSWORD, "ours");
+    set(&mut theirs, id, 5, fields::PASSWORD, "theirs");
+    let here = answered_at(20, &ours, &theirs, Side::Local);
+    let there = answered_at(30, &ours, &theirs, Side::Remote);
+    for side in [Side::Local, Side::Remote] {
+        let last = answered_at(40, &here, &there, side);
+        for before in [&here, &there] {
+            for (one, two) in [(&last, before), (before, &last)] {
+                assert_eq!(diff(one, two).questions(), [], "{side:?}");
+            }
+            let there = without_a_word(before, &last, id);
+            let password = |db: &Database| value(db, id, fields::PASSWORD);
+            assert_eq!(password(&there), password(&last));
+        }
+    }
+}
+
+/// Somebody has taken a password here, and this vault keeps no versions. So only
+/// the answer still names what the other side has gone on from. The new one from
+/// there can have been here since, and somebody can have gone back.
+#[test]
+fn a_password_an_answer_only_names_is_no_proof() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    set(&mut ours, id, 10, fields::PASSWORD, "taken");
+    set(&mut theirs, id, 5, fields::PASSWORD, "refused");
+    let mut theirs = answered_at(15, &theirs, &ours, Side::Remote);
+    change(&mut theirs, id, 30, |entry| {
+        entry.tags.push("Favorite".into())
+    });
+    theirs.entry_mut(id).expect("it").history = None;
+    set(&mut ours, id, 20, fields::PASSWORD, "newer");
+    let question = asked(&ours, &theirs, &NOBODY_KNOWS());
+    assert_eq!(whats(&question), [What::Password]);
+}

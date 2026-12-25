@@ -406,3 +406,74 @@ fn what_stays_is_counted_in_the_order_the_merge_makes() {
         assert_eq!(passwords_before(&merged, id), ["three", "two"]);
     }
 }
+
+/// Another program has given one copy another time, and its earlier versions are
+/// gone. What the two hold still says who has changed something.
+#[test]
+fn without_a_common_time_what_they_hold_says_who_was_last() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    set(&mut ours, id, 5, fields::NOTES, "a new note");
+    theirs.entry_mut(id).expect("it").times.last_modification = Some(at(9));
+    let merged = without_a_word(&ours, &theirs, id);
+    assert_eq!(value(&merged, id, fields::NOTES), "a new note");
+}
+
+/// Both have held both, in another order. That says nothing, so the time does.
+#[test]
+fn two_lists_with_no_common_time_and_another_order_go_by_the_later_time() {
+    let (base, id) = vault();
+    let of = |[first, second]: [(i64, &str); 2]| {
+        let mut db = base.clone();
+        let mut entry = db.entry_mut(id).expect("it");
+        entry.set_unprotected(fields::NOTES, first.1);
+        entry.times.last_modification = Some(at(first.0));
+        drop(entry);
+        set(&mut db, id, second.0, fields::NOTES, second.1);
+        db
+    };
+    let ours = of([(1, "one"), (2, "two")]);
+    let theirs = of([(3, "two"), (4, "one")]);
+    let merged = without_a_word(&ours, &theirs, id);
+    assert_eq!(value(&merged, id, fields::NOTES), "one");
+}
+
+/// The library refuses two entries that hold the same with one time and are
+/// written in two ways. Both devices take the same one of the two.
+#[test]
+fn two_ways_to_write_the_same_become_one() {
+    let (base, id) = vault();
+    let (ours, mut theirs) = (base.clone(), base);
+    let mut entry = theirs.entry_mut(id).expect("it");
+    entry.set_unprotected(fields::NOTES, "");
+    drop(entry);
+    let names = |db: &Database| {
+        let entry = db.entry(id).expect("it");
+        let names: BTreeSet<String> = entry.fields.keys().cloned().collect();
+        names
+    };
+    assert!(names(&ours) != names(&theirs));
+    let merged = without_a_word(&ours, &theirs, id);
+    let there = without_a_word(&theirs, &ours, id);
+    assert_eq!(names(&merged), names(&there));
+}
+
+/// Nothing says who has it from whom, so the field is asked about. Whoever takes
+/// it takes it hidden.
+#[test]
+fn a_hidden_field_only_one_side_has_is_asked_about_with_its_cover() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    change(&mut ours, id, 5, |entry| entry.set_protected("PIN", "1234"));
+    set(&mut theirs, id, 6, fields::NOTES, "a note");
+    for db in [&mut ours, &mut theirs] {
+        db.entry_mut(id).expect("it").history = None;
+    }
+    let question = asked(&ours, &theirs, &Known::default());
+    assert_eq!(whats(&question), [What::Own("PIN".into())]);
+    let merged = answered(&ours, &theirs, &Known::default(), Side::Local);
+    let entry = merged.entry(id).expect("it");
+    assert!(entry.fields.get("PIN").expect("it").is_protected());
+    let merged = answered(&ours, &theirs, &Known::default(), Side::Remote);
+    assert!(merged.entry(id).expect("it").get("PIN").is_none());
+}

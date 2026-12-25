@@ -523,6 +523,24 @@ mod tests {
         assert_eq!(again, both);
     }
 
+    /// An older answer had to make room here. That it is not there says
+    /// nothing. With room left it would.
+    #[test]
+    fn an_answer_that_had_to_make_room_is_not_missing() {
+        let of = |times: &[i64]| {
+            let mut answered = Answered::default();
+            for at in times {
+                let text = format!("took {} against {}", at - 1, at - 2);
+                answered.read(&PluginData::from([(format!("{KEY}{at}"), item(&text))]));
+            }
+            answered.keep_the_latest();
+            answered
+        };
+        let older = of(&[100, 200]);
+        assert!(of(&[200, 300, 400, 500, 600]).knows_all_of(&older));
+        assert!(!of(&[200, 300, 400, 500]).knows_all_of(&older));
+    }
+
     /// Whoever can write the file can write anything here.
     #[test]
     fn a_marker_somebody_has_made_up_costs_nothing() {
