@@ -25,7 +25,7 @@ use super::answered::{Answer, Answered, Given, seconds};
 use super::common::told;
 use super::parts::parts;
 use super::question::{Known, Thing};
-use super::{Contents, MAX_CLOCK_SKEW, Side};
+use super::{Contents, MAX_CLOCK_SKEW, Side, is_future_dated};
 use crate::keepass::document::group_is_within;
 use crate::keepass::history;
 
@@ -468,7 +468,10 @@ impl Search<'_> {
         if news.is_any() || is_open || records.as_ref().is_some_and(is_against) {
             return Some(Fate::Asked(news));
         }
-        (records.is_some() && moved > Some(at)).then_some(Fate::Goes)
+        // A name that was changed after the deletion keeps the folder. One by a
+        // clock that was ahead would do that wherever the folder still is.
+        let changed = told(folder.times.last_modification).filter(|time| is_future_dated(*time));
+        (records.is_some() && moved.max(changed) > Some(at)).then_some(Fate::Goes)
     }
 
     fn entry(
@@ -510,6 +513,8 @@ impl Search<'_> {
                 return Some(Fate::Stays);
             }
         } else {
+            // Also if the deletion names this version. It names a time, and two
+            // versions that are asked about can have been made in one second.
             let is_open = self.known.open_about(&Thing::Entry(id)).is_any();
             let is_against = |records: &Records<'_>| records.are_against(&answered);
             if news.is_any() || is_open || records.as_ref().is_some_and(is_against) {
@@ -678,7 +683,11 @@ pub(super) fn go(sides: [&mut Database; 2], gone: &Gone) {
         }
         Item::Folder(id) => {
             if let Some(mut folder) = holder.group_mut(id) {
-                folder.times.location_changed = Some(gone.at);
+                let times = &mut folder.times;
+                times.location_changed = Some(gone.at);
+                if times.last_modification.is_some_and(is_future_dated) {
+                    times.last_modification = Some(gone.at);
+                }
             }
         }
     }
@@ -704,7 +713,7 @@ pub(super) fn keep(sides: [&mut Database; 2], gone: &Gone, is_dated: bool) {
     for (item, at) in gone.items() {
         // A time nobody believes is not taken over.
         let is_older = |time: Option<NaiveDateTime>| {
-            !super::is_future_dated(at) && told(time).is_none_or(|time| time <= at)
+            !is_future_dated(at) && told(time).is_none_or(|time| time <= at)
         };
         let after = Some(at + chrono::TimeDelta::seconds(1));
         match item {

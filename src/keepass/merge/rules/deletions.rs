@@ -221,3 +221,245 @@ fn what_was_taken_out_before_the_last_exchange_and_sent_after_it_is_asked_about(
     delete_for_good(&mut gone, id, 61);
     assert_eq!(compare(&gone, &before, &known).questions(), []);
 }
+
+/// A folder with everything in it, as the vault does it.
+fn delete_folder_for_good(db: &mut Database, id: GroupId, minute: i64) {
+    let folder = db.group(id).expect("the folder");
+    let mut records = vec![(id.uuid(), deleted::Record::of_folder(&folder, at(minute)))];
+    let entries: Vec<EntryId> = folder.entries().map(|entry| entry.id()).collect();
+    for entry in entries {
+        let record = deleted::Record::of_entry(&db.entry(entry).expect("it"), at(minute));
+        records.push((entry.uuid(), record.with_its_folder()));
+        delete_elsewhere(db, entry, minute);
+    }
+    db.group_mut(id).expect("the folder").remove();
+    db.deleted_objects.insert(id.uuid(), Some(at(minute)));
+    deleted::note(db, records);
+}
+
+/// Taken out of a folder by a program that does not date a move. The folder was
+/// deleted for good without the trash. Or it was thrown away and taken out
+/// again as well, and there is nothing in the trash any more.
+#[test]
+fn what_was_taken_out_of_a_folder_does_not_go_with_it() {
+    for is_thrown_away in [false, true] {
+        let (mut base, id) = vault();
+        let (bin, root, work) = (trash(&base), base.root().id(), folder(&base, "Work"));
+        if is_thrown_away {
+            relocate_folder(&mut base, work, 4, bin);
+        }
+        let (mut ours, mut gone) = (base.clone(), base);
+        ours.entry_mut(id).expect("it").move_to(root).expect("it");
+        if is_thrown_away {
+            relocate_folder(&mut ours, work, 5, root);
+            set(&mut ours, id, 6, fields::PASSWORD, "first");
+        }
+        delete_folder_for_good(&mut gone, work, 8);
+        let report = diff(&ours, &gone);
+        let questions = report.questions().iter();
+        let about_it: Vec<_> = questions
+            .filter(|question| question.thing == Thing::Entry(id.uuid()))
+            .collect();
+        assert_eq!(about_it.len(), 1, "{is_thrown_away}");
+        assert!(about_it[0].deleted.expect("a deletion").is_moved);
+        let kept = answered(&ours, &gone, &Known::default(), Side::Local);
+        assert_eq!(kept.entry(id).expect("it").parent().id(), root);
+    }
+}
+
+/// One has decided to keep it and one that it goes, each on a device of its
+/// own. Neither wins by its clock, and nothing is in the trash of a vault that
+/// has none.
+#[test]
+fn to_keep_it_and_to_delete_it_are_asked_about() {
+    for has_a_trash in [true, false] {
+        for keeps_first in [true, false] {
+            let (mut base, id) = vault();
+            base.meta.recyclebin_enabled = Some(has_a_trash);
+            let mut gone = base.clone();
+            set(&mut base, id, 5, fields::PASSWORD, "second");
+            delete_for_good(&mut gone, id, 8);
+            let (first, second) = if keeps_first {
+                (Side::Local, Side::Remote)
+            } else {
+                (Side::Remote, Side::Local)
+            };
+            let decided = [(20, first), (30, second)].map(|(minute, side)| {
+                let _clock = At::minute(minute);
+                (side, answered(&base, &gone, &Known::default(), side))
+            });
+            let of = |wanted: Side| {
+                let mut every = decided.iter();
+                &every.find(|(side, _)| *side == wanted).expect("one").1
+            };
+            let (kept, went) = (of(Side::Local), of(Side::Remote));
+            let _clock = At::minute(40);
+            let question = asked(kept, went, &Known::default());
+            assert_eq!(question.deleted.is_some(), !has_a_trash);
+            for side in [Side::Local, Side::Remote] {
+                let _clock = At::minute(50);
+                let merged = answered(kept, went, &Known::default(), side);
+                for before in [kept, went] {
+                    assert_eq!(diff(&merged, before).questions(), [], "{side:?}");
+                }
+                let is_there = merged.entry(id).is_some();
+                assert_eq!(is_there, has_a_trash || side == Side::Local);
+            }
+        }
+    }
+}
+
+/// The other side has turned the trash off. The question says what happens
+/// then, and that is what happens.
+#[test]
+fn a_question_says_whether_it_goes_to_the_trash_or_for_good() {
+    for (turned, is_on_here) in [(5, true), (5, false), (-5, true)] {
+        let (mut ours, id) = vault();
+        let mut gone = ours.clone();
+        ours.meta.recyclebin_enabled = Some(is_on_here);
+        gone.meta.recyclebin_enabled = Some(!is_on_here);
+        gone.meta.recyclebin_changed = Some(at(turned));
+        set(&mut ours, id, 6, fields::PASSWORD, "second");
+        delete_for_good(&mut gone, id, 8);
+        let question = asked(&ours, &gone, &Known::default());
+        let deletion = question.deleted.expect("a deletion");
+        let merged = answered(&ours, &gone, &Known::default(), Side::Remote);
+        assert_eq!(deletion.to_trash, merged.entry(id).is_some(), "{turned}");
+        assert_eq!(deletion.to_trash, is_on_here == (turned < 0));
+    }
+}
+
+/// Moved by a device whose clock is a day ahead, and deleted by one that knew
+/// where it was. The later time does not bring it back.
+#[test]
+fn a_move_the_deletion_knew_does_not_save_an_entry() {
+    let ahead = 5 * 24 * 60;
+    for changed in [0, ahead] {
+        let (mut base, id) = vault();
+        let root = base.root().id();
+        let mut entry = base.entry_mut(id).expect("it");
+        entry.move_to(root).expect("it");
+        entry.times.last_modification = Some(at(changed));
+        entry.times.location_changed = Some(at(ahead + 5));
+        let mut gone = base.clone();
+        delete_for_good(&mut gone, id, 10);
+        assert!(without_a_word(&base, &gone, id).entry(id).is_none());
+    }
+}
+
+/// Everything up to the epoch says nothing. So nobody has the later one of two
+/// such times, and a password is asked about.
+#[test]
+fn times_up_to_the_epoch_say_nothing() {
+    let time = |seconds| chrono::DateTime::from_timestamp(seconds, 0).map(|it| it.naive_utc());
+    let years = 365 * 24 * 60 * 60;
+    for [before, after] in [[-2 * years, -years], [-years, 0], [0, 0]] {
+        let (mut base, id) = vault();
+        base.entry_mut(id).expect("it").times.last_modification = time(before);
+        let mut ours = base.clone();
+        set(&mut ours, id, 0, fields::PASSWORD, "second");
+        ours.entry_mut(id).expect("it").times.last_modification = time(after);
+        for (here, there, side) in [(&ours, &base, Side::Local), (&base, &ours, Side::Remote)] {
+            let report = diff(here, there);
+            assert_eq!(report.questions().len(), 1, "{before} {after}");
+            let merged = answered(here, there, &Known::default(), side);
+            assert_eq!(value(&merged, id, fields::PASSWORD), "second");
+            let changed = merged.entry(id).expect("it").times.last_modification;
+            assert!(changed > time(0), "it has a time now");
+        }
+    }
+}
+
+/// Somebody agrees that a folder goes for good. Each thing in it is deleted
+/// after all times it has, or a device with the later time brings it back. A
+/// time nobody believes does not hide one that is a few minutes ahead.
+#[test]
+fn everything_in_a_folder_is_deleted_after_its_own_times() {
+    for has_a_trash in [false, true] {
+        let (mut base, id) = vault();
+        base.meta.recyclebin_enabled = Some(has_a_trash);
+        let work = folder(&base, "Work");
+        let inner = base.group_mut(work).expect("it").add_group().id();
+        let (now, soon) = (4 * 24 * 60, 4 * 24 * 60 + 5);
+        let _clock = At::minute(now);
+        let mut gone = base.clone();
+        gone.group_mut(work).expect("it").remove();
+        for id in [id.uuid(), work.uuid(), inner.uuid()] {
+            gone.deleted_objects.insert(id, Some(at(10)));
+        }
+        base.group_mut(inner).expect("it").times.location_changed = Some(at(soon));
+        base.group_mut(inner).expect("it").times.last_modification = Some(at(soon));
+        let mut outer = base.group_mut(work).expect("it");
+        outer.times.last_modification = Some(at(now + 24 * 60));
+        outer.times.location_changed = Some(at(soon));
+        set(&mut base, id, soon, fields::NOTES, "a note");
+        let known = Known::new(Some(at(3)), []);
+        let merged = answered(&base, &gone, &known, Side::Remote);
+        if has_a_trash {
+            let above = merged.group(work).expect("it");
+            assert!(above.times.location_changed > Some(at(soon)));
+            assert_eq!(above.parent().expect("a folder").id(), trash(&merged));
+        } else {
+            for id in [id.uuid(), work.uuid(), inner.uuid()] {
+                let deleted = merged.deleted_objects.get(&id).copied().flatten();
+                assert!(deleted > Some(at(soon)), "{deleted:?}");
+            }
+        }
+        // Who still has it as it was takes that over.
+        let report = compare(&base, &merged, &known);
+        assert_eq!(report.questions(), []);
+        let there = apply(&base, &merged, &Answers::default(), &report).expect("the merge");
+        let above = there.entry(id).map(|entry| entry.parent().id());
+        assert_eq!(above, has_a_trash.then_some(work));
+        let is_away = there.group(work).is_none_or(|folder| {
+            let above = folder.parent().map(|above| above.id());
+            above == Some(trash(&there))
+        });
+        assert!(is_away);
+    }
+}
+
+/// Two questions nobody needs: about a move out of the trash both sides know
+/// of, and about one that another program has made.
+#[test]
+fn what_the_deletion_knew_is_not_asked_about() {
+    // Taken out of the trash long before, and thrown away again.
+    let (mut base, id) = vault();
+    let (bin, root) = (trash(&base), base.root().id());
+    relocate(&mut base, id, 1, bin);
+    relocate(&mut base, id, 2, root);
+    for is_thrown_away in [false, true] {
+        let mut gone = base.clone();
+        if is_thrown_away {
+            relocate(&mut gone, id, 7, bin);
+        }
+        delete_for_good(&mut gone, id, 8);
+        assert!(without_a_word(&base, &gone, id).entry(id).is_none());
+    }
+
+    // KeePassXC dates a move and leaves no version of it.
+    let (base, id) = vault();
+    let mut gone = base.clone();
+    let mut entry = gone.entry_mut(id).expect("it");
+    entry.move_to(trash(&base)).expect("the trash");
+    entry.times.location_changed = Some(at(5));
+    delete_for_good(&mut gone, id, 8);
+    assert!(without_a_word(&base, &gone, id).entry(id).is_none());
+}
+
+/// The other device had both passwords, took one and deleted the entry then. It
+/// says so by a time. If both were made in one second, that is the time of its
+/// own as well, and it can have never seen this one.
+#[test]
+fn what_is_open_here_is_asked_about_although_the_deletion_names_it() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    set(&mut ours, id, 5, fields::PASSWORD, "ours");
+    set(&mut theirs, id, 6, fields::PASSWORD, "theirs");
+    let mut known = Known::default();
+    known.keep(&compare(&ours, &theirs, &known));
+    let mut gone = answered(&theirs, &ours, &Known::default(), Side::Local);
+    delete_for_good(&mut gone, id, 30);
+    assert_eq!(diff(&ours, &gone).questions(), []);
+    assert!(asked(&ours, &gone, &known).deleted.is_some());
+}
