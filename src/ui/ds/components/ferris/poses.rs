@@ -323,7 +323,7 @@ pub(super) fn moved_house(at: f32) -> Vec<Part> {
         ..Together::REST
     };
     let mut picture = vec![
-        (Sprite::Legs, Place::lifted(FLOOR)),
+        (Sprite::Legs, Place::lifted(FLOOR + body * 0.5)),
         (
             Sprite::LegLeft,
             Place::lifted(FLOOR + body * 0.5).turned(-LEGS_OUT),
@@ -345,15 +345,33 @@ pub(super) fn moved_house(at: f32) -> Vec<Part> {
 /// How far the broom leans to him.
 const LEANS: f32 = -13.0;
 
+/// The size of the broom beside him.
+const BROOM: f32 = 0.88;
+/// Where its bristles end on the left and on the right.
+const BRISTLES: [(f32, f32); 2] = [(303.0, 741.0), (485.0, 782.0)];
+
 /// He has swept, and looks at where.
 pub(super) fn sweeps(at: f32) -> Vec<Part> {
     let stroke = 9.0 * swing(at, 2.0, SWEEP.as_millis() as f32);
     let (x, y, turn) = (SHOULDER_RIGHT.0, 560.0, -96.0 + stroke);
     let (claw_x, claw_y) = turned(75.7, 162.0, turn);
+    let (claw_x, claw_y) = (x + claw_x, y + claw_y);
     let (middle_x, middle_y) = Sprite::BroomStick.middle();
-    let broom = Place::at(x + claw_x - middle_x, y + claw_y - middle_y)
-        .turned(LEANS + 1.6 * stroke)
-        .scaled(0.88, 0.88);
+    // The stick slides through his claw, so that the bristles stay on the
+    // floor however far it leans.
+    let leans = LEANS + 1.6 * stroke;
+    let reaches = BRISTLES
+        .map(|(x, y)| turned((x - middle_x) * BROOM, (y - middle_y) * BROOM, leans).1)
+        .into_iter()
+        .fold(f32::MIN, f32::max);
+    let (sin, cos) = leans.to_radians().sin_cos();
+    let slides = (GROUND - claw_y - reaches) / cos;
+    let broom = Place::at(
+        claw_x - slides * sin - middle_x,
+        claw_y + slides * cos - middle_y,
+    )
+    .turned(leans)
+    .scaled(BROOM, BROOM);
     let mut picture = standing().to_vec();
     picture.extend([
         arm(Side::Left, SHOULDER_LEFT.0, 571.0, 112.0),
@@ -909,8 +927,8 @@ mod tests {
         }
     }
 
-    /// The broom is in his claw, and its bristles are on the floor while he
-    /// stands still.
+    /// The stick goes through his claw and the bristles stay on the floor, at
+    /// rest and all the way: never through the line he stands on.
     #[test]
     fn the_broom_is_in_the_claw_and_on_the_floor() {
         for at in 0..SWEEP.as_millis() as u32 {
@@ -919,16 +937,21 @@ mod tests {
             let closes = (middle_x - 174.6 + 75.7, middle_y - 13.5 + 162.0);
             let claw = seen(part(&picture, Sprite::ArmRight), closes);
             let stick = part(&picture, Sprite::BroomStick);
-            let grip = seen(stick, Sprite::BroomStick.middle());
-            assert!(apart(claw, grip) < 0.1, "at {at}");
+            let (top, end) = (seen(stick, (400.0, 87.0)), seen(stick, (400.0, 610.0)));
+            let whole = apart(top, end);
+            let around = apart(top, claw) + apart(claw, end) - whole;
+            assert!(around < 0.1, "at {at}: {around} beside the claw");
             for sprite in [Sprite::BroomHead, Sprite::BroomBand] {
                 assert_eq!(part(&picture, sprite).1, stick.1, "{sprite:?} at {at}");
             }
-        }
-        let bristles = part(&sweeps(0.0), Sprite::BroomHead);
-        for end in [(306.5, 742.0), (383.0, 759.5), (480.0, 782.0)] {
-            let (_, y) = seen(bristles, end);
-            assert!((y - GROUND).abs() < 10.0, "{end:?} ends at {y}");
+            let ends = [(306.5, 742.0), (383.0, 759.5), (480.0, 782.0)];
+            let ends = ends.map(|end| seen(part(&picture, Sprite::BroomHead), end).1);
+            let lowest = ends.into_iter().fold(f32::MIN, f32::max);
+            assert!((lowest - GROUND).abs() < 5.0, "at {at}: {lowest}");
+            if at == 0 {
+                let flat = ends.into_iter().all(|y| (y - GROUND).abs() < 10.0);
+                assert!(flat, "at rest: {ends:?}");
+            }
         }
     }
 
