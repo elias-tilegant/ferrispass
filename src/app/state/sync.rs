@@ -113,6 +113,7 @@ impl AppState {
             },
         };
         let local_path = target.to_path_buf();
+        self.looks_at_the_copy(target, session.vault);
         self.syncs_in_flight
             .insert(local_path.clone(), QueuedSync::new(session));
 
@@ -395,6 +396,7 @@ impl AppState {
             return;
         }
 
+        self.looks_at_the_copy(target, session.vault);
         self.auto_sync_in_flight.insert(target.to_path_buf());
         let task_config = config;
         let sign_ins = self.sign_ins;
@@ -553,6 +555,9 @@ impl AppState {
             return;
         };
         self.their_change_comes(target, cx);
+        if let Some(document) = self.document_mut_for_session(target, session.vault) {
+            document.has_the_copy(&remote_etag);
+        }
 
         let Some(keys) = self.keys_of_the_cloud_copy(target, session.vault) else {
             // Vault was locked between issuing the upload and the 412
@@ -642,7 +647,7 @@ impl AppState {
                 // It opened with a key this vault has given up. It has to get
                 // the new one, also if nothing else in it is missing.
                 let has_an_old_key = key > 0;
-                let known = self.known_about_the_cloud(session.vault);
+                let known = self.known_about_the_cloud(target, session.vault);
                 let report = crate::keepass::merge::compare(&local_db, &remote_db, &known);
                 if self.asks_in_the_window() && !report.questions().is_empty() {
                     let theirs = (remote_db, remote_etag);
@@ -892,7 +897,7 @@ impl AppState {
             // decodes them in the background and puts them in place.
             let icons = document.known_icons();
             let answers = state.picks.answers(&state.report);
-            let known = crate::keepass::merge::Known::default();
+            let known = self.known_about_the_cloud(&target, session.vault);
             let theirs = &state.remote_db;
             let answered = document.answered(merged.clone(), theirs, &answers, &known, icons);
             self.replace_database_for_session(&target, session.vault, answered, cx);
@@ -1219,6 +1224,7 @@ impl AppState {
                     return None;
                 }
                 let inputs = state.snapshot_sync_inputs(&callback_path)?;
+                state.looks_at_the_copy(&callback_path, session.vault);
                 state
                     .syncs_in_flight
                     .insert(callback_path.clone(), QueuedSync::new(session));

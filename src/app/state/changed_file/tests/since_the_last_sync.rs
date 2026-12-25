@@ -1,0 +1,274 @@
+//! What is known since the vault and its copy in the cloud were last the same:
+//! when that was, and what somebody has not decided yet. Both save a question
+//! or keep one, and neither may be older than what the two copies are.
+
+use super::in_the_window::{about, window};
+use super::*;
+use crate::sync::config::{self, local_revision};
+use crate::sync::service;
+
+impl Bench {
+    /// Changes something nobody else looks at, and saves and sends it.
+    fn sync_once(&self, file: &File, username: &str, cx: &mut TestAppContext) {
+        self.state.update(cx, |state, cx| {
+            let document = state.document_for_test();
+            let papers = file.papers.to_string();
+            let changed = document.change_entry(&papers, |draft| draft.username = username.into());
+            changed.expect("the entry");
+            state.save_on_request(cx);
+        });
+        cx.run_until_parked();
+        self.is_synced(cx);
+    }
+
+    fn is_synced(&self, cx: &mut TestAppContext) {
+        let status = self.sync_status(cx);
+        assert!(matches!(status, SyncStatus::Synced { .. }), "{status:?}");
+    }
+
+    fn look_again(&self, cx: &mut TestAppContext) {
+        self.state.update(cx, |state, cx| state.auto_sync_all(cx));
+        cx.run_until_parked();
+    }
+
+    fn last_exchange(&self, cx: &mut TestAppContext) -> LastExchange {
+        self.state.read_with(cx, |state, _| {
+            let binding = state.sync.as_ref().expect("a sync");
+            binding.config.last_exchange.clone()
+        })
+    }
+
+    fn known(&self, file: &File, cx: &mut TestAppContext) -> Known {
+        let vault = self.vault(cx).0;
+        self.state.read_with(cx, |state, _| {
+            state.known_about_the_cloud(&file.path, vault)
+        })
+    }
+}
+
+/// As a program does it that keeps no earlier versions.
+fn replace_password(database: &mut Database, entry: EntryId, password: &str) {
+    let mut entry = database.entry_mut(entry).expect("the entry");
+    entry.history = None;
+    entry.set_protected(fields::PASSWORD, password);
+    entry.times.last_modification = Some(Times::now());
+}
+
+/// Only the cloud has a new password since both were the same, and no version
+/// says so. 0.9.6 leaves the time out when it writes the settings. Then nobody
+/// knows, and somebody is asked.
+#[gpui::test]
+fn what_only_one_side_has_changed_is_no_question(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "what_only_one_side_has_changed_is_no_question",
+    ) {
+        return;
+    }
+    for is_known in [true, false] {
+        let app = window(cx);
+        let drive = tempfile::tempdir().expect("a folder for the cloud");
+        let file = app.open("work.kdbx", cx);
+        let cloud = app.connect(&file, drive.path(), cx);
+        app.sync_once(&file, "first", cx);
+        if !is_known {
+            app.state.update(cx, |state, _| {
+                let binding = state.sync.as_mut().expect("a sync");
+                binding.config.last_exchange = LastExchange::default();
+            });
+        }
+        cloud.change(|theirs| replace_password(theirs, file.bank, "theirs"));
+        app.look_again(cx);
+        let page = app.page(cx);
+        assert_eq!(page.is_none(), is_known, "{page:?}");
+        if is_known {
+            app.is_synced(cx);
+            let saved = file.saved();
+            let bank = saved.entry(file.bank).expect("the entry");
+            assert_eq!(bank.get_password(), Some("theirs"));
+        }
+        app.lock(cx);
+    }
+}
+
+/// A push says when both were the same, and so does a pull: not later than the
+/// change that comes next. It is in the settings, so the next start knows it.
+#[gpui::test]
+fn every_sync_says_when_both_were_the_same(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "every_sync_says_when_both_were_the_same") {
+        return;
+    }
+    let app = window(cx);
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    let file = app.open("work.kdbx", cx);
+    let cloud = app.connect(&file, drive.path(), cx);
+    assert_eq!(app.known(&file, cx).together, None, "there was no sync yet");
+    for is_push in [true, false] {
+        app.state.update(cx, |state, _| {
+            let binding = state.sync.as_mut().expect("a sync");
+            binding.config.last_exchange = LastExchange::default();
+        });
+        let before = Times::now();
+        if is_push {
+            app.sync_once(&file, "first", cx);
+        } else {
+            cloud.change(|theirs| {
+                add_entry(theirs, "Theirs");
+            });
+            app.look_again(cx);
+            app.is_synced(cx);
+            assert!(titles(&file.saved()).contains("Theirs"));
+        }
+        let together = app.known(&file, cx).together.expect("a time");
+        assert!(before <= together && together <= Times::now(), "{is_push}");
+        let on_disk = config::load(&file.path).expect("the settings");
+        let on_disk = on_disk.expect("a sync").last_exchange;
+        assert_eq!(on_disk, app.last_exchange(cx));
+        assert_eq!(on_disk, LastExchange::at(Some(together)));
+    }
+}
+
+/// The very first copy is the same as the vault, whichever of the two was made
+/// of the other. A copy of a file the vault does not know says nothing.
+#[gpui::test]
+fn a_new_copy_says_when_both_were_the_same(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "a_new_copy_says_when_both_were_the_same") {
+        return;
+    }
+    let app = window(cx);
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    let file = app.open("work.kdbx", cx);
+    let cloud = app.connect(&file, drive.path(), cx);
+    let vault = app.vault(cx).0;
+    for (bytes, is_known) in [(file.read(), true), (b"another".to_vec(), false)] {
+        app.state.update(cx, |state, cx| {
+            let mut binding = state.sync.take().expect("a sync");
+            binding.config.last_exchange = LastExchange::default();
+            binding.config.uploaded_local_revision = Some(local_revision(&bytes));
+            let (copy, _) = state.a_copy_begins(&file.path);
+            let made = Ok(Some((binding, KeyNumber::default())));
+            let _ = state.copy_came(copy, vault, made, cx);
+            let known = state.known_about_the_cloud(&file.path, vault);
+            assert_eq!(known.together.is_some(), is_known);
+        });
+        cx.run_until_parked();
+    }
+
+    let before = Times::now();
+    let fetched = service::prepare_icloud_connect(&cloud.path, &file.path).expect("the copy");
+    let at = fetched.config.last_exchange.time().expect("a time");
+    assert!(before <= at && at <= Times::now());
+}
+
+/// FerrisPass has been quit since, and somebody has given the entry a star. It
+/// has the later time by that, and is asked about all the same. The settings
+/// name what is open by its id alone.
+#[gpui::test]
+fn what_is_open_is_known_after_a_restart(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "what_is_open_is_known_after_a_restart") {
+        return;
+    }
+    for is_known in [true, false] {
+        let app = window(cx);
+        let drive = tempfile::tempdir().expect("a folder for the cloud");
+        let file = app.open("work.kdbx", cx);
+        let cloud = app.connect(&file, drive.path(), cx);
+        app.sync_once(&file, "first", cx);
+        app.change_two(&file, &cloud, cx);
+        app.save(cx);
+        assert_eq!(app.page(cx).expect("questions").open, 2);
+        let on_disk = config::load(&file.path).expect("the settings");
+        let on_disk = on_disk.expect("a sync").last_exchange;
+        assert_eq!(on_disk.in_question.len(), 2);
+        let written = serde_json::to_string(&on_disk).expect("the settings");
+        for word in ["Bank", "ours", "theirs"] {
+            assert!(!written.contains(word), "{written}");
+        }
+
+        app.state.update(cx, |state, _| {
+            state.decisions.forget();
+            if !is_known {
+                let binding = state.sync.as_mut().expect("a sync");
+                binding.config.last_exchange.in_question.clear();
+            }
+            let document = state.document_for_test();
+            let bank = file.bank.to_string();
+            document.toggle_starred(&bank).expect("the entry");
+        });
+        app.save(cx);
+        let page = app.page(cx).expect("a question");
+        assert_eq!(page.open, if is_known { 2 } else { 1 });
+        app.lock(cx);
+    }
+}
+
+/// Once the answers are in the file nothing is open any more, also if the cloud
+/// cannot be reached. FerrisPass can be quit before they get there.
+#[gpui::test]
+fn what_is_decided_is_not_open(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "what_is_decided_is_not_open") {
+        return;
+    }
+    for is_there in [true, false] {
+        let app = window(cx);
+        let drive = tempfile::tempdir().expect("a folder for the cloud");
+        let file = app.open("work.kdbx", cx);
+        let cloud = app.connect(&file, drive.path(), cx);
+        app.sync_once(&file, "first", cx);
+        app.change_two(&file, &cloud, cx);
+        app.save(cx);
+        assert_eq!(app.last_exchange(cx).in_question.len(), 2);
+        if !is_there {
+            let away = cloud.path.with_extension("away");
+            fs::rename(&cloud.path, &away).expect("the copy moves");
+        }
+        app.decide(&about(file.bank), Side::Remote, cx);
+        assert_eq!(app.last_exchange(cx).in_question.len(), 2);
+        app.decide(&about(file.mail), Side::Remote, cx);
+        cx.run_until_parked();
+        app.is_saved(&file, cx);
+        let is_synced = matches!(app.sync_status(cx), SyncStatus::Synced { .. });
+        assert_eq!(is_synced, is_there);
+        let known = app.last_exchange(cx);
+        assert!(known.in_question.is_empty(), "{is_there}");
+        assert!(known.at.is_some());
+        let on_disk = config::load(&file.path).expect("the settings");
+        assert_eq!(on_disk.expect("a sync").last_exchange, known);
+        app.lock(cx);
+    }
+}
+
+/// The vault has something another program has written into its file, with a
+/// time from before the last sync. The cloud has never heard of it, so the time
+/// of that sync says nothing until both are the same again.
+#[gpui::test]
+fn what_comes_from_another_file_ends_what_is_known(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "what_comes_from_another_file_ends_what_is_known",
+    ) {
+        return;
+    }
+    let app = window(cx);
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    let file = app.open("work.kdbx", cx);
+    app.connect(&file, drive.path(), cx);
+    app.sync_once(&file, "first", cx);
+    assert!(app.known(&file, cx).together.is_some());
+    app.change_the_same_thing(&file, cx);
+    app.save(cx);
+    assert!(app.known(&file, cx).together.is_some(), "it is not in yet");
+
+    let away = file.path.with_extension("away");
+    fs::rename(&file.path, &away).expect("the file moves");
+    app.decide(&about(file.bank), Side::Remote, cx);
+    cx.run_until_parked();
+    assert_eq!(app.trouble(cx), Some(SaveTrouble::Missing));
+    assert_eq!(app.known(&file, cx).together, None);
+
+    fs::rename(&away, &file.path).expect("the file comes back");
+    app.save(cx);
+    app.is_saved(&file, cx);
+    app.is_synced(cx);
+    assert!(app.known(&file, cx).together.is_some());
+}

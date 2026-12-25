@@ -30,6 +30,8 @@ mod in_the_window;
 #[cfg(target_os = "macos")]
 mod interrupted;
 mod new_password;
+#[cfg(target_os = "macos")]
+mod since_the_last_sync;
 
 const PASSWORD: &str = "pw";
 

@@ -1032,6 +1032,7 @@ fn execute_sync(
         .read_current_bytes()
         .map_err(|e| CliError::new("local_revision_changed", 5, e.to_string()))?
         .bytes;
+    let looked = keepass::db::Times::now();
     let (remote_bytes, remote_etag) =
         crate::sync::service::download_remote(&config, &token).map_err(sync_error)?;
     // Through the key the open vault already holds, not the password: that
@@ -1039,7 +1040,12 @@ fn execute_sync(
     // as soon as the vault is open rather than kept for the whole command.
     let remote = parse_database_bytes(&remote_bytes, document.database_key())
         .map_err(|e| does_not_open("remote_unlock_failed", &e))?;
-    let report = crate::keepass::merge::diff(document.database(), &remote);
+    let known = document.known_since(
+        config.uploaded_local_revision.as_deref(),
+        config.last_exchange.time(),
+        &config.last_exchange.in_question,
+    );
+    let report = crate::keepass::merge::compare(document.database(), &remote, &known);
     let plan = sync_plan::Plan::of(&report, args.ask_all);
     let plan_token = sync_plan_token(&local_bytes, &remote_etag, &report, args.ask_all);
     let needs_upload = report.has_local_contribution();
@@ -1104,7 +1110,12 @@ fn execute_sync(
     // upload for no reason. It is recorded whether or not we upload: after a
     // pure pull the merged file is the new baseline, and after an upload it
     // is what we sent.
-    config.uploaded_local_revision = Some(crate::sync::config::local_revision(&upload_bytes));
+    let file = crate::sync::config::local_revision(&upload_bytes);
+    // Both have been the same since this command began to look, or since the
+    // vault was as it went out.
+    let at = document.time_of_file(&file).map(|at| at.min(looked));
+    config.last_exchange = crate::sync::config::LastExchange::at(at);
+    config.uploaded_local_revision = Some(file);
     let resolved_upload = needs_upload || plan.has_questions();
     // Nothing left to send to a relationship that has ended. Asked here so a
     // binding the user disconnected while the merge ran costs no transfer,

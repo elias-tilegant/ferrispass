@@ -48,6 +48,8 @@ What somebody sees of this: an entry that was deleted for good elsewhere can sti
 
 **A question stays open until somebody answers it.** `Known` holds the ids of open questions. A star, another icon or another folder on the entry in question does not settle it. If its folder is asked about and somebody moves it, the question is the same with the new folder.
 
+**When both were last the same is noted with the sync**, in `last_exchange` of its settings: the time, and what is asked about by then, as ids with a letter for the content, the place or a deletion. The time is about one file, the one of `uploaded_local_revision`, and counts only while the open vault goes on from that very file by changes of its own. If something else comes in, such as what another program has written into the file, it brings older times along that the cloud has never heard of. Then the time says nothing until the next sync. FerrisPass 0.9.6 leaves `last_exchange` out when it writes the settings. Without it somebody is asked more often, and nothing is decided wrongly.
+
 No marker holds a title, a value or a digest of a value. Versions of FerrisPass up to 0.9 carry the markers along and ignore them, and other programs keep them as plugin data.
 
 ## For the state and the page

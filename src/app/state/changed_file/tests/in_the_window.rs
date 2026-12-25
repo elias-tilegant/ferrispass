@@ -35,7 +35,7 @@ pub(super) fn window(cx: &mut TestAppContext) -> Bench {
 /// What the page would draw.
 #[derive(Debug, PartialEq)]
 pub(super) struct Page {
-    open: usize,
+    pub(super) open: usize,
     answers: Vec<Option<Side>>,
     other: Other,
     phase: Phase,
@@ -114,7 +114,7 @@ impl Bench {
 
     /// Two entries are changed here and in the other copy, each in the same
     /// second.
-    fn change_two(&self, file: &File, other: &File, cx: &mut TestAppContext) {
+    pub(super) fn change_two(&self, file: &File, other: &File, cx: &mut TestAppContext) {
         let times =
             [file.bank, file.mail].map(|entry| (entry, self.change_here(entry, "ours", cx)));
         other.change(|theirs| {

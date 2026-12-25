@@ -824,6 +824,7 @@ fn a_new_sign_in_is_good_for_every_vault_of_the_account(cx: &mut TestAppContext)
             // Nothing is new, here or there.
             last_etag: "same".into(),
             uploaded_local_revision: Some(AppState::make_file_for_test(&vault(name))),
+            last_exchange: Default::default(),
             remote_bookmark: None,
             ..sign_in(vault(name))
         };
@@ -1212,6 +1213,7 @@ impl Synced {
             item_id: "file".into(),
             last_etag: "same".into(),
             uploaded_local_revision: Some(config::local_revision(&bytes)),
+            last_exchange: Default::default(),
             remote_bookmark: None,
             ..sign_in(vault)
         };

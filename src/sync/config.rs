@@ -19,6 +19,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use chrono::{DateTime, NaiveDateTime};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
@@ -86,6 +87,57 @@ pub struct SyncConfig {
     /// the next sync reported Synced over an edit that existed on one machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uploaded_local_revision: Option<String>,
+    /// What else is known since then. 0.9.6 and earlier don't have it and drop
+    /// it when they write, and then nothing is known.
+    #[serde(
+        default,
+        skip_serializing_if = "LastExchange::is_unknown",
+        deserialize_with = "LastExchange::or_unknown"
+    )]
+    pub last_exchange: LastExchange,
+}
+
+/// What two copies of a vault cannot say themselves when they are compared the
+/// next time. Without it FerrisPass asks more often.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct LastExchange {
+    /// When both were the same, in Unix seconds and by the clock of this Mac.
+    /// It is about the file of `uploaded_local_revision`, and says nothing
+    /// about a vault that did not go on from that one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<i64>,
+    /// What somebody was asked about and has not decided yet: ids of entries
+    /// and folders, with a letter for what the question is about. Neither a
+    /// name nor a value.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub in_question: Vec<String>,
+}
+
+impl LastExchange {
+    /// Both were the same at that time, so nothing is open.
+    pub fn at(time: Option<NaiveDateTime>) -> Self {
+        Self {
+            at: time.map(|time| time.and_utc().timestamp()),
+            in_question: Vec::new(),
+        }
+    }
+
+    /// Not a time that is still to come: then a clock was wrong.
+    pub fn time(&self) -> Option<NaiveDateTime> {
+        let time = DateTime::from_timestamp(self.at?, 0)?.naive_utc();
+        (time <= keepass::db::Times::now()).then_some(time)
+    }
+
+    fn is_unknown(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Settings with something else in this place are read as if they had none.
+    fn or_unknown<'de, D: Deserializer<'de>>(settings: D) -> Result<Self, D::Error> {
+        let found = serde_json::Value::deserialize(settings)?;
+        Ok(serde_json::from_value(found).unwrap_or_default())
+    }
 }
 
 /// What Microsoft Graph calls the `id` of an account. It is the name of an
@@ -170,6 +222,7 @@ impl SyncConfig {
             // was just published is a copy of the local one, so what the
             // remote holds and what we sent are the same value here.
             uploaded_local_revision: Some(revision.clone()),
+            last_exchange: LastExchange::default(),
             last_etag: revision,
             local_path,
             remote_url: remote_path.display().to_string(),
@@ -311,15 +364,26 @@ pub fn save(config: &SyncConfig) -> Result<(), ConfigError> {
 /// Whoever syncs saves the copy it began with, and the app can have noted the
 /// account since then. What the disk knows about it stays if the copy does not.
 pub fn save_unlocked(config: &SyncConfig) -> Result<(), ConfigError> {
-    let there = load_unlocked(&config.local_path).ok().flatten();
-    let Some(there) = there.filter(|there| same_relationship(there, config)) else {
-        return write_unlocked(config);
-    };
-    write_unlocked(&SyncConfig {
-        account_id: config.account_id.clone().or(there.account_id),
-        tenant: config.tenant.clone().or(there.tenant),
-        ..config.clone()
-    })
+    match load_unlocked(&config.local_path) {
+        Ok(Some(there)) => write_unlocked(&with_what_is_there(config, there)),
+        _ => write_unlocked(config),
+    }
+}
+
+/// What is known since the last exchange stays as well, if it is the same one.
+fn with_what_is_there(config: &SyncConfig, there: SyncConfig) -> SyncConfig {
+    let mut config = config.clone();
+    if !same_relationship(&there, &config) {
+        return config;
+    }
+    let is_the_same_exchange = there.last_etag == config.last_etag
+        && there.uploaded_local_revision == config.uploaded_local_revision;
+    if is_the_same_exchange && config.last_exchange.is_unknown() {
+        config.last_exchange = there.last_exchange;
+    }
+    config.account_id = config.account_id.or(there.account_id);
+    config.tenant = config.tenant.or(there.tenant);
+    config
 }
 
 /// The same for exactly these settings, whatever is there.
@@ -680,6 +744,7 @@ mod tests {
             remote_bookmark: None,
             tenant: None,
             uploaded_local_revision: None,
+            last_exchange: Default::default(),
         }
     }
 
@@ -704,6 +769,7 @@ mod tests {
             remote_bookmark: Some("bookmark-a".into()),
             tenant: None,
             uploaded_local_revision: None,
+            last_exchange: Default::default(),
         };
 
         let mut moved = base.clone();
@@ -856,6 +922,88 @@ mod tests {
         // 0.9.6 has no such place, and settings without an id look as before.
         let text = serde_json::to_string(&fixture("/tmp/id.kdbx")).unwrap();
         assert!(!text.contains("account_id"));
+    }
+
+    /// 0.9.6 has no such place and leaves it out when it writes, and anybody can
+    /// change the file. Then nothing is known, and all the rest counts.
+    #[test]
+    fn what_is_known_since_the_last_exchange_can_be_missing() {
+        let read = |known: Option<serde_json::Value>| {
+            let mut json = serde_json::to_value(fixture("/tmp/known.kdbx")).unwrap();
+            if let Some(known) = known {
+                json["last_exchange"] = known;
+            }
+            let config = serde_json::from_value::<SyncConfig>(json);
+            config.expect("the rest counts").last_exchange
+        };
+        let nothing = LastExchange::default();
+        assert_eq!(read(None), nothing);
+        for odd in [
+            serde_json::json!(null),
+            serde_json::json!(7),
+            serde_json::json!({"at": "now"}),
+            serde_json::json!({"at": 1_700_000_000, "in_question": [7]}),
+        ] {
+            assert_eq!(read(Some(odd)), nothing);
+        }
+        let known = LastExchange {
+            at: Some(1_700_000_000),
+            in_question: vec!["entry:c:1".into()],
+        };
+        assert_eq!(read(Some(serde_json::to_value(&known).unwrap())), known);
+        assert!(known.time().is_some());
+        let text = serde_json::to_string(&fixture("/tmp/known.kdbx")).unwrap();
+        assert!(!text.contains("last_exchange"));
+
+        // A clock was wrong, or somebody has written this.
+        let now = keepass::db::Times::now().and_utc().timestamp();
+        for at in [now + 3_600, i64::MAX, i64::MIN] {
+            let at = Some(at);
+            let known = LastExchange {
+                at,
+                ..nothing.clone()
+            };
+            assert_eq!(known.time(), None);
+        }
+    }
+
+    /// Whoever saves an older copy of the settings neither takes away what is
+    /// known by now nor brings back what was known of an exchange before.
+    #[test]
+    fn what_is_known_stays_with_its_exchange() {
+        let known = |at| LastExchange {
+            at: Some(at),
+            in_question: Vec::new(),
+        };
+        let there = SyncConfig {
+            last_etag: "2".into(),
+            last_exchange: known(2),
+            ..fixture("/tmp/known.kdbx")
+        };
+        let saved = |copy: &SyncConfig| with_what_is_there(copy, there.clone()).last_exchange;
+        let without = |etag: &str| SyncConfig {
+            last_etag: etag.into(),
+            last_exchange: LastExchange::default(),
+            ..there.clone()
+        };
+        assert_eq!(saved(&without("2")), known(2));
+        assert_eq!(saved(&without("3")), LastExchange::default());
+        let sent = SyncConfig {
+            uploaded_local_revision: Some("another".into()),
+            last_exchange: Default::default(),
+            ..without("2")
+        };
+        assert_eq!(saved(&sent), LastExchange::default());
+        let newer = SyncConfig {
+            last_exchange: known(3),
+            ..there.clone()
+        };
+        assert_eq!(saved(&newer), known(3));
+        let another_vault = SyncConfig {
+            item_id: "another".into(),
+            ..without("2")
+        };
+        assert_eq!(saved(&another_vault), LastExchange::default());
     }
 
     /// An id that was noted meanwhile ends no relationship, another one does.
