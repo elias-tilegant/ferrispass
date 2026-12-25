@@ -576,6 +576,16 @@ impl CutValue {
     }
 }
 
+/// `name` with at most `most` of its characters, for a sentence. The end stays,
+/// since that of a file says what kind it is.
+pub fn in_a_sentence(name: &SharedString, most: usize) -> SharedString {
+    if seen(name) <= most {
+        name.clone()
+    } else {
+        without_the_middle(name, most)
+    }
+}
+
 /// `value` with `keep` of its characters, as somebody sees them, and an
 /// ellipsis for the others in the middle. A dot, a hyphen, an underscore or a
 /// space next to the ellipsis goes as well: "sap-router ... .example" would
@@ -1048,6 +1058,13 @@ mod tests {
         let width = cx.update(|window, _| u(FADE).to_pixels(window.rem_size()));
         assert_eq!(fade.right(), px(120.), "at the end of the place");
         assert!((fade.size.width - width).abs() < px(0.5), "{fade:?}");
+    }
+
+    #[test]
+    fn a_name_in_a_sentence_is_whole_up_to_its_limit() {
+        let name: SharedString = "Rücksendeschein.pdf".into();
+        assert_eq!(in_a_sentence(&name, 19), name);
+        assert_eq!(in_a_sentence(&name, 18), "Rücksende\u{2026}chein.pdf");
     }
 
     /// The dot between two parts of a name goes with the part that is cut, and

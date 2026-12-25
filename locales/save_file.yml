@@ -2,6 +2,42 @@ _version: 2
 # "Save As…" for a file of an entry. What a disk refuses is said as in
 # save.yml.
 save_file:
+  # The verb at each file of an entry.
+  save_as:
+    en: Save As…
+    de: Sichern unter …
+  # The same in a narrow window, where the name of the file needs the room.
+  save_as_short:
+    en: Save As…
+    de: Sichern …
+  # The same with the name, for VoiceOver and in the tooltip.
+  save_named:
+    en: Save “%{file}” as…
+    de: „%{file}“ sichern unter …
+  # There is nothing in the file. After its name.
+  empty:
+    en: empty
+    de: leer
+  # Under the first files, and shows the rest.
+  more:
+    one:
+      en: "%{count} more file"
+      de: "Noch %{count} Datei"
+    other:
+      en: "%{count} more files"
+      de: "Noch %{count} Dateien"
+  # At the file, and with its name for VoiceOver.
+  saved:
+    en: Saved
+    de: Gesichert
+  saved_says:
+    en: “%{file}” is saved.
+    de: „%{file}“ ist gesichert.
+  # Elsewhere, when another entry is on the page by now. The reason is one of
+  # those below.
+  not_saved:
+    en: “%{file}” was not saved. %{why}
+    de: „%{file}“ ist nicht gesichert. %{why}
   # Over the name in the panel of macOS.
   message:
     en: The vault does not protect the saved file any more.
@@ -13,6 +49,10 @@ save_file:
   taken:
     en: There is another file there now. FerrisPass did not replace it.
     de: Dort liegt inzwischen eine andere Datei. FerrisPass hat sie nicht ersetzt.
+  # macOS did not open the panel that asks where.
+  no_panel:
+    en: The save panel did not open. Try again.
+    de: Der Dialog zum Sichern ging nicht auf. Versuch es noch einmal.
   # It could be a vault.
   cannot_look:
     en: FerrisPass can't read the file that is there, and has not replaced it. Choose another name.

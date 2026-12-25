@@ -5,7 +5,7 @@
 //! is drawn in, and nothing here keeps it.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, IntoElement,
@@ -63,6 +63,8 @@ pub(super) struct PagePane {
     /// line a copy was made from.
     lines: Vec<(FieldId, FocusHandle)>,
     pub versions: Stops,
+    /// The first of the files that came up last, and its stop for Tab.
+    pub new_file: (Option<u64>, FocusHandle),
     /// What the keys and the buttons did in the last frame.
     pub shown_entry: Drawn<TheEntry>,
     pub shown_buttons: Drawn<TheButtons>,
@@ -87,6 +89,7 @@ impl PagePane {
             code: None,
             lines: Vec::new(),
             versions: Stops::new(cx),
+            new_file: (None, cx.focus_handle()),
             shown_entry: Drawn::default(),
             shown_buttons: Drawn::default(),
             shown_advice: Drawn::default(),
@@ -103,6 +106,15 @@ impl PagePane {
     /// Scrolls back to the top.
     pub fn begin_again(&mut self) {
         self.scroll.set_offset(point(px(0.), px(0.)));
+    }
+
+    /// Something else is under the mouse now, or has gone. The press that is on
+    /// its way does not mean what the page shows.
+    pub fn waits_again(&mut self, now: Instant) {
+        self.shown_entry.waits_again(now);
+        self.shown_buttons.waits_again(now);
+        self.shown_advice.waits_again(now);
+        self.shown_versions.waits_again(now);
     }
 
     pub(super) fn scroll_handle(&self) -> &ScrollHandle {
@@ -145,6 +157,7 @@ impl PagePane {
         self.stop_ticking();
         self.lines.clear();
         self.versions.forget();
+        self.new_file.0 = None;
         self.shown_entry = Drawn::default();
         self.shown_buttons = Drawn::default();
         self.shown_advice = Drawn::default();
@@ -316,6 +329,11 @@ impl On<'_> {
         })
     }
 
+    /// What is new about the entry, at the top of its page.
+    pub(super) fn news(&self, id: &'static str, words: impl Into<SharedString>) -> NoticeLine {
+        NoticeLine::new(id, self.shape, NoticeTone::News, FpIcon::Clock, words)
+    }
+
     /// The new password is saved, and has to be changed where somebody signs
     /// in with it. This stays until they say it is done, or until the lock.
     fn open_step(&self, step: &OpenStep) -> NoticeLine {
@@ -397,15 +415,19 @@ impl On<'_> {
     }
 
     /// What became of the last press on a button of this page.
+    fn became(&self) -> Option<&Told> {
+        let told = self.main.told.as_ref();
+        told.and_then(|(key, told)| (*key == self.page.key).then_some(told))
+    }
+
+    /// The same as the line under the large button.
     pub(super) fn told(&self) -> Option<StateLine> {
-        match &self.main.told {
-            Some((key, told)) if *key == self.page.key => Some(match told {
-                Told::HandedOver(words) | Told::BroughtBack(words) => {
-                    StateLine::told("main-told", words.clone())
-                }
-                Told::Failed(words) => StateLine::asks("main-failed", words.clone()),
-            }),
-            _ => None,
+        match self.became()? {
+            Told::HandedOver(words) | Told::BroughtBack(words) => {
+                Some(StateLine::told("main-told", words.clone()))
+            }
+            Told::Failed(words) => Some(StateLine::asks("main-failed", words.clone())),
+            Told::HasChanged => None,
         }
     }
 
@@ -611,17 +633,8 @@ impl On<'_> {
     }
 
     pub(super) fn fact_lines(&self, id: &'static str, facts: &[vm::main::Fact]) -> Option<Facts> {
-        let facts: Vec<_> = facts
-            .iter()
-            .map(|fact| {
-                if fact.identifier {
-                    Fact::identifier(fact.label.clone(), fact.value.clone())
-                } else {
-                    Fact::new(fact.label.clone(), fact.value.clone())
-                }
-            })
-            .collect();
-        (!facts.is_empty()).then(|| Facts::new(id, self.shape, facts))
+        let facts = facts.iter().map(fact_line);
+        (facts.len() > 0).then(|| Facts::new(id, self.shape, facts))
     }
 
     /// When the entry was changed, and the way to what it was before.
@@ -648,6 +661,15 @@ impl On<'_> {
         } else {
             NoteText::notes("main-notes", self.shape, tr!("editor.label.notes"), notes)
         })
+    }
+}
+
+pub(super) fn fact_line(fact: &vm::main::Fact) -> Fact {
+    let (label, value) = (fact.label.clone(), fact.value.clone());
+    if fact.identifier {
+        Fact::identifier(label, value)
+    } else {
+        Fact::new(label, value)
     }
 }
 
@@ -810,6 +832,10 @@ impl PagePane {
             ),
         });
         let mut top = EntryTop::new(on.title());
+        if on.became() == Some(&Told::HasChanged) {
+            let news = on.news("main-has-changed", tr!("versions.changed"));
+            top = top.notice(news.answers());
+        }
         // What to do about the password takes the place of what the entry is
         // for. That a change is not in the file comes before both, and then
         // what is still to do elsewhere: it may be from the save before.
@@ -848,7 +874,7 @@ impl PagePane {
             .children(fields)
             .children(page.line.as_ref().map(|line| on.system_line(line)))
             .children(on.fact_lines("main-left-out", &page.left_out))
-            .children(on.fact_lines("main-facts", &page.facts))
+            .children(on.facts_and_files(self))
             .children(after)
             .children(on.changed(&self.versions.way_in));
         let mut column = EntryColumn::new(
