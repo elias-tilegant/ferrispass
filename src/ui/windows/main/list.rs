@@ -746,7 +746,7 @@ impl RowsPane {
         let mut to = top;
         if let Some(back) = self.back_at.take() {
             // It was that far down under the head it has now.
-            to = back.min(measured.last(view));
+            to = back;
         } else if grown != px(0.) {
             wanted |= at.is_some_and(|at| measured.shows(at, top, before));
             if top > px(0.) {

@@ -249,7 +249,7 @@ fn leaving_leads_back_to_security_in_another_vault_too() {
 /// A way back that ends with a lock brings nothing back.
 #[test]
 fn a_lock_right_after_the_way_back_says_nothing_of_it() {
-    let (mut window, _) = one_vault("way-lock", &TITLES);
+    let (mut window, _) = one_vault("way-lock-after", &TITLES);
     window.go_to_security();
     assert!(window.vm.go_back());
     window.state.lock_for_test();
