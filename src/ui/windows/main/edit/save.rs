@@ -465,6 +465,7 @@ impl MainView {
         let step = entry.and_then(|id| self.state.read(cx).open_step(&id));
         let focus = match step {
             Some(_) if saving.rolled && editor.session.kind() == EditKind::Sap => &self.step_focus,
+            // With a password there is a button.
             Some(_) if saving.rolled => &self.action_focus,
             _ => &self.edit_focus,
         };

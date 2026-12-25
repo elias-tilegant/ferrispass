@@ -151,6 +151,9 @@ fn an_entry_needs_a_name_and_so_does_each_field() {
         new.set_extra(row, field(blank, "x"));
         assert_eq!(new.unready(), Some(Unready::NoFieldName(row)), "{blank:?}");
     }
+    // The file would get a field that nobody can see.
+    new.set_extra(row, field("\u{200b}", ""));
+    assert_eq!(new.unready(), Some(Unready::NoFieldName(row)));
 
     // One that came from somewhere else stops nothing. It is not lost either.
     let mut database = keepass::Database::new();
@@ -158,9 +161,10 @@ fn an_entry_needs_a_name_and_so_does_each_field() {
     let mut entry = root.add_entry();
     entry.set_unprotected("Title", "Mail");
     entry.set_unprotected(" ", "x");
+    entry.set_unprotected("\u{200b}", "");
     let id = entry.id().to_string();
     let mut odd = super::super::testing::editor_in(database, &id);
-    assert_eq!(odd.fields().custom_fields.len(), 1);
+    assert_eq!(odd.fields().custom_fields.len(), 2);
     odd.set_text(EntryField::Notes, "new");
     assert_eq!(odd.unready(), None);
     assert_eq!(odd.changes(), [EntryField::Notes.into()]);

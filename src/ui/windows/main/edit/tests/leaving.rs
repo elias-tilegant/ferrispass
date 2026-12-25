@@ -10,13 +10,14 @@ use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::settings::{TextSize, ThemeChoice};
 use crate::app::{OpenVaultId, VaultStatus};
 use crate::keepass::repository::snapshot_from_database;
-use crate::tr;
 use crate::ui::AppShell;
 use crate::ui::ds;
+use crate::ui::ds::components::main_window::heard;
 use crate::ui::ds::typography::TextStyle;
 use crate::ui::vm::main::{EndDoes, Place};
 use crate::ui::vm::switcher::Stop;
 use crate::ui::windows::main::tests::change_entry;
+use crate::{tp, tr};
 
 /// The form stands where the page was. The cursor is at the end of the name,
 /// and Escape goes back without a question while nothing has changed.
@@ -523,6 +524,37 @@ fn a_value_without_a_name_is_not_lost(cx: &mut TestAppContext) {
     assert!(app.is_open(cx));
     assert!(app.cursor_is_in(cx, Key::OwnName(number)));
     is_there(cx);
+}
+
+/// The bar counts it like everything else that a save would have to take
+/// along, or it would ask about something it has never spoken of.
+#[gpui::test]
+fn a_value_without_a_name_is_counted(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    let says = |cx: &mut TestAppContext, changes: usize| {
+        let words = tp!("main.edit.changes", changes);
+        let said = heard::again(&mut app.see(cx));
+        said.iter().any(|it| it.texts().contains(&&*words))
+    };
+    app.add(cx, crate::app::editor::Addition::OwnField);
+    assert!(!says(cx, 1), "it is empty");
+    let number = app.form(cx, |form| form.own.last().expect("the field").number);
+    app.go(cx, Key::OwnValue(number));
+    app.typed(cx, "4711");
+    assert!(says(cx, 1));
+    // A name that nobody can see is counted once, and not as a name as well.
+    for name in ["\u{200b}", "Room"] {
+        app.with(cx, |view, window, cx| {
+            let editor = view.editor.as_mut().expect("the form");
+            let row = editor.row(number).expect("the field");
+            let mut field = editor.session.fields().custom_fields[row].clone();
+            field.key = name.into();
+            editor.session.set_extra(row, field);
+            view.form_changed(window, cx);
+        });
+        assert!(says(cx, 1), "{name:?}");
+    }
 }
 
 /// One that the file has without a name is not from here, and nobody is asked

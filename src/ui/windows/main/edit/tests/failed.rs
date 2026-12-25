@@ -11,7 +11,7 @@ use crate::app::settings::{TextSize, ThemeChoice};
 use crate::i18n::{Language, shown_in};
 use crate::keepass::{Deleted, EntryDraft, FieldQuestion};
 use crate::ui::ds::{self, components::main_window::heard};
-use crate::ui::windows::main::tests::consultant;
+use crate::ui::windows::main::tests::change_folder;
 
 const SAVED: [&str; 3] = ["Alarm", "MailboxX", "Savings"];
 
@@ -252,6 +252,70 @@ impl App {
         });
         assert_eq!(self.value(cx, EntryField::Title), "MailboxX");
     }
+}
+
+/// The folder an entry was in went while a save of its move could not be
+/// written. Giving up says where the entry stays, and no mark in the name of
+/// that folder turns the sentence around.
+#[gpui::test]
+fn giving_up_says_where_the_entry_stays(cx: &mut TestAppContext) {
+    let home = vault(|root| {
+        folder(root, "Bank", |bank| {
+            new("Savings").add(bank);
+        });
+        folder(root, "Har\u{202e}bor", |_| {});
+    });
+    let saved = Saved::open(cx, home);
+    let app = &saved.app;
+    app.edit_entry(cx, "Savings");
+    let harbor = app.state.read_with(cx, |state, _| {
+        let vault = state.open_vault().expect("open");
+        vault.snapshot().root.groups[1].id.clone()
+    });
+    app.with(cx, |view, window, cx| {
+        let editor = view.editor.as_mut().expect("open");
+        editor.session.set_folder(&harbor);
+        view.form_changed(window, cx);
+    });
+    saved.disk_works(false);
+    app.keys(cx, "cmd-s");
+    assert!(app.is_editing(cx));
+    app.the_sync_does(cx, |database| {
+        change_folder(database, "Bank", |bank| bank.remove());
+    });
+    app.leave_the_editor(cx);
+    let words = tr!("editor.discard.folder_gone", folder = "Harbor");
+    assert_eq!(app.says(cx), Some(words));
+}
+
+/// A password is rolled, and that save fails. By the time one works, nothing
+/// is left that has a button on the page. The keyboard is not on it.
+#[gpui::test]
+fn the_keyboard_is_on_no_button_that_is_not_there(cx: &mut TestAppContext) {
+    let safe = vault(|root| {
+        new("Safe")
+            .login("", "pw-safe")
+            .notes("Behind the shelf")
+            .add(root);
+    });
+    let saved = Saved::open(cx, safe);
+    let app = &saved.app;
+    app.edit_entry(cx, "Safe");
+    app.with(cx, |view, window, cx| view.roll(window, cx));
+    saved.disk_works(false);
+    app.keys(cx, "cmd-s");
+    assert!(app.is_editing(cx));
+    app.with(cx, |view, window, cx| {
+        let editor = view.editor.as_mut().expect("open");
+        editor.session.set_text(EntryField::Password, "");
+        view.form_changed(window, cx);
+    });
+    saved.disk_works(true);
+    app.wait(cx, QUESTION_RESTS);
+    app.keys(cx, "cmd-s");
+    assert!(!app.is_editing(cx));
+    assert!(app.at(cx, "fp-main-action").is_none());
+    assert!(app.keyboard_is_on_something(cx));
 }
 
 /// The vault refuses a folder that is gone. Once that is given up, the line says

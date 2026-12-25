@@ -258,6 +258,22 @@ fn a_new_field_needs_a_name(cx: &mut TestAppContext) {
     assert!(app.form(cx, |form| form.judged.is_empty()));
 }
 
+/// A name that nobody can see is none, also before there is a value. The file
+/// would get a field that no list shows.
+#[gpui::test]
+fn a_name_that_nobody_can_see_is_none(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.add(cx, Addition::OwnField);
+    let number = app.form(cx, |form| form.own.last().expect("the field").number);
+    let name = Key::OwnName(number);
+    app.typed(cx, "\u{200b}");
+    app.go(cx, EntryField::Title);
+    assert!(app.form(cx, |form| form.judged.contains(&name)));
+    app.keys(cx, "cmd-s");
+    assert!(app.is_editing(cx) && app.cursor_is_in(cx, name));
+}
+
 /// A field that the file has without a name is marked like one from here, once
 /// the cursor was in its value. That is no reason not to save something else.
 #[gpui::test]

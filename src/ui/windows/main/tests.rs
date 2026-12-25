@@ -544,6 +544,16 @@ impl App {
         self.wait(cx, QUESTION_RESTS);
     }
 
+    /// Whether the keyboard is on something in the window that is drawn. A
+    /// button or a field that went takes it along, and no key does anything
+    /// until somebody clicks.
+    pub fn keyboard_is_on_something(&self, cx: &mut TestAppContext) -> bool {
+        self.with(cx, |view, window, cx| {
+            let focused = window.focused(cx);
+            focused.is_some_and(|focused| view.host.focus.contains(&focused, window))
+        })
+    }
+
     pub fn overlay(&self, cx: &mut TestAppContext) -> Overlay {
         self.state.read_with(cx, |state, _| state.overlay().clone())
     }

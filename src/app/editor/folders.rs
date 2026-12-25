@@ -1,7 +1,7 @@
 //! The folders an entry can be put into, for the list behind the place word.
 
 use crate::app::search::{match_groups, start_of};
-use crate::domain::{VaultGroup, VaultSnapshot};
+use crate::domain::{VaultGroup, VaultSnapshot, can_be_read};
 use crate::tr;
 
 #[cfg(test)]
@@ -77,6 +77,15 @@ fn are_many(top: &VaultGroup, trash: Option<&str>) -> bool {
     false
 }
 
+/// What a folder is called where its name is one of several, or in a sentence.
+fn in_words<'a>(name: &'a str, unnamed: &'a str) -> &'a str {
+    if can_be_read(start_of(name)) {
+        name
+    } else {
+        unnamed
+    }
+}
+
 impl FolderList {
     /// All folders for an empty `query`. Otherwise those whose name, together
     /// with the names of the folders they are in, has every word of it.
@@ -85,11 +94,16 @@ impl FolderList {
         let trash = snapshot.recycle_bin_id.as_deref();
         let found = match_groups(root, trash, query).into_iter();
         let folders = found.filter(|found| found.group.id != root.id);
+        let unnamed = tr!("main.place.unnamed_folder");
         let folder = folders.map(|found| Folder {
             id: found.group.id.clone(),
             name: start_of(&found.group.name).to_string(),
             depth: found.depth.saturating_sub(1),
-            inside: in_a_line(&found.parents()),
+            inside: {
+                let parents = found.parents().into_iter();
+                let names: Vec<_> = parents.map(|name| in_words(name, &unnamed)).collect();
+                in_a_line(&names)
+            },
         });
         Self {
             top: root.id.clone(),
@@ -103,7 +117,11 @@ impl FolderList {
 pub(in crate::app) fn folder_is_gone(snapshot: &VaultSnapshot, stays_in: &str) -> String {
     let folder = snapshot.find_group(stays_in);
     match folder.filter(|folder| folder.id != snapshot.root.id) {
-        Some(folder) => tr!("editor.discard.folder_gone", folder = folder.name).to_string(),
+        Some(folder) => {
+            let unnamed = tr!("main.place.unnamed_folder");
+            let name = in_words(&folder.name, &unnamed);
+            tr!("editor.discard.folder_gone", folder = name).to_string()
+        }
         None => tr!("editor.discard.folder_gone_no_folder").to_string(),
     }
 }

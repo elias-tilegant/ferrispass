@@ -162,17 +162,24 @@ impl EditSession {
         self.kind() == EditKind::Sap || self.kind_after_saving() == EditKind::Sap
     }
 
-    /// The first extra field with a value and no name that is not from the
-    /// file. The same value can stand there once and here twice.
-    pub fn nameless(&self) -> Option<usize> {
+    /// The extra fields that need a name and are not from the file. The same
+    /// value can stand there once and here twice.
+    pub fn nameless(&self) -> impl Iterator<Item = usize> {
         let in_file = &self.fields_in_file().custom_fields;
         let rows = &self.fields().custom_fields;
-        (0..rows.len()).find(|&at| {
+        (0..rows.len()).filter(|&at| {
             let row = &rows[at];
             let same = |rows: &[CustomField]| rows.iter().filter(|other| *other == row).count();
-            let is_unnamed = !can_be_read(&row.key) && !row.value.is_empty();
-            is_unnamed && same(&rows[..=at]) > same(in_file)
+            needs_a_name(row) && same(&rows[..=at]) > same(in_file)
         })
+    }
+
+    /// How many of them no save would take along, so that they are none of the
+    /// [`Self::changes`].
+    pub fn left_out(&self) -> usize {
+        let rows = &self.fields().custom_fields;
+        let is_left_out = |at: &usize| rows[*at].key.trim().is_empty();
+        self.nameless().filter(is_left_out).count()
     }
 
     /// The first thing that has to be put right before this can be saved.
@@ -182,7 +189,7 @@ impl EditSession {
         if no_name && (self.is_new() || changes.contains(&EntryField::Title.into())) {
             return Some(Unready::NoName);
         }
-        if let Some(row) = self.nameless() {
+        if let Some(row) = self.nameless().next() {
             return Some(Unready::NoFieldName(row));
         }
         changes.into_iter().find_map(|change| {
@@ -221,6 +228,12 @@ impl EditSession {
             }]
         })
     }
+}
+
+/// Whether somebody has begun to fill this field, and nobody could see what it
+/// is called. A name of signs that do not show would be saved like any other.
+pub fn needs_a_name(field: &CustomField) -> bool {
+    !can_be_read(&field.key) && (!field.value.is_empty() || !field.key.trim().is_empty())
 }
 
 fn extra(key: &str) -> EntryField {

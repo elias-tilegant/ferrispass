@@ -16,10 +16,12 @@ use gpui_component::input::Enter;
 use zeroize::Zeroizing;
 
 use super::lists::Open;
-use super::{Answer, Editor, Key, MainView, Picture};
+use super::{Answer, Editor, Key, MainView};
+use crate::app::AppState;
 use crate::app::actions::{MAIN_QUESTION_CONTEXT, MainDiscard};
 use crate::app::editor::{EditKind, FormField};
 use crate::app::kinds::{KEY_ROLE, KEY_SID, SapRole, Sid};
+use crate::domain::FaviconImage;
 use crate::i18n::{current_language, fmt::written_date};
 use crate::keepass::{Deleted, EntryField, FieldQuestion};
 use crate::platform::key_repeat;
@@ -92,7 +94,6 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.editor_is_drawn(self.shape(window, cx).narrow(), window, cx);
-        self.keep_the_picture();
         let editor = self.editor.as_ref()?;
         let form = Form {
             main: self,
@@ -108,15 +109,13 @@ impl MainView {
 }
 
 impl Editor {
-    /// The kind the list would have for it now. An entry without a website has
-    /// no kind there, and a new one shows what it is going to be.
-    fn list_kind(&self) -> ListKind {
+    /// The kind its picture is of: the one the list has for it after a save. A
+    /// new entry shows what it is going to be.
+    pub(super) fn kind_now(&self) -> ListKind {
         let session = &self.session;
         match session.kind() {
-            EditKind::Login
-                if !session.is_new() && session.text(EntryField::Url).trim().is_empty() =>
-            {
-                ListKind::Other
+            EditKind::Login if !session.is_new() => {
+                ListKind::by_what_it_has(&session.after_saving())
             }
             EditKind::Login => ListKind::Web,
             EditKind::Note => ListKind::Note,
@@ -128,20 +127,11 @@ impl Editor {
         }
     }
 
-    /// The picture of the entry, until somebody makes something else of it.
-    pub(super) fn picture_now(&self) -> Option<&Picture> {
-        let session = &self.session;
-        let is_the_same = session.kind() == EditKind::of(session.fields_in_file())
-            && !session.is_changed(&EntryField::Url.into());
-        let kind = self.list_kind();
-        let picture = self.picture.as_ref();
-        picture.filter(|picture| is_the_same || picture.kind == kind)
-    }
-
-    /// The kind its picture is of.
-    pub(super) fn kind_now(&self) -> ListKind {
-        let picture = self.picture_now();
-        picture.map_or_else(|| self.list_kind(), |picture| picture.kind)
+    /// The icon of a website. It is stored with the entry, so another address
+    /// does not take it away.
+    pub(super) fn icon_now(&self) -> Option<FaviconImage> {
+        let icon = self.icon.clone();
+        icon.filter(|_| self.kind_now() == ListKind::Web)
     }
 
     /// The letter of a website, which follows the title.
@@ -149,26 +139,18 @@ impl Editor {
         if self.kind_now() != ListKind::Web || self.session.is_new() {
             return None;
         }
-        let title: FormField = EntryField::Title.into();
-        match self.picture_now() {
-            Some(picture) if !self.session.is_changed(&title) => picture.letter.clone(),
-            _ => entry_title(&self.session.text(title)).and_then(|name| TileLetter::of(&name)),
-        }
+        let title = self.session.text(EntryField::Title);
+        entry_title(&title).and_then(|name| TileLetter::of(&name))
     }
-}
 
-impl MainView {
-    fn keep_the_picture(&mut self) {
-        let edited = self.edited();
-        let page = self.vm.page().and_then(Page::entry);
-        let page = page.filter(|page| Some(&page.key) == edited.as_ref());
-        let picture = page.map(|page| Picture {
-            kind: page.kind,
-            icon: page.icon.clone(),
-            letter: page.letter.clone(),
-        });
-        if let (Some(picture), Some(editor)) = (picture, &mut self.editor) {
-            editor.picture = Some(picture);
+    /// Looks up the icon in the open vault. An entry that was deleted
+    /// meanwhile keeps the one it had.
+    pub(super) fn learn_the_icon(&mut self, state: &AppState) {
+        let Some((vault, id)) = state.open_vault().zip(self.session.entry_id()) else {
+            return;
+        };
+        if let Some(entry) = vault.snapshot().find_entry(id) {
+            self.icon = entry.favicon.image.clone();
         }
     }
 }
@@ -362,7 +344,7 @@ impl Form<'_> {
                 self.save_button(),
             );
         }
-        let changes = self.changes.len();
+        let changes = editor.how_many_changes();
         let (count, short) = if editor.session.is_new() && editor.trouble().is_none() {
             let words = tr!("main.tools.new_entry");
             (words.clone(), words)
@@ -423,8 +405,7 @@ impl Form<'_> {
         let sid = (kind == ListKind::Sap)
             .then(|| Sid::parse(self.said(KEY_SID).trim()))
             .flatten();
-        let picture = self.editor.picture_now();
-        let icon = picture.and_then(|picture| picture.icon.clone());
+        let icon = self.editor.icon_now();
         let letter = self.editor.letter_now();
         tile(kind, sid.as_ref(), icon, letter, self.is_production())
     }

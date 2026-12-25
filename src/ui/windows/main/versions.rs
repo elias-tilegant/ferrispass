@@ -357,12 +357,15 @@ impl MainView {
                     Ok(BroughtBack::WouldLoseNow) => self.asks_about_the_version(window, cx),
                     // Something was changed that this page has not heard of.
                     // Nobody here led to the list that comes now.
-                    Ok(BroughtBack::IsTheSame | BroughtBack::Changed | BroughtBack::InTrash) => {
+                    Ok(
+                        BroughtBack::IsTheSame
+                        | BroughtBack::Changed
+                        | BroughtBack::InTrash
+                        | BroughtBack::EditWaits,
+                    ) => {
                         self.vm.read_versions_again();
                         self.catch_up(window, cx);
                     }
-                    // The page says so now.
-                    Ok(BroughtBack::EditWaits) => self.settle(window, cx),
                     Err(error) => {
                         self.failed(&error, cx);
                         self.settle(window, cx);

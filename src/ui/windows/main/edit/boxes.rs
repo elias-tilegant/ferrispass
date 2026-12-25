@@ -11,7 +11,7 @@ use gpui_component::input::{InputEvent, InputState, TextareaState};
 use zeroize::{Zeroize as _, Zeroizing};
 
 use super::{Editor, Key, MainView, dates};
-use crate::app::editor::{EditKind, FormField, month_text};
+use crate::app::editor::{EditKind, FormField, month_text, needs_a_name};
 use crate::app::kinds::{KEY_ROLE, KEY_SID, KEY_SSID, is_secret};
 use crate::i18n::current_language;
 use crate::keepass::EntryField;
@@ -19,7 +19,6 @@ use crate::launch::sap::KEY_HOST;
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::vm::question::QUESTION_RESTS;
-use crate::ui::vm::readable::can_be_read;
 use crate::ui::widgets::secret_input::SecretInput;
 
 /// The room a field keeps from the edges of the entry when it is brought into
@@ -604,7 +603,7 @@ impl Editor {
                 let row = self.row(*number);
                 let extras = &self.session.fields().custom_fields;
                 let extra = row.and_then(|row| extras.get(row));
-                extra.is_some_and(|extra| !can_be_read(&extra.key) && !extra.value.is_empty())
+                extra.is_some_and(needs_a_name)
             }
         }
     }
