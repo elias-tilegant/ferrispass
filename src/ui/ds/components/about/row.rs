@@ -327,18 +327,13 @@ impl LibraryRow {
 impl RenderOnce for LibraryRow {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let line = cx.ds().colors.entry_line.hsla;
+        // Room of its own, also over the first one: a row is as high as the
+        // others, and its ring lies beside the line and not under it.
+        let over = div().h(px(1.));
         div()
-            .relative()
             .w_full()
             .px(u(SIDE))
+            .child(over.children(self.line.then(|| hairline(line))))
             .child(self.row)
-            .children(self.line.then(|| {
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(u(SIDE))
-                    .right(u(SIDE))
-                    .child(hairline(line))
-            }))
     }
 }

@@ -168,6 +168,25 @@ fn nothing_moves_when_it_is_copied(cx: &mut TestAppContext) {
     }
 }
 
+/// The rows of the long list are equally high, and the line is over a row and
+/// not on it, where it would cut the ring.
+#[gpui::test]
+fn the_line_lies_beside_a_library(cx: &mut TestAppContext) {
+    let [first, next] = [false, true].map(|line| {
+        let cx = probe::window(cx, move |_, _| {
+            let row = AboutRow::new("row", "aes").under("0.9.3, MIT");
+            let row = LibraryRow::new(row.on_click(|_, _, _| {}), line);
+            div().w(px(380.)).child(row).into_any_element()
+        });
+        let over = cx.debug_bounds("fp-about-hairline");
+        (at(cx, "fp-about-row"), over)
+    });
+    assert_eq!(first.0, next.0);
+    assert_eq!(first.1, None, "nothing over the first");
+    let line = next.1.expect("a line");
+    assert_eq!(line.bottom(), next.0.top());
+}
+
 /// There is nothing the window wants from anybody.
 #[gpui::test]
 fn nothing_is_copper(cx: &mut TestAppContext) {
