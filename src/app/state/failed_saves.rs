@@ -677,6 +677,7 @@ mod tests {
             true,
             Vec::new(),
             generation,
+            true,
             cx,
         );
     }

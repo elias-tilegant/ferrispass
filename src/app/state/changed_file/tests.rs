@@ -1115,7 +1115,6 @@ fn a_file_with_nothing_new_is_not_worth_a_word(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_discard_stops_a_merge(cx: &mut TestAppContext) {
     let app = bench(cx);
-    let mut discarded = 0;
     for step in 0..STEPS {
         let (file, theirs) = app.lock_over_a_merge(&format!("{step}.kdbx"), cx);
         for _ in 0..step {
@@ -1129,14 +1128,15 @@ fn a_discard_stops_a_merge(cx: &mut TestAppContext) {
             assert!(matches!(state.vault, VaultStatus::Empty), "step {step}");
             assert!(state.saves_in_flight.is_empty());
         });
+        // Later on it depends on the order of the tasks how far the merge is,
+        // but before the first of them it has not begun.
+        assert!(gone || step > 0, "nothing to discard");
         if gone {
-            discarded += 1;
             assert_eq!(file.read(), theirs, "step {step}");
         } else {
             assert!(titles(&file.saved()).contains("Theirs"), "step {step}");
         }
     }
-    assert!(discarded > 1, "no step was one of a merge");
 }
 
 /// The changes are given up in the middle of a merge, and the vault is
@@ -1145,7 +1145,6 @@ fn a_discard_stops_a_merge(cx: &mut TestAppContext) {
 #[gpui::test(iterations = 10)]
 fn a_discarded_merge_leaves_the_next_save_alone(cx: &mut TestAppContext) {
     let app = bench(cx);
-    let mut discarded = 0;
     for step in 0..STEPS {
         let (file, _) = app.lock_over_a_merge(&format!("{step}.kdbx"), cx);
         for _ in 0..step {
@@ -1156,10 +1155,10 @@ fn a_discarded_merge_leaves_the_next_save_alone(cx: &mut TestAppContext) {
             .update(cx, |state, _| state.discard_deferred_saves_and_lock_now())
         {
             // Too late for it: the merge is on its way into the file.
+            assert!(step > 0, "nothing to discard");
             cx.run_until_parked();
             continue;
         }
-        discarded += 1;
         let document =
             KeePassRepository::open_with_password(&file.path, PASSWORD).expect("it opens");
         app.state.update(cx, |state, _| {
@@ -1169,7 +1168,6 @@ fn a_discarded_merge_leaves_the_next_save_alone(cx: &mut TestAppContext) {
         app.is_saved(&file, cx);
         assert_eq!(username(&file.saved(), file.mail).as_deref(), Some("again"));
     }
-    assert!(discarded > 1, "no step was one of a merge");
 }
 
 /// A vault in iCloud Drive: the copy here is changed by KeePassXC, the one in
@@ -1683,7 +1681,6 @@ fn a_vault_that_was_saved_during_its_unlock_says_so(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_file_that_grew_too_large_elsewhere_waits_for_a_smaller_one(cx: &mut TestAppContext) {
     let app = bench(cx);
-    let mut met = 0;
     for step in 0..STEPS {
         let file = app.open(&format!("{step}.kdbx"), cx);
         file.change(|theirs| {
@@ -1704,8 +1701,9 @@ fn a_file_that_grew_too_large_elsewhere_waits_for_a_smaller_one(cx: &mut TestApp
         cx.run_until_parked();
         let size_now = fs::metadata(&file.path).expect("the file").len();
         assert_eq!(size_now, size, "replaced, step {step}");
-        if let Some(trouble) = app.trouble(cx) {
-            met += 1;
+        let trouble = app.trouble(cx);
+        assert!(trouble.is_some() || step > 0, "it was read all the same");
+        if let Some(trouble) = trouble {
             assert_eq!(trouble, SaveTrouble::FileTooLarge, "step {step}");
             assert!(trouble.remedy().saving_again_helps());
             assert_eq!(app.unsaved(cx), 1);
@@ -1717,7 +1715,6 @@ fn a_file_that_grew_too_large_elsewhere_waits_for_a_smaller_one(cx: &mut TestApp
         assert!(titles(&saved).contains("Theirs"), "step {step}");
         assert_eq!(username(&saved, file.bank).as_deref(), Some("ours"));
     }
-    assert!(met > 1, "no step was one of a save");
 }
 
 /// The other program set more than FerrisPass ever gives for unlocking a

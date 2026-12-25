@@ -100,6 +100,11 @@ impl EntryFile {
         &self.name
     }
 
+    /// Not to be copied: they are wiped with the file.
+    pub(crate) fn contents(&self) -> &[u8] {
+        &self.contents
+    }
+
     /// In bytes.
     pub fn size(&self) -> u64 {
         self.contents.len() as u64

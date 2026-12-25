@@ -476,6 +476,7 @@ fn a_merge_brings_the_edit_into_the_file(cx: &mut TestAppContext) {
             true,
             Vec::new(),
             generation.expect("the vault"),
+            true,
             cx,
         );
     });

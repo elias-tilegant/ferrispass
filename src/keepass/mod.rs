@@ -24,7 +24,7 @@ pub use document::{
 };
 pub(crate) use document::{
     ChangedFile, DecodedDatabase, KeyNumber, NewKey, Unmergeable, is_wrong_key, key_from_sources,
-    open_with_one_of,
+    open_with_one_of, publish_new_no_clobber,
 };
 #[cfg(test)]
 pub(crate) use history::archive;
