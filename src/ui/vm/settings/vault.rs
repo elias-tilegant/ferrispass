@@ -37,6 +37,7 @@ use crate::app::{
 use crate::i18n::fmt;
 use crate::keepass::limits::KdfCost;
 use crate::sync::config::SyncProvider;
+use crate::sync::other::OtherSync;
 use crate::ui::vm::connect::{ICLOUD, ONEDRIVE, place_of};
 use crate::ui::vm::lock::cost_settings;
 use crate::ui::vm::panel::{display_untrusted, vault_name};
@@ -55,6 +56,8 @@ pub struct Facts {
     pub file_is_there: bool,
     /// The file itself is in iCloud Drive.
     pub in_icloud: bool,
+    /// Another program syncs the file, because it is in its folder.
+    pub other_sync: Option<OtherSync>,
     /// Its emergency sheet sends people to iCloud Drive.
     pub sheet_is_for_icloud: bool,
     /// `None` while the vault is locked.
@@ -344,6 +347,7 @@ impl Facts {
             folder: folder_of(path),
             file_is_there: path.exists(),
             in_icloud: crate::sync::icloud::is_icloud_item(path),
+            other_sync: crate::sync::other::who_syncs(&crate::app::start::home(), path),
             sheet_is_for_icloud: emergency_sheet::is_for_icloud(path),
             key_file_is_there: open
                 .as_ref()
@@ -527,7 +531,8 @@ impl Facts {
     /// alone.
     pub fn new_password_elsewhere(&self) -> Option<SharedString> {
         let copy = self.copy_that_follows();
-        let is_elsewhere = copy.is_some() || self.is_in_icloud_drive();
+        let by_others = self.is_in_icloud_drive() || self.other_sync.is_some();
+        let is_elsewhere = copy.is_some() || by_others;
         say_if_any(
             copy.map(|place| tr!("vault_settings.new_password.copy", place = place))
                 .into_iter()
@@ -563,6 +568,14 @@ impl Facts {
         }
         if self.in_icloud {
             return Row::new(name, &[]);
+        }
+        // A second sync beside it would only get in its way.
+        if let Some(who) = self.other_sync {
+            let name = match who {
+                OtherSync::Of(name) => tr!("vault_settings.sync.by_another", name = name),
+                OtherSync::Unknown => tr!("vault_settings.sync.by_a_program"),
+            };
+            return Row::new(name, &[]).about([tr!("vault_settings.sync.in_its_folder")]);
         }
         if self.is_being_set_up {
             let name = tr!("vault_settings.sync.being_set_up");

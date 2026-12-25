@@ -17,6 +17,5 @@ pub mod purpose;
 pub mod recall;
 pub mod sheet;
 
-#[cfg(test)]
 pub(crate) use place::home;
 pub use place::{FileName, Folders, Place, Start};

@@ -47,6 +47,7 @@ fn private() -> Facts {
         folder: "Documents".into(),
         file_is_there: true,
         in_icloud: false,
+        other_sync: None,
         sheet_is_for_icloud: false,
         open: Some(open()),
         key_file_is_there: false,
@@ -262,6 +263,33 @@ fn a_file_in_icloud_drive_is_already_on_the_other_macs() {
     let row = sync_row(&gone);
     assert_eq!(row.name, "FerrisPass does not sync this vault");
     assert_eq!(row.acts, []);
+}
+
+/// The same with Dropbox and the like. FerrisPass is no second one beside it.
+#[test]
+fn a_file_that_another_program_syncs_has_nothing_to_set_up() {
+    let row = |who| {
+        let facts = Facts {
+            other_sync: Some(who),
+            ..private()
+        };
+        shown_in::with(Language::German, || sync_row(&facts))
+    };
+    let known = row(OtherSync::Of("Dropbox"));
+    assert_eq!(known.name, "Dropbox gleicht diesen Tresor ab");
+    let unknown = row(OtherSync::Unknown);
+    assert_eq!(
+        unknown.name,
+        "Ein anderes Programm gleicht diesen Tresor ab"
+    );
+    for row in [known, unknown] {
+        assert_eq!(row.acts, []);
+        assert!(about(&row).ends_with("Hier musst du nichts einrichten."));
+    }
+    // FerrisPass syncs it all the same, and somebody can end that.
+    let mut facts = synced(SyncProvider::SharePoint, SyncStage::UpToDate);
+    facts.other_sync = Some(OtherSync::Unknown);
+    assert_eq!(sync_row(&facts).acts, [Act::Disconnect, Act::SyncNow]);
 }
 
 /// The window for it can lie behind this one.
@@ -800,6 +828,11 @@ fn the_step_for_a_new_password_says_who_else_needs_it() {
         ..private()
     };
     assert_eq!(in_icloud.new_password_elsewhere(), Some(devices.into()));
+    let in_another = Facts {
+        other_sync: Some(OtherSync::Unknown),
+        ..private()
+    };
+    assert_eq!(in_another.new_password_elsewhere(), Some(devices.into()));
     let facts = synced(SyncProvider::SharePoint, SyncStage::UpToDate);
     let copy = "With the next sync the copy in SharePoint gets it too.";
     assert_eq!(
@@ -1065,6 +1098,9 @@ fn every_vault(mut look: impl FnMut(&Facts)) {
                                 look(&Facts {
                                     file_is_there,
                                     in_icloud: pick(number, &BOTH),
+                                    // Nobody can see whose folder it was.
+                                    other_sync: (file_is_there && pick(number, &BOTH))
+                                        .then_some(OtherSync::Of("Dropbox")),
                                     sheet_is_for_icloud: pick(number, &BOTH),
                                     open,
                                     key_file_is_there: key_file == Some(true),
@@ -1133,10 +1169,13 @@ fn leads_somewhere(act: Act, facts: &Facts) -> bool {
         Act::ShowFile => facts.file_is_there,
         Act::SetUpSync => {
             let is_free = sync.is_none() && !facts.in_icloud && !facts.is_being_set_up;
-            is_free && facts.file_is_there
+            is_free && facts.other_sync.is_none() && facts.file_is_there
         }
         // Also if the file is gone by now: the window says so.
-        Act::ShowTheWindow => sync.is_none() && !facts.in_icloud && facts.is_being_set_up,
+        Act::ShowTheWindow => {
+            let by_others = facts.in_icloud || facts.other_sync.is_some();
+            sync.is_none() && !by_others && facts.is_being_set_up
+        }
         Act::HowElsewhere => {
             let is_there = facts.in_icloud && facts.file_is_there;
             facts.place.is_some() || (sync.is_none() && is_there)
