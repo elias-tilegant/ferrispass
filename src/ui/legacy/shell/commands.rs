@@ -31,23 +31,23 @@ impl Commands<'_, '_> {
 
     /// A command that copies a value of the entry that is selected.
     fn copies_from_the_entry<A: Action>(self, run: Run<A>) -> Self {
-        self.while_seen("Nothing copied. Close this dialog first.", run)
+        self.while_seen(|| tr!("entry.covered.nothing_copied"), run)
     }
 
     /// A command that changes, opens or types the entry that is selected.
     fn acts_on_the_entry<A: Action>(self, run: Run<A>) -> Self {
-        self.while_seen("Close this dialog first.", run)
+        self.while_seen(|| tr!("news.close_this_first"), run)
     }
 
-    fn while_seen<A: Action>(mut self, refusal: &'static str, run: Run<A>) -> Self {
+    fn while_seen<A: Action>(mut self, refusal: fn() -> SharedString, run: Run<A>) -> Self {
         let listener = self.cx.listener(move |shell, action: &A, window, cx| {
             if shell.lock_screen_fades() {
                 // It is gone in a moment, and nobody has read an entry yet.
             } else if shell.state.read(cx).overlay().is_active() {
-                shell.tell(refusal, window, cx);
+                shell.tell(refusal(), window, cx);
             } else if shell.has_the_new_window() && shell.state.read(cx).open_vault().is_none() {
                 // The lock screen is there, and no entry is behind it.
-                shell.tell(tr!("notice.unlock_first"), window, cx);
+                shell.tell(tr!("typing.unlock_first"), window, cx);
             } else {
                 run(shell, action, window, cx);
             }

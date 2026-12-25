@@ -3,8 +3,8 @@
 //!
 //! Leaving with changes asks here and not in a dialog, [`EditBar::asks`]. The
 //! question is never cut; where it has no room beside its answers it goes on
-//! below them. After a save that failed the bar has three ways on,
-//! [`EditBar::failed`].
+//! below them. After a save that failed the bar has three ways on, or two where
+//! no further save can work, [`EditBar::failed`].
 
 use std::rc::Rc;
 
@@ -17,9 +17,9 @@ use gpui::{
 use super::super::AccessibilityId;
 use super::super::button::PRESSED_OPACITY;
 use super::super::keycap::{keys_text, parse_keys};
-use super::control::{Press, QuietVerb, outside_ring};
+use super::control::{Press, QuietVerb, outside_ring, with_keys};
 use super::list_head::ZONE;
-use super::name::{Fitting, wrapped};
+use super::name::{Fitting, tip, wrapped};
 use super::nodes::{announced, spoken};
 use super::{EntryShape, EntryStep};
 use crate::ui::ds::ActiveTokens as _;
@@ -62,7 +62,8 @@ impl SaveButton {
         self
     }
 
-    /// Fewer words, for a narrow entry. VoiceOver reads the label.
+    /// Fewer words, for a narrow entry. VoiceOver reads the label, and a
+    /// tooltip shows it.
     pub fn short(mut self, words: impl Into<SharedString>) -> Self {
         self.short = Some(words.into());
         self
@@ -79,6 +80,11 @@ impl SaveButton {
     pub fn ringed(mut self, ringed: bool) -> Self {
         self.ringed = ringed;
         self
+    }
+
+    /// It says more than "Save".
+    fn says_more(&self) -> bool {
+        (self.short.as_ref()).is_some_and(|short| *short != self.press.name)
     }
 
     pub fn accessibility_id(mut self, id: AccessibilityId) -> Self {
@@ -123,6 +129,8 @@ impl RenderOnce for SaveButton {
             .short
             .filter(|_| self.narrow)
             .unwrap_or_else(|| self.press.name.clone());
+        // A narrow one says less and leaves its keys out.
+        let whole = (self.narrow).then(|| with_keys(&self.press.name, Some(&keys)));
         let ring = self.ringed;
         let body = div()
             .debug_selector(|| "fp-save-button".into())
@@ -160,6 +168,7 @@ impl RenderOnce for SaveButton {
             button
                 .active(|style| style.opacity(PRESSED_OPACITY))
                 .when_some(self.unsaved, |this, count| this.aria_value(count))
+                .when_some(whole, |this, whole| this.tooltip(tip(whole)))
                 .aria_keyshortcuts(keys),
         )
         .children((ringed || ring).then(|| outside_ring(colors.focus_ring.hsla, None)))
@@ -187,7 +196,7 @@ pub struct EditBar {
     shape: EntryShape,
     says: Says,
     verbs: Vec<QuietVerb>,
-    save: SaveButton,
+    save: Option<SaveButton>,
 }
 
 impl EditBar {
@@ -207,7 +216,7 @@ impl EditBar {
             shape,
             says: Says::Count(count.into(), short.into(), true),
             verbs: vec![cancel],
-            save,
+            save: Some(save),
         }
     }
 
@@ -228,14 +237,15 @@ impl EditBar {
             shape,
             says: Says::Asks(question.into()),
             verbs: vec![discard, keep.rings_for_any_focus()],
-            save,
+            save: Some(save),
         }
     }
 
     /// Saving failed, and an [`EditSays::failed`](super::EditSays::failed)
     /// says why. `discard` goes back to what is in the file, `close` leaves
-    /// with the changes kept in the open vault, and `save` tries once more. The
-    /// count goes first where the room beside three ways on gets small.
+    /// with the changes kept in the open vault, and `save` tries once more, if
+    /// that can work. The count goes first where the room beside three ways on
+    /// gets small.
     pub fn failed(
         id: impl Into<ElementId>,
         shape: EntryShape,
@@ -243,14 +253,14 @@ impl EditBar {
         short: impl Into<SharedString>,
         discard: QuietVerb,
         close: QuietVerb,
-        save: SaveButton,
+        save: impl Into<Option<SaveButton>>,
     ) -> Self {
         Self {
             id: id.into(),
             shape,
             says: Says::Count(count.into(), short.into(), false),
             verbs: vec![discard, close],
-            save,
+            save: save.into(),
         }
     }
 }
@@ -265,23 +275,36 @@ impl RenderOnce for EditBar {
         } else {
             shape.label() + shape.gap()
         };
-        self.save.narrow = shape.narrow();
+        if let Some(save) = &mut self.save {
+            save.narrow = shape.narrow();
+        }
         // The labels of the fields say what changed where the bar has no room
-        // to count. They are not heard from up here, so the button has it.
+        // to count. They are not heard from up here, so the button has it, or
+        // "Close" where there is no button.
         let full = shape.step() == EntryStep::Full;
         let counts = !stacked && (full || !matches!(self.says, Says::Count(_, _, false)));
+        let mut verbs = self.verbs;
         if let Says::Count(words, ..) = &self.says
             && !words.is_empty()
             && !counts
         {
-            self.save.unsaved = Some(words.clone());
+            if let Some(save) = &mut self.save {
+                save.unsaved = Some(words.clone());
+            } else if let Some(close) = verbs.pop() {
+                verbs.push(close.description(words.clone()));
+            }
         }
-        let verbs: Vec<_> = self
-            .verbs
+        // Three long answers are more than a row holds before the entry is
+        // narrow, so the button keeps its words and its keys, and the others
+        // give way.
+        let button_says_more = self.save.as_ref().is_some_and(SaveButton::says_more);
+        let gives_way = shape.tight() && button_says_more && matches!(self.says, Says::Asks(_));
+        let verbs: Vec<_> = verbs
             .into_iter()
             .map(|verb| {
                 let verb = verb.in_shape(shape);
-                if shape.narrow() {
+                let verb = if gives_way { verb.in_few_words() } else { verb };
+                if gives_way || shape.narrow() {
                     verb.keys_unseen()
                 } else {
                     verb
@@ -297,7 +320,7 @@ impl RenderOnce for EditBar {
             Says::Asks(_) => APART - dimension::SPACE_4,
             Says::Count(..) => BEFORE_SAVE,
         };
-        let save = div().flex_none().ml(u(before)).child(self.save);
+        let save = (self.save).map(|save| div().flex_none().ml(u(before)).child(save));
         // The verbs keep their place in the title zone. What has no room
         // beside them goes on below, the first in the bar last.
         let bar = div()
@@ -308,7 +331,7 @@ impl RenderOnce for EditBar {
             .justify_end()
             .gap_x(u(dimension::SPACE_4));
         let verbs = verbs.into_iter().map(IntoElement::into_any_element);
-        let verbs = verbs.chain([save.into_any_element()]);
+        let verbs = verbs.chain(save.map(IntoElement::into_any_element));
         let verbs = div()
             .debug_selector(|| "fp-edit-verbs".into())
             .flex()
@@ -479,7 +502,7 @@ mod tests {
                     shape,
                     "Erst sichern?",
                     QuietVerb::new("discard", "Verwerfen"),
-                    QuietVerb::new("keep", "Weiter bearbeiten").short("Zurück"),
+                    QuietVerb::new("keep", "Weiter bearbeiten").short("Bleiben"),
                     SaveButton::new("save", "Sichern"),
                 )
             } else {
@@ -570,7 +593,7 @@ mod tests {
         for (width, points, under) in [
             (628., 13., false),
             (628., 15., false),
-            (400., 13., false),
+            (420., 13., false),
             (360., 13., true),
             (360., 15., true),
             (320., 13., true),
@@ -587,6 +610,98 @@ mod tests {
             if !under {
                 assert!(question.right() <= verbs.left(), "{step}");
             }
+        }
+    }
+
+    /// What a save does to an entry that was deleted takes many words. In an
+    /// entry that is not narrow the answers stand in one row all the same, and
+    /// "keep" has its long words wherever there is room for them. A narrow one
+    /// shows no keys, whatever the button says.
+    #[gpui::test]
+    fn the_answers_stand_in_one_row(cx: &mut TestAppContext) {
+        const LONG: &str = "Wiederherstellen und sichern";
+        // How wide "keep" and the whole row are.
+        let mut row = |width: f32, points: f32, words: &'static str, keys: bool| {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(points));
+                let shape = EntryShape::for_width(px(width), px(points));
+                let discard = QuietVerb::new("discard", "Verwerfen");
+                let bar = EditBar::asks(
+                    "bar",
+                    shape,
+                    "Erst sichern?",
+                    if keys {
+                        discard.keys("cmd-backspace")
+                    } else {
+                        discard
+                    },
+                    QuietVerb::new("keep", "Weiter bearbeiten").short("Bleiben"),
+                    SaveButton::new("save", words).short("Sichern"),
+                );
+                div()
+                    .debug_selector(|| "whole".into())
+                    .w(px(width - 2. * shape.margin()))
+                    .child(bar)
+                    .into_any_element()
+            });
+            let whole = cx.debug_bounds("whole").expect("the bar");
+            let verbs = cx.debug_bounds("fp-edit-verbs").expect("the answers");
+            let keep = cx.debug_bounds("fp-quiet-verb").expect("the last verb");
+            let save = cx.debug_bounds("fp-save-button").expect("the button");
+            let step = format!("{width} at {points}: {keep:?} {save:?}");
+            assert_eq!(keep.center().y, save.center().y, "{step}");
+            assert!(keep.right() <= save.left(), "{step}");
+            assert!(verbs.left() >= whole.left(), "{step}");
+            assert!(save.right() <= whole.right() + px(0.5), "{step}");
+            (keep.size.width, verbs.size.width)
+        };
+        for (width, points, fewer) in [
+            (521., 13., true),
+            (600., 13., true),
+            (602., 15., true),
+            (628., 15., true),
+            // The letters of the tests are wider than those of macOS, so the
+            // first width with the long words is not one of these.
+            (628., 13., false),
+            (725., 15., false),
+        ] {
+            let (beside_many, _) = row(width, points, LONG, true);
+            let (beside_few, _) = row(width, points, "Sichern", true);
+            assert_eq!(beside_many < beside_few, fewer, "{width} at {points}");
+        }
+        for (width, points) in [(520., 13.), (400., 13.), (600., 15.), (400., 15.)] {
+            let keyed = row(width, points, LONG, true);
+            assert_eq!(keyed, row(width, points, LONG, false), "{width}");
+        }
+        let (_, keyed) = row(521., 13., "Sichern", true);
+        assert!(keyed > row(521., 13., "Sichern", false).1, "there is room");
+    }
+
+    /// A narrow entry says "Save" on a button that takes the entry out of the
+    /// trash. The tooltip has its whole name and its keys. With all of it on
+    /// the button there is none.
+    #[gpui::test]
+    fn a_button_that_says_less_has_a_tooltip(cx: &mut TestAppContext) {
+        for (step, tips) in [
+            (EntryStep::Full, false),
+            (EntryStep::NoCopiedDots, false),
+            (EntryStep::Narrow, true),
+            (EntryStep::Stacked, true),
+        ] {
+            let cx = probe::window(cx, move |_, _| {
+                EditBar::new(
+                    "bar",
+                    EntryShape::of(step),
+                    "",
+                    "",
+                    QuietVerb::new("cancel", "Cancel"),
+                    SaveButton::new("save", "Restore and save").short("Save"),
+                )
+                .into_any_element()
+            });
+            let save = cx.debug_bounds("fp-save-button").expect("the button");
+            let tip = heard::tooltip_at(cx, save.center());
+            assert_eq!(tip.is_some(), tips, "{step:?}");
         }
     }
 
@@ -716,6 +831,33 @@ mod tests {
             heard::read_out(&said),
             [("2 changes, not saved", Live::Polite)]
         );
+    }
+
+    /// Where no save can work, "Close" is the last thing in the bar, and says
+    /// how much is not saved where the bar does not show it.
+    #[gpui::test]
+    fn close_counts_where_there_is_no_button(cx: &mut TestAppContext) {
+        for (step, heard_from_it) in [
+            (EntryStep::Full, ""),
+            (EntryStep::Narrow, "2 changes, not saved"),
+            (EntryStep::Stacked, "2 changes, not saved"),
+        ] {
+            let said = heard::of(cx, move |_, _| {
+                EditBar::failed(
+                    "bar",
+                    EntryShape::of(step),
+                    "2 changes, not saved",
+                    "2 changes",
+                    QuietVerb::new("discard", "Discard"),
+                    QuietVerb::new("close", "Close"),
+                    None,
+                )
+                .into_any_element()
+            });
+            assert_eq!(heard::names(&said)[1..], ["Discard", "Close"], "{step:?}");
+            let descriptions = [&said[1], &said[2]].map(|verb| verb.description.as_str());
+            assert_eq!(descriptions, ["", heard_from_it], "{step:?}");
+        }
     }
 
     /// The three ways on stay inside the bar, in the least entry with large

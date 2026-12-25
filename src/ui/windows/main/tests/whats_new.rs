@@ -173,7 +173,7 @@ fn back_gives_the_search_back(cx: &mut TestAppContext) {
     // Another page in its place leads back to the same.
     app.update_is(cx, UpdateStatus::Available(fake::info("1.0.1")));
     app.ask(cx, offer("1.0.1"));
-    assert_eq!(app.news_title(cx), "Version 1.0.1 is here");
+    assert_eq!(app.news_title(cx), "Version 1.0.1 is available");
     app.keys(cx, "escape");
     let (query, has_keys) = app.with(cx, |view, window, cx| {
         (
@@ -263,7 +263,7 @@ fn every_way_out_gives_the_line_back(cx: &mut TestAppContext) {
     for (number, way) in ways.into_iter().enumerate() {
         app.ask(cx, offer("1.0.1"));
         assert!(app.shows_news(cx), "way {number}");
-        assert_eq!(app.line(cx).as_deref(), Some("Version 1.0.1 is here"));
+        assert_eq!(app.line(cx).as_deref(), Some("Version 1.0.1 is available"));
         app.with(cx, way);
         assert!(!app.shows_news(cx), "way {number}");
         let line = app.line(cx);
@@ -656,8 +656,8 @@ fn the_page_about_an_update_follows_it(cx: &mut TestAppContext) {
     let info = fake::info("1.0.1");
     app.update_is(cx, UpdateStatus::Available(info.clone()));
     app.ask(cx, offer("1.0.1"));
-    assert_eq!(app.news_title(cx), "Version 1.0.1 is here");
-    assert_eq!(app.line(cx).as_deref(), Some("Version 1.0.1 is here"));
+    assert_eq!(app.news_title(cx), "Version 1.0.1 is available");
+    assert_eq!(app.line(cx).as_deref(), Some("Version 1.0.1 is available"));
     app.click_on(cx, "fp-hint-line");
     assert_eq!(fake::installed().len(), 0, "the line does not install");
 
@@ -960,7 +960,7 @@ fn a_press_means_the_version_that_was_shown(cx: &mut TestAppContext) {
         });
     });
     assert_eq!(fake::installed().len(), 0);
-    assert_eq!(app.news_title(cx), "Version 1.0.2 is here");
+    assert_eq!(app.news_title(cx), "Version 1.0.2 is available");
     // The page knows the newer one, and the last frame had the other words.
     app.with(cx, |_, window, cx| {
         let install = Does::Act(Act::Install);
@@ -1120,6 +1120,8 @@ fn it_speaks_the_language_that_is_set(cx: &mut TestAppContext) {
         assert_eq!(app.news_title(cx), "Neu in Version 1.0");
         let pane = app.news_pane(cx).expect("the page");
         assert_eq!(pane.read_with(cx, |pane, _| pane.said()), None);
+        cx.run_until_parked();
+        assert_eq!(actions::menu_titles(cx)[1], "Ablage", "the menus as well");
     });
 }
 
@@ -1193,7 +1195,7 @@ fn it_can_be_asked_for_from_outside(cx: &mut TestAppContext) {
     app.update_is(cx, UpdateStatus::Available(fake::info("1.0.1")));
     cx.update(|cx| crate::ui::windows::news::show(offer("1.0.1"), cx));
     cx.run_until_parked();
-    assert_eq!(app.news_title(cx), "Version 1.0.1 is here");
+    assert_eq!(app.news_title(cx), "Version 1.0.1 is available");
     app.keys(cx, "escape");
     assert!(!app.shows_news(cx), "there are not two of them");
     assert!(app.list_has_the_keys(cx));

@@ -869,7 +869,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 .child(facts)
                 .action(main_action(tr!("join.which.paste_link")))
                 .other(verb("start-again", tr!("join.which.none.again")))
-                .other(verb("start-account", tr!("join.which.none.account")));
+                .other(verb("start-account", tr!("join.no_access.use_another")));
             StartFrame::new(Stage::Low, page)
         }
         Moment::Blocked => {

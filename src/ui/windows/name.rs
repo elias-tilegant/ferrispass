@@ -7,6 +7,8 @@
 
 use gpui::{App, SharedString, Window};
 
+use crate::app::actions::menus_follow_the_language;
+
 pub(crate) struct WindowName {
     words: fn() -> SharedString,
     now: SharedString,
@@ -26,10 +28,11 @@ impl WindowName {
         &self.now
     }
 
-    /// Gives `window` its name in another language. The settings draw every
-    /// window anew for that and say nothing else about it, so this belongs to
-    /// each frame.
+    /// Gives `window` its name in another language, and the menus their
+    /// words. The settings draw every window anew for that and say nothing else
+    /// about it, so this belongs to each frame.
     pub fn follow_the_language(&mut self, window: &Window, cx: &mut App) {
+        menus_follow_the_language(cx);
         let words = (self.words)();
         if self.now == words {
             return;

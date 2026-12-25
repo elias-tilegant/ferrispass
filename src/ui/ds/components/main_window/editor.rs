@@ -1635,7 +1635,7 @@ impl RenderOnce for EditNote {
 }
 
 /// What stands where a field was that somebody removed: what becomes of its
-/// value, "The removed file stays under Earlier versions." It is quiet, has no
+/// value, "The removed file stays under “Earlier versions”." It is quiet, has no
 /// edge, and its arrow brings the value back.
 ///
 /// Where another field with the same label is left, an [`EditNote`] under that
@@ -2242,7 +2242,7 @@ mod tests {
     /// sentence when it comes up.
     #[gpui::test]
     fn a_removed_field_leaves_its_line(cx: &mut TestAppContext) {
-        const STAYS: &str = "The removed file stays under Earlier versions.";
+        const STAYS: &str = "The removed file stays under “Earlier versions”.";
         let undone = Rc::new(Cell::new(0));
         let mut line = |removed: bool, width: f32| {
             let count = undone.clone();
@@ -2477,8 +2477,8 @@ mod tests {
                     QuietVerb::new(id, words).on_click(|_, _, _| {})
                 };
                 let note = EditNote::new("note", "Abgelaufen seit 12.06.2026.").offers([
-                    offer("date", "Neues Ablaufdatum"),
-                    offer("none", "Läuft nicht mehr ab"),
+                    offer("date", "Neues Datum"),
+                    offer("none", "Datum entfernen"),
                 ]);
                 div()
                     .debug_selector(|| "whole".into())

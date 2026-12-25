@@ -223,6 +223,5 @@ Neither window has these:
 
 Before it can replace the old window it also needs the old screens translated, since German is off until then. What a person can still see in English with the new window:
 
-- the menu bar of the app (`install_app_menus` in `src/app/actions.rs`)
-- what an action says when it fails (`src/ui/errors.rs`, `src/app/state/`, `src/biometric/`, `src/sync/http.rs`), and why Auto-Type did nothing (`src/ui/legacy/shell/auto_type.rs`)
+- what some actions say when they fail (`src/app/state/`, `src/biometric/`, `src/sync/http.rs`)
 - a sync conflict and SharePoint (`src/ui/legacy/screens/`)

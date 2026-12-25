@@ -76,7 +76,7 @@ Both are kinds of their own, in the list, on the page and in the form. The words
 - The copy keys go to what the entry has in that place: Command-C copies the number of a card and the name of a network, Shift-Command-C the PIN and Option-Command-C the security code.
 - A network gets a password made of words, which a guest can type on a television.
 
-An entry that has expired and gets a new password goes on counting as expired. A line under the password says so and offers "New date" and "No expiry".
+An entry that has expired and gets a new password goes on counting as expired. A line under the password says so and offers "New date" and "Remove date".
 
 ## After a new password
 

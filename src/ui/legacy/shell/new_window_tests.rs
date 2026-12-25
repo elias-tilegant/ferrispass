@@ -260,6 +260,6 @@ fn a_command_for_an_entry_says_that_the_vault_is_locked(cx: &mut TestAppContext)
         let said = shell(app.window, cx, |shell, _, _| {
             shell.answer_on_the_lock_screen()
         });
-        assert_eq!(said, Some(tr!("notice.unlock_first")), "{command:?}");
+        assert_eq!(said, Some(tr!("typing.unlock_first")), "{command:?}");
     }
 }

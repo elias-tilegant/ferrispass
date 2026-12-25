@@ -115,7 +115,7 @@ fn sidebar(
                 .map(Into::into)
                 .unwrap_or_else(|| "Needs attention".into()),
         ),
-        SyncTone::Waiting => (palette::text_muted(), crate::tr!("save.sync_waiting")),
+        SyncTone::Waiting => (palette::text_muted(), crate::tr!("main.sync.waiting")),
         SyncTone::Neutral => (
             palette::text_muted(),
             if summary.is_open {

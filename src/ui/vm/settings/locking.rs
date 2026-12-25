@@ -350,7 +350,7 @@ mod tests {
             ..facts()
         };
         let lock = never.lock();
-        assert_eq!(read(&lock.sentence), "[Never] after a time without input");
+        assert_eq!(read(&lock.sentence), "After a time without input: [Never]");
         assert_eq!(
             lock.about,
             "Your vaults stay open while the Mac and its screen are awake, even when nobody is there."
@@ -361,7 +361,7 @@ mod tests {
         german(|| {
             assert_eq!(
                 read(&never.lock().sentence),
-                "[Nie] nach einer Zeit ohne Eingabe"
+                "Nach einer Zeit ohne Eingabe: [Nie]"
             );
         });
     }
@@ -382,10 +382,7 @@ mod tests {
             ..facts()
         };
         let copying = never.copying();
-        assert_eq!(
-            read(&copying.sentence),
-            "[Never] clear what you copied after a time"
-        );
+        assert_eq!(read(&copying.sentence), "Clear the clipboard: [Never]");
         assert_eq!(
             copying.about,
             "A copied password stays on the clipboard until you copy something else or FerrisPass locks."
@@ -396,11 +393,11 @@ mod tests {
         german(|| {
             assert_eq!(
                 read(&never.copying().sentence),
-                "[Nie] Kopiertes nach einer Zeit löschen"
+                "Zwischenablage leeren: [Nie]"
             );
             assert_eq!(
                 read(&facts().copying().sentence),
-                "Kopiertes löschen nach [10 Sekunden]"
+                "Zwischenablage leeren nach [10 Sekunden]"
             );
         });
         let odd = Facts {

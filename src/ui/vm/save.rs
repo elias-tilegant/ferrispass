@@ -204,6 +204,7 @@ pub fn sheet(trouble: SaveTrouble, message: &str) -> Sheet {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::i18n::{Language, shown_in};
     use crate::keepass::Remedy;
 
     pub(crate) const ALL: [SaveTrouble; 20] = [
@@ -274,6 +275,22 @@ pub(crate) mod tests {
         }
     }
 
+    /// The advice sends people to a button of the lock screen by its name.
+    #[test]
+    fn the_button_on_the_lock_screen_is_called_what_the_advice_calls_it() {
+        for language in Language::ALL {
+            shown_in::with(language, || {
+                let button = tr!("lock.waiting.discard_now");
+                let opens = tr!("lock.waiting.discard");
+                assert!(opens.starts_with(&*button), "{language:?}: {opens}");
+                for trouble in [SaveTrouble::ChangedElsewhere, SaveTrouble::OtherKey] {
+                    let advice = not_saved(trouble, false).next;
+                    assert!(advice.contains(&*button), "{language:?}: {advice}");
+                }
+            });
+        }
+    }
+
     #[test]
     fn every_failure_says_what_happened_and_where_the_changes_are() {
         assert_eq!(
@@ -288,7 +305,7 @@ pub(crate) mod tests {
         assert_eq!(
             not_saved(SaveTrouble::FileTooLarge, false).in_full(),
             "Not saved. The file is now larger than 250 MB. Your changes are still in \
-             FerrisPass, but not in the file. Make it smaller in the program that changed it, \
+             FerrisPass, but not in the file. Make it smaller in the app that changed it, \
              then save again."
         );
         assert_eq!(crate::keepass::limits::MAX_KDBX_BYTES, 250_000_000);

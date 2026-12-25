@@ -45,9 +45,6 @@ use crate::ui::ds::motion::{self, Input};
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
 
-/// How many dots there are where twelve have no room.
-const FEW: usize = 8;
-
 /// What a secret that shows is made of.
 #[derive(Clone, Copy, PartialEq)]
 enum MadeOf {
@@ -488,7 +485,7 @@ impl PasswordField {
         let empty = matches!(self.shows, Shows::Empty(..));
         let wordless = self.shape.narrow() && !empty;
         let still = self.still;
-        let name = tr!("main.password.roll_name");
+        let name = tr!("action.generate_password.label");
         let mut press = Press::new((self.id.clone(), "roll"), name.clone())
             .focus(self.roll_focus.clone())
             .handler(Some(Rc::new(move |click, window, cx| {
@@ -923,7 +920,6 @@ impl RenderOnce for OtherVersion {
         self.secret = self
             .secret
             .map(|(secret, made_of)| as_number(secret, made_of, number));
-        let secret_shows = self.secret.is_some();
         let opens = self.open.as_ref().is_some_and(|value| !value.is_empty());
         // "Removed elsewhere", with no value beside it.
         let only_words = self.open.is_some() && !opens;
@@ -959,7 +955,6 @@ impl RenderOnce for OtherVersion {
                 .text_color(colors.text_primary.hsla)
                 .child(wrapped(value)),
             (Some((secret, made_of)), _) => shown_secret(secret, *made_of, colors),
-            _ if shape.stacked() => dots_with_room(FEW, 3., colors),
             _ if shape.narrow() => dots_with_room(DOTS, CLOSE, colors),
             _ => dots_with_room(DOTS, DOT_GAP, colors),
         };
@@ -1003,11 +998,9 @@ impl RenderOnce for OtherVersion {
                 .child(self.words),
         )
         .children((!only_words).then(|| div().flex().flex_1().min_w(px(0.)).child(shown)));
-        // Beside narrow labels there is no room for all of it, so the verb
-        // stands below, with its word on the axis. Under a label there is
-        // enough for a few dots and not for a value.
-        let is_read = secret_shows || opens || only_words;
-        let below = shape.narrow() && (!shape.stacked() || is_read);
+        // A narrow entry has no room for all of it, so the verb stands below,
+        // with its word on the axis.
+        let below = shape.narrow();
         let take = self.take.in_shape(shape);
         let row = div()
             .flex()
@@ -1853,7 +1846,7 @@ mod tests {
         for (step, width, below) in [
             (EntryStep::Full, 455., false),
             (EntryStep::Narrow, 252., true),
-            (EntryStep::Stacked, 330., false),
+            (EntryStep::Stacked, 330., true),
         ] {
             let cx = probe::window(cx, move |window, _| {
                 window.set_rem_size(px(13.));
@@ -1878,7 +1871,7 @@ mod tests {
         for shown in [false, true] {
             let cx = probe::window(cx, move |window, _| {
                 window.set_rem_size(px(13.));
-                let take = QuietVerb::new("take", "Take the other one").on_click(|_, _, _| {});
+                let take = QuietVerb::new("take", "Take the other version").on_click(|_, _, _| {});
                 let shape = EntryShape::of(EntryStep::Stacked);
                 let other = OtherVersion::new("other", shape, "Elsewhere", "Name", take);
                 let other = if shown {
@@ -1906,7 +1899,7 @@ mod tests {
         {
             let cx = probe::window(cx, move |window, _| {
                 window.set_rem_size(px(13.));
-                let take = QuietVerb::new("take", "Take the other one").on_click(|_, _, _| {});
+                let take = QuietVerb::new("take", "Take the other version").on_click(|_, _, _| {});
                 let shape = EntryShape::of(EntryStep::Narrow);
                 let other = OtherVersion::new("other", shape, "Elsewhere", "Name", take);
                 let other = other.open(value);

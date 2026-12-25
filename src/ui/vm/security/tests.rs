@@ -351,7 +351,7 @@ fn the_overview_says_what_comes_first() {
             "Things to take care of",
             "7 of 9 entries, checked on this Mac only.",
             "First: NHP 100 / Password expired 3 days ago > Start here",
-            "Attic is locked. The entries in it have not been checked. > Unlock…",
+            "“Attic” is locked. The entries in it have not been checked. > Unlock…",
             "2 Expired. The date in the entry has passed.",
             "1 Expires soon. Within the next 14 days.",
             "3 Reused. If one gets out, it opens the others too.",
@@ -363,9 +363,9 @@ fn the_overview_says_what_comes_first() {
             overview(&page(&state)),
             [
                 "Darum solltest du dich kümmern",
-                "7 von 9 Einträgen, geprüft nur auf diesem Mac.",
+                "7 von 9 Einträgen, nur auf diesem Mac geprüft.",
                 "Zuerst: NHP 100 / Passwort seit 3 Tagen abgelaufen > Damit anfangen",
-                "Attic ist gesperrt. Die Einträge darin sind nicht geprüft. > Entsperren …",
+                "„Attic“ ist gesperrt. Die Einträge darin sind nicht geprüft. > Entsperren …",
                 "2 Abgelaufen. Das Datum im Eintrag ist vorbei.",
                 "1 Läuft bald ab. In den nächsten 14 Tagen.",
                 "3 Mehrfach benutzt. Wird eins davon bekannt, passt es auch anderswo.",
@@ -416,7 +416,7 @@ fn a_notice_has_its_two_steps() {
         shown("Parking"),
         [
             "Password expires in 8 days",
-            "This affects everyone in Team Harbor.",
+            "This affects everyone in “Team Harbor”.",
             "1. Change it where you sign in with it",
             "2. Enter the new one here / Save only after it has been accepted there.",
             ">> Change password",
@@ -447,13 +447,16 @@ fn the_steps_in_german() {
                 "1. Auf der Website ändern > Website öffnen",
                 "2. Das neue hier eintragen / \
                  Sichere es erst, wenn die Website es angenommen hat.",
-                ">> Passwort wechseln",
+                ">> Passwort ändern",
             ]
         );
         let steps = &notice(&page).steps;
         assert_eq!(&*steps[0].spoken, "Schritt 1 von 2, Auf der Website ändern");
         select(&mut page, &state, "Parking");
-        assert_eq!(beside_entry(&page)[1], "Das betrifft alle in Team Harbor.");
+        assert_eq!(
+            beside_entry(&page)[1],
+            "Das betrifft alle in „Team Harbor“."
+        );
     });
 }
 
@@ -662,7 +665,7 @@ fn with_a_locked_vault_it_is_nothing_else() {
     state.remember_for_test(vault("Attic"));
     let lines = overview(&page(&state));
     assert_eq!(lines[0], "Nothing else to do");
-    assert!(lines[2].starts_with("Attic is locked."), "{lines:?}");
+    assert!(lines[2].starts_with("“Attic” is locked."), "{lines:?}");
 }
 
 #[test]
@@ -732,7 +735,7 @@ fn a_saved_entry_keeps_its_place_and_the_next_one_is_known() {
         beside_entry(&page),
         [
             "New password saved",
-            "If something goes wrong: the old one is under Earlier versions.",
+            "If something goes wrong: the old one is under “Earlier versions”.",
             ">> Continue with Cat",
         ]
     );

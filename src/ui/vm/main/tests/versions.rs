@@ -120,7 +120,7 @@ fn a_line_says_when_it_was_and_what_was_different_after_it() {
         [
             format!("yesterday | {late} | Kundennummer"),
             format!("2026-12-02 | {morning} | Password and Website"),
-            "no date | - | Password, User, Notes and 2 more".into(),
+            "no date | - | Password, User name, Notes and 2 more".into(),
         ]
     );
     assert_eq!(
@@ -186,7 +186,7 @@ fn the_head_shows_the_title_and_the_picture_of_then() {
     });
     window.refresh();
     window.open_versions();
-    assert_eq!(window.versions().rows[0].what, "Title and Icon");
+    assert_eq!(window.versions().rows[0].what, "Name and Icon");
     let head = |window: &Window| {
         let page = &window.vm.versions().expect("the versions").page;
         (page.title.to_string(), page.icon.is_some())
@@ -248,7 +248,7 @@ fn a_version_shows_what_it_holds_and_what_would_change() {
     assert_eq!(label, "Bring this version back");
     assert_eq!(
         says,
-        "Changes: Password, User, Website and 3 more. The entry as it is now becomes an earlier \
+        "Changes: Password, User name, Website and 3 more. The entry as it is now becomes an earlier \
          version."
     );
 }
@@ -344,7 +344,7 @@ fn a_version_that_is_the_same_has_no_button() {
     assert_eq!(window.versions().rows[0].what, "nothing");
     window.open_version(0);
     let (_, one) = window.version();
-    assert!(one.back == WayBack::None("The entry is like this now as well.".into()));
+    assert!(one.back == WayBack::None("This version is the same as the entry now.".into()));
     assert!(window.vm.press_bring_back(Instant::now()) == BringsBack::Nothing);
 }
 
@@ -382,7 +382,7 @@ fn nothing_comes_back_while_a_change_waits_for_the_file() {
 fn what_a_vault_does_not_keep_is_said_first() {
     let changes = "Changes: Password, Website and Kundennummer.";
     let kept = "The entry as it is now becomes an earlier version.";
-    let one_goes = "1 older one goes, because this vault does not keep that many.";
+    let one_goes = "1 older version is deleted, because this vault does not keep that many.";
     for (cap, expected) in [
         (3, format!("{changes} {kept}")),
         (2, format!("{changes} {kept} {one_goes}")),
@@ -622,7 +622,7 @@ fn the_star_is_named_in_the_list_only() {
     window.open_versions();
     assert_eq!(window.versions().rows[0].what, "Favorite");
     window.open_version(0);
-    let same = "The entry is like this now as well.";
+    let same = "This version is the same as the entry now.";
     assert!(window.version().1.back == WayBack::None(same.into()));
     window.vm.leave_version();
     window.refresh();
@@ -727,14 +727,17 @@ fn a_word_that_stands_for_two_fields_counts_twice() {
             step(&mut entry, at(23, 9, 0), |entry| {
                 entry.set_unprotected(fields::USERNAME, "other");
                 entry.set_unprotected(fields::NOTES, "other");
-                entry.set_unprotected("User", "other");
+                entry.set_unprotected("User name", "other");
                 entry.tags = vec!["other".into()];
             });
         });
     });
     window.refresh();
     window.open_versions();
-    assert_eq!(window.versions().rows[0].what, "User, Notes and 2 more");
+    assert_eq!(
+        window.versions().rows[0].what,
+        "User name, Notes and 2 more"
+    );
 }
 
 /// What a page leaves out goes by what the entry was at that time.

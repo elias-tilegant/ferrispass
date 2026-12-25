@@ -1192,8 +1192,8 @@ impl Ed<'_> {
 /// What the editor says once a file is removed. The words are the caller's.
 pub fn file_stays() -> SharedString {
     say(
-        "Die entfernte Datei bleibt unter Frühere Versionen.",
-        "The removed file stays under Earlier versions.",
+        "Die entfernte Datei bleibt unter „Frühere Versionen“.",
+        "The removed file stays under “Earlier versions”.",
     )
 }
 

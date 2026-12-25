@@ -212,6 +212,7 @@ struct Handles {
     rule_list: FocusHandle,
     pick_list: FocusHandle,
     keep: FocusHandle,
+    close: FocusHandle,
     save: FocusHandle,
 }
 
@@ -228,6 +229,7 @@ impl Handles {
             rule_list: focus(),
             pick_list: focus(),
             keep: focus(),
+            close: focus(),
             save: focus(),
         }
     }

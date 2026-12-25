@@ -9,8 +9,8 @@
 //! the end of a long title or of the name before an `@`, but neither the
 //! client nor the user ([`Shortcut::gives_way`]). Only then does a status that
 //! adds something, such as "2 identical matches", go, and it goes as a whole.
-//! One that says what just happened, such as "Password copied · cleared in
-//! 10 s" or "Nothing copied", stays, and the action gives way
+//! One that says what just happened, such as "Password copied · 10 s
+//! left" or "Nothing copied", stays, and the action gives way
 //! ([`ActionBar::news`]). At the right are at most two buttons: "Clear now",
 //! only while a copy of ours is on the clipboard, and "Actions" with the key
 //! that opens the action list. While the panel is locked there is one, "Open
@@ -665,7 +665,7 @@ mod tests {
         assert_eq!(
             full().description_text(),
             "\u{23ce} Sign in to NHP, client 100 as N.WEISS. \
-             Password copied · cleared in 10 s"
+             Password copied · 10 s left"
         );
         assert_eq!(
             full()

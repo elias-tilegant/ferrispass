@@ -1893,7 +1893,7 @@ const LOCK_CALL_SITES: &[(&str, &str, &str)] = &[
     // Quitting waits a moment for it.
     ("src/app/services/lock.rs", "new", "stop_all"),
     ("src/app/services/launches.rs", "delete_all", "purge_all"),
-    // Clear copy now, in the menu bar item and in the quick access panel: the
+    // Clear clipboard now, in the menu bar item and in the quick access panel: the
     // user wants the copy gone and the vault open.
     ("src/app/services/menubar/mod.rs", "handle", "clear_owned"),
     ("src/app/services/copy_clock.rs", "clear_now", "clear_owned"),

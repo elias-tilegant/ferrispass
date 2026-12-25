@@ -33,8 +33,8 @@ vault_settings:
       en: Locked
       de: Gesperrt
     more:
-      en: You see more once it is open
-      de: Mehr siehst du, wenn er offen ist
+      en: You see more once it is unlocked
+      de: Mehr siehst du, wenn er entsperrt ist
     unlock:
       en: Unlock…
       de: Entsperren …
@@ -43,11 +43,11 @@ vault_settings:
       en: Change…
       de: Ändern …
     about:
-      en: The old one still opens older copies of the file.
-      de: Ältere Kopien der Datei lassen sich weiter mit dem alten öffnen.
+      en: After a change, older copies of the file still open with the previous password.
+      de: Nach einer Änderung lassen sich ältere Kopien der Datei weiter mit dem bisherigen Passwort öffnen.
     touch_id:
-      en: Touch ID keeps working.
-      de: Touch ID funktioniert danach weiter.
+      en: Touch ID keeps working after a change.
+      de: Touch ID funktioniert nach einer Änderung weiter.
   key_file:
     # The name of the file comes after it.
     name:
@@ -64,8 +64,8 @@ vault_settings:
       en: Keep a copy in another place.
       de: Bewahr eine Kopie an einem anderen Ort auf.
     gone:
-      en: It is no longer where it was. Find it before you lock the vault, which does not unlock without it.
-      de: Sie liegt nicht mehr dort, wo sie war. Such sie, bevor du den Tresor sperrst. Ohne sie geht er nicht auf.
+      en: It is no longer where it was. Without it the vault does not unlock any more. Put it back now, because FerrisPass also locks by itself.
+      de: Sie liegt nicht mehr dort, wo sie war. Ohne sie geht der Tresor nicht mehr auf. Leg sie jetzt zurück, denn FerrisPass sperrt auch von selbst.
   # The row for the emergency sheet has its name, its sentence and its button
   # from the first start: `start.paper.title`, `start.sheet.text` and
   # `start.sheet.print`. This comes after it for a vault with a key file.
@@ -187,7 +187,7 @@ vault_settings:
       de: Offline
     sign_in_needed:
       en: Sign-in needed
-      de: Anmelden nötig
+      de: Anmeldung nötig
     decision:
       en: Decision needed
       de: Entscheidung nötig
@@ -206,7 +206,7 @@ vault_settings:
       de: Mit iCloud Drive. macOS bringt ihn auf deine anderen Geräte.
     last:
       en: Last synced %{when}.
-      de: Zuletzt abgeglichen %{when}.
+      de: "Zuletzt abgeglichen: %{when}."
     ahead:
       en: Your latest changes are on this Mac only.
       de: Deine letzten Änderungen liegen nur auf diesem Mac.
@@ -215,8 +215,12 @@ vault_settings:
       de: Der letzte Versuch hat nicht geklappt.
     # It goes on with a new sync, which starts by disconnecting.
     file_gone:
-      en: The file is no longer in %{place}. Disconnect it and set sync up again.
-      de: Die Datei liegt nicht mehr in %{place}. Trenne sie und richte den Abgleich neu ein.
+      en: The file is no longer in %{place}.
+      de: Die Datei liegt nicht mehr in %{place}.
+    # Goes on after it while the file on this Mac is there.
+    start_over:
+      en: Your vault is still on this Mac. Disconnect, then set sync up again.
+      de: Dein Tresor ist noch auf diesem Mac. Trenne den Abgleich und richte ihn dann neu ein.
     # The copy does not open with what opens the vault here: a password, both,
     # or a key file alone.
     other_password:
@@ -232,21 +236,21 @@ vault_settings:
       en: If you changed the password on another device, change it to the same one here.
       de: Hast du das Passwort auf einem anderen Gerät geändert, ändere es hier auf dasselbe.
     or_disconnect:
-      en: If you know nothing about it, disconnect.
-      de: Weißt du nichts davon, trenne den Abgleich.
+      en: If you know nothing about it, ask whoever shares the vault with you. If nobody does, disconnect.
+      de: Weißt du nichts davon, frag die Person, mit der du den Tresor teilst. Gibt es keine, trenne den Abgleich.
     # The same two for a vault that opens with its key file alone.
     change_it_back:
       en: If you changed what unlocks it on another device, change it back there and sync again.
       de: Hast du auf einem anderen Gerät geändert, was sie aufschließt, mach das dort rückgängig und gleiche noch einmal ab.
     else_disconnect:
-      en: Otherwise disconnect.
-      de: Sonst trenne den Abgleich.
+      en: Otherwise ask whoever shares the vault with you. If nobody does, disconnect.
+      de: Sonst frag die Person, mit der du den Tresor teilst. Gibt es keine, trenne den Abgleich.
     unreadable:
       en: The sync settings cannot be read. Disconnect and set sync up again.
       de: Die Angaben zum Abgleich sind nicht lesbar. Trenne ihn und richte ihn neu ein.
     why_sync:
-      en: With sync you have it on your other Macs as well.
-      de: Mit einem Abgleich hast du ihn auch auf deinen anderen Macs.
+      en: With sync, an encrypted copy is in the cloud, for example in iCloud Drive. That way you have the vault on your other Macs as well.
+      de: Beim Abgleich liegt eine verschlüsselte Kopie in der Cloud, zum Beispiel in iCloud Drive. So hast du den Tresor auch auf deinen anderen Macs.
     # A vault whose own file is there, without a sync of FerrisPass.
     in_icloud:
       en: The file itself is in iCloud Drive. macOS brings it to your other devices.
@@ -369,7 +373,7 @@ vault_settings:
       de: Kommen von DuckDuckGo. Dort sieht man dann, für welche Websites du Einträge hast.
     running:
       en: "%{done} of %{total} looked up"
-      de: "%{done} von %{total} nachgesehen"
+      de: "%{done} von %{total} geprüft"
     none_missing:
       en: No icons are missing.
       de: Es fehlt keins.
@@ -381,7 +385,7 @@ vault_settings:
       de: DuckDuckGo hat nicht immer geantwortet. Versuch es später noch einmal.
     others_run:
       en: The icons of another vault are being looked up right now.
-      de: Gerade wird nach den Symbolen eines anderen Tresors gesehen.
+      de: Gerade werden die Symbole eines anderen Tresors gesucht.
     found:
       one:
         en: "%{count} icon added."
@@ -404,25 +408,25 @@ vault_settings:
       de: Die Datei bleibt, wo sie ist.
     # When there is neither a file nor anything stored for the vault.
     only_the_list:
-      en: It only leaves the list.
+      en: It is only removed from the list.
       de: Er verschwindet nur aus der Liste.
     # What goes with it, and only what there is.
     touch_id:
-      en: Touch ID for this vault is deleted.
-      de: Touch ID wird für diesen Tresor gelöscht.
+      en: Touch ID is turned off for this vault.
+      de: Touch ID wird für diesen Tresor ausgeschaltet.
     sync:
-      en: Sync for this vault is deleted.
-      de: Der Abgleich für diesen Tresor wird gelöscht.
+      en: Sync for this vault is disconnected.
+      de: Der Abgleich für diesen Tresor wird getrennt.
     both:
-      en: Touch ID and sync for this vault are deleted.
-      de: Touch ID und Abgleich für diesen Tresor werden gelöscht.
+      en: Touch ID is turned off and sync is disconnected for this vault.
+      de: Für diesen Tresor wird Touch ID ausgeschaltet und der Abgleich getrennt.
     # On the page Security. They are hidden here and not in the vault.
     hidden_notices:
       en: FerrisPass also forgets which security notices you have hidden on this Mac.
       de: FerrisPass vergisst dabei auch, welche Sicherheitshinweise du auf diesem Mac ausgeblendet hast.
     unsaved:
-      en: Something in it is not saved yet. Save it first.
-      de: Darin ist noch etwas nicht gesichert. Sichere es zuerst.
+      en: Something in it is not saved yet. Save or discard it in the main window first.
+      de: Darin ist noch etwas nicht gesichert. Sichere oder verwirf es zuerst im Hauptfenster.
     still_saving:
       en: The vault is being saved right now. Try again in a moment.
       de: Der Tresor wird gerade gesichert. Versuch es gleich noch einmal.
@@ -522,7 +526,7 @@ vault_settings:
       de: FerrisPass wurde gesperrt, bevor „%{vault}“ nach %{cloud} kopiert war. Der Tresor ist unverändert.
     # It was fetched while somebody edited an entry.
     is_here:
-      en: “%{vault}” is on this Mac now. You find it in the list of your vaults.
+      en: “%{vault}” is on this Mac now. You can find it in the list of your vaults.
       de: „%{vault}“ ist jetzt auf diesem Mac. Du findest ihn in der Liste deiner Tresore.
     given_up:
       en: “%{vault}” was not connected, because another connection was started. Try again.
@@ -585,14 +589,14 @@ vault_settings:
       en: Touch ID for %{vault}
       de: Touch ID für %{vault}
     off:
-      en: You then unlock with your finger. For this FerrisPass puts the master password into your login keychain.
-      de: Du entsperrst dann mit dem Finger. FerrisPass legt dafür das Master-Passwort in deinen Anmelde-Schlüsselbund.
+      en: You then unlock with your finger. For that, FerrisPass puts the master password into your login keychain, where macOS keeps passwords on this Mac.
+      de: Du entsperrst dann mit dem Finger. Dafür legt FerrisPass das Master-Passwort in deinen Anmelde-Schlüsselbund. Dort bewahrt macOS Passwörter auf diesem Mac auf.
     turned_on:
-      en: Your login keychain holds the master password for this. When you turn this off, it is deleted there.
-      de: In deinem Anmelde-Schlüsselbund liegt dafür das Master-Passwort. Schaltest du aus, wird es dort gelöscht.
+      en: The master password is in your login keychain. When you turn Touch ID off, it is deleted there.
+      de: Das Master-Passwort liegt in deinem Anmelde-Schlüsselbund. Schaltest du Touch ID aus, wird es dort gelöscht.
     several_on:
-      en: The master passwords for this are in your login keychain. When you turn one off, its password is deleted there.
-      de: In deinem Anmelde-Schlüsselbund liegen dafür die Master-Passwörter. Schaltest du einen Tresor aus, wird seins dort gelöscht.
+      en: The master passwords are in your login keychain. When you turn Touch ID off for a vault, its password is deleted there.
+      de: Die Master-Passwörter liegen in deinem Anmelde-Schlüsselbund. Schaltest du Touch ID für einen Tresor aus, wird sein Passwort dort gelöscht.
     # At the switch of the vault, and on its own page.
     outdated:
       en: Your login keychain still has the old master password. Turn Touch ID off and on again.
@@ -602,11 +606,11 @@ vault_settings:
       en: The old master password is still in your login keychain. Turn Touch ID off.
       de: Das alte Master-Passwort liegt noch in deinem Anmelde-Schlüsselbund. Schalte Touch ID aus.
     limit:
-      en: Whoever knows your Mac password can also add a finger.
-      de: Wer dein Mac-Passwort kennt, kann auch einen Finger hinzufügen.
+      en: Whoever knows your Mac password can add their own fingerprint and then unlock with it.
+      de: Wer dein Mac-Passwort kennt, kann den eigenen Fingerabdruck hinzufügen und dann damit entsperren.
     ask:
       en: To turn it on, enter the master password of “%{vault}” once. FerrisPass puts it into your login keychain.
-      de: Einmal das Master-Passwort von „%{vault}“. FerrisPass legt es in deinen Anmelde-Schlüsselbund.
+      de: Gib zum Einschalten einmal das Master-Passwort von „%{vault}“ ein. FerrisPass legt es in deinen Anmelde-Schlüsselbund.
     turn_on:
       en: Turn on
       de: Einschalten

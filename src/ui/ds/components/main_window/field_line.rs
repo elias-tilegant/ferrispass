@@ -94,10 +94,7 @@ enum Copied {
         says: SharedString,
     },
     /// That it was cleared, on the screen and for VoiceOver.
-    Cleared {
-        words: SharedString,
-        says: SharedString,
-    },
+    Cleared(SharedString),
 }
 
 /// A value of an entry. It has no `Debug`, so it cannot be printed with its
@@ -220,8 +217,8 @@ impl FieldLine {
     }
 
     /// The copy counts down: "Copied, 7 s left", and in a narrow entry
-    /// `short`. VoiceOver reads `says` out when it comes up, "Password copied,
-    /// cleared in 10 seconds". It is read again when it changes, so it stays
+    /// `short`. VoiceOver reads `says` out when it comes up, "Password copied, on
+    /// the clipboard for 10 seconds". It is read again when it changes, so it stays
     /// the same for as long as the copy runs.
     pub fn copied(
         mut self,
@@ -237,17 +234,10 @@ impl FieldLine {
         self
     }
 
-    /// The copy was just cleared. VoiceOver reads `says` out, which names
-    /// what was cleared: the clipboard, not the password.
-    pub fn cleared(
-        mut self,
-        words: impl Into<SharedString>,
-        says: impl Into<SharedString>,
-    ) -> Self {
-        self.copied = Copied::Cleared {
-            words: words.into(),
-            says: says.into(),
-        };
+    /// The copy was just cleared. The words name what was cleared: the
+    /// clipboard, not the password.
+    pub fn cleared(mut self, words: impl Into<SharedString>) -> Self {
+        self.copied = Copied::Cleared(words.into());
         self
     }
 
@@ -497,7 +487,7 @@ impl RenderOnce for FieldLine {
         let dots_fit = match self.copied {
             Copied::No => true,
             Copied::Running { .. } => shape.copied_dots(),
-            Copied::Cleared { .. } => !shape.narrow(),
+            Copied::Cleared(_) => !shape.narrow(),
         };
         // Fewer dots rather than a cut word or verb. They say no length.
         let dotted = |dots: Div| {
@@ -570,8 +560,8 @@ impl RenderOnce for FieldLine {
                 let words = long.into_iter().chain([short]).collect();
                 Some(say(words, says, colors.text_secondary.hsla))
             }
-            Copied::Cleared { words, says } => {
-                Some(say(vec![words], says, colors.status_ok_text.hsla))
+            Copied::Cleared(words) => {
+                Some(say(vec![words.clone()], words, colors.status_ok_text.hsla))
             }
         };
 
@@ -971,15 +961,18 @@ mod tests {
             let line = password(false, true);
             match seconds {
                 None => line,
-                Some(0) => line.cleared("Cleared", "Clipboard cleared"),
+                Some(0) => line.cleared("Clipboard cleared"),
                 Some(left) => line.copied(
                     format!("Copied, {left} s left"),
                     format!("{left} s"),
-                    "Password copied, cleared in 10 seconds",
+                    "Password copied, on the clipboard for 10 seconds",
                 ),
             }
         };
-        let copied = ("Password copied, cleared in 10 seconds", Live::Polite);
+        let copied = (
+            "Password copied, on the clipboard for 10 seconds",
+            Live::Polite,
+        );
         let cleared = ("Clipboard cleared", Live::Polite);
         for (left, read) in [
             (None, None),
@@ -1079,9 +1072,7 @@ mod tests {
         assert!(clears(
             &says(cx, move || line().copied("Copied", "7 s", "Copied"))
         ));
-        assert!(!clears(
-            &says(cx, move || line().cleared("Cleared", "Cleared"))
-        ));
+        assert!(!clears(&says(cx, move || line().cleared("Cleared"))));
     }
 
     /// Tab goes to the value first and then through the tools. The ring of
@@ -1176,7 +1167,7 @@ mod tests {
                 |line| line,
                 |line| line.flash(true).copied("Copied, 7 s left", "7 s", "Copied"),
                 |line| line.copied("Copied, 7 s left", "7 s", "Copied"),
-                |line| line.cleared("Cleared", "Cleared"),
+                |line| line.cleared("Cleared"),
             ];
             let heights = looks.map(|look| {
                 let cx = probe::window(cx, move |_, _| {
@@ -1208,7 +1199,7 @@ mod tests {
                 let looks: [fn(FieldLine) -> FieldLine; 3] = [
                     |line| line,
                     |line| line.copied("Copied, 7 s left", "7 s", "Copied"),
-                    |line| line.cleared("Clipboard cleared", "Clipboard cleared"),
+                    |line| line.cleared("Clipboard cleared"),
                 ];
                 let mut seen = Vec::new();
                 for look in looks {
@@ -1290,7 +1281,7 @@ mod tests {
                         let line = if running {
                             line.copied("Kopiert, noch 10 s übrig", "noch 10 s", "Kopiert")
                         } else {
-                            line.cleared("Zwischenablage geleert", "Zwischenablage geleert")
+                            line.cleared("Zwischenablage geleert")
                         };
                         div()
                             .w(u(width - 2. * shape.margin()))

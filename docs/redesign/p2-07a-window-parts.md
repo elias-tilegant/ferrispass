@@ -177,7 +177,7 @@ What happens without a key press is read out by itself, once:
 | A failed save | At once | `EditSays::failed`, and `Notice` in the tone `Danger` |
 | A sync that needs somebody | At once, when the window says so | `Announcement::at_once` |
 
-`announced` in `nodes.rs` makes such a line. It is a text with a value and a live node, not a node with the role status or alert. AccessKit reads out the value of a live node on a Mac and nothing else, and makes a group of either role. The text must not count down, or VoiceOver would read each second: the parts take the sentence apart from the words with the seconds on the screen, and it says "cleared in 10 seconds" for as long as the copy runs.
+`announced` in `nodes.rs` makes such a line. It is a text with a value and a live node, not a node with the role status or alert. AccessKit reads out the value of a live node on a Mac and nothing else, and makes a group of either role. The text must not count down, or VoiceOver would read each second: the parts take the sentence apart from the words with the seconds on the screen, and it says "on the clipboard for 10 seconds" for as long as the copy runs.
 
 A notice of another tone and what the reading view says is missing are read in their place and not by themselves. They stand there from the start, and somebody would hear them with every entry they open. In the editor the same kind of line answers what somebody just did.
 

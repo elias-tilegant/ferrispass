@@ -490,11 +490,7 @@ fn the_next_edit_starts_from_the_entry_without_the_last_one() {
     bench.save(&mut second, "another");
     let (_, versions) = bench.passwords();
     let count = |password| versions.iter().filter(|it| *it == password).count();
-    assert_eq!(
-        [count("mine"), count("in the file")],
-        [3, 3],
-        "{versions:?}"
-    );
+    assert_eq!([count("mine"), count("in the file")], [3, 3]);
 }
 
 /// Theirs is earlier than the try and so becomes a version of the entry with

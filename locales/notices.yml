@@ -18,10 +18,6 @@ notice:
   lost_draft:
     en: You were still in an entry when FerrisPass locked. What was not saved in it is lost.
     de: Beim Sperren warst du noch in einem Eintrag. Was darin nicht gesichert war, ist verloren.
-  # A command that is about an entry, on the lock screen.
-  unlock_first:
-    en: Unlock the vault first.
-    de: Entsperr zuerst den Tresor.
   # The file with the settings could not be written. The settings say it as
   # well, see `app_settings.not_saved`.
   settings_not_saved:

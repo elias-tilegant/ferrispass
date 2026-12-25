@@ -90,7 +90,7 @@ about:
       en: Software by others
       de: Software von anderen
     others_say:
-      en: All of it with name and license
+      en: Each with its name and license
       de: Alles mit Namen und Lizenz
     # Between the names of two licenses, where the library says OR, AND, WITH.
     or:

@@ -188,6 +188,7 @@ impl MainWindowVm {
                         sync,
                         Some(
                             SyncState::UpToDate(_)
+                                | SyncState::Offline
                                 | SyncState::Failed
                                 | SyncState::Asks(SyncQuestion::OtherPassword)
                         )
