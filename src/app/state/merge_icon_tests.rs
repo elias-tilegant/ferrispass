@@ -87,6 +87,7 @@ fn synced(cx: &mut TestAppContext) -> Synced {
             remote_bookmark: None,
             tenant: None,
             uploaded_local_revision: None,
+            only_mine: false,
         },
         access_token: AccessToken {
             access_token: "token-0".into(),

@@ -434,7 +434,7 @@ impl AppState {
                 return Ok((token, Some(there)));
             }
             let pulled = match crate::sync::service::refresh_check(&task_config, &token)? {
-                crate::sync::service::RefreshCheck::Same => None,
+                crate::sync::service::RefreshCheck::Same { .. } => None,
                 crate::sync::service::RefreshCheck::RemoteAhead { remote_etag, .. }
                     if deferred.as_deref() == Some(remote_etag.as_str()) =>
                 {

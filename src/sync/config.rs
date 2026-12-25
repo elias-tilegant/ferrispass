@@ -86,6 +86,11 @@ pub struct SyncConfig {
     /// the next sync reported Synced over an edit that existed on one machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uploaded_local_revision: Option<String>,
+    /// Microsoft has said that nobody else gets to the file. Without it the vault
+    /// counts as shared, and 0.9.6 drops it. It can be old, so it decides what is
+    /// shown and not what is written into the vault.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_mine: bool,
 }
 
 /// What Microsoft Graph calls the `id` of an account. It is the name of an
@@ -176,6 +181,7 @@ impl SyncConfig {
             authenticated_at: now_unix(),
             remote_bookmark: Some(bookmark),
             tenant: None,
+            only_mine: false,
         }
     }
 
@@ -680,6 +686,7 @@ mod tests {
             remote_bookmark: None,
             tenant: None,
             uploaded_local_revision: None,
+            only_mine: false,
         }
     }
 
@@ -704,6 +711,7 @@ mod tests {
             remote_bookmark: Some("bookmark-a".into()),
             tenant: None,
             uploaded_local_revision: None,
+            only_mine: false,
         };
 
         let mut moved = base.clone();
