@@ -266,8 +266,6 @@ fn a_move_is_not_what_is_asked_about() {
         let mut open = StillOpen::about(about);
         let to = open.ours.root().id();
         relocate(&mut open.ours, open.id, 10, to);
-        // Nobody asks about the folder, so this is no answer to anything.
-        open.known.moved_here(&open.first);
         open.is_as_before(&format!("{about:?}"));
         let merged = open.answered(Side::Local);
         assert_eq!(folder_of(&merged, open.id), to, "{about:?}");
@@ -297,52 +295,27 @@ fn two_folders(there: Option<i64>, with_a_password: bool) -> (StillOpen, GroupId
     (StillOpen::new(ours, theirs, id), to)
 }
 
+/// It just happens. The question stays, with the new folder.
 #[test]
-fn moving_what_only_its_folder_is_asked_about_is_the_answer() {
+fn moving_what_is_asked_for_its_folder_is_no_answer() {
     for there in [Some(5), Some(FAR_AHEAD), None] {
-        let (mut open, to) = two_folders(there, false);
-        assert_eq!(whats(&open.first), [What::Folder]);
-        relocate(&mut open.ours, open.id, 10, to);
-        open.known.moved_here(&open.first);
-        // Also when something else is compared in between.
-        open.known
-            .keep(&compare(&open.ours, &open.theirs, &open.known));
-        let merged = open.is_settled();
-        assert_eq!(folder_of(&merged, open.id), to, "{there:?}");
-
-        // The other side has moved it once more since. That is news.
-        let mut later = open.theirs.clone();
-        let root = later.root().id();
-        relocate(&mut later, open.id, 5, root);
-        later.entry_mut(open.id).expect("it").times.location_changed = there.map(at);
-        if there != Some(5) {
-            let question = asked(&open.ours, &later, &open.known);
-            assert_eq!(whats(&question), [What::Folder], "{there:?}");
+        for (with_a_password, asks) in [
+            (false, vec![What::Folder]),
+            (true, vec![What::Folder, What::Password]),
+        ] {
+            let (mut open, to) = two_folders(there, with_a_password);
+            assert_eq!(whats(&open.first), asks);
+            relocate(&mut open.ours, open.id, 10, to);
+            let question = open.now();
+            assert_eq!(whats(&question), asks, "{there:?}");
+            let changed = question.changed_since(&open.first);
+            assert_eq!((changed.here, changed.there), (true, false), "{there:?}");
+            for (side, is_there) in [(Side::Local, false), (Side::Remote, true)] {
+                let merged = open.answered(side);
+                let folder = folder_of(&merged, open.id);
+                assert_eq!(folder != to, is_there, "{there:?}");
+            }
         }
-    }
-}
-
-#[test]
-fn a_move_answers_only_the_part_about_the_folder() {
-    for there in [Some(5), Some(FAR_AHEAD), None] {
-        let (mut open, to) = two_folders(there, true);
-        assert_eq!(whats(&open.first), [What::Folder, What::Password]);
-        relocate(&mut open.ours, open.id, 10, to);
-        open.known.moved_here(&open.first);
-        // Only on this Mac. The other one has not heard of it.
-        let report = compare(&open.ours, &open.theirs, &open.known);
-        let [question] = report.questions() else {
-            panic!("{there:?}: {:?}", report.questions());
-        };
-        assert_eq!(whats(question), [What::Password], "{there:?}");
-        // An answer from before was about the folder too.
-        let changed = question.changed_since(&open.first);
-        assert_eq!((changed.here, changed.there), (true, false), "{there:?}");
-        open.known
-            .keep(&compare(&open.ours, &open.theirs, &open.known));
-        let merged = open.answered(Side::Remote);
-        assert_eq!(value(&merged, open.id, fields::PASSWORD), "theirs");
-        assert_eq!(folder_of(&merged, open.id), to, "{there:?}");
     }
 }
 
@@ -383,12 +356,15 @@ fn an_open_question_ends_in_the_trash_if_nothing_is_lost() {
             assert!(has("ours") && has("theirs"), "{about:?}");
         }
     }
-    // Whose folder is asked about is moved by it, and that is the answer.
-    let (mut open, _) = two_folders(Some(FAR_AHEAD), false);
-    throw_away(&mut open.ours, open.id, 10);
-    open.known.moved_here(&open.first);
-    let merged = open.is_settled();
-    assert_eq!(folder_of(&merged, open.id), trash(&merged));
+    // If its folder was asked about, the later move wins. If nobody believes
+    // the time of the other one, it stays where everybody can see it.
+    for (there, is_thrown_away) in [(5, true), (FAR_AHEAD, false)] {
+        let (mut open, _) = two_folders(Some(there), false);
+        throw_away(&mut open.ours, open.id, 10);
+        let from = [&open.theirs, &open.ours][usize::from(is_thrown_away)];
+        let merged = open.is_settled();
+        assert_eq!(folder_of(&merged, open.id), folder_of(from, open.id));
+    }
 }
 
 /// The vault keeps none, or just one, and that is the other one.
@@ -538,10 +514,11 @@ fn a_folder_that_is_moved_or_renamed_meanwhile() {
         let mut work = ours.group_mut(id).expect("it");
         work.move_to(to).expect("a folder");
         work.times.location_changed = Some(at(10));
-        known.moved_here(&first);
-        let report = compare(&ours, &theirs, &known);
-        assert_eq!(report.questions(), [], "{there:?}");
-        let merged = apply(&ours, &theirs, &Answers::default(), &report).expect("the merge");
+        let now = asked(&ours, &theirs, &known);
+        assert_eq!(whats(&now), [What::Folder], "{there:?}");
+        let changed = now.changed_since(&first);
+        assert_eq!((changed.here, changed.there), (true, false), "{there:?}");
+        let merged = answered(&ours, &theirs, &known, Side::Local);
         for db in [&merged, &apply_diff(&theirs, &merged)] {
             let work = db.group(id).expect("it");
             assert_eq!(work.name, "Office", "{there:?}");

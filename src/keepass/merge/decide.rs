@@ -38,8 +38,6 @@ pub struct Plan {
 pub(super) struct FolderPlan {
     pub id: GroupId,
     pub winner: Side,
-    /// Somebody has moved it on this Mac while it was asked where it belongs.
-    pub is_an_answer: bool,
 }
 
 /// Numbers only. What it holds are names of fields and ids of entries.
@@ -100,8 +98,6 @@ pub(super) enum Place {
         winner: Side,
         at: NaiveDateTime,
     },
-    /// Somebody has moved it on this Mac while its folder was asked about.
-    MovedHere,
     Asked(Why),
 }
 
@@ -139,14 +135,8 @@ impl Judge<'_> {
         theirs: &EntryRef<'_>,
         is_live: [bool; 2],
     ) -> EntryPlan {
-        let known = self.known;
-        let thing = Thing::Entry(ours.id().uuid());
-        let there = Some(theirs.parent().id().uuid());
-        let place = if folder_differs(ours, theirs) && known.is_place_answered(&thing, there) {
-            Some(Place::MovedHere)
-        } else {
-            place(ours, theirs, is_live, known.open_about(&thing).place)
-        };
+        let open = self.known.open_about(&Thing::Entry(ours.id().uuid()));
+        let place = place(ours, theirs, is_live, open.place);
         let is_live = !ends_in_trash(ours, theirs, is_live, place.as_ref());
         EntryPlan {
             id: ours.id(),
@@ -643,7 +633,6 @@ pub(super) fn place_of_folder(
         let plan = FolderPlan {
             id: ours.id(),
             winner,
-            is_an_answer: false,
         };
         return (claimed_later(times) != known).then_some(Ok(plan));
     }
@@ -689,7 +678,6 @@ impl Plan {
             let place = match &plan.place {
                 Some(Place::Settled { winner, .. }) => *winner == Side::Local,
                 Some(Place::Same { sends, .. }) => *sends,
-                Some(Place::MovedHere) => true,
                 _ => false,
             };
             content || place || plan.covers[0]

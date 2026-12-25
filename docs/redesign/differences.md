@@ -40,7 +40,7 @@ What somebody sees of this: an entry that was deleted for good elsewhere can sti
 
 **What is settled without a person gets its time from the two versions**, never from the clock. A time more than ten minutes ahead is not taken over as long as one of the two versions has another one. Two Macs that settle the same thing on different days come to the same version and have nothing to send each other.
 
-**A question stays open until somebody answers it.** `Known` holds the ids of open questions. A star, another icon or another folder on the entry in question does not settle it.
+**A question stays open until somebody answers it.** `Known` holds the ids of open questions. A star, another icon or another folder on the entry in question does not settle it. If its folder is asked about and somebody moves it, the question is the same with the new folder.
 
 No marker holds a title, a value or a digest of a value. Versions of FerrisPass up to 0.9 carry the markers along and ignore them, and other programs keep them as plugin data.
 

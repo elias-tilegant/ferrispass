@@ -2863,7 +2863,6 @@ fn told_plan(plan: &Plan) -> String {
             None => "".into(),
             Some(Place::Same { at, .. }) => format!(", moved to the same at {at}"),
             Some(Place::Settled { winner, at }) => format!(", folder of {winner:?} at {at}"),
-            Some(Place::MovedHere) => ", moved here meanwhile".into(),
             Some(Place::Asked(_)) => ", asks about the folder".into(),
         };
         format!("\n    {:?}: {content}{place}", entry.id)

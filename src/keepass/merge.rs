@@ -1760,17 +1760,13 @@ pub fn apply(
             && let Some(id) = group_with_uuid(&merged, *id)
         {
             let asked = [question.content.is_some(), question.place.is_some()];
-            let folder = decide::FolderPlan {
-                id,
-                winner,
-                is_an_answer: true,
-            };
-            carry_out::folder([&mut merged, &mut source], folder, asked, &mut given)?;
+            let folder = decide::FolderPlan { id, winner };
+            carry_out::folder([&mut merged, &mut source], folder, asked, Some(&mut given))?;
         }
     }
     for folder in &report.plan.folders {
         let asked = [false, true];
-        carry_out::folder([&mut merged, &mut source], *folder, asked, &mut given)?;
+        carry_out::folder([&mut merged, &mut source], *folder, asked, None)?;
     }
     // The database's own settings, each with its own answer.
     force_metadata_winners(&mut merged, &mut source, |setting| {
@@ -2123,20 +2119,8 @@ fn group_conflicts(
                 .flatten();
             let moved = local_group.parent().map(|parent| parent.id())
                 != remote_group.parent().map(|parent| parent.id());
-            let there = remote_group.parent().map(|parent| parent.id().uuid());
-            let is_answered = moved && known.is_place_answered(&thing, there);
-            let place = if is_answered {
-                Some(Ok(decide::FolderPlan {
-                    id: local_group.id(),
-                    winner: Side::Local,
-                    is_an_answer: true,
-                }))
-            } else {
-                let is_open = open.place;
-                let place = || decide::place_of_folder(&local_group, &remote_group, is_open);
-                moved.then(place).flatten()
-            };
-            let place = match place {
+            let place = || decide::place_of_folder(&local_group, &remote_group, open.place);
+            let place = match moved.then(place).flatten() {
                 Some(Ok(plan)) => {
                     settled.push(plan);
                     None

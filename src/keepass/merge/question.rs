@@ -30,9 +30,6 @@ pub struct Known {
     /// remembers it. It is not written down: a field can have a name that says
     /// something.
     pub(super) parts: HashMap<Thing, Vec<Part<String>>>,
-    /// What somebody has moved on this Mac while its folder was asked about,
-    /// with the folder it had on the other side then.
-    pub(super) moved: HashMap<Thing, u64>,
 }
 
 /// Numbers only. What it holds are ids and names of fields.
@@ -42,7 +39,6 @@ impl fmt::Debug for Known {
             .debug_struct("Known")
             .field("together", &self.together)
             .field("open", &self.open.len())
-            .field("moved", &self.moved.len())
             .finish_non_exhaustive()
     }
 }
@@ -102,22 +98,6 @@ impl Known {
     /// What is open about this. Nothing, if nobody was asked.
     pub(super) fn open_about(&self, thing: &Thing) -> Open {
         self.open.get(thing).copied().unwrap_or_default()
-    }
-
-    /// Somebody has moved on this Mac what this question asks a folder for.
-    /// That is the answer "here" to this part of it, whatever the clocks say,
-    /// until the other side puts it into another folder.
-    pub fn moved_here(&mut self, question: &Question) {
-        if question.place.is_some() {
-            let there = question.marks.folder(Side::Remote);
-            self.moved.insert(question.thing.clone(), there);
-        }
-    }
-
-    /// Whether a move on this Mac has said where it belongs, with the folder
-    /// it is in on the other side.
-    pub(super) fn is_place_answered(&self, thing: &Thing, there: Option<Uuid>) -> bool {
-        self.moved.get(thing) == there.map(mark).as_ref()
     }
 }
 
@@ -277,12 +257,6 @@ impl Marks {
 
     pub(super) fn ask(&mut self, what: impl Hash) {
         self.asked.insert(mark(what));
-    }
-
-    /// The folder something is in on one side.
-    fn folder(&self, side: Side) -> u64 {
-        let held = &self.sides[usize::from(side == Side::Remote)];
-        held.get(&mark(What::Folder)).copied().unwrap_or_default()
     }
 
     /// Only what is asked now or was asked then. A star, another icon or

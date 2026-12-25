@@ -52,11 +52,8 @@ pub(super) fn entries(
                 [ours, theirs].map(|db| told(db.entry(id).and_then(|entry| of(&entry.times))))
             };
         let place = match &entry.place {
-            Some(asked @ (Place::Asked(_) | Place::MovedHere)) => {
-                let side = match asked {
-                    Place::MovedHere => Side::Local,
-                    _ => answer()?,
-                };
+            Some(Place::Asked(_)) => {
+                let side = answer()?;
                 let moved = times(ours, theirs, |times| times.location_changed);
                 let at = resolution_time(moved);
                 given.push((id.uuid(), at, Answer::about_folders(moved, side)));
@@ -346,12 +343,13 @@ fn align(ours: &mut Database, theirs: &mut Database, id: EntryId, to: Side, at: 
     }
 }
 
-/// A folder both copies have in two places, or with two contents.
+/// A folder both copies have in two places, or with two contents. `given` is
+/// where it is written down, if somebody has answered.
 pub(super) fn folder(
     [ours, theirs]: [&mut Database; 2],
     folder: FolderPlan,
     asked: [bool; 2],
-    given: &mut Given,
+    given: Option<&mut Given>,
 ) -> Result<(), ApplyError> {
     let id = folder.id.uuid();
     let moved = [&*ours, &*theirs].map(|db| {
@@ -359,7 +357,7 @@ pub(super) fn folder(
         folder.and_then(|folder| folder.times.location_changed)
     });
     let at = force_group_winner(ours, theirs, &id.to_string(), folder.winner, asked)?;
-    if asked[1] && folder.is_an_answer {
+    if let Some(given) = given.filter(|_| asked[1]) {
         given.push((id, at, Answer::about_folders(moved, folder.winner)));
     }
     Ok(())

@@ -337,7 +337,6 @@ pub(super) fn about_entry(
     if place.is_none() {
         let winner = match &plan.place {
             Some(Place::Settled { winner, .. }) => Some(*winner),
-            Some(Place::MovedHere) => Some(Side::Local),
             _ => timestamp_winner(
                 told(ours.times.location_changed),
                 told(theirs.times.location_changed),
