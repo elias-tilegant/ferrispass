@@ -11,17 +11,18 @@
 //! in the tree as a user or a host is.
 
 use gpui::{
-    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    accesskit::Live, div, prelude::FluentBuilder as _, px,
 };
 
 use super::EntryShape;
 use super::axis::{Hairline, label, line};
 use super::control::QuietVerb;
 use super::editor::edit_line;
+use super::main_action::StateLine;
 use super::name::{CutValue, wrapped};
-use super::nodes::spoken;
+use super::nodes::{announced, spoken};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
@@ -37,9 +38,33 @@ const LEVEL: f32 = (ROW - TextStyle::Callout.line_height()) / 2.;
 pub struct Fact {
     label: SharedString,
     value: SharedString,
-    identifier: bool,
+    reads: Reads,
     before: Option<AnyElement>,
+    aside: Option<SharedString>,
+    said: Option<Said>,
     verb: Option<QuietVerb>,
+    under: Option<StateLine>,
+}
+
+/// How a value is set, and what a long one loses.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reads {
+    /// Its end.
+    Words,
+    /// Its middle, in mono.
+    Identifier,
+    /// Its middle.
+    FileName,
+    /// It has none: the verb stands in its place.
+    Verb,
+}
+
+/// What became of the verb of a fact.
+struct Said {
+    id: ElementId,
+    words: SharedString,
+    says: SharedString,
+    is_done: bool,
 }
 
 impl Fact {
@@ -48,9 +73,12 @@ impl Fact {
         Self {
             label: label.into(),
             value: value.into(),
-            identifier: false,
+            reads: Reads::Words,
             before: None,
+            aside: None,
+            said: None,
             verb: None,
+            under: None,
         }
     }
 
@@ -58,14 +86,63 @@ impl Fact {
     /// middle, with all of it in a tooltip then.
     pub fn identifier(label: impl Into<SharedString>, value: impl Into<SharedString>) -> Self {
         Self {
-            identifier: true,
+            reads: Reads::Identifier,
             ..Self::new(label, value)
+        }
+    }
+
+    /// The name of a file. A long one is cut in the middle, because its end
+    /// says what kind of file it is.
+    pub fn file(label: impl Into<SharedString>, name: impl Into<SharedString>) -> Self {
+        Self {
+            reads: Reads::FileName,
+            ..Self::new(label, name)
+        }
+    }
+
+    /// Only a verb, where the other rows have their value: it shows more of
+    /// them.
+    pub fn more(verb: QuietVerb) -> Self {
+        Self {
+            reads: Reads::Verb,
+            verb: Some(verb),
+            ..Self::new("", "")
         }
     }
 
     /// What stands before the value, such as the mark of a vault.
     pub fn before(mut self, element: impl IntoElement) -> Self {
         self.before = Some(element.into_any_element());
+        self
+    }
+
+    /// A quiet word right after the value, which is never cut: "empty".
+    pub fn aside(mut self, words: impl Into<SharedString>) -> Self {
+        self.aside = Some(words.into());
+        self
+    }
+
+    /// What became of the verb, in front of it. VoiceOver reads out `says`
+    /// when it comes up and when it changes. `is_done`: it has worked.
+    pub fn said(
+        mut self,
+        id: impl Into<ElementId>,
+        words: impl Into<SharedString>,
+        says: impl Into<SharedString>,
+        is_done: bool,
+    ) -> Self {
+        self.said = Some(Said {
+            id: id.into(),
+            words: words.into(),
+            says: says.into(),
+            is_done,
+        });
+        self
+    }
+
+    /// A line of its own under the row: why the verb did not work.
+    pub fn under(mut self, line: StateLine) -> Self {
+        self.under = Some(line);
         self
     }
 
@@ -107,6 +184,105 @@ impl Facts {
     }
 }
 
+/// The value of a fact with what stands beside and under it.
+fn valued(at: usize, shape: EntryShape, fact: Fact, cx: &App) -> Div {
+    let colors = cx.ds().colors;
+    let parts = [&fact.label, &fact.value].into_iter().chain(&fact.aside);
+    let parts: Vec<&str> = parts
+        .map(|it| it.as_ref())
+        .filter(|it| !it.is_empty())
+        .collect();
+    let text = spoken(
+        div()
+            .id(("fact", at))
+            .role(Role::Label)
+            .aria_value(parts.join(", "))
+            .flex()
+            .min_w(px(0.))
+            .max_w_full()
+            .gap_x(u(dimension::SPACE_8)),
+    )
+    .font_features(tabular_figures())
+    .map(|this| match fact.reads {
+        Reads::Identifier => this
+            .text_style(TextStyle::Identifier)
+            .child(CutValue::new(fact.value)),
+        Reads::FileName => this.child(CutValue::new(fact.value)),
+        Reads::Words | Reads::Verb => this.child(CutValue::at_end(fact.value)),
+    })
+    .children(fact.aside.map(|words| {
+        div()
+            .flex_none()
+            .text_color(colors.text_secondary.hsla)
+            .child(words)
+    }));
+    let said = fact.said.map(|said| {
+        let color = if said.is_done {
+            colors.status_ok_text
+        } else {
+            colors.text_secondary
+        };
+        let line = div()
+            .id(said.id)
+            .debug_selector(|| "fp-fact-said".into())
+            .flex_none()
+            .text_style(TextStyle::Callout)
+            .text_color(color.hsla)
+            .child(said.words);
+        announced(line, said.says, Live::Polite)
+    });
+    let has_verb = fact.verb.is_some();
+    // The name of a file gives way to the verb, whose words are short.
+    let keeps_its_width = fact.reads == Reads::FileName;
+    let row = div()
+        .debug_selector(|| "fp-fact".into())
+        .flex()
+        .w_full()
+        .items_center()
+        .min_h(u(ROW))
+        .gap_x(u(dimension::SPACE_8))
+        // A date and the verb beside it do not always fit into a narrow entry.
+        // Then the verb has a line of its own.
+        .when(shape.narrow() && has_verb, |this| this.flex_wrap())
+        .children(fact.before)
+        .child(text)
+        .children(fact.verb.map(|verb| {
+            // The verb is higher than the row and does not make it higher.
+            div()
+                .flex()
+                .h(u(ROW))
+                .items_center()
+                .min_w(px(0.))
+                .when(keeps_its_width, |this| this.flex_shrink_0())
+                .max_w_full()
+                .ml_auto()
+                .mr(u(-dimension::SPACE_8))
+                .children(said)
+                .child(verb.in_shape(shape))
+        }));
+    div().child(row).children(
+        fact.under
+            .map(|line| div().pb(u(dimension::SPACE_4)).child(line)),
+    )
+}
+
+/// A verb whose word starts where the values do.
+fn alone(shape: EntryShape, verb: Option<QuietVerb>) -> Div {
+    div()
+        .debug_selector(|| "fp-fact".into())
+        .flex()
+        .w_full()
+        .h(u(ROW))
+        .items_center()
+        .children(verb.map(|verb| {
+            div()
+                .flex()
+                .min_w(px(0.))
+                .ml(u(-dimension::SPACE_8))
+                .child(verb.in_shape(shape))
+        }))
+}
+
 impl RenderOnce for Facts {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let shape = self.shape;
@@ -118,57 +294,12 @@ impl RenderOnce for Facts {
             .into_iter()
             .enumerate()
             .map(|(at, fact)| {
-                let name = if fact.label.is_empty() {
-                    fact.value.to_string()
-                } else {
-                    format!("{}, {}", fact.label, fact.value)
+                let words = fact.label.clone();
+                let has_label = !words.is_empty();
+                let value = match fact.reads {
+                    Reads::Verb => alone(shape, fact.verb),
+                    _ => valued(at, shape, fact, cx),
                 };
-                let has_label = !fact.label.is_empty();
-                let text = spoken(
-                    div()
-                        .id(("fact", at))
-                        .role(Role::Label)
-                        .aria_value(name)
-                        .flex()
-                        .min_w(px(0.))
-                        .max_w_full(),
-                )
-                .font_features(tabular_figures())
-                .map(|this| {
-                    if fact.identifier {
-                        this.text_style(TextStyle::Identifier)
-                            .child(CutValue::new(fact.value))
-                    } else {
-                        this.child(CutValue::at_end(fact.value))
-                    }
-                });
-                let value = div()
-                    .debug_selector(|| "fp-fact".into())
-                    .flex()
-                    .w_full()
-                    .items_center()
-                    .min_h(u(ROW))
-                    .gap_x(u(dimension::SPACE_8))
-                    // A date and the verb beside it do not always fit into a
-                    // narrow entry. Then the verb has a line of its own.
-                    .when(shape.narrow() && fact.verb.is_some(), |this| {
-                        this.flex_wrap()
-                    })
-                    .children(fact.before)
-                    .child(text)
-                    .children(fact.verb.map(|verb| {
-                        // The verb is higher than the row and does not
-                        // make it higher.
-                        div()
-                            .flex()
-                            .h(u(ROW))
-                            .items_center()
-                            .min_w(px(0.))
-                            .max_w_full()
-                            .ml_auto()
-                            .mr(u(-dimension::SPACE_8))
-                            .child(verb.in_shape(shape))
-                    }));
                 let first = at == 0;
                 let value = div()
                     .when(first && !stacked && !edited, |this| {
@@ -176,7 +307,7 @@ impl RenderOnce for Facts {
                     })
                     .when(at == last, |this| this.pb(u(10.)))
                     .child(value);
-                let label = label(shape, fact.label)
+                let label = label(shape, words)
                     .when(!stacked, |this| this.py(u(LEVEL)))
                     .when(stacked && !first, |this| this.pt(u(dimension::SPACE_4)));
                 if edited {
@@ -334,6 +465,7 @@ mod tests {
 
     use super::super::super::probe;
     use super::super::EntryStep;
+    use super::super::control::VerbSize;
     use super::super::nodes::heard;
     use super::*;
 
@@ -456,6 +588,122 @@ mod tests {
         });
         assert_eq!(heights[0], heights[1]);
     }
+
+    const CONTRACT: &str = "Contract of the household insurance with bicycles and glass.pdf";
+
+    /// The row of a file as the page of an entry has it.
+    fn file(name: &'static str) -> Fact {
+        let named = format!("Save \u{201c}{name}\u{201d} as\u{2026}");
+        let verb = QuietVerb::new("save", named).always_short("Save As\u{2026}");
+        Fact::file("Files", name).verb(verb.size(VerbSize::Field))
+    }
+
+    #[gpui::test]
+    fn a_file_says_its_name_and_what_became_of_it(cx: &mut TestAppContext) {
+        let said = heard::of(cx, |_, _| {
+            let saved = file("Bill.pdf").said("said", "Saved", "Bill.pdf is saved.", true);
+            let files = [
+                file("List.txt").aside("empty"),
+                saved,
+                Fact::more(QuietVerb::new("more", "7 more files")),
+            ];
+            Facts::new("facts", EntryShape::default(), files).into_any_element()
+        });
+        let labels = said.iter().filter(|node| node.role == Role::Label);
+        let labels = labels.filter(|node| node.live.is_none());
+        assert_eq!(
+            labels.map(|node| node.value.as_str()).collect::<Vec<_>>(),
+            ["Files, List.txt, empty", "Files, Bill.pdf"]
+        );
+        let verbs = said.iter().filter(|node| node.role == Role::Button);
+        assert_eq!(
+            verbs.map(|node| node.name.as_str()).collect::<Vec<_>>(),
+            [
+                "Save \u{201c}List.txt\u{201d} as\u{2026}",
+                "Save \u{201c}Bill.pdf\u{201d} as\u{2026}",
+                "7 more files"
+            ]
+        );
+        assert_eq!(
+            heard::read_out(&said),
+            [("Bill.pdf is saved.", Live::Polite)]
+        );
+    }
+
+    /// Whatever a row says, its verb ends where the others do, and the row is
+    /// as high. The verb that shows more starts where the names start.
+    #[gpui::test]
+    fn the_rows_of_the_files_have_the_same_edges(cx: &mut TestAppContext) {
+        let rows: [fn() -> Fact; 4] = [
+            || file("Bill.pdf"),
+            || file(CONTRACT),
+            || file("List.txt").aside("empty"),
+            || file(CONTRACT).said("said", "Saved", "It is saved.", true),
+        ];
+        for points in [13., 15.] {
+            let drawn = |cx: &mut TestAppContext, row: fn() -> Fact| {
+                let cx = probe::window(cx, move |window, _| {
+                    window.set_rem_size(px(points));
+                    let facts = Facts::new("facts", EntryShape::default(), [row()]);
+                    div().w(px(600.)).child(facts).into_any_element()
+                });
+                let mut at = |selector| cx.debug_bounds(selector).expect("it is there");
+                (at("fp-fact"), at("fp-quiet-verb"))
+            };
+            let (first, verb) = drawn(cx, rows[0]);
+            assert_eq!(verb.size.height, first.size.height, "none overlaps");
+            for row in rows {
+                assert_eq!(drawn(cx, row), (first, verb));
+            }
+            let (row, more) = drawn(cx, || Fact::more(QuietVerb::new("more", "7 more files")));
+            assert_eq!(row, first);
+            // Half a point is the finest there is.
+            let word = more.left() + px(QuietVerb::PADDING * points / 13.);
+            assert!((word - first.left()).abs() < px(0.5), "{points}");
+        }
+    }
+
+    /// The end of a name says what kind of file it is, so it stays, and all of
+    /// it is in a tooltip. In a narrow entry the verb gives way first.
+    #[gpui::test]
+    fn a_long_name_keeps_its_end(cx: &mut TestAppContext) {
+        for (width, step) in [(500., EntryStep::Full), (300., EntryStep::Narrow)] {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(13.));
+                let facts = Facts::new("facts", EntryShape::of(step), [file(CONTRACT)]);
+                div().w(px(width)).child(facts).into_any_element()
+            });
+            assert!(cx.debug_bounds("fp-value-cut").is_some());
+            let row = cx.debug_bounds("fp-fact").expect("the row");
+            let verb = cx.debug_bounds("fp-quiet-verb").expect("the verb");
+            assert_eq!(verb.right(), px(width + QuietVerb::PADDING), "{width}");
+            assert_eq!(verb.top() > row.top(), step == EntryStep::Narrow);
+            let at = gpui::point(row.left() + px(12.), row.top() + px(12.));
+            assert!(heard::tooltip_at(cx, at).is_some());
+        }
+    }
+
+    /// The reason has its own line, and the next row starts below it.
+    #[gpui::test]
+    fn a_refusal_stands_between_two_rows(cx: &mut TestAppContext) {
+        let heights = [false, true].map(|refused| {
+            let cx = probe::window(cx, move |_, _| {
+                let first = file("Bill.pdf");
+                let first = if refused {
+                    first.under(StateLine::asks("why", "Not saved. There is a vault."))
+                } else {
+                    first
+                };
+                let facts = [first, Fact::file("", "List.txt")];
+                let facts = Facts::new("facts", EntryShape::default(), facts);
+                div().w(px(600.)).child(facts).into_any_element()
+            });
+            // The last row is the one that is found.
+            cx.debug_bounds("fp-fact").expect("the second row").top()
+        });
+        assert!(heights[1] - heights[0] >= px(TextStyle::Callout.line_height()));
+    }
+
     /// Under the fields of the editor the facts have no hairline: the edge of
     /// the last field is one already.
     #[gpui::test]

@@ -570,7 +570,7 @@ impl QuietVerb {
     /// where the entry is narrow, and in a field with its glyph alone. Every
     /// part of the entry sets it for the verbs it is given.
     pub(in crate::ui::ds::components) fn in_shape(mut self, shape: EntryShape) -> Self {
-        self.narrow = shape.narrow();
+        self.narrow |= shape.narrow();
         self.wordless = shape.narrow() && self.size == VerbSize::Field && self.icon.is_some();
         self
     }
