@@ -25,18 +25,23 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod macos {
+    use std::cell::Cell;
     use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::rc::Rc;
     use std::sync::Arc;
 
     use ferrispass::app::assets::font_bytes;
     use ferrispass::app::settings::{TextSize, ThemeChoice};
     use ferrispass::ui::ds;
+    use ferrispass::ui::ds::components::main_window::{LiesOn, Slip, Tool};
+    use ferrispass::ui::ds::icons::FpIcon;
     use ferrispass::ui::ds::typography::{
         self, Family, MEDIUM, MONO_FALLBACK, MONO_FAMILY, MONO_MEDIUM, TextStyle, UI_FAMILY,
     };
     use gpui::{
-        App, Font, FontFeatures, FontId, FontRun, FontWeight, PlatformTextSystem, SharedString,
-        TestAppContext, TestDispatcher, px,
+        AnyWindowHandle, App, AppContext as _, Context, Font, FontFeatures, FontId, FontRun,
+        FontWeight, IntoElement, ParentElement as _, Pixels, PlatformTextSystem, Render,
+        SharedString, Styled as _, TestAppContext, TestDispatcher, Window, WindowOptions, div, px,
     };
     use gpui_component::Theme;
 
@@ -47,7 +52,7 @@ mod macos {
         run: fn(&mut App, &Arc<dyn PlatformTextSystem>),
     }
 
-    const CHECKS: [Check; 3] = [
+    const CHECKS: [Check; 4] = [
         Check {
             name: "atkinson_loads_and_digits_are_tabular",
             ignored: None,
@@ -62,6 +67,11 @@ mod macos {
             name: "without_the_mono_font_the_kit_gets_menlo",
             ignored: None,
             run: without_the_mono_font_the_kit_gets_menlo,
+        },
+        Check {
+            name: "a_notice_is_as_high_as_it_says",
+            ignored: None,
+            run: a_notice_is_as_high_as_it_says,
         },
     ];
 
@@ -317,6 +327,63 @@ mod macos {
                 ),
             };
             assert_eq!(face(style.weight()), expected, "{style:?}");
+        }
+    }
+
+    /// The lock screen asks a notice for its height before it is drawn. With
+    /// the letters of a test every figure is as wide as any other, so only
+    /// here a count that is measured with other figures than it is drawn with
+    /// gives another height.
+    fn a_notice_is_as_high_as_it_says(cx: &mut App, _: &Arc<dyn PlatformTextSystem>) {
+        let mut lines = std::collections::BTreeSet::new();
+        for wide in 360..560 {
+            let heights = Rc::new(Cell::new([px(0.); 2]));
+            let shown = Notice {
+                wide: px(wide as f32),
+                heights: heights.clone(),
+            };
+            let window = cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| shown));
+            let window = AnyWindowHandle::from(window.expect("a window without a screen"));
+            window
+                .update(cx, |_, window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.remove_window();
+                })
+                .expect("the window");
+            let [says, drawn] = heights.get();
+            assert!((says - drawn).abs() < px(1.), "{wide}: {says} is {drawn}");
+            lines.insert(f32::from(drawn) as u32);
+        }
+        assert!(lines.len() > 1, "the check needs a line that breaks");
+    }
+
+    const SAYS: &str = "“Household” was saved, but the copy in iCloud Drive is older. It is sent \
+        again as soon as the network is back.";
+
+    /// The last of many notices, and what it says its height is and what that
+    /// is.
+    struct Notice {
+        wide: Pixels,
+        heights: Rc<Cell<[Pixels; 2]>>,
+    }
+
+    impl Render for Notice {
+        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            window.set_rem_size(px(13.));
+            let close = Tool::new("close", FpIcon::Close, "Close").on_click(|_, _, _| {});
+            let slip = Slip::new("notice", LiesOn::Ground, "Notice", SAYS, close)
+                .count(Some("11 of 111".into()));
+            let says = slip.height(self.wide, window);
+            let heights = self.heights.clone();
+            div()
+                .font_family(UI_FAMILY)
+                .flex()
+                .flex_col()
+                .w(self.wide)
+                .on_children_prepainted(move |drawn, _, _| {
+                    heights.set([says, drawn[0].size.height]);
+                })
+                .child(slip)
         }
     }
 

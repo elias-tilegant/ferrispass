@@ -21,9 +21,9 @@
 //! tree, and one line says what is going on.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, ScrollHandle, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, Context, Div, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Role, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::InputContentType;
 
@@ -131,10 +131,12 @@ pub fn render(
 }
 
 /// The screen once the vault is open, for the moment in which it fades over
-/// the vault. A picture: it has no node, no button and no field.
+/// the vault. A picture: it has no node, no button and no field. It stands as
+/// far up as the screen before it, of which so much was `gone` above.
 pub fn leaving(
     wake_up: &WakeUp,
     vault: &SharedString,
+    gone: Pixels,
     shell: &AppShell,
     window: &Window,
     cx: &Context<AppShell>,
@@ -142,18 +144,37 @@ pub fn leaving(
     let notice = shell.notice_on_the_lock_screen(window, cx);
     let place = place(shell, notice.as_ref(), window);
     let heading = wake_up.text(heading(title(cx), Some(name(vault, false, cx))), cx);
+    let content = content(&place, wake_up.figure(place.figure, cx), heading);
+    let ground = cx.ds().colors.bg_window.hsla;
+    let surface = wake_up.ground(ground, cx);
     let scene = frame()
         .child(div().flex_none().h(u(bar_above(shell))))
-        .child(content(&place, wake_up.figure(place.figure, cx), heading))
+        .child(
+            its_place()
+                .overflow_hidden()
+                .child(content.mt(-gone))
+                .child(fold_above(surface, GONE, move || gone)),
+        )
         .child(strip())
         // The slip lies under the sheet by now.
         .children(notice.map(|notice| div().flex_none().h(notice.height())));
-    wake_up.over(cx.ds().colors.bg_window.hsla, scene, window, cx)
+    wake_up.over(ground, scene, window, cx)
 }
 
 /// The content above the strip.
 pub(super) fn frame() -> Div {
     div().size_full().flex().flex_col()
+}
+
+/// What is left for the content between the bar and the strip.
+fn its_place() -> Div {
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .w_full()
 }
 
 /// The `content` with room for the ring at its end. Where it is higher than
@@ -162,19 +183,14 @@ pub(super) fn scrolls(
     content: Stateful<Div>,
     scroll: &ScrollHandle,
     window: &Window,
-    cx: &Context<AppShell>,
+    cx: &App,
 ) -> Div {
     let surface = cx.ds().colors.bg_window.hsla;
     let (above, below) = (scroll.clone(), scroll.clone());
-    let end = u(END).to_pixels(window.rem_size());
+    // The layout puts it on a pixel of the screen, which can be a little more.
+    let end = u(END).to_pixels(window.rem_size()) + px(1.);
     let is_cut = move || below.max_offset().y + below.offset().y > end;
-    div()
-        .relative()
-        .flex()
-        .flex_col()
-        .flex_1()
-        .min_h_0()
-        .w_full()
+    its_place()
         .child(
             content
                 .child(div().flex_none().h(u(END)))
@@ -734,12 +750,70 @@ pub(crate) fn unlock_duration(cost: &KdfCost) -> String {
 
 #[cfg(test)]
 mod tests {
+    use gpui::TestAppContext;
+
     use super::*;
     use crate::app::unlock::failure::UnlockFailure;
+    use crate::ui::ds::components::probe;
+    use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
     use crate::ui::vm::lock::{
         Facts,
         tests::{ask, facts},
     };
+
+    /// The layout puts every part on a pixel of the screen, so the room at the
+    /// end can be a little higher than it says. There is a fade only over
+    /// something that is cut.
+    #[gpui::test]
+    fn the_fade_is_only_over_what_is_cut(cx: &mut TestAppContext) {
+        let looks = [TEXT_SIZE_STANDARD, TEXT_SIZE_LARGE]
+            .into_iter()
+            .flat_map(|text| [(text, 1.0), (text, 2.0)]);
+        for (text, scale) in looks {
+            let mut seen = [0; 2];
+            for step in 0..60 {
+                let parts = [33.3, 41.9].map(|high| high * text / TEXT_SIZE_STANDARD);
+                let high = parts.iter().sum::<f32>() - 15.0 + step as f32 * 0.5;
+                let scroll = ScrollHandle::new();
+                let cx = probe::window(cx, move |window, cx| {
+                    window.set_rem_size(px(text));
+                    let [first, last] = parts.map(|high| div().flex_none().h(px(high)));
+                    let content = div()
+                        .id("content")
+                        .child(first)
+                        .child(last.debug_selector(|| "last".into()));
+                    div()
+                        .flex()
+                        .flex_col()
+                        .h(px(high))
+                        .debug_selector(|| "all".into())
+                        .child(scrolls(content, &scroll, window, cx))
+                        .into_any_element()
+                });
+                cx.simulate_scale_factor_change(scale);
+                cx.run_until_parked();
+                let [last, all] = ["last", "all"].map(|it| cx.debug_bounds(it).expect(it));
+                let cut = f32::from(last.bottom() - all.bottom());
+                let fades = cx.update(|window, _| {
+                    let quads = window.painted_quads();
+                    let high = u(crate::ui::ds::components::main_window::FOLD);
+                    let high = f32::from(high.to_pixels(window.rem_size())) * scale;
+                    quads
+                        .iter()
+                        .any(|it| (it.bounds.size.height.0 - high).abs() < 1.0)
+                });
+                let about = format!("{cut} are cut of {high} at {text} points and {scale}");
+                if cut <= 0.0 {
+                    assert!(!fades, "{about}");
+                    seen[0] += 1;
+                } else if cut > 1.5 {
+                    assert!(fades, "{about}");
+                    seen[1] += 1;
+                }
+            }
+            assert!(seen.iter().all(|seen| *seen > 5), "{seen:?}");
+        }
+    }
 
     /// The space above gives way first, then the figure, then the space below
     /// it. The largest state fits until all of them are at their least. A bar

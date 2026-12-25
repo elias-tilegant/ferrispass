@@ -118,7 +118,8 @@ impl Slip {
         let exact = |points: f32| u(points).to_pixels(window.rem_size());
         let points = |points: f32| (exact(points) * scale).round() / scale;
         let count = self.count.as_ref().map_or(px(0.), |count| {
-            width_in(count, TextStyle::Callout, window).ceil() + points(dimension::SPACE_8)
+            let wide = width_in(count, TextStyle::Callout, tabular_figures(), window);
+            wide.ceil() + points(dimension::SPACE_8)
         });
         let end = points(dimension::HEIGHT_CONTROL) + points(dimension::SPACE_12) - points(2.);
         let beside = points(dimension::SPACE_16) + points(SIGN) + 2. * points(GAP) + end;

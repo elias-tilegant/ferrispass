@@ -142,7 +142,14 @@ impl Render for AppShell {
         };
         // Over the vault, which is drawn and takes clicks and keys below it.
         let leaving = self.leaving.as_ref().map(|leaving| {
-            crate::ui::screens::unlock::leaving(&leaving.wake_up, &leaving.vault, self, window, cx)
+            crate::ui::screens::unlock::leaving(
+                &leaving.wake_up,
+                &leaving.vault,
+                leaving.gone,
+                self,
+                window,
+                cx,
+            )
         });
         // In the new window whoever copies says it: the view, or quick access.
         let clipboard_deadline = ClipboardService::handle(cx).read(cx).deadline();

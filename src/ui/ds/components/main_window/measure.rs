@@ -5,7 +5,7 @@
 //! every border. The parts of the entry take an [`EntryShape`] and read their
 //! own measures off it; none of them looks at a width itself.
 
-use gpui::{Pixels, SharedString, Window, px};
+use gpui::{FontFeatures, Pixels, SharedString, Window, px};
 
 use super::prose::in_company;
 use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
@@ -271,9 +271,15 @@ pub(super) fn lines_in(
     })
 }
 
-/// How wide `words` are on one line.
-pub(super) fn width_in(words: &SharedString, style: TextStyle, window: &Window) -> Pixels {
-    let run = window.text_style().to_run(words.len());
+/// How wide `words` are on one line, with the `figures` they are drawn with.
+pub(super) fn width_in(
+    words: &SharedString,
+    style: TextStyle,
+    figures: FontFeatures,
+    window: &Window,
+) -> Pixels {
+    let mut run = window.text_style().to_run(words.len());
+    run.font.features = figures;
     let size = u(style.size()).to_pixels(window.rem_size());
     let text = window.text_system();
     text.shape_line(words.clone(), size, &[run], None).width
