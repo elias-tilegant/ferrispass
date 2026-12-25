@@ -4,17 +4,24 @@
 //!
 //! It never takes the keyboard. Escape closes it only while the keyboard is on
 //! it, and in both places Escape means something else otherwise.
+//!
+//! It comes by itself, under a hand that is about to press something else, and
+//! the next one lies in the place of the one before. So a press means it only
+//! if this notice was there long enough to be read when the press began.
 
 use std::path::Path;
+use std::time::Instant;
 
 use gpui::{
-    App, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Styled as _, Window, div, px,
+    App, ClickEvent, Context, DispatchPhase, Entity, FocusHandle, InteractiveElement as _,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement as _, Pixels, Styled as _,
+    Subscription, Window, canvas, div, px,
 };
 
 use super::MainView;
+use super::on_screen::Drawn;
 use crate::app::actions::{CancelUnlock, MainEscape, notify_main_window};
-use crate::app::{About, AppState};
+use crate::app::{About, AppState, Notice};
 use crate::platform::finder;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
@@ -22,7 +29,9 @@ use crate::ui::ds::components::main_window::{
     GROUND_MARGIN, LiesOn, QuietVerb, Slip, Tool, sidebar_width,
 };
 use crate::ui::ds::icons::FpIcon;
+use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::settings::vault::not_removed;
+use crate::ui::windows::press::Presses;
 
 /// The slip of the main window, on whichever of its screens.
 pub(crate) struct Notices {
@@ -31,6 +40,16 @@ pub(crate) struct Notices {
     focus: FocusHandle,
     /// The number of the notice that is shown, and the screen it came on.
     came: Option<(u64, LiesOn)>,
+    /// What the last slip said, and from when on a press means it.
+    drawn: Drawn<Notice>,
+    /// The frame on the screen has a slip.
+    has_slip: bool,
+    /// The frame before had one.
+    had_slip: bool,
+    presses: Presses<()>,
+    /// The notice that lay there at the first half of a double click.
+    first_half_on: Option<u64>,
+    _keys: Subscription,
 }
 
 /// The slip as it lies there, with its margins.
@@ -51,11 +70,92 @@ impl Laid {
 }
 
 impl Notices {
-    pub(crate) fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(state: Entity<AppState>, window: &Window, cx: &mut Context<Self>) -> Self {
+        let (this, this_window) = (cx.weak_entity(), window.window_handle());
+        // As a key goes down, before its command runs.
+        let keys = cx.intercept_keystrokes(move |_, window, cx| {
+            if window.window_handle() == this_window {
+                let now = cx.background_executor().now();
+                let _ = this.update(cx, |notices, _| notices.presses.key_down(now));
+            }
+        });
         Self {
             state,
             focus: cx.focus_handle(),
             came: None,
+            drawn: Drawn::default(),
+            has_slip: false,
+            had_slip: false,
+            presses: Presses::default(),
+            first_half_on: None,
+            _keys: keys,
+        }
+    }
+
+    /// Hears every press of the mouse in the window before anything else does.
+    /// It is drawn with every frame, before the slip.
+    pub(crate) fn hears_presses(this: &Entity<Self>) -> impl IntoElement + use<> {
+        let this = this.clone();
+        canvas(
+            |_, _, _| {},
+            move |_, _, window, cx| {
+                this.update(cx, |notices, _| {
+                    notices.had_slip = std::mem::take(&mut notices.has_slip);
+                });
+                window.on_mouse_event(move |press: &MouseDownEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && press.button == MouseButton::Left {
+                        let now = cx.background_executor().now();
+                        let is_meant = this.update(cx, |it, _| it.mouse_down(press, now));
+                        if !is_meant {
+                            cx.stop_propagation();
+                        }
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+    }
+
+    fn on_the_screen(&self) -> Option<&Notice> {
+        self.drawn.what().filter(|_| self.has_slip)
+    }
+
+    /// Whether the press means anything in the window. The second half of a
+    /// double click does not once the slip of its first half is gone, or
+    /// another one lies there: everything has moved under it.
+    fn mouse_down(&mut self, press: &MouseDownEvent, now: Instant) -> bool {
+        let lies_there = self.on_the_screen().map(|notice| notice.number);
+        if press.click_count > 1 {
+            if self.first_half_on != lies_there {
+                return false;
+            }
+        } else {
+            self.first_half_on = lies_there;
+        }
+        self.presses.mouse_down(press, now, None);
+        true
+    }
+
+    /// Whether a press that began at `at` means what there is to say now.
+    fn is_meant(&self, at: Instant, cx: &App) -> bool {
+        let notice = self.state.read(cx).notice().map(|(notice, _)| notice);
+        self.drawn.is_meant(notice, at)
+    }
+
+    /// The same for `click`.
+    fn means_it(this: &Entity<Self>, click: &ClickEvent, cx: &App) -> bool {
+        let (it, now) = (this.read(cx), cx.background_executor().now());
+        it.is_meant(it.presses.began(click, now).at, cx)
+    }
+
+    /// Escape, with the keyboard on the slip.
+    fn escape(this: &Entity<Self>, number: u64, cx: &mut App) {
+        let it = this.read(cx);
+        let pressed_at = it.presses.key_went_down_at();
+        if pressed_at.is_some_and(|at| it.is_meant(at, cx)) {
+            let state = it.state.clone();
+            state.update(cx, |state, cx| state.close_notice(number, cx));
         }
     }
 
@@ -77,6 +177,22 @@ impl Notices {
         self.focus.contains_focused(window, cx)
     }
 
+    /// Notes that `notice` is in the frame that is drawn now.
+    fn notes_the_frame(this: &Entity<Self>, notice: &Notice) -> impl IntoElement + use<> {
+        let (this, notice) = (this.clone(), notice.clone());
+        let paint = move |_, _: (), _: &mut Window, cx: &mut App| {
+            this.update(cx, |notices, cx| {
+                if !notices.had_slip {
+                    notices.drawn = Drawn::default();
+                }
+                let now = cx.background_executor().now();
+                notices.drawn.shows(Some(notice), QUESTION_RESTS, now);
+                notices.has_slip = true;
+            });
+        };
+        canvas(|_, _, _| {}, paint).absolute().size_0()
+    }
+
     /// The slip in a room that is `wide`, or nothing if there is nothing to
     /// say.
     pub(crate) fn laid(
@@ -89,24 +205,26 @@ impl Notices {
         let notices = this.read(cx);
         let (notice, waiting) = notices.state.read(cx).notice()?;
         let number = notice.number;
-        let closes = notices.state.clone();
-        let close = move |cx: &mut App| {
-            closes.update(cx, |state, cx| state.close_notice(number, cx));
-        };
-        let cross = close.clone();
-        let tool = Tool::new("notice-close", FpIcon::Close, tr!("notice.close"))
-            .on_click(move |_, _, cx| cross(cx));
+        let (it, state) = (this.clone(), notices.state.clone());
+        let tool = Tool::new("notice-close", FpIcon::Close, tr!("notice.close")).on_click(
+            move |click, _, cx| {
+                if Self::means_it(&it, click, cx) {
+                    state.update(cx, |state, cx| state.close_notice(number, cx));
+                }
+            },
+        );
         let slip = Slip::new("notice", on, tr!("notice.name"), notice.text.clone(), tool)
             .read_out(notices.came == Some((number, on)))
-            .verb(verb(&notices.state, &notice.about))
+            .verb(verb(this, &notices.state, &notice.about))
             .count((waiting > 1).then(|| tr!("notice.count", count = waiting)))
             .track_focus(&notices.focus);
         let height = slip.height(wide, window) + px(GROUND_MARGIN);
-        let escape = close.clone();
+        let (main, locked) = (this.clone(), this.clone());
         let slip = div()
             .w_full()
-            .on_action(move |_: &MainEscape, _, cx| escape(cx))
-            .on_action(move |_: &CancelUnlock, _, cx| close(cx))
+            .on_action(move |_: &MainEscape, _, cx| Self::escape(&main, number, cx))
+            .on_action(move |_: &CancelUnlock, _, cx| Self::escape(&locked, number, cx))
+            .child(Self::notes_the_frame(this, notice))
             .child(slip)
             .into_any_element();
         Some(Laid { slip, height })
@@ -114,8 +232,8 @@ impl Notices {
 }
 
 /// The one thing to do about it, if there is one.
-fn verb(state: &Entity<AppState>, about: &About) -> Option<QuietVerb> {
-    let state = state.clone();
+fn verb(this: &Entity<Notices>, state: &Entity<AppState>, about: &About) -> Option<QuietVerb> {
+    let (it, state) = (this.clone(), state.clone());
     match about {
         About::Nothing | About::Waits(_) | About::Lock | About::Settings => None,
         About::File(file)
@@ -124,12 +242,20 @@ fn verb(state: &Entity<AppState>, about: &About) -> Option<QuietVerb> {
         } => {
             let file = file.clone();
             let shows = QuietVerb::new("notice-show", tr!("vault_settings.file.show"));
-            Some(shows.on_click(move |_, window, cx| show(&state, &file, window, cx)))
+            Some(shows.on_click(move |click, window, cx| {
+                if Notices::means_it(&it, click, cx) {
+                    show(&state, &file, window, cx);
+                }
+            }))
         }
         About::StillListed { vault, file: None } => {
             let vault = vault.clone();
             let again = QuietVerb::new("notice-again", tr!("vault_settings.remove.again"));
-            Some(again.on_click(move |_, _, cx| remove_again(&state, &vault, cx)))
+            Some(again.on_click(move |click, _, cx| {
+                if Notices::means_it(&it, click, cx) {
+                    remove_again(&state, &vault, cx);
+                }
+            }))
         }
     }
 }

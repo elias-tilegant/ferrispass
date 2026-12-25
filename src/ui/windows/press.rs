@@ -84,6 +84,12 @@ impl<Open: Copy> Presses<Open> {
             over: None,
         })
     }
+
+    /// When the last key went down. That is the key of a command that runs now,
+    /// also if it has been held since.
+    pub fn key_went_down_at(&self) -> Option<Instant> {
+        self.key.map(|key| key.at)
+    }
 }
 
 #[cfg(test)]

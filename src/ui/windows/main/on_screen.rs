@@ -53,6 +53,10 @@ impl<T> Default for Drawn<T> {
 }
 
 impl<T: PartialEq> Drawn<T> {
+    pub fn what(&self) -> Option<&T> {
+        self.what.as_ref()
+    }
+
     /// A frame with `what` is drawn at `now`. When it is not what the frame
     /// before showed, a press means it only once `rests` is over.
     pub fn shows(&mut self, what: Option<T>, rests: Duration, now: Instant) {

@@ -22,6 +22,7 @@ use crate::ui::ds::components::main_window::heard::{self, Heard};
 use crate::ui::ds::motion::{self, Input};
 use crate::ui::ds::typography::u;
 use crate::ui::vm::lock::{Ask, KeyFile, Stage, Way};
+use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::start::no_vault;
 use crate::ui::windows::main::STRIP;
 use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, WindowHandle};
@@ -1978,6 +1979,8 @@ fn the_field_has_the_keyboard_again_after_the_slip(cx: &mut TestAppContext) {
         on_the_slip(cx)
     });
     assert!(comes_to_it);
+    cx.executor().advance_clock(QUESTION_RESTS);
+    cx.run_until_parked();
     lock.key(cx, "escape");
     cx.run_until_parked();
     assert!(lock.view(cx).debug_bounds("fp-slip").is_none());

@@ -86,7 +86,7 @@ pub use health::{
     VaultToCheck,
 };
 pub use master_password::{PasswordChange, PasswordRefused, TouchIdAfterwards};
-pub use notices::About;
+pub use notices::{About, Notice};
 pub(crate) use notices::{about_the_copy, where_it_is};
 pub use removal::{AnotherConnects, RemovalRefused, SignInAfterwards, StoredForVault};
 pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};

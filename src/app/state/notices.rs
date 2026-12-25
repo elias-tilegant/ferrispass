@@ -54,7 +54,7 @@ impl About {
 }
 
 /// One of them.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notice {
     /// Tells it from the others for as long as FerrisPass runs.
     pub number: u64,

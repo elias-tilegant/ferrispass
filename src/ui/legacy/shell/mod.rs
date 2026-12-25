@@ -367,7 +367,8 @@ impl AppShell {
         });
 
         let focus_handle = cx.focus_handle();
-        let notices = cx.new(|cx| crate::ui::windows::main::Notices::new(state.clone(), cx));
+        let notices =
+            cx.new(|cx| crate::ui::windows::main::Notices::new(state.clone(), window, cx));
         // Grab focus immediately so cmd-f / cmd-l / cmd-, fire on the very first
         // keystroke. Without this the window has no focused element until the
         // user clicks something, and key dispatch has no path to walk.

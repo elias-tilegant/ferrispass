@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use gpui::{TestAppContext, accesskit};
+use gpui::{Modifiers, MouseUpEvent, Point, TestAppContext, accesskit};
 
 use super::*;
 use crate::app::actions;
@@ -45,9 +45,45 @@ fn read_out(app: &App, cx: &mut TestAppContext, text: &str) -> bool {
     aloud.contains(&(text, accesskit::Live::Polite))
 }
 
-fn press_the_cross(app: &App, cx: &mut TestAppContext) {
+/// As long as somebody needs to see what is there.
+fn look(app: &App, cx: &mut TestAppContext) {
+    app.wait(cx, QUESTION_RESTS);
+}
+
+#[track_caller]
+fn the_cross(app: &App, cx: &mut TestAppContext) -> Point<Pixels> {
     let slip = app.at(cx, "fp-slip").expect("the slip");
-    app.click(cx, slip.top_right() + gpui::point(px(-24.), px(24.)));
+    slip.top_right() + gpui::point(px(-24.), px(24.))
+}
+
+fn press_the_cross(app: &App, cx: &mut TestAppContext) {
+    look(app, cx);
+    let cross = the_cross(app, cx);
+    app.click(cx, cross);
+}
+
+fn press_the_verb(app: &App, cx: &mut TestAppContext) {
+    look(app, cx);
+    app.click_on(cx, "fp-quiet-verb");
+}
+
+/// The second half of a double click.
+fn click_once_more(app: &App, cx: &mut TestAppContext, position: Point<Pixels>) {
+    let mut window = app.see(cx);
+    window.simulate_event(MouseDownEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    window.simulate_event(MouseUpEvent {
+        position,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+    });
+    cx.run_until_parked();
 }
 
 /// Puts the keyboard on the cross with Tab, as somebody does.
@@ -113,9 +149,11 @@ fn escape_closes_it_only_from_the_slip(cx: &mut TestAppContext) {
     app.keys(cx, "cmd-f n h escape escape");
     assert_eq!(says(&app, cx).as_deref(), Some("one"));
     tab_to_the_slip(&app, cx);
+    look(&app, cx);
     app.keys(cx, "escape");
     assert_eq!(says(&app, cx).as_deref(), Some("two"));
     assert!(on_the_slip(&app, cx), "for the next one");
+    look(&app, cx);
     app.keys(cx, "escape");
     assert_eq!(says(&app, cx), None);
     assert!(app.keyboard_is_on_something(cx));
@@ -124,13 +162,97 @@ fn escape_closes_it_only_from_the_slip(cx: &mut TestAppContext) {
     assert_ne!(app.shown(cx), shown, "the list has the keyboard");
 }
 
+/// It comes under a hand that is about to press something else. Only what
+/// began after somebody could see it is meant for it.
+#[gpui::test]
+fn a_press_that_was_on_its_way_does_nothing_to_it(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    leave(&app, cx, "a copy", About::File(COPY.into()));
+    shown::there_is(&[COPY]);
+    let almost = QUESTION_RESTS - std::time::Duration::from_millis(1);
+    app.wait(cx, almost);
+    app.click_on(cx, "fp-quiet-verb");
+    let cross = the_cross(&app, cx);
+    app.click(cx, cross);
+    tab_to_the_slip(&app, cx);
+    app.keys(cx, "escape enter space");
+    assert!(shown::take().is_empty());
+    assert_eq!(says(&app, cx).as_deref(), Some("a copy"));
+
+    // Another sentence about the same matter is another one to read.
+    look(&app, cx);
+    leave(&app, cx, "now this", About::File(COPY.into()));
+    app.click(cx, cross);
+    assert_eq!(says(&app, cx).as_deref(), Some("now this"));
+    press_the_cross(&app, cx);
+    assert_eq!(says(&app, cx), None);
+}
+
+/// The screen of a lock that waits for a save has no slip. Once that is over it
+/// has just come, however old the notice is.
+#[gpui::test]
+fn a_slip_that_comes_back_is_to_be_seen_anew(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    leave(&app, cx, "one", About::Nothing);
+    look(&app, cx);
+    app.state.update(cx, |state, cx| state.save_async(cx));
+    cx.update(|cx| lock_all(LockReason::Idle, cx));
+    cx.run_until_parked();
+    look(&app, cx);
+    assert!(app.at(cx, "fp-slip").is_none());
+    (app.state).update(cx, |state, cx| state.discard_deferred_saves_and_lock(cx));
+    cx.run_until_parked();
+    let cross = the_cross(&app, cx);
+    app.click(cx, cross);
+    assert_eq!(says(&app, cx).as_deref(), Some("one"));
+    press_the_cross(&app, cx);
+    assert_ne!(says(&app, cx).as_deref(), Some("one"));
+}
+
+/// The next one lies in the same place, and nobody has read it yet. After the
+/// last one the sheet lies there, and the click is not for that either.
+#[gpui::test]
+fn a_double_click_closes_one(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let entry = app.pick(cx, "NHP 100");
+    let other = app.at(cx, "fp-entry-row").map(|row| row.center());
+    leave(&app, cx, "one", About::Nothing);
+    leave(&app, cx, "two", About::Nothing);
+    press_the_cross(&app, cx);
+    let cross = the_cross(&app, cx);
+    look(&app, cx);
+    click_once_more(&app, cx, cross);
+    assert_eq!(says(&app, cx).as_deref(), Some("two"));
+
+    press_the_cross(&app, cx);
+    assert_eq!(says(&app, cx), None);
+    let row = other.expect("a row");
+    click_once_more(&app, cx, row);
+    assert_eq!(app.shown(cx), Some(entry.clone()));
+    app.click(cx, row);
+    assert_ne!(app.shown(cx), Some(entry), "a click of its own counts");
+}
+
+/// macOS sends a key that is held again and again.
+#[gpui::test]
+fn a_held_escape_closes_one(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    leave(&app, cx, "one", About::Nothing);
+    leave(&app, cx, "two", About::Nothing);
+    tab_to_the_slip(&app, cx);
+    look(&app, cx);
+    app.down(cx, "escape");
+    app.repeat(cx, "escape", 9);
+    assert_eq!(says(&app, cx).as_deref(), Some("two"));
+}
+
 /// The path is the button's and stands in no sentence.
 #[gpui::test]
 fn a_copy_that_stays_is_shown_in_finder(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     leave(&app, cx, "a copy", About::File(COPY.into()));
     shown::there_is(&[COPY]);
-    app.click_on(cx, "fp-quiet-verb");
+    press_the_verb(&app, cx);
     assert_eq!(shown::take(), [Path::new(COPY)]);
     assert!(says(&app, cx).is_some(), "until somebody closes it");
     let said = heard(&app, cx);
@@ -139,7 +261,7 @@ fn a_copy_that_stays_is_shown_in_finder(cx: &mut TestAppContext) {
 
     // The disk with it is not there. That is no reason to forget it.
     shown::there_is(&[]);
-    app.click_on(cx, "fp-quiet-verb");
+    press_the_verb(&app, cx);
     assert!(shown::take().is_empty());
     assert!(says(&app, cx).is_some());
     let why = tr!("start.existing.not_reached");
@@ -179,7 +301,7 @@ fn a_vault_that_cannot_be_removed_now_says_why(cx: &mut TestAppContext) {
     app.pick(cx, "NHP 100");
     app.keys(cx, "cmd-e x");
     leave(&app, cx, "still there", still.clone());
-    app.click_on(cx, "fp-quiet-verb");
+    press_the_verb(&app, cx);
     cx.run_until_parked();
     let now = says(&app, cx).expect("a slip");
     assert_ne!(now, "still there");
@@ -202,6 +324,8 @@ fn a_vault_that_is_still_listed_is_removed_again(cx: &mut TestAppContext) {
         .update(cx, |state, _| state.remember_for_test(&vault));
     leave(&app, cx, "still there", still);
     app.click_on(cx, "fp-quiet-verb");
+    assert_eq!(says(&app, cx).as_deref(), Some("still there"));
+    press_the_verb(&app, cx);
     cx.run_until_parked();
     assert_eq!(says(&app, cx), None);
     let listed = app.state.read_with(cx, |state, _| {
@@ -266,6 +390,7 @@ fn it_lies_at_the_foot_of_the_lock_screen(cx: &mut TestAppContext) {
     cx.simulate_input(app.window, "typed");
     tab_to_the_slip(&app, cx);
     let above = app.at(cx, "fp-capsule-field").expect("the field").top();
+    look(&app, cx);
     app.keys(cx, "escape");
     assert_eq!(says(&app, cx), None);
     let field = app.at(cx, "fp-capsule-field").expect("still this vault");

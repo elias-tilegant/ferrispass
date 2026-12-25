@@ -153,6 +153,8 @@ impl Render for AppShell {
             modal_overlay = modal_overlay.map(|dialog| self.over_the_view(dialog));
         }
 
+        let hears_presses = (self.has_the_new_window())
+            .then(|| crate::ui::windows::main::Notices::hears_presses(&self.notices));
         // The commands of the new view come first, on the same element.
         let root = match self.shown_main_view(window, cx) {
             Some(view) => crate::ui::windows::main::commands(div(), &view),
@@ -169,6 +171,7 @@ impl Render for AppShell {
                 shell.note_modifiers(window, cx);
             }))
             .child(input::pointer_activity())
+            .children(hears_presses)
             .child(Self::note_files_leaving(cx.entity()))
             .child(body)
             .children(leaving)
