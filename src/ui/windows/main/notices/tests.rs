@@ -122,6 +122,11 @@ fn an_answer_goes_with_its_vault(cx: &mut TestAppContext) {
     for (what, goes) in ways {
         answer(&app, cx);
         assert_eq!(says(&app, cx).as_deref(), Some(ANSWER), "{what}");
+        // The window can draw the lock screen before the view hears of it.
+        app.with(cx, |view, _, cx| {
+            let notices = view.host.notices.read(cx);
+            assert!(notices.first(LiesOn::Paper, cx).is_none(), "{what}");
+        });
         goes(&app, cx);
         let is_there = |cx: &mut TestAppContext| {
             let said = heard(&app, cx);
@@ -182,6 +187,21 @@ fn nothing_keeps_the_words_of_an_answer(cx: &mut TestAppContext) {
         ends(&app, cx);
         assert!(!is_kept(cx), "{what}");
     }
+}
+
+/// The keyboard was on the slip, and there is none any more.
+#[gpui::test]
+fn the_keyboard_has_a_place_after_an_answer(cx: &mut TestAppContext) {
+    let app = open(cx, vault(|_| {}));
+    answer(&app, cx);
+    tab_to_the_slip(&app, cx);
+    look(&app, cx);
+    app.keys(cx, "escape");
+    assert_eq!(says(&app, cx), None);
+    let on_the_button = |view: &mut MainView, window: &mut Window, _: &mut Context<_>| {
+        view.start_focus.is_focused(window)
+    };
+    assert!(app.with(cx, on_the_button));
 }
 
 /// What waited comes up in the same place.
