@@ -188,6 +188,7 @@ const CATALOGUES: &[(&str, &str)] = &[
     ("msg.yml", include_str!("../../locales/msg.yml")),
     ("quick.yml", include_str!("../../locales/quick.yml")),
     ("save.yml", include_str!("../../locales/save.yml")),
+    ("save_file.yml", include_str!("../../locales/save_file.yml")),
     ("security.yml", include_str!("../../locales/security.yml")),
     (
         "vault_settings.yml",
