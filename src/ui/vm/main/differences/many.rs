@@ -193,11 +193,18 @@ impl<'a> Left<'a> {
             } else {
                 tp!("differences.many.verb.secrets", count)
             }
-        } else if self.before_the_rest().is_some() {
-            tr!("differences.at_once.rest.verb")
         } else {
-            tr!("differences.at_once.verb")
+            at_once(self.before_the_rest().is_some())
         }
+    }
+}
+
+/// One answer for all of them, or for what the secrets have left.
+pub(super) fn at_once(is_rest: bool) -> SharedString {
+    if is_rest {
+        tr!("differences.at_once.rest.verb")
+    } else {
+        tr!("differences.at_once.verb")
     }
 }
 

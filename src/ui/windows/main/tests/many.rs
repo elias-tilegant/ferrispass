@@ -78,6 +78,9 @@ fn return_leads_from_password_to_password_and_to_the_rest(cx: &mut TestAppContex
         assert_eq!(app.selected_name(cx).as_deref(), next);
     }
     assert!(app.asks_about_all(cx) && app.list_has_the_keys(cx));
+    let heard = heard::again(&mut app.see(cx));
+    let is_said = |verb: &str| heard.iter().any(|node| node.name == verb);
+    assert!(is_said("The rest at once…") && !is_said("All at once…"));
     assert_eq!(
         app.marked(cx).first().map(|row| &row[..10]),
         Some("Angabe 000")

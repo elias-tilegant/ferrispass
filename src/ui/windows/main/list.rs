@@ -190,10 +190,9 @@ impl MainView {
                 )
             }
             Says::Scope(words) if self.vm.offers_all_at_once() => {
-                let list = self.vm.differences();
-                let short = list.map_or_else(|| words.clone(), |list| list.in_short.clone());
-                let verb = tr!("differences.at_once.verb");
-                let verb = QuietVerb::new("differences-at-once", verb)
+                let list = self.vm.differences()?;
+                let short = list.in_short.clone();
+                let verb = QuietVerb::new("differences-at-once", list.at_once())
                     .chosen(self.asks_about_all())
                     .on_click(on(this, |main, _: &ClickEvent, window, cx| {
                         main.ask_about_all(window, cx)

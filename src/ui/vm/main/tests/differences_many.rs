@@ -165,6 +165,8 @@ fn a_few_secrets_come_first_and_many_do_not() {
         if is_offered {
             let page = window.vm.all_at_once().expect("the page");
             assert_eq!(page.title, "Answer all at once");
+            let list = window.vm.differences().expect("the list");
+            assert_eq!(list.at_once(), verb);
             let counted = page.kinds.iter().map(|kind| kind.number);
             let expected = [secrets, 100 - secrets].into_iter();
             assert!(counted.eq(expected.filter(|count| *count > 0)));
@@ -323,6 +325,9 @@ fn after_the_passwords_comes_the_rest() {
     window.goes_on();
     let page = window.vm.all_at_once().expect("the rest");
     assert_eq!(page.title, "Answer the rest at once");
+    // It is called the same over the list.
+    let list = window.vm.differences().expect("the list");
+    assert_eq!(list.at_once(), "The rest at once…");
     assert_eq!(
         page.about,
         "The 3 passwords are answered and stay as they are."

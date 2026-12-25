@@ -184,6 +184,11 @@ impl DifferencesVm {
         self.rows.iter().any(|row| row.is_meant)
     }
 
+    /// What the verb for that is called, here and on the page it begins with.
+    pub fn at_once(&self) -> SharedString {
+        super::many::at_once(self.is_down_to_the_rest)
+    }
+
     /// The sentence under the list of the vault called `vault`.
     pub fn waits(&self, vault: &SharedString) -> SharedString {
         waits(self.other, vault)
