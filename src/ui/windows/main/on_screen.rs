@@ -43,7 +43,7 @@ use super::MainView;
 use super::decide::Decides;
 use super::menu::{MenuKind, Runs};
 use crate::ui::vm::main::differences::{TheQuestion, Undecided};
-use crate::ui::vm::main::{Does, EntryKey, Page, SidebarRow, Step, Subject, TheVersions};
+use crate::ui::vm::main::{Does, EntryKey, Notice, Page, SidebarRow, Step, Subject, TheVersions};
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::security::MainAction;
 
@@ -109,6 +109,8 @@ pub(super) struct TheEntry {
 pub(super) struct TheButtons {
     entry: TheEntry,
     undecided: Option<Undecided>,
+    /// What the notice in that place says. Its verb goes with it.
+    notice: Option<SharedString>,
     main: Option<(Does, SharedString)>,
     second: Option<(Does, SharedString)>,
     /// They are the answers to the question about a production system.
@@ -269,8 +271,10 @@ impl MainView {
             None => (None, None),
         };
         let undecided = page.entry().and_then(|page| page.undecided.clone());
+        let notice = page.entry().and_then(|page| page.notice);
         Some(TheButtons {
             undecided,
+            notice: notice.map(Notice::text),
             main: main.map(|action| (action.does, action.label.clone())),
             second: second.map(|action| (action.does, action.label.clone())),
             asks: self.vm.asks(),

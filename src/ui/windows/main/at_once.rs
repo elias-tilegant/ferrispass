@@ -107,7 +107,7 @@ impl MainView {
             return;
         };
         let taken = self.state.update(cx, |state, cx| {
-            state.answer_differences(asked.vault, &asked.things, side, asked.stamp, cx)
+            state.answer_differences(asked.vault, &asked.about, side, asked.stamp, cx)
         });
         if taken > 0 {
             self.vm.all_are_answered();

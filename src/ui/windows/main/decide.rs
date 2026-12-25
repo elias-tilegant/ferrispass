@@ -388,9 +388,7 @@ impl MainView {
             return;
         };
         self.state.update(cx, |state, cx| {
-            for thing in &asked.things {
-                state.answer_difference(asked.vault, thing, side, asked.stamp, cx);
-            }
+            state.answer_difference(asked.vault, &asked.about, side, asked.stamp, cx);
         });
     }
 
@@ -422,16 +420,40 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.verb_above_the_buttons(click, window, cx, |main, window, cx| {
+            let entry = main.vm.page().and_then(Page::entry);
+            let undecided = entry.and_then(|page| page.undecided.as_ref());
+            if let Some(thing) = undecided.map(|undecided| undecided.thing.clone()) {
+                main.open_differences(Some(&thing), window, cx);
+            }
+        });
+    }
+
+    /// "Look at it" in the notice that nothing is saved.
+    pub(super) fn look_at_the_failed_save(
+        &mut self,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.verb_above_the_buttons(click, window, cx, Self::about_the_failed_save);
+    }
+
+    /// Such a line comes up by itself, so a click counts once it has stood there
+    /// for a moment. The page it leads to comes up under the mouse, where the
+    /// second half of a double click means nothing.
+    fn verb_above_the_buttons(
+        &mut self,
+        click: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        goes: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>),
+    ) {
         let began = self.began(click, cx).at;
         if !self.means_the_buttons(began, window, cx) {
             return;
         }
-        let entry = self.vm.page().and_then(Page::entry);
-        let undecided = entry.and_then(|page| page.undecided.as_ref());
-        let Some(thing) = undecided.map(|undecided| undecided.thing.clone()) else {
-            return;
-        };
-        self.open_differences(Some(&thing), window, cx);
+        goes(self, window, cx);
         if matches!(click, ClickEvent::Mouse(_)) {
             self.noticed.rests.for_another_page();
         }
