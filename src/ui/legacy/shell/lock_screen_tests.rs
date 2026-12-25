@@ -2117,42 +2117,44 @@ fn a_file_that_is_no_vault_is_said_without_a_field(cx: &mut TestAppContext) {
 }
 
 /// The sentence ends with the try it came into: a wrong password comes first,
-/// and the open vault says it in the head of the list. It is not there again
-/// after a lock.
+/// and the open vault says it. It is not there again after a lock.
 #[gpui::test]
 fn a_file_that_comes_while_the_vault_opens_is_said_afterwards(cx: &mut TestAppContext) {
     app(cx);
     let words = no_vault("Rechnung.pdf");
-    let lock = Lock::in_the_new_window(cx, TouchId::NoSensor);
-    write_vault_with(&lock.path, &["Mailbox"]);
-    let send = |password: &str, cx: &mut TestAppContext| {
-        cx.simulate_input(lock.handle(), password);
-        lock.in_window(cx, |shell, window, cx| {
-            shell.submit_password(window, cx);
-            let state = shell.state.read(cx);
-            assert!(matches!(state.vault_status(), VaultStatus::Opening { .. }));
-            shell.open_vault_from_outside("/nonexistent/Rechnung.pdf".into(), window, cx);
-        });
-        cx.run_until_parked();
-    };
-    send("wrong", cx);
-    let wrong = Some(crate::tr!("msg.wrong_master_password"));
-    assert_eq!(lock.ask(cx).error, wrong);
+    // A vault without an entry has no list. The slip says it there.
+    for titles in [&["Mailbox"][..], &[]] {
+        let lock = Lock::in_the_new_window(cx, TouchId::NoSensor);
+        write_vault_with(&lock.path, titles);
+        let send = |password: &str, cx: &mut TestAppContext| {
+            cx.simulate_input(lock.handle(), password);
+            lock.in_window(cx, |shell, window, cx| {
+                shell.submit_password(window, cx);
+                let state = shell.state.read(cx);
+                assert!(matches!(state.vault_status(), VaultStatus::Opening { .. }));
+                shell.open_vault_from_outside("/nonexistent/Rechnung.pdf".into(), window, cx);
+            });
+            cx.run_until_parked();
+        };
+        send("wrong", cx);
+        let wrong = Some(crate::tr!("msg.wrong_master_password"));
+        assert_eq!(lock.ask(cx).error, wrong);
 
-    lock.in_window(cx, |shell, window, cx| {
-        shell.clear_typed_password(window, cx);
-    });
-    if !in_a_home_of_its_own("a_file_that_comes_while_the_vault_opens_is_said_afterwards") {
-        return;
+        lock.in_window(cx, |shell, window, cx| {
+            shell.clear_typed_password(window, cx);
+        });
+        if !in_a_home_of_its_own("a_file_that_comes_while_the_vault_opens_is_said_afterwards") {
+            return;
+        }
+        send("pw", cx);
+        assert!(lock.is_open(cx));
+        let said = heard::again(&mut lock.view(cx));
+        let mut said = said.iter().flat_map(Heard::texts);
+        assert!(said.any(|text| text.contains(words.as_ref())), "{titles:?}");
+        cx.update(|cx| lock_service::lock_all(LockReason::Menu, cx));
+        cx.run_until_parked();
+        assert_eq!(lock.ask(cx).error, None);
     }
-    send("pw", cx);
-    assert!(lock.is_open(cx));
-    let said = heard::again(&mut lock.view(cx));
-    let mut said = said.iter().flat_map(Heard::texts);
-    assert!(said.any(|text| text.contains(words.as_ref())));
-    cx.update(|cx| lock_service::lock_all(LockReason::Menu, cx));
-    cx.run_until_parked();
-    assert_eq!(lock.ask(cx).error, None);
 }
 
 /// Where the figure stands in a window of each size, in each language and

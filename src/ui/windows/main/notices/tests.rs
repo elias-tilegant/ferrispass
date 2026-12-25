@@ -15,6 +15,24 @@ use crate::ui::windows::main::tests::{App, consultant, open, open_locked, vault}
 
 const COPY: &str = "/nowhere/Vaults/Copy.kdbx";
 
+/// Nothing else could: there is no list, and so no head of one.
+#[gpui::test]
+fn it_answers_in_a_vault_without_an_entry(cx: &mut TestAppContext) {
+    let app = open(cx, vault(|_| {}));
+    app.view
+        .update(cx, |view, cx| view.say("That is no vault.", cx));
+    cx.run_until_parked();
+    assert_eq!(says(&app, cx).as_deref(), Some("That is no vault."));
+
+    let mut cx = cx.new_app();
+    let cx = &mut cx;
+    let app = open(cx, consultant());
+    app.view
+        .update(cx, |view, cx| view.say("That is no vault.", cx));
+    cx.run_until_parked();
+    assert_eq!(says(&app, cx), None, "the head of the list says it");
+}
+
 fn leave(app: &App, cx: &mut TestAppContext, text: &'static str, about: About) {
     app.state.update(cx, |state, cx| {
         state.leave_notice(text, about);

@@ -88,11 +88,11 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 
-use crate::app::AppState;
 use crate::app::actions::menus_follow_the_language;
 use crate::app::read::SnapshotId;
 use crate::app::services::clipboard::{ClipboardEvent, ClipboardService};
 use crate::app::services::copy_clock::CopyClock;
+use crate::app::{About, AppState};
 use crate::keepass::HistorySeen;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
@@ -766,6 +766,7 @@ impl MainView {
         }
         self.ends_later(cx);
         self.care_settled(window, cx);
+        self.news_without_a_list(cx);
     }
 
     /// The question whether to delete something for good is about that as it
@@ -859,6 +860,23 @@ impl MainView {
     /// no value.
     pub(crate) fn say(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.set_news(Some(words.into()), None, cx);
+        self.news_without_a_list(cx);
+    }
+
+    /// A vault without an entry has no list whose head could say it, so the
+    /// slip does.
+    fn news_without_a_list(&mut self, cx: &mut Context<Self>) {
+        if !self.starts() {
+            return;
+        }
+        let Some(words) = self.news.take() else {
+            return;
+        };
+        self.news_in_short = None;
+        self.state.update(cx, |state, cx| {
+            state.leave_notice(words, About::Nothing);
+            cx.notify();
+        });
     }
 
     /// The news and what is short for it come and go together. A page in the
