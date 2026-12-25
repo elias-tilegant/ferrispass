@@ -1386,6 +1386,25 @@ fn exact_word(word: &str) -> Regex {
     Regex::new(&format!(r"\b{}\b", regex::escape(word))).expect("word pattern")
 }
 
+/// Whether the quotation marks of a text are the ones of its language: “x” in
+/// English and „x“ in German. A name stands in them, also one that is filled
+/// in, or it runs into the sentence. Apostrophes are free.
+fn quotes_as_in(language: Language, text: &str) -> bool {
+    let (opens, closes, foreign) = match language {
+        Language::English => ('“', '”', '„'),
+        Language::German => ('„', '“', '”'),
+    };
+    let mut open = false;
+    for mark in text.chars() {
+        if mark == '"' || mark == foreign || (mark == opens && open) || (mark == closes && !open) {
+            return false;
+        }
+        open = mark == opens || (open && mark != closes);
+    }
+    let single = Regex::new(r"(^|[\s(])['‘‚]\S|['‘‚]%\{").expect("quotation marks");
+    !open && !single.is_match(text)
+}
+
 impl Linter {
     fn new(file: &GlossaryFile) -> Self {
         let style = &file.style;
@@ -1463,6 +1482,9 @@ impl Linter {
 
         if text.contains(['\u{2013}', '\u{2014}']) {
             found.push("long dash, use a hyphen or a new sentence".to_string());
+        }
+        if !quotes_as_in(language, text) {
+            found.push("a name stands in “x” in English and in „x“ in German".to_string());
         }
         if text.contains('!') && matches_any(&self.no_exclamation, key) {
             found.push("no exclamation mark in this kind of text".to_string());
@@ -1624,6 +1646,90 @@ fn the_glossary_rules_fire_in_both_languages() {
     fires(de, "lock.x", "Fehler: Datei fehlt", "\"Fehler:\"");
     fires(en, "lock.x", "Saved. Error: file missing", "\"Error:\"");
 
+    // One word for one thing.
+    fires(de, "sync.x", "Synchronisierung läuft", "\"Synchronisier\"");
+    fires(en, "sync.x", "Synchronizing now", "\"synchroni\"");
+    fires(de, "save.x", "Eine Sicherungskopie", "\"Sicherungskopie\"");
+    fires(en, "save.x", "A back-up of it", "\"back-up\"");
+    passes(de, "save.x", "Ein Backup und eine Kopie sichern");
+    fires(de, "editor.x", "Benutzername fehlt", "\"Benutzername\"");
+    fires(en, "editor.x", "The username is missing", "\"username\"");
+    fires(de, "editor.x", "Zwei Anhänge", "\"Anhäng\"");
+    fires(en, "editor.x", "Two attachments", "\"attach\"");
+    passes(en, "save.two_versions.field.attachments", "Attachments");
+    for text in [
+        "Speichern",
+        "Der Tresor ist gespeichert.",
+        "Noch nicht abgespeichert",
+    ] {
+        fires(de, "save.x", text, "phrase rule");
+    }
+    passes(de, "save.x", "Gesichert. Der Speicherort ist voll.");
+    passes(de, "lock.touch_id.stores", "Speichert es im Schlüsselbund.");
+    fires(de, "security.x", "Passwort wechseln", "phrase rule");
+    fires(de, "security.x", "Wechsle dein Passwort", "phrase rule");
+    fires(
+        de,
+        "security.x",
+        "Das Passwort wurde gewechselt.",
+        "phrase rule",
+    );
+    passes(
+        de,
+        "security.x",
+        "Wechsle das Fenster. Ändere das Passwort.",
+    );
+    fires(de, "typing.x", "In einer anderen App", "phrase rule");
+    passes(de, "typing.x", "In einem anderen Programm");
+    passes(en, "typing.x", "In another app");
+    fires(en, "trash.x", "Delete it for good", "phrase rule");
+    fires(en, "trash.x", "It is in the Trash.", "phrase rule");
+    passes(en, "trash.x", "It is in the trash.");
+    passes(en, "menu.edit.entry_to_trash", "Move Entry to Trash");
+    fires(de, "start.x", "Frag deine Firma", "phrase rule");
+    fires(en, "start.x", "Ask your company", "phrase rule");
+
+    // A button says what it does, without an answer in front.
+    fires(de, "trash.x", "Ja, löschen", "phrase rule");
+    fires(de, "trash.x", "Nein, behalten", "phrase rule");
+    fires(en, "trash.x", "Yes, delete", "phrase rule");
+    fires(en, "trash.x", "No, keep it", "phrase rule");
+    passes(en, "trash.x", "No entries yet");
+    passes(de, "trash.x", "Jahr und Monat");
+
+    // Names stand in the quotation marks of the language.
+    passes(
+        en,
+        "save.x",
+        "“%{vault}” isn't saved. The others' copies are.",
+    );
+    passes(
+        de,
+        "save.x",
+        "„%{vault}“ ist nicht gesichert, „A“ und „B“ schon.",
+    );
+    for text in [
+        "'%{vault}' is saved.",
+        "‘%{vault}’ is saved.",
+        "Saved 'Work' now",
+        "\"%{vault}\" is saved.",
+        "„%{vault}“ is saved.",
+        "“%{vault} is saved.",
+        "%{vault}” is saved.",
+    ] {
+        fires(en, "save.x", text, "stands in");
+    }
+    for text in [
+        "'%{vault}' ist gesichert.",
+        "‚%{vault}‘ ist gesichert.",
+        "\"%{vault}\" ist gesichert.",
+        "“%{vault}” ist gesichert.",
+        "„%{vault}” ist gesichert.",
+        "„%{vault} ist gesichert.",
+    ] {
+        fires(de, "save.x", text, "stands in");
+    }
+
     // Capitals only from the list; identifiers come as placeholders.
     fires(en, "quick.x", "NHP is down", "\"NHP\"");
     fires(de, "quick.x", "NHP ist weg", "\"NHP\"");
@@ -1641,7 +1747,7 @@ fn the_glossary_rules_fire_in_both_languages() {
     passes(
         de,
         "msg.x",
-        "Die Datei, ihr Name und wer sie gespeichert hat.",
+        "Die Datei, ihr Name und wer sie gesichert hat.",
     );
 
     // No long dashes, in either language.
@@ -1842,16 +1948,26 @@ fn msg_unique() {
             ));
         }
     }
+    let mut still_alike = BTreeSet::new();
     for language in Language::ALL {
         for duplicate in near_duplicates(&catalogue(language)) {
             // Only the pair alone: a third text that opens like them counts.
             let meant = MEANT_ALIKE
                 .iter()
-                .any(|pair| duplicate.starts_with(&format!("{} start alike", pair.join(" and "))));
-            if meant {
+                .find(|pair| duplicate.starts_with(&format!("{} start alike", pair.join(" and "))));
+            if let Some(pair) = meant {
+                still_alike.insert(*pair);
                 continue;
             }
             problems.push(format!("{}: {duplicate}", language.code()));
+        }
+    }
+    for pair in MEANT_ALIKE {
+        if !still_alike.contains(pair) {
+            problems.push(format!(
+                "{}: no longer start alike; take them off the list",
+                pair.join(" and ")
+            ));
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
