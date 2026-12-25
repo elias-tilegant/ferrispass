@@ -22,23 +22,21 @@ pub struct Undecided {
     /// What is different on the other side. With the file on that side it is
     /// that nothing is saved yet.
     pub headline: SharedString,
-    pub says: SharedString,
+    /// In one or two sentences, which each keep together where they fit.
+    pub says: Vec<SharedString>,
 }
 
 impl Undecided {
     fn of(question: &Question, is_answered: bool, other: Other) -> Self {
         let (headline, says) = if is_answered {
             let here = from(other, Side::Local);
-            let saved = saved(true, 0, None);
-            let until_then = tr!("differences.entry.until_then", saved = saved, from = here);
-            (tr!("differences.entry.answered"), until_then)
+            let until_then = tr!("differences.entry.until_then", from = here);
+            let says = vec![saved(true, 0, None), until_then];
+            (tr!("differences.entry.answered"), says)
         } else {
             match other {
                 Other::Cloud(place) => in_the_cloud(question, place),
-                Other::File => (
-                    tr!("differences.entry.not_saved"),
-                    in_the_file(question).into(),
-                ),
+                Other::File => (tr!("differences.entry.not_saved"), in_the_file(question)),
             }
         };
         Self {
@@ -50,29 +48,35 @@ impl Undecided {
 }
 
 /// What is different there, and whose values the page shows.
-fn in_the_cloud(question: &Question, place: SyncProvider) -> (SharedString, SharedString) {
+fn in_the_cloud(question: &Question, place: SyncProvider) -> (SharedString, Vec<SharedString>) {
     let (other, there) = (Other::Cloud(place), place.display_name());
     let here = from(other, Side::Local);
     if question.deleted.is_some() {
-        return (heading(question, other), whether());
+        return (heading(question, other), vec![whether()]);
     }
     if is_only_place(question) {
         let elsewhere = tr!("differences.entry.cloud.folder", place = there);
-        return (elsewhere, which_folder());
+        return (elsewhere, vec![which_folder()]);
     }
     if is_only_two(question, &What::Password) {
         return (
             tr!("differences.entry.cloud.password", place = there),
-            tr!("differences.entry.here.password", from = here),
+            vec![
+                tr!("differences.entry.here.password", from = here),
+                tr!("differences.entry.which.password"),
+            ],
         );
     }
     (
         tr!("differences.entry.cloud.details", place = there),
-        tr!("differences.entry.here.details", from = here),
+        vec![
+            tr!("differences.entry.here.details", from = here),
+            tr!("differences.entry.which.details"),
+        ],
     )
 }
 
-fn in_the_file(question: &Question) -> String {
+fn in_the_file(question: &Question) -> Vec<SharedString> {
     let (what, asks) = match question.deleted.as_ref().map(|deletion| deletion.on) {
         Some(Side::Remote) => (tr!("differences.entry.file.deleted"), whether()),
         Some(Side::Local) => (tr!("differences.entry.file.changed"), whether()),
@@ -86,7 +90,7 @@ fn in_the_file(question: &Question) -> String {
             tr!("differences.entry.which.details"),
         ),
     };
-    format!("{what} {asks}")
+    vec![what, asks]
 }
 
 fn whether() -> SharedString {

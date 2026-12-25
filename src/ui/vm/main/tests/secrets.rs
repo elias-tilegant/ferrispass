@@ -711,7 +711,7 @@ impl Texts {
         }) = undecided
         {
             self.say(headline);
-            self.say(says);
+            says.iter().for_each(|sentence| self.say(sentence));
         }
         if let Some(FirstStep { key, name }) = first_step {
             self.key(key);

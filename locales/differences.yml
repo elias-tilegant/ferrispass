@@ -139,13 +139,13 @@ differences:
         de: In %{place} liegt der Eintrag in einem anderen Ordner
     here:
       password:
-        en: What you see here is the one %{from}. Which one stays is up to you.
-        de: Hier siehst du das %{from}. Welches bleibt, entscheidest du.
+        en: What you see here is the one %{from}.
+        de: Hier siehst du das %{from}.
       details:
-        en: What you see here are the details %{from}. Which ones stay is up to you.
-        de: Hier siehst du die Angaben %{from}. Welche bleiben, entscheidest du.
+        en: What you see here are the details %{from}.
+        de: Hier siehst du die Angaben %{from}.
     # With the file on the other side: the heading, then what is in the file,
-    # then one of `which`.
+    # and one of `which`.
     not_saved:
       en: Not saved yet
       de: Noch nicht gesichert
@@ -182,8 +182,8 @@ differences:
       en: Answered, not saved yet
       de: Beantwortet, noch nicht gesichert
     until_then:
-      en: "%{saved} Until then you see the entry %{from} here."
-      de: "%{saved} Bis dahin siehst du hier den Eintrag %{from}."
+      en: Until then you see the entry %{from} here.
+      de: Bis dahin siehst du hier den Eintrag %{from}.
   # The two groups of a list with a hundred entries or more.
   head:
     secrets:

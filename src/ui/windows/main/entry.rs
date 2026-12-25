@@ -365,8 +365,8 @@ impl On<'_> {
                 }
             }
         });
-        let says = [undecided.says.clone()];
-        WhyAsked::new("main-asked", self.shape, undecided.headline.clone(), says)
+        let (what, why) = (undecided.headline.clone(), undecided.says.clone());
+        WhyAsked::new("main-asked", self.shape, what, why)
             .verb(QuietVerb::new("main-asked-verb", tr!("differences.entry.verb")).on_click(looks))
     }
 

@@ -1814,7 +1814,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 38] = [
+const MEANT_ALIKE: [&[&str]; 37] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not. After a question it is "anyway".
@@ -1885,12 +1885,6 @@ const MEANT_ALIKE: [&[&str]; 38] = [
     &["save.next.changed_elsewhere", "save.next.other_key"],
     // The same news, with what follows from it.
     &["lock.not_saved", "save.quit_loses"],
-    // Until the answers are saved: they can be changed, and an entry shows the
-    // side it had.
-    &[
-        "differences.at_once.until_then",
-        "differences.entry.until_then",
-    ],
     // Whose value the page of an entry shows: one password, or all the details.
     &[
         "differences.entry.here.details",

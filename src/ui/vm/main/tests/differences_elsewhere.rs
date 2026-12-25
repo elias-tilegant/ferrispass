@@ -81,7 +81,7 @@ fn says_of(question: &Question, other: Other, is_answered: bool) -> [String; 2] 
     });
     window.pick(SHOP);
     let says = window.entry().undecided.as_ref().expect("it is asked");
-    [&says.headline, &says.says].map(ToString::to_string)
+    [says.headline.to_string(), says.says.join(" ")]
 }
 
 /// The page shows the values of this side. So it says that the other one has
