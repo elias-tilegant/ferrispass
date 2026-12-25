@@ -224,16 +224,16 @@ impl JoinService {
     /// Whether the main window asks about an entry first. The page is as it
     /// was before then, and `file` is taken again once there is an answer.
     fn waits_for_an_entry(&mut self, file: &DriveItemHit, cx: &mut Context<Self>) -> bool {
-        let (service, file) = (cx.weak_entity(), file.clone());
+        let service = cx.weak_entity();
         let again = move |cx: &mut App| {
             let _ = service.update(cx, |service, cx| {
-                service.act(cx, |join| join.take_again(&file));
+                service.act(cx, Join::take_held_up);
             });
         };
         let waits = holds_an_entry(again, cx);
         if waits {
             self.act(cx, |join| {
-                join.fetch_is_over();
+                join.is_held_up(file.clone());
                 None
             });
         }

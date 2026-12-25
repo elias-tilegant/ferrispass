@@ -116,6 +116,9 @@ pub struct Join {
 
     /// Counts the questions. The answers to all but the last are late.
     question: u64,
+    /// What "Use this one" was about when something else came first, and the
+    /// count from then.
+    held_up: Option<(DriveItemHit, u64)>,
     is_waiting: bool,
     trouble: Option<Stop>,
     refusal: Option<Refusal>,
@@ -412,10 +415,21 @@ impl Join {
         self.ask(Ask::Fetch(Box::new(file)))
     }
 
-    /// The same once more for `file`, after something held it up. Nothing
-    /// happens if somebody has chosen another one since or left the page.
-    pub fn take_again(&mut self, file: &DriveItemHit) -> Option<Ask> {
-        self.meant().filter(|meant| *meant == file)?;
+    /// Something else comes before `file`. The page is as it was before
+    /// [`Self::take`].
+    pub fn is_held_up(&mut self, file: DriveItemHit) {
+        self.fetch_is_over();
+        self.held_up = Some((file, self.question));
+    }
+
+    /// Takes what was held up, once that is out of the way. Nothing happens if
+    /// somebody has chosen another one since, has taken it by hand or has left
+    /// the page, even if they are back by now.
+    pub fn take_held_up(&mut self) -> Option<Ask> {
+        let (file, question) = self.held_up.take()?;
+        if self.question != question || self.meant() != Some(&file) {
+            return None;
+        }
         self.take()
     }
 

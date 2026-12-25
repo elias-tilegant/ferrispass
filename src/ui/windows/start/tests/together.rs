@@ -676,25 +676,37 @@ fn the_last_page_waits_for_an_entry_that_is_not_saved(cx: &mut TestAppContext) {
 }
 
 /// Somebody goes back from the last page while the main window asks. The answer
-/// does not end what they are at.
+/// does not end what they are at, also when they are on the last page again.
 #[gpui::test]
 fn an_answer_ends_no_page_somebody_went_back_to(cx: &mut TestAppContext) {
-    let state = with_all_windows(cx);
-    let app = first_start(cx, state);
-    app.with_a_vault(cx, "Noch einmal");
-    app.with(cx, |view, _, cx| view.act(cx, FirstStart::sheet_done));
-    unlock_another(cx, &app);
-    let main = open_main(cx);
-    unsaved::begin(cx, main);
-    to_the_front(cx, app.window);
-    app.keys(cx, "enter");
-    app.on(cx, Step::Reach);
-    app.keys(cx, "enter");
-    assert!(unsaved::is_asked_about(cx));
-    app.with(cx, |view, _, cx| view.back(cx));
-    unsaved::give_up(cx, main);
-    assert!(!unsaved::is_there(cx) && app.is_there(cx));
-    app.on(cx, Step::Ready);
+    for (name, comes_again) in [("Noch einmal", false), ("Und noch einmal", true)] {
+        let state = with_all_windows(cx);
+        let app = first_start(cx, state);
+        app.with_a_vault(cx, name);
+        app.with(cx, |view, _, cx| view.act(cx, FirstStart::sheet_done));
+        unlock_another(cx, &app);
+        let main = open_main(cx);
+        unsaved::begin(cx, main);
+        to_the_front(cx, app.window);
+        app.keys(cx, "enter");
+        app.on(cx, Step::Reach);
+        app.keys(cx, "enter");
+        assert!(unsaved::is_asked_about(cx));
+        app.with(cx, |view, _, cx| view.back(cx));
+        app.on(cx, Step::Ready);
+        if comes_again {
+            app.with(cx, |view, _, cx| view.act(cx, FirstStart::ready_done));
+        }
+        unsaved::give_up(cx, main);
+        assert!(!unsaved::is_there(cx) && app.is_there(cx));
+        let page = if comes_again {
+            Step::Reach
+        } else {
+            Step::Ready
+        };
+        app.on(cx, page);
+        close_all(cx);
+    }
 }
 
 /// The same for a file that somebody opens here, however it comes, and for a
