@@ -10,7 +10,7 @@ use crate::app::actions::{
     MoveEntryToGroup, OpenWhatsNew, PerformAutoTypeForSelected,
 };
 use crate::app::registry::CommandId;
-use crate::ui::vm::main::Zone;
+use crate::ui::vm::main::{Place, Zone};
 
 /// What can be done with an entry wherever the keyboard is.
 const ANYWHERE: [&str; 5] = ["user", "password", "code", "address", "type"];
@@ -117,6 +117,30 @@ fn the_offer_goes_with_the_entry(cx: &mut TestAppContext) {
         change_entry(database, "Alone", |entry| entry.remove());
     });
     app.has(cx, &[], "after a sync took it away");
+}
+
+/// While a countdown runs, a press of its key ends it wherever somebody went
+/// meanwhile, so the menu has it for as long.
+#[gpui::test]
+fn a_countdown_can_be_ended_without_the_entry(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.lock_screen_is_gone(cx);
+    for is_pressed in [false, true] {
+        app.pick(cx, "NHQ 100");
+        app.dispatch(cx, &PerformAutoTypeForSelected);
+        app.wait(cx, Duration::from_secs(1));
+        app.with(cx, |view, window, cx| view.go_to(Place::Trash, window, cx));
+        app.has(cx, &[&["type"]], "while it counts");
+        if is_pressed {
+            app.dispatch(cx, &PerformAutoTypeForSelected);
+        } else {
+            app.wait(cx, Duration::from_secs(3));
+        }
+        app.has(cx, &[], "after its end");
+        app.with(cx, |view, window, cx| {
+            view.go_to(Place::AllItems, window, cx)
+        });
+    }
 }
 
 /// The menu of the entry means the entry, also when the keyboard was on a folder
