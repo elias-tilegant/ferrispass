@@ -1614,7 +1614,7 @@ fn a_page_does_not_grow_without_end() {
     let one = question.differences.last().expect("one").clone();
     question.differences = (0..100_000)
         .map(|at| Difference {
-            what: What::Own(format!("Feld {at}")),
+            what: What::Own(format!("Feld {at}").into()),
             ..one.clone()
         })
         .collect();

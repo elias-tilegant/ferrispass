@@ -6,6 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::hash::{BuildHasher as _, Hash, RandomState};
+use std::ops::Deref;
 use std::sync::{Arc, OnceLock};
 
 use chrono::NaiveDateTime;
@@ -123,7 +124,32 @@ pub enum Setting {
     /// The name of a picture somebody has added.
     IconName(Uuid),
     /// One value another program keeps in the vault.
-    OtherProgram(String),
+    OtherProgram(Named),
+}
+
+/// The name of something in a vault, given by a person or by another program.
+/// It can say as much as a value, so it is never printed.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Named(String);
+
+impl<T: Into<String>> From<T> for Named {
+    fn from(name: T) -> Self {
+        Self(name.into())
+    }
+}
+
+impl Deref for Named {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Named {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("..")
+    }
 }
 
 /// Something for each side.
@@ -240,6 +266,10 @@ pub(super) struct Marks {
     sides: [BTreeMap<u64, u64>; 2],
     /// Which of them the answer is about.
     asked: BTreeSet<u64>,
+    /// When the other side got what is asked about, and what somebody has
+    /// answered there. It can hold the same as before because a person has
+    /// decided so, and their word counts as much as the one given here.
+    decided_there: BTreeMap<u64, u64>,
 }
 
 /// A number for what one side holds. It is another one in every run, so
@@ -259,6 +289,10 @@ impl Marks {
         self.asked.insert(mark(what));
     }
 
+    pub(super) fn note_decided_there(&mut self, what: impl Hash, when: impl Hash) {
+        self.decided_there.insert(mark(what), mark(when));
+    }
+
     /// Only what is asked now or was asked then. A star, another icon or
     /// another folder is no reason to ask again, if nobody asks about it.
     /// `here` is the side that this one has had since then.
@@ -267,7 +301,14 @@ impl Marks {
             let mut asked = self.asked.union(&earlier.asked);
             asked.any(|what| self.sides[side].get(what) != earlier.sides[then].get(what))
         };
-        let changed = [differs(0, usize::from(here == Side::Remote)), differs(1, 1)];
+        let is_decided_since = self.decided_there.iter().any(|(what, now)| {
+            let then = earlier.decided_there.get(what);
+            then.is_some_and(|then| then != now)
+        });
+        let changed = [
+            differs(0, usize::from(here == Side::Remote)),
+            differs(1, 1) || is_decided_since,
+        ];
         // More is asked than before, although both hold what they held: a time
         // says less by now. The answer was not about that.
         if changed == [false; 2] && !self.asked.is_subset(&earlier.asked) {
@@ -334,7 +375,7 @@ impl Question {
     /// too. It is another one as soon as one of them is, and says nothing
     /// outside of this run of the program.
     pub fn fingerprint(&self) -> u64 {
-        let Marks { sides, asked } = &self.marks;
+        let Marks { sides, asked, .. } = &self.marks;
         let held = asked
             .iter()
             .map(|what| (what, sides.each_ref().map(|side| side.get(what))));
@@ -394,7 +435,7 @@ pub enum What {
     Expires,
     Tags,
     /// An own field, with its name.
-    Own(String),
+    Own(Named),
     Attachments,
     Icon,
     TypingOn,

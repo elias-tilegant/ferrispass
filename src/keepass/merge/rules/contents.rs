@@ -620,6 +620,30 @@ fn what_the_file_does_not_keep_is_not_taken_over() {
     }
 }
 
+/// Somebody has emptied an own field here and hidden it there. Nobody is asked
+/// about that, and it does not come back as a hidden one full of blanks.
+#[test]
+fn an_emptied_field_is_not_hidden() {
+    for [here, there] in [[5, 6], [6, 5]] {
+        let (mut base, id) = vault();
+        change(&mut base, id, 1, |entry| {
+            entry.set_unprotected("PIN", "1234")
+        });
+        let (mut ours, mut theirs) = (base.clone(), base);
+        change(&mut ours, id, here, |entry| {
+            entry.set_unprotected("PIN", "  ")
+        });
+        change(&mut theirs, id, there, |entry| {
+            entry.set_protected("PIN", "1234")
+        });
+        for (one, two) in [(&ours, &theirs), (&theirs, &ours)] {
+            let merged = answered(one, two, &Known::default(), Side::Local);
+            let entry = merged.entry(id).expect("it");
+            assert!(!entry.fields.get("PIN").is_some_and(is_kept), "{here}");
+        }
+    }
+}
+
 /// Nothing says who has it from whom, so the field is asked about. Whoever takes
 /// it takes it hidden.
 #[test]

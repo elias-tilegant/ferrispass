@@ -2133,13 +2133,8 @@ fn group_conflicts(
             // `location_changed`, and either can tie on its own.
             let thing = Thing::Folder(local_group.id().uuid());
             let open = known.open_about(&thing);
-            let why = |of: fn(&Times) -> Option<NaiveDateTime>, is_open| {
-                let times = [of(&local_group.times), of(&remote_group.times)];
-                let ranked = timestamp_winner(times[0], times[1]);
-                (is_open || ranked.is_none()).then(|| Why::of(times.map(common::told), is_open))
-            };
             let content = group_content_differs(&local_group, &remote_group)
-                .then(|| why(|times| times.last_modification, open.content))
+                .then(|| decide::content_of_folder([&local_group, &remote_group], open.content))
                 .flatten();
             let moved = local_group.parent().map(|parent| parent.id())
                 != remote_group.parent().map(|parent| parent.id());

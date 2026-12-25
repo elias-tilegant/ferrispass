@@ -139,7 +139,7 @@ fn text_value(what: &What, value: &str) -> Value {
         }
         What::Own(key) => {
             let field = CustomField {
-                key: key.clone(),
+                key: key.to_string(),
                 value: value.to_string(),
                 protected: false,
             };

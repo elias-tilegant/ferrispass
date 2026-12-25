@@ -19,7 +19,7 @@ The rules under the page "Differences": what counts as a difference between two 
 
 **Everything else goes by the later time** where both sides have changed it, or where the two copies have no version in common. If no time tells, it is asked about. Tags of both sides are brought together, and the higher counter of a one-time code wins.
 
-**An answer counts everywhere and is not asked for again.** The entry or folder gets a marker, `FerrisPass.Answer.<time>`, with the times of the version that was taken and of the one it was taken against. The latest five stay. They belong to the entry and not to its versions: bringing an earlier version back keeps them, a copy of the entry does not get them. If two people have answered one question in two ways, it is asked once more.
+**An answer counts everywhere and is not asked for again.** The entry or folder gets a marker, `FerrisPass.Answer.<time>`, with the times of the version that was taken and of the one it was taken against. The latest five stay. They belong to the entry and not to its versions: bringing an earlier version back keeps them, a copy of the entry does not get them. If two people have answered one question in two ways, it is asked once more. That also holds for an answer given here that the file does not have yet: the other side can hold what it held, and by now somebody has decided so. A setting of the vault gets no marker. Of two answers about one, the later stands.
 
 **Deletions for good count for what they knew.** A KDBX file keeps only an id and a time of a deletion. So `deleted.rs` writes a marker into the plugin data of the vault, `FerrisPass.Deleted.<id>.<time>`, with the times of the versions and places that were known. The latest 200 stay.
 
@@ -70,12 +70,12 @@ What the page works with, all on the state of the app:
 | `differences(vault)` | the questions with their answers, how many are open, whether they are about the file or the cloud, and how far the save is |
 | `answer_difference`, `answer_differences`, `take_back_answer` | one answer, one for several, none after all. The last answer saves. With a `stamp` from before the latest change, an answer does nothing |
 | `look_at_differences(vault)` | the page comes up: the two copies are compared once more if the vault has changed |
-| `decide_first(entry, then)` | somebody wants to edit an entry in question. `then()` says so on the page, `take_ready` hands it out once their answers are in the file, `forget_then` drops it. It is dropped as well if they edit another entry, or if the questions go in any other way |
+| `decide_first(entry, then)` | somebody wants to edit an entry in question. `then()` says so on the page, `take_ready` hands it out once their answers are in the file, `forget_then` drops it. If something else has settled it since, they can edit at once. It is dropped as well if they edit another entry, or if the question goes in any other way |
 | `retry_differences`, `take_settled` | another try if the save fails, and what has been decided since the last time |
 
 An answer to several leaves out what one of the two answers would take away for good, such as a folder's name or a deletion. Those are asked about one by one.
 
-While a question about the cloud is open, saves go on, and each one compares again. An answer stays if neither side has anything else in what it decides. The timer sends nothing, and looks only at a copy that is another one than before. A question about the file comes first: a vault that cannot be saved has nothing to send. An answer about the file says nothing about the cloud, and the other way round.
+While a question about the cloud is open, saves go on, and each one compares again. An answer stays if neither side has anything else in what it decides, and nobody has decided it there since. The timer sends nothing, and looks only at a copy that is another one than before. A question about the file comes first: a vault that cannot be saved has nothing to send. An answer about the file says nothing about the cloud, and the other way round.
 
 If another copy takes the place of the one in question and cannot be opened or merged, the questions go, and the save or the sync says why. The same happens if the merge fails after the last answer. The next try compares again.
 
