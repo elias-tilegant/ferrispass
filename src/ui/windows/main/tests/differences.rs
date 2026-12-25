@@ -401,6 +401,23 @@ fn only_a_page_that_goes_on_waits(cx: &mut TestAppContext) {
     assert!(seen[0] > 10 && seen[1] > 10, "both were drawn: {seen:?}");
 }
 
+/// Where nothing can be lost, nobody has to look at all of it first.
+#[gpui::test]
+fn a_page_that_loses_nothing_does_not_wait(cx: &mut TestAppContext) {
+    let asks = page(&asked::all_different(), &asked::around());
+    assert_eq!(asks.look_first, None);
+    let low = Look {
+        height: 400.,
+        ..LOOK
+    };
+    let mut page = drawn(cx, asks, low);
+    assert!(page.hides_something());
+    assert!(!page.waited.borrow().contains(&true));
+    let presses = page.press_all();
+    let answers = presses.iter().filter(|press| said(press).0 == "answer");
+    assert_eq!(answers.count(), 2);
+}
+
 /// Somebody who has scrolled to the end, or has made the window larger, has
 /// seen all of it. That stays so when the window gets smaller again.
 #[gpui::test]
