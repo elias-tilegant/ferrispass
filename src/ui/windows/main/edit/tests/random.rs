@@ -76,6 +76,9 @@ struct Saved {
     /// if there was one. For any other form it is an earlier version that
     /// nobody has asked to clear away.
     covered: Option<Option<usize>>,
+    /// Something typed went with that. If somebody had only taken something
+    /// away, the version has nothing that is not elsewhere too.
+    typed: bool,
 }
 
 struct Run {
@@ -179,7 +182,8 @@ impl Run {
             return;
         }
         let [before, after] = versions;
-        let is_left = !before.contains(&saved.look) || after.contains(&saved.look);
+        let has_it = |versions: &Vec<Look>| versions.contains(&saved.look);
+        let is_left = !saved.typed || !has_it(before) || has_it(after);
         assert!(is_left, "nobody has shown it: {:?}", self.done);
         let left = self.left_behind.entry(id.to_string());
         left.or_default().push(saved.look);
@@ -875,9 +879,15 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                     run.after_a_sync(&id, look.clone(), &before, cx);
                     run.synced = true;
                     let is_its_form = entry.iter().flatten().any(|entry| entry.as_str() == id);
-                    if let Some(saved) = run.saved.get_mut(&id) {
-                        let shown = form.filter(|_| is_its_form);
-                        saved.covered.get_or_insert(shown);
+                    let saved = run.saved.get_mut(&id);
+                    if let Some(saved) = saved.filter(|saved| saved.covered.is_none()) {
+                        saved.covered = Some(form.filter(|_| is_its_form));
+                        let in_file = run.versions_in_file[&id].last().expect("the one before");
+                        saved.typed = (0..saved.look.len()).any(|at| {
+                            let typed = &saved.look[at];
+                            let others = [&in_file[at], &after[&id][at]];
+                            !typed.is_empty() && !others.contains(&typed)
+                        });
                     }
                 }
                 May::BringBack(id) => {
@@ -945,6 +955,7 @@ fn nothing_is_lost_whatever_somebody_does(cx: &mut TestAppContext) {
                     let saved = Saved {
                         look: after[id].clone(),
                         covered: None,
+                        typed: false,
                     };
                     run.saved.insert(id.to_string(), saved);
                 }
