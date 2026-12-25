@@ -581,6 +581,19 @@ pub fn persist_reconnect_rebind(again: &SignedInAgain) -> Result<SyncConfig, Ser
     .unwrap_or_else(|reason| Err(ConfigError::from(reason).into()))
 }
 
+/// Both steps in one, for a caller that nobody can stop in between. Waits while
+/// another FerrisPass is busy. Returns the settings the vault has now, and the
+/// token that is good for its file.
+pub fn sign_in_again(
+    config: SyncConfig,
+    token: AccessToken,
+) -> Result<(SyncConfig, AccessToken), ServiceError> {
+    let again = prepare_reconnect_rebind(config, token)?;
+    let store = || persist_reconnect_rebind(&again);
+    let config = super::lock::retrying(store, ServiceError::is_busy)?;
+    Ok((config, again.into_access_token()))
+}
+
 struct StagedVault {
     target: PathBuf,
     temp: PathBuf,

@@ -15,6 +15,7 @@ use std::{
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::sync::http;
 use crate::sync::shared_vault::{Stop, is_unknown_tenant};
 
 /// Where to sign in. `None` lets Microsoft find the organization of the
@@ -66,7 +67,7 @@ pub enum AuthError {
     /// verdict rather than a guess made from its message text.
     #[error("network error: {detail}")]
     Network {
-        kind: crate::sync::http::NetworkErrorKind,
+        kind: http::NetworkErrorKind,
         detail: String,
     },
 
@@ -194,7 +195,7 @@ fn device_code_at(tenant: Option<&str>) -> Result<DeviceCodeChallenge, AuthError
     let resp: DeviceCodeResponse = serde_json::from_str(&body).map_err(|e| {
         match serde_json::from_str::<ErrorResponse>(&body) {
             Ok(error) => server_error(&error),
-            Err(_) => AuthError::Parse(format!("devicecode response: {e}")),
+            Err(_) => AuthError::Parse(http::unreadable(&e)),
         }
     })?;
 
@@ -272,21 +273,21 @@ fn parse_refresh_response(body: &str) -> Result<AccessToken, AuthError> {
 // --------------- internals ---------------
 
 /// One conversion for every transport failure on the sign-in path.
-fn network_error(error: crate::sync::http::TransferError) -> AuthError {
+fn network_error(error: http::TransferError) -> AuthError {
     AuthError::Network {
         kind: error
             .network_kind()
-            .unwrap_or(crate::sync::http::NetworkErrorKind::Other),
+            .unwrap_or(http::NetworkErrorKind::Other),
         detail: error.to_string(),
     }
 }
 
 fn post_form(url: &str, params: &[(&str, &str)]) -> Result<String, AuthError> {
-    let client = crate::sync::http::metadata_client().map_err(network_error)?;
+    let client = http::metadata_client().map_err(network_error)?;
     // The body is returned for every status. The device-code poll reads its
     // "authorization_pending" signal out of the JSON envelope of an HTTP 400,
     // so a non-2xx response here is data, not a failure.
-    let response = crate::sync::http::send_metadata(
+    let response = http::send_metadata(
         client
             .post(url)
             .header(reqwest::header::ACCEPT, "application/json")
@@ -308,7 +309,7 @@ fn classify_token_response(body: &str) -> PollOutcome {
     // Parse the OAuth error envelope.
     let err = match serde_json::from_str::<ErrorResponse>(body) {
         Ok(e) => e,
-        Err(e) => return PollOutcome::Failed(AuthError::Parse(e.to_string())),
+        Err(e) => return PollOutcome::Failed(AuthError::Parse(http::unreadable(&e))),
     };
     match err.error.as_str() {
         "authorization_pending" => PollOutcome::Pending,
@@ -332,7 +333,7 @@ fn parse_token_response(body: &str) -> Result<AccessToken, AuthError> {
         // case we want callers to fall through to error classification.
         serde_json::from_str::<ErrorResponse>(body)
             .map(|response| server_error(&response))
-            .unwrap_or_else(|_| AuthError::Parse(e.to_string()))
+            .unwrap_or_else(|_| AuthError::Parse(http::unreadable(&e)))
     })?;
     Ok(AccessToken {
         access_token: resp.access_token,
@@ -345,7 +346,8 @@ fn parse_token_response(body: &str) -> Result<AccessToken, AuthError> {
 /// `error_description` leads with the `AADSTS<code>: <message>` line we care
 /// about, then appends a multi-line trace dump we don't. Keep only the first
 /// line and cap the length so it fits a status pill / log line without
-/// leaking the full trace id into the UI.
+/// leaking the full trace id into the UI. No word of a sentence is longer than 64
+/// characters, and a token is one word, so such a word is left out.
 fn extract_error_detail(body: &str) -> Option<String> {
     let description = serde_json::from_str::<ErrorResponse>(body)
         .ok()
@@ -358,29 +360,21 @@ fn sanitize_error_detail(description: &str) -> Option<String> {
     if first_line.is_empty() {
         return None;
     }
+    let is_short = |word: &str| word.chars().count() <= 64;
+    let words = (first_line.split(' ')).map(|word| if is_short(word) { word } else { "…" });
+    let first_line = words.collect::<Vec<_>>().join(" ");
     const MAX: usize = 200;
     let trimmed = if first_line.chars().count() > MAX {
         let head: String = first_line.chars().take(MAX).collect();
         format!("{head}…")
     } else {
-        first_line.to_string()
+        first_line
     };
     Some(trimmed)
 }
 
 fn server_error(response: &ErrorResponse) -> AuthError {
-    const MAX_ERROR_CODE_CHARS: usize = 64;
-    let raw_code = response.error.trim();
-    let code_is_safe = !raw_code.is_empty()
-        && raw_code.chars().count() <= MAX_ERROR_CODE_CHARS
-        && raw_code
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || matches!(character, '_' | '-'));
-    let code = if code_is_safe {
-        raw_code
-    } else {
-        "unknown_oauth_error"
-    };
+    let code = http::name_of_error(response.error.trim()).unwrap_or("unknown_oauth_error");
     let detail = response
         .error_description
         .as_deref()
@@ -550,6 +544,47 @@ mod tests {
         assert!(!rendered.contains("private-id"));
     }
 
+    /// The answers have the tokens themselves, and whoever says no can repeat what
+    /// it was sent.
+    #[test]
+    fn no_error_has_a_token_in_it() {
+        let token = "0.AXoA-b_".repeat(20);
+        let start = &token[..18];
+        for (body, rest) in [
+            (
+                r#"{"access_token": "§", "refresh_token": "§", "expires_in": "§"}"#,
+                " error at line 1, column ",
+            ),
+            (r#""§""#, "Data error at line 1, column "),
+            (r#"{"access_token": "§"#, "Eof error at line 1, column "),
+            (r#"{"error": "§"}"#, "unknown_oauth_error"),
+            (
+                r#"{"error": "x", "error_description": "AADSTS70000: The value '§' is malformed. refresh_token=§"}"#,
+                "AADSTS70000: The value … is malformed. …",
+            ),
+            (
+                r#"{"error": "invalid_grant", "error_description": "AADSTS70000: '§' is over."}"#,
+                "AADSTS70000: … is over.",
+            ),
+        ] {
+            let body = body.replace('§', &token);
+            let PollOutcome::Failed(polled) = classify_token_response(&body) else {
+                panic!("no failure: {body}");
+            };
+            let refreshed = parse_refresh_response(&body).unwrap_err();
+            let _server = http::fake::serve({
+                let body = body.clone();
+                move |_| (400, body.clone())
+            });
+            let begun = request_device_code(None).unwrap_err();
+            for error in [polled, refreshed, begun] {
+                let text = format!("{error} {error:?}");
+                assert!(text.contains(rest), "{text}");
+                assert!(!text.contains(start), "{text}");
+            }
+        }
+    }
+
     #[test]
     fn token_is_near_expiry_when_clock_passed() {
         let token = AccessToken {
@@ -613,12 +648,12 @@ mod tests {
     fn asked(
         answer: impl Fn(&str) -> &'static str + 'static,
     ) -> (
-        crate::sync::http::fake::Serving,
+        http::fake::Serving,
         std::rc::Rc<std::cell::RefCell<Vec<String>>>,
     ) {
         let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let log = asked.clone();
-        let server = crate::sync::http::fake::serve(move |request| {
+        let server = http::fake::serve(move |request| {
             let path = (request.url)
                 .strip_prefix("https://login.microsoftonline.com/")
                 .unwrap();

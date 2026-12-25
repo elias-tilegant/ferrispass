@@ -29,6 +29,8 @@ pub(crate) struct Microsoft {
     slow_down: Cell<bool>,
     /// It has no time to look for a file.
     pub(crate) is_busy: Cell<bool>,
+    /// It knows the organization by the name in the link.
+    knows_the_name: Cell<bool>,
     /// The id of the file behind the link, and its name. The tests share one
     /// home folder, so each one has its own.
     item: &'static str,
@@ -57,6 +59,7 @@ pub(crate) fn microsoft(item: &'static str, download: u16) -> Answering {
         still_typing: Cell::new(2),
         slow_down: Cell::new(false),
         is_busy: Cell::new(false),
+        knows_the_name: Cell::new(true),
         item,
         download,
         asked: RefCell::default(),
@@ -66,9 +69,15 @@ pub(crate) fn microsoft(item: &'static str, download: u16) -> Answering {
         let address = request.url.split('?').next().unwrap().to_owned();
         let last = address.rsplit('/').next().unwrap().to_owned();
         here.asked.borrow_mut().push(address.clone());
+        let is_named = address.contains("/nordhafen.onmicrosoft.com/");
         match last.as_str() {
+            "devicecode" | "token" if is_named && !here.knows_the_name.get() => {
+                let unknown = r#"{"error": "invalid_request",
+                    "error_description": "AADSTS90002: Tenant not found."}"#;
+                (400, unknown.into())
+            }
             "devicecode" => {
-                assert!(address.contains("/nordhafen.onmicrosoft.com/"));
+                assert_eq!(is_named, here.knows_the_name.get());
                 let code = r#"{"user_code": "KTRW4HPQ", "device_code": "d", "interval": 5,
                     "expires_in": 900, "verification_uri": "https://microsoft.com/devicelogin"}"#;
                 (200, code.into())
@@ -82,7 +91,7 @@ pub(crate) fn microsoft(item: &'static str, download: u16) -> Answering {
                 (400, format!(r#"{{"error": "{error}"}}"#))
             }
             "token" => {
-                assert!(address.contains("/nordhafen.onmicrosoft.com/"));
+                assert_eq!(is_named, here.knows_the_name.get());
                 let token = r#"{"access_token": "a", "refresh_token": "r", "expires_in": 3600}"#;
                 (200, token.into())
             }
@@ -275,6 +284,21 @@ fn the_vault_comes_to_this_mac_and_stays_connected(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(*app.joined.borrow(), [copy.clone(), copy]);
     assert!(!copy_of("fetched 2").exists());
+}
+
+/// The name of an organization is a guess from the address of its SharePoint. If
+/// Microsoft does not know it, every later sync has to do without it as well.
+#[gpui::test]
+fn a_name_that_microsoft_does_not_know_is_not_kept(cx: &mut TestAppContext) {
+    tokens::fake::empty();
+    let microsoft = microsoft("unknown-name", 200);
+    microsoft.knows_the_name.set(false);
+    let app = bench(cx);
+    app.up_to_the_facts(cx);
+    app.act(cx, Join::take);
+    cx.run_until_parked();
+    let kept = config::load(&copy_of("unknown-name")).unwrap();
+    assert_eq!(kept.expect("a binding").tenant, None);
 }
 
 #[gpui::test]
