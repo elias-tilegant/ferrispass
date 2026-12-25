@@ -53,6 +53,8 @@ pub enum Trouble {
     Taken,
     /// It would have replaced a vault.
     IsAVault,
+    /// Nobody can say whether the file that is there is a vault.
+    CannotLook,
     Disk(SaveTrouble),
 }
 
@@ -65,12 +67,26 @@ impl From<io::Error> for Trouble {
     }
 }
 
-/// What tells one file on a disk from another.
-type Identity = (u64, u64);
+/// What tells a file on a disk from another one, and from itself after another
+/// program has written into it. Some disks give the number of a file away
+/// again, so the number alone does not do.
+#[derive(PartialEq, Eq)]
+struct Identity {
+    disk: u64,
+    number: u64,
+    size: u64,
+    /// Seconds and nanoseconds.
+    written: (i64, i64),
+}
 
 fn identity_of(path: &Path) -> Option<Identity> {
     let about = fs::symlink_metadata(path).ok()?;
-    Some((about.dev(), about.ino()))
+    Some(Identity {
+        disk: about.dev(),
+        number: about.ino(),
+        size: about.size(),
+        written: (about.mtime(), about.mtime_nsec()),
+    })
 }
 
 /// The place somebody chose, and the file that was there at that moment. It is
@@ -81,7 +97,7 @@ pub(super) struct Target {
 }
 
 impl Target {
-    /// Right after somebody has chosen `path`.
+    /// Right after somebody has chosen `path`. This waits for the disk.
     pub fn chosen(path: PathBuf) -> Self {
         let asked_about = identity_of(&path);
         Self { path, asked_about }
@@ -91,14 +107,32 @@ impl Target {
         self.path
     }
 
-    /// Whether a vault stands there. The question of macOS is about a name,
-    /// and nobody means to throw away all of their passwords with it.
-    fn holds_a_vault(&self) -> bool {
-        // Opening a pipe waits for whoever writes to it.
-        let is_file = fs::symlink_metadata(&self.path).is_ok_and(|about| about.is_file());
+    /// Looks into the file that is there. The question of macOS is about a
+    /// name, and nobody means to throw away all of their passwords with it.
+    fn can_be_replaced(&self) -> Result<(), Trouble> {
+        // Opening a pipe waits for whoever writes to it, and a link is only a
+        // link.
+        if !fs::symlink_metadata(&self.path).is_ok_and(|about| about.is_file()) {
+            return Ok(());
+        }
         let mut start = [0; VAULT.len()];
         let read = |mut file: fs::File| file.read_exact(&mut start);
-        is_file && fs::File::open(&self.path).and_then(read).is_ok() && start == VAULT
+        match fs::File::open(&self.path).and_then(read) {
+            Ok(()) if start == VAULT => Err(Trouble::IsAVault),
+            Ok(()) => Ok(()),
+            // Too short for a vault, or gone by now.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::UnexpectedEof | io::ErrorKind::NotFound
+                ) =>
+            {
+                Ok(())
+            }
+            // It can be a vault that is only in the cloud at the moment, or
+            // one that belongs to somebody else.
+            Err(_) => Err(Trouble::CannotLook),
+        }
     }
 }
 
@@ -141,6 +175,11 @@ impl Leaving {
         drop(self.take());
     }
 
+    /// Whether both are about the same press.
+    pub fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     pub fn is_stopped(&self) -> bool {
         self.0.is_stopped.load(Ordering::Acquire)
     }
@@ -148,37 +187,61 @@ impl Leaving {
     /// Takes away what has been written and not moved to its place. This can
     /// wait for the disk.
     pub fn clean_up(&self) {
-        if let Some(part) = held(&self.0.part).take() {
-            let _ = fs::remove_file(part);
+        let mut part = held(&self.0.part);
+        let Some(path) = part.as_ref() else {
+            return;
+        };
+        match fs::remove_file(path) {
+            // Some disks delete no file that is open. Whoever writes it comes
+            // here too, and has closed it by then.
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {}
+            _ => *part = None,
         }
     }
 
-    /// Writes `file` to `target`. False if it was stopped before all of it was
+    /// Writes the file to `target`. False if it was stopped before it was
     /// there. Then, and after an error, nothing is.
-    pub fn write(&self, file: &EntryFile, target: &Target) -> Result<bool, Trouble> {
-        let written = self.write_beside(file, target);
+    pub fn write(&self, target: &Target) -> Result<bool, Trouble> {
+        let written = self.write_beside(target);
         self.clean_up();
-        written
+        // What goes wrong after a stop is nobody's trouble.
+        written.or_else(|trouble| {
+            if self.is_stopped() {
+                Ok(false)
+            } else {
+                Err(trouble)
+            }
+        })
     }
 
-    fn write_beside(&self, file: &EntryFile, target: &Target) -> Result<bool, Trouble> {
-        if target.holds_a_vault() {
-            return Err(Trouble::IsAVault);
-        }
+    fn write_beside(&self, target: &Target) -> Result<bool, Trouble> {
+        target.can_be_replaced()?;
         let Some(mut out) = self.begin(&target.path)? else {
             return Ok(false);
         };
-        self.fill(&mut out, file.contents())?;
+        let Some(file) = self.take() else {
+            return Ok(false);
+        };
+        if !self.fill(&mut out, file)? {
+            return Ok(false);
+        }
         out.sync_all()?;
+        // Some disks move no file that is open.
+        drop(out);
         self.move_to(target)
     }
 
-    /// Writes until all of it is there or somebody stops it.
-    fn fill(&self, out: &mut impl io::Write, contents: &[u8]) -> io::Result<()> {
-        contents
-            .chunks(AT_ONCE)
-            .take_while(|_| !self.is_stopped())
-            .try_for_each(|piece| out.write_all(piece))
+    /// Writes until all of it is there, and says whether it is: a stop ends it
+    /// with the next piece. The file is let go here, because a disk can take
+    /// long to keep what it was given.
+    fn fill(&self, out: &mut impl io::Write, file: EntryFile) -> io::Result<bool> {
+        for piece in file.contents().chunks(AT_ONCE) {
+            if self.is_stopped() {
+                return Ok(false);
+            }
+            out.write_all(piece)?;
+        }
+        Ok(!self.is_stopped())
     }
 
     /// A new file beside `place`, for this user alone. None after a stop.
@@ -204,12 +267,12 @@ impl Leaving {
         let (Some(path), false) = (part.as_ref(), self.is_stopped()) else {
             return Ok(false);
         };
-        match target.asked_about {
+        match &target.asked_about {
             None => publish_new_no_clobber(path, &target.path)?,
-            Some(asked_about) if identity_of(&target.path) == Some(asked_about) => {
+            asked_about if identity_of(&target.path) == *asked_about => {
                 fs::rename(path, &target.path)?;
             }
-            Some(_) => return Err(Trouble::Taken),
+            _ => return Err(Trouble::Taken),
         }
         *part = None;
         Ok(true)
@@ -246,7 +309,11 @@ mod tests {
     }
 
     fn write(file: &EntryFile, target: &Target) -> Result<bool, Trouble> {
-        Leaving::new(file.clone()).write(file, target)
+        Leaving::new(file.clone()).write(target)
+    }
+
+    fn set_mode(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("set");
     }
 
     /// Puts another file where one can be already, as most programs save.
@@ -268,7 +335,7 @@ mod tests {
             let mode = fs::metadata(&place).expect("it is there").permissions();
             assert_eq!(mode.mode() & 0o777, 0o600);
             assert_eq!(names_in(folder.path()), ["Vertrag.pdf"]);
-            fs::set_permissions(&place, fs::Permissions::from_mode(0o644)).expect("set");
+            set_mode(&place, 0o644);
         }
     }
 
@@ -317,6 +384,13 @@ mod tests {
         put_another(&place, "two");
         assert_eq!(write(&file, &one_was_there), Err(Trouble::Taken));
         assert_eq!(fs::read(&place).expect("it is there"), b"two");
+        // The same file, and another program has written into it since.
+        let two_was_there = Target::chosen(place.clone());
+        for contents in ["six", "seven"] {
+            fs::write(&place, contents).expect("written");
+            assert_eq!(write(&file, &two_was_there), Err(Trouble::Taken));
+            assert_eq!(fs::read_to_string(&place).expect("it is there"), contents);
+        }
         assert_eq!(names_in(folder.path()), ["Vertrag.pdf"]);
     }
 
@@ -340,6 +414,54 @@ mod tests {
         assert_eq!(names_in(folder.path()), ["Haushalt.kdbx", "Vertrag.pdf"]);
     }
 
+    /// A vault can be one FerrisPass cannot look into: it is only in iCloud
+    /// at the moment, or belongs to somebody else. What is too short for one
+    /// is none.
+    #[test]
+    fn what_cannot_be_read_is_not_replaced() {
+        let folder = folder();
+        let place = folder.path().join("Haushalt.kdbx");
+        let file = a_file(vec![7; 10]);
+        fs::write(&place, "who knows").expect("written");
+        set_mode(&place, 0o000);
+        let trouble = write(&file, &Target::chosen(place.clone()));
+        set_mode(&place, 0o600);
+        assert_eq!(trouble, Err(Trouble::CannotLook));
+        assert_eq!(fs::read(&place).expect("it is there"), b"who knows");
+        for short in ["", "abc"] {
+            fs::write(&place, short).expect("written");
+            assert_eq!(write(&file, &Target::chosen(place.clone())), Ok(true));
+        }
+    }
+
+    /// Somebody who locks hears of no trouble afterwards.
+    #[test]
+    fn a_stop_is_never_a_failure() {
+        let folder = folder();
+        let vault = folder.path().join("Haushalt.kdbx");
+        fs::write(&vault, VAULT).expect("written");
+        let leaving = Leaving::new(a_file(vec![7; 10]));
+        leaving.stop();
+        assert_eq!(leaving.write(&Target::chosen(vault)), Ok(false));
+        assert_eq!(names_in(folder.path()), ["Haushalt.kdbx"]);
+    }
+
+    /// Some disks delete no file that is open, so whoever writes it tries
+    /// again once it is closed.
+    #[test]
+    fn what_could_not_be_deleted_is_not_forgotten() {
+        let folder = folder();
+        let leaving = Leaving::new(a_file(vec![7; 10]));
+        let begun = leaving.begin(&folder.path().join("Vertrag.pdf"));
+        begun.expect("a disk").expect("nobody has stopped it");
+        set_mode(folder.path(), 0o500);
+        leaving.clean_up();
+        set_mode(folder.path(), 0o700);
+        assert_eq!(names_in(folder.path()).len(), 1);
+        leaving.clean_up();
+        assert!(names_in(folder.path()).is_empty());
+    }
+
     /// What goes wrong leaves nothing half written behind.
     #[test]
     fn an_error_leaves_nothing_behind() {
@@ -360,12 +482,11 @@ mod tests {
         assert_eq!(names_in(&taken), ["Notiz.txt"]);
         assert_eq!(names_in(folder.path()), ["Vertrag.pdf"]);
 
-        let locked = folder.path().join("Vertrag.pdf");
-        fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).expect("set");
-        let trouble = write(&file, &Target::chosen(locked.join("Neu.pdf")));
-        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).expect("set");
+        set_mode(&taken, 0o500);
+        let trouble = write(&file, &Target::chosen(taken.join("Neu.pdf")));
+        set_mode(&taken, 0o700);
         assert_eq!(trouble, Err(Trouble::Disk(SaveTrouble::NotAllowed)));
-        assert_eq!(names_in(&locked), ["Notiz.txt"]);
+        assert_eq!(names_in(&taken), ["Notiz.txt"]);
     }
 
     /// Nobody waits for the rest of a large file after a lock.
@@ -382,11 +503,14 @@ mod tests {
                 Ok(())
             }
         }
-        let leaving = Leaving::new(a_file(Vec::new()));
-        let mut disk = Disk(leaving.clone(), 0);
-        let filled = leaving.fill(&mut disk, &vec![7; 3 * AT_ONCE]);
-        filled.expect("this disk takes everything");
-        assert_eq!(disk.1, AT_ONCE);
+        for pieces in [3, 1] {
+            let leaving = Leaving::new(a_file(Vec::new()));
+            let mut disk = Disk(leaving.clone(), 0);
+            let filled = leaving.fill(&mut disk, a_file(vec![7; pieces * AT_ONCE]));
+            // Also a stop during the last piece: the disk is not waited for.
+            assert!(!filled.expect("this disk takes everything"));
+            assert_eq!(disk.1, AT_ONCE);
+        }
     }
 
     /// What can come between the choice of a place and the last step.

@@ -14,9 +14,9 @@
 //!    files, a file of an entry on its way to a disk, and then the views, which
 //!    hear [`Locked`] once all of that is done.
 //! 3. [`wipe`] is the one place that clears the clipboard and the launch
-//!    files and stops such a file. A lock ends in it, and so do quitting, however the quit started,
-//!    and any other change of the open vault, which this service sees by
-//!    itself.
+//!    files and stops such a file. A lock ends in it, and so do quitting,
+//!    however the quit started, and any other change of the open vault, which
+//!    this service sees by itself.
 //!    `a_lock_and_its_wipe_have_one_place` in `tests/architecture.rs` holds
 //!    who may call what.
 //! 4. A view clears what is its own and nothing else.
@@ -180,6 +180,8 @@ pub(crate) fn lock_waits(cx: &mut App) {
             cx.emit(LockWaits);
         });
     }
+    // The question is in the main window, behind that panel.
+    save_file::stop_asking(cx);
 }
 
 /// How often somebody or something wanted everything locked. Whoever opens

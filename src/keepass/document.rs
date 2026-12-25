@@ -2206,13 +2206,16 @@ pub(crate) fn publish_new_no_clobber(tmp: &Path, target: &Path) -> io::Result<()
 }
 
 fn publish_new_checked_rename(tmp: &Path, target: &Path) -> io::Result<()> {
-    if target.exists() {
-        return Err(io::Error::new(
+    // Not `exists`, which says no for a link that leads nowhere, and for what
+    // it could not look at.
+    match fs::symlink_metadata(target) {
+        Ok(_) => Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             "target appeared before publication",
-        ));
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => fs::rename(tmp, target),
+        Err(error) => Err(error),
     }
-    fs::rename(tmp, target)
 }
 
 fn sync_file(file: &fs::File) -> Result<(), io::Error> {
@@ -2497,6 +2500,25 @@ mod tests {
         assert_eq!(trouble(read_back(&path)), Some(SaveTrouble::TooLarge));
         let gone = folder.path().join("gone.kdbx");
         assert_eq!(trouble(read_back(&gone)), Some(SaveTrouble::Missing));
+    }
+
+    /// Some disks can't refuse a name that is taken, so somebody looks first.
+    /// A link that leads nowhere is there too.
+    #[test]
+    fn a_new_file_takes_no_name_that_is_there() {
+        let folder = TempDir::new().expect("a folder");
+        let [new, file, link] = ["new", "file", "link"].map(|name| folder.path().join(name));
+        fs::write(&new, "new").expect("written");
+        fs::write(&file, "old").expect("written");
+        std::os::unix::fs::symlink(folder.path().join("nowhere"), &link).expect("a link");
+        for taken in [&file, &link] {
+            let error = publish_new_checked_rename(&new, taken).expect_err("it is taken");
+            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        }
+        assert_eq!(fs::read(&file).expect("it is there"), b"old");
+        assert!(fs::read_link(&link).is_ok());
+        publish_new_checked_rename(&new, &folder.path().join("free")).expect("a free name");
+        assert!(!new.exists());
     }
 
     /// A vault the library reads and cannot write back is not a broken

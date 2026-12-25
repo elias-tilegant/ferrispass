@@ -10,6 +10,8 @@
 //! and another vault on the screen: [`stop_all`] is part of the lock service's
 //! wipe. The file itself is let go at once. What was begun on the disk is
 //! deleted in the background, since a disk that hangs must not hold up a lock.
+//! A lock that asks about an unsaved entry first closes only the panel
+//! ([`stop_asking`]).
 
 mod name;
 mod write;
@@ -17,9 +19,7 @@ mod write;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::cell::RefCell;
 use std::path::PathBuf;
-use std::rc::Rc;
 
 use async_channel::Sender;
 use gpui::{AnyWindowHandle, App, AsyncApp, Global, SharedString, Task};
@@ -45,6 +45,7 @@ impl Trouble {
         match self {
             Self::Taken => tr!("save_file.taken"),
             Self::IsAVault => tr!("save_file.is_a_vault"),
+            Self::CannotLook => tr!("save_file.cannot_look"),
             Self::Disk(SaveTrouble::NoRoom) => tr!("save.why.no_room"),
             Self::Disk(SaveTrouble::NotAllowed) => tr!("save.why.not_allowed"),
             Self::Disk(_) => tr!("save.why.not_written"),
@@ -52,26 +53,31 @@ impl Trouble {
     }
 }
 
-/// A file on its way out, from the press to the end.
-#[derive(Clone)]
-struct OnItsWay {
+/// The panel, from the press until somebody has answered it.
+struct Asking {
     file: Leaving,
-    /// The panel while it asks.
-    panel: Rc<RefCell<Option<system::SavePanel>>>,
+    /// Once it is open.
+    panel: Option<system::SavePanel>,
     /// Hears the place, or nothing.
-    place: Sender<Option<Target>>,
+    place: Sender<Option<PathBuf>>,
 }
 
-/// One can still be written while the panel asks about the next.
+/// The files on their way out of the vault.
 #[derive(Default)]
-struct AllOnTheirWay(Vec<OnItsWay>);
+struct AllOnTheirWay {
+    /// There is one panel in the whole app.
+    asking: Option<Asking>,
+    /// One can still be written while the panel asks about the next.
+    writing: Vec<Leaving>,
+}
 
 impl Global for AllOnTheirWay {}
 
 /// Asks over `window` where to save `file`, and writes it there. `then` hears
-/// how that ended, once.
+/// how that ended, once. While the panel asks about another file nothing
+/// comes up.
 ///
-/// The panel comes up a moment later, and only if `window` is in front then:
+/// The panel opens a moment later, and only if `window` is in front then:
 /// another app can be there by now, and a lock can have come.
 pub fn save_as(
     file: EntryFile,
@@ -79,74 +85,111 @@ pub fn save_as(
     then: impl FnOnce(Ended, &mut App) + 'static,
     cx: &mut App,
 ) {
+    let all = cx.default_global::<AllOnTheirWay>();
+    if all.asking.is_some() {
+        cx.defer(|cx| then(Ended::Stopped, cx));
+        return;
+    }
     let name = name::file_name(file.name());
+    let file = Leaving::new(file);
     let (place, chosen) = async_channel::bounded(1);
-    let this = OnItsWay {
-        file: Leaving::new(file),
-        panel: Rc::default(),
-        place,
-    };
-    cx.default_global::<AllOnTheirWay>().0.push(this.clone());
+    all.asking = Some(Asking {
+        file: file.clone(),
+        panel: None,
+        place: place.clone(),
+    });
     cx.spawn(async move |cx| {
-        let target = if this.ask(&name, window, cx) {
+        let place = if ask(&file, &name, window, place, cx) {
             chosen.recv().await.ok().flatten()
         } else {
             None
         };
-        this.panel.take();
-        let ended = match target {
-            Some(target) => this.write(target, cx).await,
+        cx.update(|cx| {
+            let all = cx.default_global::<AllOnTheirWay>();
+            all.asking.take_if(|asking| asking.file.is(&file));
+            if place.is_some() && !file.is_stopped() {
+                all.writing.push(file.clone());
+            }
+        });
+        let ended = match place {
+            Some(place) => write_to(&file, place, cx).await,
             None => Ended::Stopped,
         };
         // Whatever it was, nothing of it waits any longer.
-        this.file.stop();
+        file.stop();
         cx.update(|cx| {
-            let all = &mut cx.default_global::<AllOnTheirWay>().0;
-            all.retain(|one| !one.file.is_stopped());
+            let all = cx.default_global::<AllOnTheirWay>();
+            all.writing.retain(|one| !one.is(&file));
             then(ended, cx);
         });
     })
     .detach();
 }
 
-impl OnItsWay {
-    /// Opens the panel, and says whether it did.
-    ///
-    /// The app's state is not borrowed while it opens: the panel takes the
-    /// window's place in front, and GPUI hears of that at once.
-    fn ask(&self, name: &str, window: AnyWindowHandle, cx: &mut AsyncApp) -> bool {
-        let window = window.update(cx, |_, window, _| {
-            let is_in_front = window.is_window_active();
-            is_in_front.then(|| system::window_of(window)).flatten()
-        });
-        let Some(window) = window.ok().flatten().filter(|_| !self.file.is_stopped()) else {
-            return false;
-        };
-        let place = self.place.clone();
-        let panel = system::open(name, &tr!("save_file.message"), &window, move |path| {
-            // At this moment macOS has asked about what is there.
-            let _ = place.try_send(path.map(Target::chosen));
-        });
-        let is_open = panel.is_some();
-        self.panel.replace(panel);
-        is_open
+/// Opens the panel, and says whether it did.
+///
+/// The app's state is not borrowed while it opens: the panel takes the
+/// window's place in front, and GPUI hears of that at once.
+fn ask(
+    file: &Leaving,
+    name: &str,
+    window: AnyWindowHandle,
+    place: Sender<Option<PathBuf>>,
+    cx: &mut AsyncApp,
+) -> bool {
+    let window = window.update(cx, |_, window, _| {
+        let is_in_front = window.is_window_active();
+        is_in_front.then(|| system::window_of(window)).flatten()
+    });
+    let Some(window) = window.ok().flatten().filter(|_| !file.is_stopped()) else {
+        return false;
+    };
+    let message = tr!("save_file.message");
+    let panel = system::open(name, &message, &window, move |path| {
+        let _ = place.try_send(path);
+    });
+    let Some(panel) = panel else {
+        return false;
+    };
+    // A lock can come while macOS opens it.
+    if file.is_stopped() {
+        panel.close();
+        return false;
     }
-
-    async fn write(&self, target: Target, cx: &AsyncApp) -> Ended {
-        // A lock has taken it away.
-        let Some(file) = self.file.take() else {
-            return Ended::Stopped;
-        };
-        let leaving = self.file.clone();
-        let written = cx.background_executor().spawn(async move {
-            let written = leaving.write(&file, &target);
-            (written, target.into_path())
-        });
-        match written.await {
-            (Ok(true), path) => Ended::Saved(path),
-            (Ok(false), _) => Ended::Stopped,
-            (Err(trouble), _) => Ended::Failed(trouble),
+    cx.update(|cx| {
+        if let Some(asking) = &mut cx.default_global::<AllOnTheirWay>().asking {
+            asking.panel = Some(panel);
         }
+    });
+    true
+}
+
+async fn write_to(file: &Leaving, place: PathBuf, cx: &AsyncApp) -> Ended {
+    let file = file.clone();
+    let written = cx.background_executor().spawn(async move {
+        // First of all, because macOS has asked about what is there now.
+        let target = Target::chosen(place);
+        let written = file.write(&target);
+        (written, target.into_path())
+    });
+    match written.await {
+        (Ok(true), path) => Ended::Saved(path),
+        (Ok(false), _) => Ended::Stopped,
+        (Err(trouble), _) => Ended::Failed(trouble),
+    }
+}
+
+/// Closes the panel. What is being written goes on. For a lock that waits for
+/// an answer about an unsaved entry, which is behind the panel.
+pub(crate) fn stop_asking(cx: &mut App) {
+    let Some(asking) = cx.default_global::<AllOnTheirWay>().asking.take() else {
+        return;
+    };
+    asking.file.stop();
+    let _ = asking.place.try_send(None);
+    if let Some(panel) = asking.panel {
+        // Not in here, where the app's state is borrowed.
+        cx.spawn(async move |_| panel.close()).detach();
     }
 }
 
@@ -154,21 +197,21 @@ impl OnItsWay {
 /// nothing is left of them on the disk; it goes on by itself when dropped with
 /// `detach`.
 pub(crate) fn stop_all(cx: &mut App) -> Task<()> {
-    let all = std::mem::take(&mut cx.default_global::<AllOnTheirWay>().0);
-    for one in &all {
-        one.file.stop();
-        let _ = one.place.try_send(None);
-        if let Some(panel) = one.panel.take() {
-            // Not in here, where the app's state is borrowed.
-            cx.spawn(async move |_| panel.close()).detach();
+    stop_asking(cx);
+    let files = std::mem::take(&mut cx.default_global::<AllOnTheirWay>().writing);
+    files.iter().for_each(Leaving::stop);
+    // Each by itself: a disk that hangs must not cost the others the moment
+    // that quitting gives them.
+    let disks = cx.background_executor();
+    let all: Vec<_> = files
+        .into_iter()
+        .map(|file| disks.spawn(async move { file.clean_up() }))
+        .collect();
+    disks.spawn(async move {
+        for one in all {
+            one.await;
         }
-    }
-    let files: Vec<Leaving> = all.into_iter().map(|one| one.file).collect();
-    if files.is_empty() {
-        return Task::ready(());
-    }
-    cx.background_executor()
-        .spawn(async move { files.iter().for_each(Leaving::clean_up) })
+    })
 }
 
 #[cfg(all(target_os = "macos", not(test)))]
@@ -198,12 +241,19 @@ pub(crate) mod system {
 
     thread_local! {
         static LAST: RefCell<Option<SavePanel>> = const { RefCell::new(None) };
+        static MEANWHILE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
     }
 
     /// The panel that is open.
     pub(crate) fn panel() -> Option<SavePanel> {
         let last = LAST.with_borrow(Clone::clone);
         last.filter(|panel| panel.hears.borrow().is_some())
+    }
+
+    /// Does `this` while the next panel opens. macOS tells the app then that
+    /// its window is no longer in front.
+    pub(crate) fn while_it_opens(this: impl FnOnce() + 'static) {
+        MEANWHILE.set(Some(Box::new(this)));
     }
 
     impl SavePanel {
@@ -230,8 +280,9 @@ pub(crate) mod system {
         _: &AnyWindowHandle,
         ended: impl FnOnce(Option<PathBuf>) + 'static,
     ) -> Option<SavePanel> {
-        if panel().is_some() {
-            return None;
+        assert!(panel().is_none(), "a second panel comes up");
+        if let Some(this) = MEANWHILE.take() {
+            this();
         }
         let opened = SavePanel {
             name: name.to_owned(),

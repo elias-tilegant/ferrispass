@@ -9,8 +9,9 @@ use gpui::{TestAppContext, VisualTestContext};
 use tempfile::TempDir;
 use zeroize::Zeroizing;
 
-use super::system::panel;
+use super::system::{panel, while_it_opens};
 use super::*;
+use crate::app::services::lock::lock_waits;
 
 /// What `then` has heard so far.
 type Heard = Rc<RefCell<Vec<Ended>>>;
@@ -22,10 +23,7 @@ pub(crate) fn half_written(folder: &Path, cx: &mut App) {
     let file = Leaving::new(file);
     let begun = file.begin(&folder.join("Vertrag.pdf"));
     begun.expect("a disk").expect("nobody has stopped it");
-    let (place, _) = async_channel::bounded(1);
-    let panel = Rc::default();
-    let all = &mut cx.default_global::<AllOnTheirWay>().0;
-    all.push(OnItsWay { file, panel, place });
+    cx.default_global::<AllOnTheirWay>().writing.push(file);
 }
 
 struct Bench<'a> {
@@ -68,8 +66,10 @@ impl Bench<'_> {
     }
 
     fn on_their_way(&mut self) -> usize {
-        self.cx
-            .update(|_, cx| cx.default_global::<AllOnTheirWay>().0.len())
+        self.cx.update(|_, cx| {
+            let all = cx.default_global::<AllOnTheirWay>();
+            all.writing.len() + usize::from(all.asking.is_some())
+        })
     }
 }
 
@@ -96,16 +96,78 @@ fn somebody_can_change_their_mind(cx: &mut TestAppContext) {
     let mut app = bench(cx);
     let heard = app.press("Vertrag.pdf");
     app.cx.run_until_parked();
-    // A second panel does not come up over the first.
-    let second = app.press("Rechnung.pdf");
-    app.cx.run_until_parked();
-    assert_eq!(*second.borrow(), [Ended::Stopped]);
-    let asks = panel().expect("the first panel");
+    let asks = panel().expect("the panel");
     assert_eq!(asks.name, "Vertrag.pdf");
     asks.answer(None);
     app.cx.run_until_parked();
     assert_eq!(*heard.borrow(), [Ended::Stopped]);
     assert_eq!((app.files(), app.on_their_way()), (0, 0));
+}
+
+/// There is one panel in the whole app, also when somebody presses twice
+/// before it is there, or in another window.
+#[gpui::test]
+fn a_second_panel_does_not_come_up(cx: &mut TestAppContext) {
+    let mut app = bench(cx);
+    let first = app.press("Vertrag.pdf");
+    let second = app.press("Rechnung.pdf");
+    app.cx.run_until_parked();
+    let third = app.press("Rechnung.pdf");
+    app.cx.run_until_parked();
+    assert_eq!(*second.borrow(), [Ended::Stopped]);
+    assert_eq!(*third.borrow(), [Ended::Stopped]);
+    let asks = panel().expect("the first panel");
+    assert_eq!(asks.name, "Vertrag.pdf");
+    let place = app.folder.path().join("Vertrag.pdf");
+    asks.answer(Some(place.clone()));
+    app.cx.run_until_parked();
+    assert_eq!(*first.borrow(), [Ended::Saved(place)]);
+    // And the next one asks again.
+    app.press("Rechnung.pdf");
+    app.cx.run_until_parked();
+    assert_eq!(panel().expect("the next panel").name, "Rechnung.pdf");
+}
+
+/// The question about an unsaved entry is behind the panel. A file that is
+/// being written goes on until the lock is there.
+#[gpui::test]
+fn a_lock_that_waits_closes_only_the_panel(cx: &mut TestAppContext) {
+    let mut app = bench(cx);
+    let folder = app.folder.path().to_path_buf();
+    app.cx.update(|_, cx| half_written(&folder, cx));
+    let waits = |app: &mut Bench<'_>| {
+        app.cx.update(|_, cx| lock_waits(cx));
+        app.cx.run_until_parked();
+    };
+    // Before the panel is there, and while it asks.
+    let before = app.press("Vertrag.pdf");
+    waits(&mut app);
+    assert!(panel().is_none());
+    let open = app.press("Vertrag.pdf");
+    app.cx.run_until_parked();
+    assert!(panel().is_some());
+    waits(&mut app);
+    assert!(panel().is_none(), "it stays open over the question");
+    assert_eq!(*before.borrow(), [Ended::Stopped]);
+    assert_eq!(*open.borrow(), [Ended::Stopped]);
+    assert_eq!((app.files(), app.on_their_way()), (1, 1));
+    app.lock();
+    app.cx.run_until_parked();
+    assert_eq!((app.files(), app.on_their_way()), (0, 0));
+}
+
+/// While macOS opens the panel, it tells the app that its window is no longer
+/// in front, and whoever hears that can lock.
+#[gpui::test]
+fn a_lock_while_the_panel_opens_closes_it(cx: &mut TestAppContext) {
+    let mut app = bench(cx);
+    let context = app.cx.to_async();
+    while_it_opens(move || context.update(|cx| stop_all(cx).detach()));
+    let heard = app.press("Vertrag.pdf");
+    app.cx.run_until_parked();
+    assert!(panel().is_none(), "it stays open over the lock screen");
+    assert_eq!(*heard.borrow(), [Ended::Stopped]);
+    assert_eq!(app.on_their_way(), 0);
 }
 
 /// A lock closes the panel, and nothing is written whatever somebody has

@@ -13,6 +13,10 @@ save_file:
   taken:
     en: Another file is there by now. FerrisPass has not replaced it.
     de: Dort liegt inzwischen eine andere Datei. FerrisPass hat sie nicht ersetzt.
+  # It could be a vault.
+  cannot_look:
+    en: FerrisPass can't read the file that is there, and has not replaced it. Choose another name.
+    de: FerrisPass kann die Datei dort nicht lesen und hat sie nicht ersetzt. Nimm einen anderen Namen.
   is_a_vault:
     en: That is a vault, and FerrisPass does not replace it. Choose another name.
     de: Das ist ein Tresor, und den ersetzt FerrisPass nicht. Nimm einen anderen Namen.
