@@ -1,6 +1,7 @@
 pub mod actions;
 pub mod assets;
 pub mod confirmed;
+pub mod connect;
 pub mod editor;
 pub mod health;
 pub mod kinds;
