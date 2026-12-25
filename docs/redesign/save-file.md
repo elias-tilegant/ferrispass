@@ -21,6 +21,8 @@ It is the save panel of macOS, as a sheet on the window. It says "The vault does
 - A vault is never replaced, whatever its name. It is known by how the file begins. The question of macOS is about a name, and a wrong click there would cost all passwords.
 - After an error the part beside the place is deleted, and the place is as it was.
 
+Every saved file gets the mark macOS puts on downloads (`com.apple.quarantine`), before its first byte is written. Others can have put a program into a shared vault, and nobody can say later where a file came from. macOS then asks before it opens a program or a script with the mark. It says that FerrisPass saved the file, and when. It names no vault, no entry and no address. FerrisPass writes it itself and not through macOS, which would also enter it in a list of all downloads.
+
 ## When it ends early
 
 `stop_all` belongs to the wipe of the lock service, so it runs at a lock, at quitting and when another vault comes on the screen. It lets go of the file in memory, closes the panel, and stops the writing. What was begun on the disk is deleted in the background, so that a disk that hangs does not hold up a lock. Quitting waits a moment for it.
@@ -34,7 +36,7 @@ A file that is at its place already stays there. It was saved.
 - The file is an ordinary one from then on. It stays after a lock and in backups, and FerrisPass does not know where it is.
 - A folder can give its files more readers than the mode says, with an access list that they inherit.
 - If FerrisPass or the Mac crashes while it writes, the part stays, as `.ferrispass-….part` in the folder that was chosen.
-- macOS is not told that the file may come from somebody else, so it does not ask before opening a program that was in a vault.
+- Some disks keep no marks. The file is saved there without one, and FerrisPass does not say so. The mark also does not stop somebody who runs the file in Terminal.
 
 ## To check on a Mac
 
@@ -45,3 +47,4 @@ A file that is at its place already stays there. It was saved.
 5. Let the Mac lock itself while it is open: the same.
 6. Cancel with Escape: the keyboard is back where it was.
 7. Save a file called "report.sql": it has exactly that name, and not "report.sql.s".
+8. Save a `.command` file or an app in a zip file and open it in Finder: macOS asks first. A PDF opens as always, and a key file still opens its vault.

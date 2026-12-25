@@ -4,6 +4,10 @@
 //! disk, so the place holds either what it held before or the whole file. The
 //! part beside it is for this user alone, and it is gone after an error and
 //! after a stop, whenever that comes.
+//!
+//! The file gets the mark macOS puts on downloads, whatever vault it is from:
+//! others can have put a program into it, and macOS asks before opening one
+//! that has the mark.
 
 use std::fs;
 use std::io::{self, Read as _};
@@ -11,6 +15,8 @@ use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+#[cfg(target_os = "macos")]
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::keepass::{EntryFile, SaveTrouble, publish_new_no_clobber};
 
@@ -19,6 +25,25 @@ const AT_ONCE: usize = 1 << 20;
 
 /// How every KeePass file begins.
 const VAULT: [u8; 4] = [0x03, 0xD9, 0xA2, 0x9A];
+
+/// Marks `file` as one that came from elsewhere. The mark is written here and
+/// not by macOS, which would also note it in a list of its own. It has the
+/// form macOS gives it: that it is like a download, the time in hexadecimal
+/// seconds, and which app it was. It names neither the vault nor the entry.
+///
+/// Some disks keep no marks. The file is saved there all the same, without it.
+fn mark(file: &fs::File) {
+    #[cfg(target_os = "macos")]
+    {
+        use xattr::FileExt as _;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let seconds = now.unwrap_or_default().as_secs();
+        let mark = format!("0081;{seconds:08x};FerrisPass;");
+        let _ = file.set_xattr("com.apple.quarantine", mark.as_bytes());
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = file;
+}
 
 /// Why a file was not saved. The place is as it was before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +195,7 @@ impl Leaving {
         let mut new = fs::OpenOptions::new();
         let file = new.write(true).create_new(true).mode(0o600).open(&path)?;
         *part = Some(path);
+        mark(&file);
         Ok(Some(file))
     }
 
@@ -243,6 +269,36 @@ mod tests {
             assert_eq!(mode.mode() & 0o777, 0o600);
             assert_eq!(names_in(folder.path()), ["Vertrag.pdf"]);
             fs::set_permissions(&place, fs::Permissions::from_mode(0o644)).expect("set");
+        }
+    }
+
+    /// macOS asks before it opens a program that has the mark. It is there
+    /// before the first byte, and it says the app and the time and no more.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn what_was_saved_has_the_mark_of_a_download() {
+        let now = || SystemTime::now().duration_since(UNIX_EPOCH).expect("now");
+        let started = now().as_secs();
+        let is_marked = |path: &Path| {
+            let mark = xattr::get(path, "com.apple.quarantine").expect("it can be read");
+            let mark = String::from_utf8(mark.unwrap_or_default()).expect("a text");
+            let mut times = started..=now().as_secs();
+            times.any(|time| mark == format!("0081;{time:08x};FerrisPass;"))
+        };
+        let folder = folder();
+        let place = folder.path().join("Aufbau.command");
+        let leaving = Leaving::new(a_file(Vec::new()));
+        leaving.begin(&place).expect("a disk").expect("not stopped");
+        let part = names_in(folder.path()).remove(0);
+        assert!(is_marked(&folder.path().join(part)), "before it is written");
+        leaving.clean_up();
+        // And also where a file without a mark was before.
+        for time in 0..2 {
+            let target = Target::chosen(place.clone());
+            assert_eq!(write(&a_file(vec![7; 10]), &target), Ok(true));
+            assert!(is_marked(&place), "time {time}");
+            put_another(&place, "without a mark");
+            assert!(!is_marked(&place));
         }
     }
 

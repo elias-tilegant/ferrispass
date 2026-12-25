@@ -154,6 +154,9 @@ libc = "0.2"
 flate2 = "1"
 tar = "0.4"
 tempfile = "3"
+# The mark on a file that was saved out of a vault, without `unsafe`. `tar`
+# brings it along anyway.
+xattr = "1"
 security-framework = "3"
 security-framework-sys = "2"
 core-foundation = "0.10"
