@@ -979,6 +979,81 @@ fn a_question_waits_and_its_answer_stays_here(cx: &mut TestAppContext) {
     }
 }
 
+/// The access ends for a while, or the file is not there, and a question waits. It
+/// comes back with the file.
+#[gpui::test]
+fn a_question_is_still_there_after_the_file_was_not(cx: &mut TestAppContext) {
+    at_home!("a_question_is_still_there_after_the_file_was_not");
+    for is_gone in [false, true] {
+        let all = All::new(3, cx);
+        let (reader, onedrive) = (&all.reader, &all.onedrive);
+        reader.edit("Entry 01", "mine", cx);
+        let at = reader.database(cx, |db| {
+            let entry = db.entry(entry_called(db, "Entry 01")).unwrap();
+            entry.times.last_modification
+        });
+        all.others(|db| {
+            let mut entry = db.entry_mut(entry_called(db, "Entry 01")).unwrap();
+            entry.set_unprotected(fields::USERNAME, "theirs");
+            entry.times.last_modification = at;
+        });
+        reader.interval(cx);
+        assert_eq!(reader.page(cx).stage, SyncStage::Conflict);
+        let (is_shut, why) = match is_gone {
+            true => (&onedrive.is_there, SyncFailure::FileGone),
+            false => (&onedrive.may_read, SyncFailure::NoAccess),
+        };
+        is_shut.set(false);
+        for _ in 0..2 {
+            reader.interval(cx);
+        }
+        assert_eq!(reader.page(cx).stage, SyncStage::Failed(why));
+        is_shut.set(true);
+        for _ in 0..2 {
+            reader.interval(cx);
+            assert_eq!(reader.page(cx).stage, SyncStage::Conflict, "{is_gone}");
+        }
+        reader.state.read_with(cx, |state, _| {
+            let SyncStatus::Failed(says) = state.sync_status() else {
+                panic!("a question that waits");
+            };
+            assert!(says.starts_with("Remote conflict"), "{is_gone}");
+        });
+        end(reader);
+    }
+}
+
+/// The file there is damaged. That is another reason than the permission, and it
+/// ends with the file.
+#[gpui::test]
+fn a_damaged_file_is_not_a_missing_permission(cx: &mut TestAppContext) {
+    at_home!("a_damaged_file_is_not_a_missing_permission");
+    let all = All::new(2, cx);
+    let (reader, onedrive) = (&all.reader, &all.onedrive);
+    reader.add("Mine", cx);
+    assert!(reader.keeps_something(cx));
+    let says = |cx: &TestAppContext| {
+        reader.state.read_with(cx, |state, _| {
+            let SyncStatus::Failed(says) = state.sync_status() else {
+                panic!("it cannot send it");
+            };
+            says.clone()
+        })
+    };
+    let whole = onedrive.file.borrow().clone();
+    onedrive.put(b"no vault".to_vec());
+    for _ in 0..2 {
+        reader.interval(cx);
+        let another = SyncStage::Failed(SyncFailure::Other);
+        assert_eq!(reader.page(cx).stage, another);
+        assert!(says(cx).starts_with("Cannot read the remote vault"));
+    }
+    onedrive.put(whole);
+    reader.interval(cx);
+    assert!(reader.keeps_something(cx));
+    assert!(says(cx).contains("may only read"));
+}
+
 /// Another vault is being connected, and somebody takes minutes for it. The others
 /// go on.
 #[gpui::test]

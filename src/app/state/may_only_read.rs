@@ -100,6 +100,8 @@ impl AppState {
             _ => false,
         };
         if stays && self.takes_a_look(target, session) {
+            // A question that waits comes back with the file.
+            self.deferred_conflicts.remove(target);
             let status = self.note_sync_failure(target, error);
             self.apply_sync_status_for_session(target, session, status, cx);
         }
@@ -163,6 +165,21 @@ impl AppState {
         let document = self.document_for_session(target, vault)?;
         let revision = crate::sync::config::local_revision(&std::fs::read(target).ok()?);
         (document.is_in_file() && document.is_the_file(&revision)).then_some(revision)
+    }
+
+    /// The sync has failed, and only `message` knows why. That takes the place of
+    /// the reason from before.
+    pub(super) fn fails_with(
+        &mut self,
+        target: &Path,
+        session: SyncSession,
+        message: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.sync_session_is_current(target, session) {
+            self.sync_failures.remove(target);
+        }
+        self.apply_sync_status_for_session(target, session, SyncStatus::Failed(message), cx);
     }
 
     fn keeps_its_changes(&mut self, target: &Path, session: SyncSession, cx: &mut Context<Self>) {

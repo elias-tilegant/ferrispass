@@ -691,12 +691,8 @@ impl AppState {
                     ) {
                         Ok(merged) => merged,
                         Err(error) => {
-                            self.apply_sync_status_for_session(
-                                target,
-                                session,
-                                SyncStatus::Failed(format!("Merge blocked: {error}")),
-                                cx,
-                            );
+                            let message = format!("Merge blocked: {error}");
+                            self.fails_with(target, session, message, cx);
                             return;
                         }
                     };
@@ -733,12 +729,7 @@ impl AppState {
                     };
                     self.deferred_conflicts
                         .insert(target.to_path_buf(), remote_etag.clone());
-                    self.apply_sync_status_for_session(
-                        target,
-                        session,
-                        SyncStatus::Failed(hint.into()),
-                        cx,
-                    );
+                    self.fails_with(target, session, hint.into(), cx);
                     return;
                 }
                 self.deferred_conflicts.remove(target);
@@ -788,12 +779,7 @@ impl AppState {
                 // people looking for a password that does not exist.
                 let error = crate::keepass::repository::open_error_text(&error);
                 let message = format!("Cannot read the remote vault: {error}");
-                self.apply_sync_status_for_session(
-                    target,
-                    session,
-                    SyncStatus::Failed(message),
-                    cx,
-                );
+                self.fails_with(target, session, message, cx);
             }
         }
     }
