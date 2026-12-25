@@ -74,7 +74,7 @@ The manifest is signed, and it can still come from a later version that knows mo
 
 ## Tests
 
-`src/news/random_tests.rs` goes through random histories: updates, going back, test builds, unlocks, days that pass, a clock that jumps, a disk that is full, with an own diary to compare with. The line comes once for each version and goes for good. Another test makes random versions and readers and holds each sentence on the page against who may read it.
+`src/news/random_tests.rs` goes through random histories: updates, going back, test builds, unlocks, days that pass, a clock that jumps, a disk that is full, with a diary of its own to compare with. The line comes once for each version and goes for good. Another test makes random versions and readers and holds each sentence on the page against who may read it.
 
 The page is tested in the real main window, with the browser, the clipboard, GitHub and the disk replaced: the way there and back, every key while an entry is behind it, what closes it and what does not, an update that arrives, changes or is withdrawn while it is open. The edges are measured in both languages, both text sizes and four widths. The design gallery has every state under "What's new" and "An update".
 

@@ -30,18 +30,18 @@ For scripts and local AI agents there is a command line tool, see the [FerrisPas
 **Getting a password where it is needed**
 
 - Quick Access: ⌃⌥⌘P, or the shortcut you choose, opens a search over the app in front of you. It copies a password or a code, opens the website or signs in to SAP GUI.
-- Typing in: a shortcut (⌃⌥⌘V, or the one you choose) types the user name and the password into the sign-in window of an app. It is off until you turn it on in **Settings → Quick Access**. FerrisPass types only when exactly one entry fits the window in front: by the window title you have set for it in KeePassXC or KeePass, or because the address of the entry is exactly the name of the app. In a browser it never picks an entry by itself, because a page chooses its own title. Check the address, select the entry and press ⇧⌘T. This needs the macOS permission "Accessibility", never Screen Recording. [SECURITY.md](./SECURITY.md#typing-in-and-window-titles) has the details.
+- Typing in: a shortcut (⌃⌥⌘V, or the one you choose) types the user name and the password into the sign-in window of an app. It is off until you turn it on in **Settings → Quick Access**. FerrisPass types only when exactly one entry fits the window in front: by the window title you have set for it in KeePassXC or KeePass, or because the host in the address of the entry is exactly the name of the app. In a browser it never picks an entry by itself, because a page chooses its own title. Check the address, select the entry and press ⇧⌘T. This needs the macOS permission "Accessibility", never Screen Recording. [SECURITY.md](./SECURITY.md#typing-in-and-window-titles) has the details.
 - An icon in the menu bar shows whether a vault is open and whether something you copied is still on the clipboard.
 
 **Locking and copying**
 
-- FerrisPass locks after four minutes without input in FerrisPass, or after the time you choose, and at once with the lock screen, when the Mac sleeps and when you close the main window.
+- FerrisPass locks after four minutes without input in FerrisPass, or after the time you choose, and at once when the screen of the Mac locks, when the Mac sleeps and when you close the main window.
 - What you copy is cleared after ten seconds, or after the time you choose, and when FerrisPass locks.
 
 **Several Macs and several people**
 
 - Sync through iCloud Drive, OneDrive or SharePoint. FerrisPass puts an encrypted copy in iCloud Drive or in your OneDrive and shows how another Mac gets to it. If two Macs changed the same vault, both sets of changes come together, and FerrisPass asks only where both changed the same thing. The same happens when another program changed the file. See [SharePoint](./docs/getting-started-sharepoint.md) and [iCloud Drive](./docs/getting-started-icloud.md).
-- When somebody leaves a team, a list of what to change, in the order that matters.
+- When somebody who had access to a shared vault leaves, a list of what to change, in the order that matters.
 
 **Looks**
 
@@ -97,7 +97,7 @@ Closing the window leaves FerrisPass running in the Dock and the menu bar. A cli
 
 ## Updates
 
-FerrisPass asks GitHub for a newer version once per launch. If there is one, a line in the sidebar of the main window and the settings under **General → Updates** say so. **Install** downloads it, checks its signature against a public key inside the app and puts it in the place of the old one. It takes effect when you press **Restart**, and not before. "What's new" says what a version changes, before and after the update.
+FerrisPass asks GitHub for a newer version once per launch. If there is one, a line in the sidebar of the main window and the settings under **General → Updates** say so. **Install** downloads it, checks its signature against a public key inside the app and puts it in the place of the old one. The app that is running stays the old one until it is started again, with **Restart** or by you. "What's new" says what a version changes, before and after the update.
 
 Besides Apple's Developer ID and notarization, which are for the DMG, every update and its complete manifest carry [minisign](https://jedisct1.github.io/minisign/) signatures. The signed manifest binds the version, URL, payload size, and payload signature; all checks must pass before an update is applied.
 
@@ -109,12 +109,12 @@ The auto-updater lives in `src/update/`; the public key it verifies against is `
 
 FerrisPass ships `ferrispass-cli` inside the signed app bundle. Register it
 in the settings under **General → Terminal**, with **Install…**. macOS creates
-`/usr/local/bin/ferrispass-cli` as a link to the bundled binary, so app updates
-also update the CLI. **Remove…** in the same place takes it away again.
+`/usr/local/bin/ferrispass-cli` as a link to the bundled binary, so **Install** in
+the app also updates the CLI, at once. **Remove…** in the same place takes it away again.
 
 ```sh
-ferrispass-cli --vault ~/Documents/team.kdbx vault info
-ferrispass-cli --vault ~/Documents/team.kdbx entry search github
+ferrispass-cli --vault ~/Documents/home.kdbx vault info
+ferrispass-cli --vault ~/Documents/home.kdbx entry search github
 ```
 
 The CLI prompts for the master password without echoing it. Enrolled vaults can
@@ -123,7 +123,7 @@ fallback:
 
 ```sh
 ferrispass-cli --touch-id --allow-device-passcode \
-  --vault ~/Documents/team.kdbx vault info
+  --vault ~/Documents/home.kdbx vault info
 ```
 
 Use `--format json` for scripts and agents. Secret fields are redacted unless a
