@@ -19,7 +19,7 @@ use super::super::button::PRESSED_OPACITY;
 use super::super::keycap::{keys_text, parse_keys};
 use super::control::{Press, QuietVerb, outside_ring, with_keys};
 use super::list_head::ZONE;
-use super::name::{Fitting, tip};
+use super::name::{Fitting, tip, yields};
 use super::nodes::{announced, spoken};
 use super::prose::prose;
 use super::{EntryShape, EntryStep};
@@ -344,21 +344,22 @@ impl RenderOnce for EditBar {
             .justify_end()
             .gap(u(dimension::SPACE_4))
             .children(verbs);
-        // What is before the words gives way first.
-        let before = || div().flex_1().min_w(px(0.)).max_w(u(left));
         match self.says {
             Says::Count(words, short, _) => {
                 let shown = !words.is_empty() && counts;
                 let long = full.then(|| words.clone());
                 let height = u(TextStyle::Callout.line_height());
+                // The words begin where the values do, the longer ones too.
+                // Only where the short ones have no room there, what is
+                // before them gives way.
+                let before = yields(div().w(u(left)).min_w(px(0.)));
+                let wordings = long.into_iter().chain([short.clone()]);
+                let counted = Fitting::new(wordings, height).asking_for(short);
                 let says = says
                     .flex_1()
                     .text_style(TextStyle::Callout)
                     .text_color(colors.text_secondary.hsla)
-                    .when(shown, |this| {
-                        this.child(before())
-                            .child(Fitting::new(long.into_iter().chain([short]), height))
-                    });
+                    .when(shown, |this| this.child(before).child(counted));
                 let says = if words.is_empty() {
                     says.into_any_element()
                 } else {
@@ -370,6 +371,8 @@ impl RenderOnce for EditBar {
                 let words = prose(question.clone())
                     .debug_selector(|| "fp-edit-question".into())
                     .min_w(px(0.));
+                // What is before the words gives way first.
+                let before = div().flex_1().min_w(px(0.)).max_w(u(left));
                 // The question is what the verbs answer, so it is never left
                 // out and never cut. It comes first for VoiceOver, wherever
                 // it stands.
@@ -384,7 +387,7 @@ impl RenderOnce for EditBar {
                             // A long one goes under its answers here as well.
                             // The room over and under it is no more than the
                             // zone has, so it moves nothing beside them.
-                            this.flex_auto().py(u(dimension::SPACE_8)).child(before())
+                            this.flex_auto().py(u(dimension::SPACE_8)).child(before)
                         }
                     })
                     .child(words);
@@ -495,9 +498,8 @@ mod tests {
     /// The bar in an entry `width` pixels wide while text is set at `points`,
     /// with the count or the question.
     fn bar(cx: &mut TestAppContext, width: f32, points: f32, asks: bool) -> &mut VisualTestContext {
-        let cx = probe::window(cx, move |_, _| {
-            let shape = EntryShape::for_width(px(width), px(points));
-            let bar = if asks {
+        in_an_entry(cx, width, points, move |shape| {
+            if asks {
                 EditBar::asks(
                     "bar",
                     shape,
@@ -515,8 +517,19 @@ mod tests {
                     QuietVerb::new("cancel", "Abbrechen"),
                     SaveButton::new("save", "Sichern"),
                 )
-            };
-            let column = super::super::EntryColumn::new("entry", "Entry", shape).bar(bar);
+            }
+        })
+    }
+
+    fn in_an_entry(
+        cx: &mut TestAppContext,
+        width: f32,
+        points: f32,
+        bar: impl Fn(EntryShape) -> EditBar + 'static,
+    ) -> &mut VisualTestContext {
+        let cx = probe::window(cx, move |_, _| {
+            let shape = EntryShape::for_width(px(width), px(points));
+            let column = super::super::EntryColumn::new("entry", "Entry", shape).bar(bar(shape));
             div()
                 .w(px(width))
                 .h(px(300.))
@@ -530,6 +543,57 @@ mod tests {
         });
         draw(cx);
         cx
+    }
+
+    /// The count begins where the values of the entry do, as long as its short
+    /// words have room between there and the verbs. Where they do not, they
+    /// begin further left and are whole.
+    #[gpui::test]
+    fn the_count_begins_with_the_values(cx: &mut TestAppContext) {
+        let (mut few, mut moved) = (0, 0);
+        let mut short = Vec::new();
+        let cancels = [
+            "Cancel",
+            "Discard the changes",
+            "Discard all of the changes",
+        ];
+        let widths = (521..=700).step_by(12);
+        for (cancel, width) in cancels
+            .iter()
+            .flat_map(|c| widths.clone().map(move |w| (*c, w)))
+        {
+            let shape = EntryShape::for_width(px(width as f32), px(13.));
+            let left = px(shape.label() + shape.gap());
+            let cx = in_an_entry(cx, width as f32, 13., move |shape| {
+                EditBar::new(
+                    "bar",
+                    shape,
+                    "Two changes, not saved",
+                    "2 changes",
+                    QuietVerb::new("cancel", cancel),
+                    SaveButton::new("save", "Save"),
+                )
+            });
+            let mut of = |name: &'static str| cx.debug_bounds(name);
+            let long = of("fp-wording-0");
+            let shown = long.or(of("fp-wording-last")).expect("the count");
+            let (all, verbs) = (of("fp-edit-bar").unwrap(), of("fp-edit-verbs").unwrap());
+            let room = verbs.left() - all.left();
+            if long.is_none() {
+                short.push(shown.size.width);
+            }
+            if room < left + short.first().copied().unwrap_or(shown.size.width) {
+                assert!(long.is_none(), "{width}: the long words are never moved");
+                moved += 1;
+                continue;
+            }
+            few += u32::from(room < left * 2.);
+            assert_eq!(shown.left() - all.left(), left, "{width}");
+        }
+        assert!(few > 3, "{few} bars with little room");
+        assert!(moved > 0, "a bar where the short words begin further left");
+        let whole = short[0];
+        assert!(short.iter().all(|width| *width == whole), "{short:?}");
     }
 
     /// The count is never cut: where the long words have no room beside the
