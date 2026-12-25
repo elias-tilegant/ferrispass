@@ -945,6 +945,7 @@ fn install_app_menus(cx: &mut App) {
         Menu::new(help.clone()).items([MenuItem::action(tr!("menu.help.whats_new"), OpenWhatsNew)]),
     ]);
     named_menus::are_called(&windows, &help);
+    super::services::dock::put_up(cx);
 }
 
 /// A new vault comes from a window that only the new main window opens. The

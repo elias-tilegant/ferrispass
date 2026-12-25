@@ -168,6 +168,9 @@ pub fn run() {
         // the Dock against the same state, rather than restarting the app.
         share_state(&app_state, cx);
         services::menubar::install(app_state.clone(), cx);
+        if crate::ui::windows::main::new_main_window() {
+            services::dock::install(&app_state, cx);
+        }
         open_main_window(cx, app_state, startup_settings.window, on_screen);
         services::incoming::install(incoming, cx);
     });

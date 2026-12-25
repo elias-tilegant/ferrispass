@@ -105,7 +105,7 @@ Quick Access and the menu bar item will build on these types. Three things the t
 
 - Quick Access binds its keys from the table, runs the commands, shows the main action (`primary_label`) and the reason in its footer, and lists all commands for the selected entry. It works out the context from the entry it shows.
 - The menu bar item builds its menu from `for_surface(Surface::StatusMenu, ..)`.
-- The main window's menus, the Dock menu and the command palette get their surfaces and rows, and the old main window's shortcuts move into the table.
+- The main window's menus and the command palette get their surfaces and rows, and the old main window's shortcuts move into the table. The menu of the icon in the Dock has its three rows in `src/app/services/dock.rs`, with the words of the menus at the top of the screen.
 - Letters are bound by character and punctuation by the key of the active keyboard layout, so `cmd-,` follows the layout, and keycaps show that layout.
 - A help text per command (`action.<verb>.help`) and search words for the command palette.
 
