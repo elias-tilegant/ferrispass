@@ -9,14 +9,25 @@
 //! say on which display somebody is typing, so AppKit is asked.
 //!
 //! The calls are safe AppKit calls through objc2-app-kit on the main thread.
-//! The window is one that `NSApplication` lists, known by its title.
+//! The window is one that `NSApplication` lists, known by its title. AppKit
+//! goes on listing one for a while after it was closed, and says of it that it
+//! is not visible, as of one that was never shown. So a window that goes gives
+//! up its title first ([`name`]), and [`show`] can only find the new one.
 //!
 //! None of them may run inside an update of the app: to give a window another
 //! size makes GPUI draw it, and that needs the app.
 
 #![forbid(unsafe_code)]
 
-use gpui::{Bounds, Size, point};
+use gpui::{Bounds, Size, Window, point};
+
+/// Gives `window` the title [`show`] finds it by. One that is about to be
+/// closed gets an empty one, or it could come back in the place of the next.
+pub fn name(window: &mut Window, title: &str) {
+    window.set_window_title(title);
+    #[cfg(test)]
+    fake::note_the_title(window.window_handle(), title);
+}
 
 /// Shows the window called `title`, which was made with `show: false`, at the
 /// lower edge of the display with the keyboard: in the middle, `size` large
@@ -57,7 +68,7 @@ mod system {
         // The display with the keyboard, whichever app has it.
         let screen = MainThreadMarker::new().and_then(NSScreen::mainScreen);
         let mut called = windows_called(title).into_iter();
-        // One that is on its way out is still listed and has been shown.
+        // One that was shown before is not shown again.
         let Some(window) = called.find(|window| !window.isVisible()) else {
             return false;
         };
@@ -101,15 +112,20 @@ mod system {
 #[cfg(test)]
 use fake as system;
 
-/// The stand-in for AppKit in the test build. It notes what was shown.
+/// The stand-in for AppKit in the test build. It notes what was shown, and as
+/// AppKit it still knows the windows that were closed.
 #[cfg(test)]
 pub(crate) mod fake {
     use std::cell::{Cell, RefCell};
 
-    use gpui::Size;
+    use gpui::{AnyWindowHandle, Size};
+
+    type Shown = (AnyWindowHandle, Size<f64>);
 
     thread_local! {
-        static SHOWN: RefCell<Vec<Size<f64>>> = const { RefCell::new(Vec::new()) };
+        static TITLES: RefCell<Vec<(AnyWindowHandle, String)>> =
+            const { RefCell::new(Vec::new()) };
+        static SHOWN: RefCell<Vec<Shown>> = const { RefCell::new(Vec::new()) };
         static REFUSES: Cell<bool> = const { Cell::new(false) };
     }
 
@@ -118,9 +134,18 @@ pub(crate) mod fake {
         REFUSES.set(refuses);
     }
 
-    /// How large the windows were that were shown since the last call.
-    pub(crate) fn take_shown() -> Vec<Size<f64>> {
+    /// The windows that were shown since the last call, and how large.
+    pub(crate) fn take_shown() -> Vec<Shown> {
         SHOWN.take()
+    }
+
+    pub(super) fn note_the_title(window: AnyWindowHandle, title: &str) {
+        TITLES.with_borrow_mut(|titles| {
+            match titles.iter_mut().find(|(known, _)| *known == window) {
+                Some((_, known)) => *known = title.into(),
+                None => titles.push((window, title.into())),
+            }
+        });
     }
 
     pub(super) fn show(title: &str, size: Size<f64>, _: f64) -> bool {
@@ -128,8 +153,14 @@ pub(crate) mod fake {
         if REFUSES.get() {
             return false;
         }
-        SHOWN.with_borrow_mut(|shown| shown.push(size));
-        true
+        let found = TITLES.with_borrow(|titles| {
+            let mut called = titles.iter().filter(|(_, known)| known == title);
+            called.next().map(|(window, _)| *window)
+        });
+        if let Some(window) = found {
+            SHOWN.with_borrow_mut(|shown| shown.push((window, size)));
+        }
+        found.is_some()
     }
 }
 

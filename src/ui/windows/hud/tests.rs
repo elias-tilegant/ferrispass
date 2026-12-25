@@ -115,15 +115,48 @@ fn there_is_one_at_a_time(cx: &mut TestAppContext) {
     assert_eq!(said(cx), Some(NONE_FITS));
     assert_eq!(cx.update(|cx| cx.windows()), [window(cx)]);
     // The next typing takes it away before there is something to say.
-    cx.update(|cx| begin(cx));
+    cx.update(begin);
     assert!(cx.update(|cx| cx.windows()).is_empty());
+}
+
+/// AppKit still lists a window that was closed, and could show it once more in
+/// the place of the new one: old words that nobody ever takes away.
+#[gpui::test]
+fn a_closed_display_never_comes_back(cx: &mut TestAppContext) {
+    start(cx);
+    told(cx, NONE_FITS);
+    let old = window(cx);
+    let shown = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        let shown = floating::fake::take_shown().into_iter();
+        shown.map(|(window, _)| window).collect::<Vec<_>>()
+    };
+    assert_eq!(shown(cx), [old]);
+    // The next typing fails at once.
+    told(cx, LOCKED);
+    assert_ne!(window(cx), old);
+    assert_eq!(shown(cx), [window(cx)]);
+    // Two that fail in one turn.
+    cx.update(|cx| {
+        for said in [NONE_FITS, LOCKED] {
+            let run = begin(cx);
+            say(run, said, cx);
+        }
+    });
+    assert_eq!(shown(cx), [window(cx)]);
+    // One that AppKit did not show keeps no title either.
+    floating::fake::refuse(true);
+    told(cx, NONE_FITS);
+    floating::fake::refuse(false);
+    told(cx, LOCKED);
+    assert_eq!(shown(cx), [window(cx)]);
 }
 
 /// Neither what an older run says late nor its timer touches a newer one.
 #[gpui::test]
 fn an_older_run_changes_nothing_about_a_newer_one(cx: &mut TestAppContext) {
     start(cx);
-    let older = cx.update(|cx| begin(cx));
+    let older = cx.update(begin);
     told(cx, NONE_FITS);
     let newer = window(cx);
     cx.update(|cx| say(older, Said::Typed, cx));
@@ -411,7 +444,7 @@ fn it_is_as_large_as_what_it_says(cx: &mut TestAppContext) {
         for words in [Said::Typed, NONE_FITS, Said::Not(Why::NotUsedInABrowser)] {
             told(cx, words.clone());
             let shown = floating::fake::take_shown();
-            let [size] = shown[..] else {
+            let [(_, size)] = shown[..] else {
                 panic!("it was shown {} times", shown.len());
             };
             let view = cx.update(|cx| {

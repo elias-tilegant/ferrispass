@@ -111,8 +111,9 @@ pub fn say(run: Run, said: Said, cx: &mut App) {
 }
 
 /// Counts down to a typing that begins in `lasts`, unless `cancellation` ends
-/// it. Whoever types then asks [`is_newest`] first. The display is there only while the main window is not in front, which
-/// has said the same as the countdown began.
+/// it. Whoever types then asks [`is_newest`] first. The display is there only
+/// while the main window is not in front, which has said the same as the
+/// countdown began.
 pub fn count_down(lasts: Duration, cancellation: CancellationToken, cx: &mut App) -> Run {
     let run = begin(cx);
     let ends = cx.background_executor().now() + lasts;
@@ -133,11 +134,11 @@ fn counts(run: Run, ends: Instant, cancellation: &CancellationToken, cx: &mut Ap
     let left = ends.saturating_duration_since(cx.background_executor().now());
     if left.is_zero() || cancellation.is_cancelled() {
         // It is still the newest: what became of it is said next.
-        take_away(cx);
+        put_away(cx);
         return false;
     }
     if the_main_window_is_in_front(cx) {
-        take_away(cx);
+        put_away(cx);
         return true;
     }
     let said = Said::Starts(left.as_millis().div_ceil(1000) as u64);
@@ -166,7 +167,7 @@ fn the_main_window_is_in_front(cx: &mut App) -> bool {
 /// Takes the display away, and nothing more is heard of any run there was.
 /// A lock comes here.
 pub(crate) fn close(cx: &mut App) {
-    take_away(cx);
+    put_away(cx);
     cx.default_global::<Display>().newest += 1;
 }
 
@@ -196,12 +197,20 @@ pub fn is_newest(run: Run, cx: &App) -> bool {
         .is_some_and(|display| display.newest == run.0)
 }
 
-fn take_away(cx: &mut App) {
+/// Takes the display away. What it was about goes on, and can still be told
+/// how it ended.
+fn put_away(cx: &mut App) {
     if let Some(shown) = cx.default_global::<Display>().shown.take() {
-        let _ = shown
-            .window
-            .update(cx, |_, window, _| window.remove_window());
+        remove(shown.window, cx);
     }
+}
+
+/// Closes a window for good. The next one must not be mistaken for it.
+fn remove(window: AnyWindowHandle, cx: &mut App) {
+    let _ = window.update(cx, |_, window, _| {
+        floating::name(window, "");
+        window.remove_window();
+    });
 }
 
 /// A panel over the app in front that takes neither the keyboard nor the
@@ -226,11 +235,11 @@ pub fn window_options(cx: &App) -> WindowOptions {
 }
 
 fn show(run: Run, said: Said, cx: &mut App) {
-    take_away(cx);
+    put_away(cx);
     let title = tr!("hud.window");
     let mut made = None;
     let opened = cx.open_window(window_options(cx), |window, cx| {
-        window.set_window_title(&title);
+        floating::name(window, &title);
         // The first picture is the one that is measured.
         window.set_rem_size(px(cx.ds().text_size));
         let view = cx.new(|_| HudView::new(run, said));
@@ -267,7 +276,7 @@ fn show(run: Run, said: Said, cx: &mut App) {
                 });
             } else {
                 // It stays noted, so that a countdown does not try again.
-                let _ = window.update(cx, |_, window, _| window.remove_window());
+                remove(window, cx);
             }
         });
     })
