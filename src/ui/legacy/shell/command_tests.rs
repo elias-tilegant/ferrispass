@@ -173,6 +173,10 @@ fn every_overlay(app: &Opened, cx: &mut TestAppContext) -> Vec<Overlay> {
         let vault = state.open_vault().expect("an open vault");
         vault.snapshot().root.id.clone()
     });
+    overlays(entry_id, root)
+}
+
+pub(super) fn overlays(entry_id: String, root: String) -> Vec<Overlay> {
     vec![
         Overlay::None,
         Overlay::Connect,
@@ -219,11 +223,12 @@ fn both_say(app: &Opened, cx: &mut TestAppContext) -> (bool, bool) {
 fn the_shell_and_the_view_agree_on_whether_it_shows(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     for overlay in every_overlay(&app, cx) {
-        let shows = !overlay.is_active();
         let name = format!("{overlay:?}");
         app.state
             .update(cx, |state, cx| state.open_overlay(overlay, cx));
         cx.run_until_parked();
+        // A dialog of the old window goes at once.
+        let shows = !app.overlay(cx).is_active();
         assert_eq!(both_say(&app, cx), (shows, shows), "{name}");
         app.close_dialog(cx);
     }
@@ -253,8 +258,8 @@ fn return_in_a_dialog_goes_on_to_what_has_the_keyboard(cx: &mut TestAppContext) 
     assert_eq!(went_on.take(), 1);
 
     app.close_dialog(cx);
-    app.dispatch(cx, &NewGroup);
+    app.keys(cx, "cmd-o");
+    assert_eq!(app.overlay(cx), Overlay::VaultSwitcher);
     app.tap(cx, "enter");
     assert_eq!(went_on.take(), 0, "the field of the dialog has it");
-    assert!(matches!(app.overlay(cx), Overlay::AddGroup { .. }));
 }

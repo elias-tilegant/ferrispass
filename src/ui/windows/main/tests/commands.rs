@@ -464,8 +464,9 @@ fn a_new_entry_begins_with_what_was_searched_for(cx: &mut TestAppContext) {
 fn the_commands_go_with_the_view(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     app.pick(cx, "NHQ 100");
-    app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+    app.state.update(cx, |state, cx| {
+        state.open_overlay(Overlay::VaultSwitcher, cx)
+    });
     cx.run_until_parked();
     app.keys(cx, "cmd-y down enter cmd-backspace");
     assert_eq!(launches().len(), 0);

@@ -142,12 +142,12 @@ fn there_is_one_line_under_ferris(cx: &mut TestAppContext) {
 #[gpui::test]
 fn tab_stays_in_the_dialog(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
-    let key = app.pick(cx, "NHD 200");
-    let entry_id = key.as_str().to_string();
-    let folder = app.state.read_with(cx, |state, _| {
-        let browser = state.vault_browser().expect("a vault");
-        browser.snapshot.root.id.clone()
+    app.pick(cx, "NHD 200");
+    app.state.update(cx, |state, cx| {
+        state.fail_save_for_test(SaveTrouble::NoRoom);
+        cx.notify();
     });
+    cx.run_until_parked();
     let focused = |cx: &mut TestAppContext| app.with(cx, |_, window, cx| window.focused(cx));
     let tabs = |cx: &mut TestAppContext, key: &str| {
         (0..40)
@@ -159,26 +159,7 @@ fn tab_stays_in_the_dialog(cx: &mut TestAppContext) {
     };
     let behind = tabs(cx, "tab");
     assert!(behind.len() > 5, "the window has its stops");
-    for overlay in [
-        Overlay::AddEntry,
-        Overlay::EditEntry { entry_id },
-        Overlay::AddGroup {
-            parent_group_id: folder.clone(),
-        },
-        Overlay::RenameGroup { group_id: folder },
-        Overlay::VaultSwitcher,
-        Overlay::AddVault,
-        Overlay::About,
-        Overlay::WhatsNew {
-            info: crate::update::UpdateInfo {
-                version: "1.0.0".into(),
-                notes: "- A new window".into(),
-                pub_date: None,
-                candidate_id: None,
-                news: Vec::new(),
-            },
-        },
-    ] {
+    for overlay in [Overlay::VaultSwitcher, Overlay::NotSaved] {
         let name = format!("{overlay:?}");
         app.state
             .update(cx, |state, cx| state.open_overlay(overlay, cx));
@@ -224,8 +205,9 @@ fn the_list_has_the_keyboard_when_nothing_else_has(cx: &mut TestAppContext) {
         app.with(cx, |view, window, _| view.list_focus.is_focused(window))
     };
     assert!(in_list(cx), "after unlocking");
-    app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+    app.state.update(cx, |state, cx| {
+        state.open_overlay(Overlay::VaultSwitcher, cx)
+    });
     cx.run_until_parked();
     app.state.update(cx, |state, cx| {
         state.close_overlay(cx);
@@ -237,43 +219,23 @@ fn the_list_has_the_keyboard_when_nothing_else_has(cx: &mut TestAppContext) {
     assert!(in_list(cx), "after a lock");
 }
 
-/// The editor and the dialog of a folder are still the old ones. They lie
-/// over this window as a dialog does and do not bring the old one with them;
-/// only a screen of its own takes its place, below the strip.
+/// A dialog lies over the window. Only a screen of its own takes the place of
+/// the window, below the strip.
 #[gpui::test]
-fn the_editor_lies_over_the_window(cx: &mut TestAppContext) {
+fn a_dialog_lies_over_the_window(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     let key = app.pick(cx, "NHD 200");
-    let entry_id = key.as_str().to_string();
-    let folder = app.state.read_with(cx, |state, _| {
-        let browser = state.vault_browser().expect("a vault");
-        browser.snapshot.root.id.clone()
-    });
-    for overlay in [
-        Overlay::AddEntry,
-        Overlay::EditEntry { entry_id },
-        Overlay::AddGroup {
-            parent_group_id: folder,
-        },
-    ] {
-        let name = format!("{overlay:?}");
-        app.state
-            .update(cx, |state, cx| state.open_overlay(overlay, cx));
-        cx.run_until_parked();
-        assert!(app.at(cx, "fp-main-window").is_some(), "{name}");
-        assert!(app.at(cx, "shell-strip").is_none(), "{name}");
-        app.keys(cx, "down");
-        assert_eq!(app.shown(cx).as_ref(), Some(&key), "{name}: no key below");
-        app.state.update(cx, |state, cx| {
-            state.close_overlay(cx);
-        });
-        cx.run_until_parked();
-    }
+    app.open_dialog(cx);
+    assert!(app.at(cx, "fp-main-window").is_some());
+    assert!(app.at(cx, "shell-strip").is_none());
+    app.keys(cx, "cmd-backspace");
+    assert_eq!(app.in_trash(cx, &key), Some(false), "no key below");
+    app.close_dialog(cx);
     app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::Settings, cx));
+        .update(cx, |state, cx| state.open_overlay(Overlay::Connect, cx));
     cx.run_until_parked();
-    assert!(app.at(cx, "fp-main-window").is_none(), "the settings");
-    assert!(app.at(cx, "shell-strip").is_some(), "the settings");
+    assert!(app.at(cx, "fp-main-window").is_none());
+    assert!(app.at(cx, "shell-strip").is_some());
 }
 
 /// The window that opens without the switch is the old one: no view, none of

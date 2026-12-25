@@ -124,7 +124,7 @@ impl Bench {
     }
 }
 
-fn is_open(cx: &mut TestAppContext) -> bool {
+pub(crate) fn is_open(cx: &mut TestAppContext) -> bool {
     cx.update(|cx| cx.has_global::<SettingsWindow>())
 }
 

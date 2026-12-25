@@ -8,7 +8,7 @@ use super::*;
 use crate::app::EditorState;
 use crate::app::actions::{
     self, CopyCode, CopyPassword, CopyUrl, CopyUsername, DeleteEntry, DuplicateEntry, EditEntry,
-    LockVault, MoveEntryToGroup, OpenSettings, PerformAutoTypeForSelected, RestartToUpdate,
+    LockVault, MoveEntryToGroup, PerformAutoTypeForSelected, RestartToUpdate,
 };
 use crate::app::editor::Addition;
 use crate::keepass::EntryDraft;
@@ -220,7 +220,7 @@ fn no_command_reaches_the_entry_behind_a_dialog(cx: &mut TestAppContext) {
     ];
     let key = app.pick(cx, "Mailbox");
     for edited in [false, true] {
-        for over in [Overlay::Settings, Overlay::VaultSwitcher] {
+        for over in [Overlay::Connect, Overlay::VaultSwitcher] {
             for command in commands {
                 let name = command.name();
                 if edited && !app.is_editing(cx) {
@@ -293,13 +293,7 @@ fn a_save_that_ends_behind_a_dialog_takes_no_focus(cx: &mut TestAppContext) {
             app.wait(cx, QUESTION_RESTS);
         }
         app.begins_to_save(cx);
-        app.window
-            .update(cx, |_, window, cx| {
-                window.dispatch_action(Box::new(OpenSettings), cx);
-            })
-            .expect("the window");
-        cx.run_until_parked();
-        assert_eq!(app.overlay(cx), Overlay::Settings);
+        app.open_dialog(cx);
         assert_eq!(app.is_editing(cx), !works);
         let in_the_view = app.view.read_with(cx, |view, _| {
             let mut there = vec![view.edit_focus.clone(), view.list_focus.clone()];

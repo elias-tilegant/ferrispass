@@ -27,15 +27,15 @@ use std::time::SystemTime;
 
 const LONG_AGO: Duration = Duration::from_secs(600);
 
-struct Bench {
-    state: Entity<AppState>,
+pub(super) struct Bench {
+    pub(super) state: Entity<AppState>,
     pasteboard: FakePasteboard,
     secure_input: Fake,
     session: FakeSessionLock,
 }
 
 /// The app with an open vault, an idle time of four minutes and no window.
-fn bench(cx: &mut TestAppContext) -> Bench {
+pub(super) fn bench(cx: &mut TestAppContext) -> Bench {
     let session = cx.update(FakeSessionLock::install);
     let secure_input = cx.update(|cx| secure_input::fake::install(cx, FakeApi::new()));
     let (state, pasteboard) = open_app_without_a_window(cx, &[entry("Work")]);
@@ -55,11 +55,11 @@ fn bench(cx: &mut TestAppContext) -> Bench {
     }
 }
 
-fn vault(name: &str) -> PathBuf {
+pub(super) fn vault(name: &str) -> PathBuf {
     format!("/nonexistent/ferrispass-lock-tests/{name}.kdbx").into()
 }
 
-fn document() -> VaultDocument {
+pub(super) fn document() -> VaultDocument {
     let snapshot = VaultSnapshot::new(VaultGroup::default());
     VaultDocument::new(
         ::keepass::db::Database::new(),
@@ -69,7 +69,7 @@ fn document() -> VaultDocument {
     )
 }
 
-fn shell<R>(
+pub(super) fn shell<R>(
     window: AnyWindowHandle,
     cx: &mut TestAppContext,
     f: impl FnOnce(&mut AppShell, &mut Window, &mut Context<AppShell>) -> R,
@@ -85,7 +85,7 @@ fn shell<R>(
 }
 
 impl Bench {
-    fn open_window(&self, cx: &mut TestAppContext) -> AnyWindowHandle {
+    pub(super) fn open_window(&self, cx: &mut TestAppContext) -> AnyWindowHandle {
         cx.update(|cx| crate::app::open_main_window_for_test(cx, self.state.clone()));
         cx.run_until_parked();
         let main = cx
@@ -468,7 +468,7 @@ fn an_automatic_lock_reports_a_move_that_was_not_saved(cx: &mut TestAppContext) 
 }
 
 /// Locks while a save runs that cannot work: the folder does not exist.
-fn lock_over_a_save_that_fails(app: &Bench, cx: &mut TestAppContext) {
+pub(super) fn lock_over_a_save_that_fails(app: &Bench, cx: &mut TestAppContext) {
     app.state.update(cx, |state, cx| state.save_async(cx));
     cx.update(|cx| lock_service::lock_all(LockReason::Idle, cx));
     cx.run_until_parked();

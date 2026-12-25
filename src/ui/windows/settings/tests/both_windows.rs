@@ -46,6 +46,16 @@ fn both(cx: &mut TestAppContext) -> Bench {
     app
 }
 
+/// The command for the sync leads to the page of the vault in front.
+#[gpui::test]
+fn the_sync_is_on_the_page_of_its_vault(cx: &mut TestAppContext) {
+    let app = both(cx);
+    cx.dispatch_action(app.main, crate::app::actions::OpenSyncSettings);
+    cx.run_until_parked();
+    assert_eq!(app.overlay(cx), Overlay::None);
+    assert_eq!(place(cx), Place::Vault(path("Work")));
+}
+
 impl Bench {
     fn main(&self, cx: &TestAppContext) -> VisualTestContext {
         VisualTestContext::from_window(self.main, cx)
@@ -182,11 +192,10 @@ fn what_lies_over_a_vault_goes_with_it(cx: &mut TestAppContext) {
     assert_eq!(app.overlay(cx), Overlay::None);
     assert!(app.main_says(cx, "Work") && app.main_says(cx, "Mailbox"));
 
-    // The editor for a new entry, with nothing in it so far.
     app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::AddEntry, cx));
+        .update(cx, |state, cx| state.open_overlay(Overlay::NotSaved, cx));
     cx.run_until_parked();
-    assert_eq!(app.overlay(cx), Overlay::AddEntry);
+    assert_eq!(app.overlay(cx), Overlay::NotSaved);
     bring(cx, &file);
     assert_eq!(app.overlay(cx), Overlay::None);
     assert!(app.main_says(cx, "Harbor") && app.main_says(cx, "Mailbox"));

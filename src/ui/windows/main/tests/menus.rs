@@ -75,8 +75,9 @@ const WAYS: [Way; 17] = [
         });
     }),
     ("a dialog", |app, cx| {
-        app.state
-            .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+        app.state.update(cx, |state, cx| {
+            state.open_overlay(Overlay::VaultSwitcher, cx)
+        });
         cx.run_until_parked();
     }),
     ("another entry, asked for elsewhere", |app, cx| {
@@ -316,8 +317,9 @@ fn no_menu_runs_under_a_dialog(cx: &mut TestAppContext) {
     app.open_menu(cx, MenuKind::Kinds);
     app.wait(cx, Duration::from_secs(1));
     app.with(cx, |view, window, cx| {
-        view.state
-            .update(cx, |state, cx| state.open_overlay(Overlay::About, cx));
+        view.state.update(cx, |state, cx| {
+            state.open_overlay(Overlay::VaultSwitcher, cx)
+        });
         let now = cx.background_executor().now();
         view.run_menu_row(MenuKind::Kinds, 1, now, window, cx);
         assert!(view.vm.filter().is_none());

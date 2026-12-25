@@ -21,8 +21,7 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
         .into_any_element()
 }
 
-/// The dialog without the vault under it, for a window that draws its own.
-pub fn dialog(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
+fn dialog(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
     let modal = modal_card(shell, cx);
 
     div()
@@ -42,6 +41,8 @@ pub fn dialog(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
 }
 
 fn modal_card(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
+    #[cfg(test)]
+    super::drawn::note("add_group");
     let overlay = shell.state().read(cx).overlay().clone();
     let name_input = shell.new_group_name_input().clone();
 

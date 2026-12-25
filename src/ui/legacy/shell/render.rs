@@ -71,25 +71,9 @@ impl Focusable for AppShell {
 }
 
 impl AppShell {
-    /// What lies over the vault. The editor brings the old vault with it, so
-    /// it only comes from here while the new view is drawn.
-    fn render_modal_overlay(
-        &self,
-        over_new_view: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
+    /// What lies over the vault.
+    fn render_modal_overlay(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let overlay = self.state.read(cx).overlay();
-        if over_new_view {
-            match overlay {
-                Overlay::AddEntry | Overlay::EditEntry { .. } => {
-                    return Some(crate::ui::screens::add_entry::dialog(self, cx));
-                }
-                Overlay::AddGroup { .. } | Overlay::RenameGroup { .. } => {
-                    return Some(crate::ui::screens::add_group::dialog(self, cx));
-                }
-                _ => {}
-            }
-        }
         if matches!(overlay, Overlay::VaultSwitcher) {
             return Some(self.vault_switcher.clone().into_any_element());
         }
@@ -119,6 +103,8 @@ impl AppShell {
         if secs == 0 {
             return None;
         }
+        #[cfg(test)]
+        crate::ui::screens::drawn::note("clipboard_pill");
         Some(
             div().absolute().bottom_4().right_4().child(
                 gpui::div()
@@ -158,9 +144,9 @@ impl Render for AppShell {
         let clipboard_deadline = ClipboardService::handle(cx).read(cx).deadline();
         let clipboard_pill =
             Self::render_clipboard_pill(clipboard_deadline.filter(|_| !in_new_view));
-        let mut modal_overlay = self.render_modal_overlay(in_new_view, cx);
+        let mut modal_overlay = self.render_modal_overlay(cx);
         if in_new_view {
-            modal_overlay = modal_overlay.map(|dialog| self.over_the_view(dialog, cx));
+            modal_overlay = modal_overlay.map(|dialog| self.over_the_view(dialog));
         }
 
         // The commands of the new view come first, on the same element.

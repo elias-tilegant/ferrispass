@@ -396,6 +396,7 @@ impl AppShell {
 
         let _subscriptions = vec![
             cx.observe_in(&state, window, |shell: &mut AppShell, state, window, cx| {
+                shell.leave_an_old_dialog(window, cx);
                 // Re-render whenever AppState notifies AND keep the
                 // TOTP tick in sync with whether a vault is currently open.
                 shell.sync_totp_tick(cx);
@@ -811,6 +812,8 @@ mod focus_tests;
 mod lock_screen_tests;
 #[cfg(test)]
 mod lock_tests;
+#[cfg(test)]
+mod new_window_tests;
 #[cfg(test)]
 mod news_tests;
 #[cfg(test)]

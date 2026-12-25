@@ -18,6 +18,7 @@ use crate::ui::vm::main::{EndDoes, Place};
 use crate::ui::vm::start::no_vault;
 use crate::ui::vm::switcher::Stop;
 use crate::ui::windows::main::tests::change_entry;
+use crate::ui::windows::settings::tests as settings;
 use crate::{tp, tr};
 
 /// The form stands where the page was. The cursor is at the end of the name,
@@ -240,7 +241,7 @@ fn whoever_leaves_is_asked_and_gets_there(cx: &mut TestAppContext) {
         (
             "one more vault",
             |app, cx| app.dispatch(cx, &OpenAddVault),
-            |app, cx| app.overlay(cx) == Overlay::AddVault,
+            |app, cx| app.overlay(cx) == Overlay::VaultSwitcher,
         ),
     ];
     let app = open(cx, family());
@@ -395,17 +396,19 @@ fn quitting_waits_for_the_answer(cx: &mut TestAppContext) {
     assert_eq!(app.overlay(cx), Overlay::None);
 }
 
-/// Settings and the like lie over the form, and nothing is lost under them.
-/// The commands that would open the old editor do not.
+/// The settings have a window of their own, and nothing is lost in the form
+/// beside it, or under a dialog.
 #[gpui::test]
 fn a_dialog_over_the_form_asks_nothing(cx: &mut TestAppContext) {
     let app = open(cx, family());
     app.edit_entry(cx, "Mailbox");
     app.typed(cx, "X");
-    for keys in ["cmd-,", "cmd-e"] {
-        app.keys(cx, keys);
-        assert_eq!(app.overlay(cx), Overlay::Settings, "{keys}");
-    }
+    app.keys(cx, "cmd-,");
+    assert!(settings::is_open(cx));
+    assert_eq!(app.overlay(cx), Overlay::None);
+    app.open_dialog(cx);
+    app.keys(cx, "cmd-e");
+    assert_eq!(app.overlay(cx), Overlay::VaultSwitcher);
     app.close_dialog(cx);
     assert!(!app.asks_to_save(cx));
     assert_eq!(app.value(cx, EntryField::Title), "MailboxX");
@@ -414,7 +417,7 @@ fn a_dialog_over_the_form_asks_nothing(cx: &mut TestAppContext) {
     // From there a new entry comes after the question as well, and so does
     // the lock.
     for keys in ["cmd-n", "cmd-l"] {
-        app.keys(cx, "cmd-,");
+        app.open_dialog(cx);
         app.keys(cx, keys);
         assert!(app.asks_to_save(cx), "{keys}");
         assert_eq!(app.overlay(cx), Overlay::None, "{keys}");

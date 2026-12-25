@@ -2,19 +2,18 @@
 //!
 //! While the switch for it is on (`ui::windows::main`), the shell draws
 //! [`MainView`] in the place of the old list and entry. Everything else is
-//! still drawn by the old screens. Dialogs lie over the view, and the editor
-//! of an entry is the view's own. Settings, a conflict and the lock screen
-//! take its place. They know nothing of a window without a title bar, so they
-//! stand below a strip that is as high as one.
+//! still drawn by the shell. Dialogs lie over the view, and the editor of an
+//! entry is the view's own. A conflict, connecting and the lock screen take
+//! its place. They know nothing of a window without a title bar, so they stand
+//! below a strip that is as high as one.
 
 use std::rc::Rc;
 
-use gpui::{AnyElement, PathPromptOptions, prelude::FluentBuilder as _};
+use gpui::{AnyElement, PathPromptOptions};
 use gpui_component::FocusTrapElement as _;
 
 use super::*;
 use crate::app::VaultStatus;
-use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::typography::u;
 use crate::ui::windows::main::{Host, MainView, STRIP, moves_the_window};
 
@@ -81,15 +80,9 @@ impl AppShell {
             }),
         };
         let state = self.state.clone();
-        state.update(cx, |state, cx| {
-            // The dialog of the old window opens by itself after an update. In
-            // this one a line in the sidebar says it.
-            if matches!(state.overlay(), Overlay::WhatsNew { .. }) {
-                state.close_overlay(cx);
-            }
-        });
         let view = cx.new(|cx| MainView::new(state, host, window, cx));
         self.main_view = Some(view.clone());
+        self.leave_an_old_dialog(window, cx);
         let form = view.downgrade();
         let unsaved = move |cx: &App| form.upgrade()?.read(cx).unsaved_entry(cx);
         self.state.update(cx, |state, _| {
@@ -99,6 +92,35 @@ impl AppShell {
             .update(cx, |switcher, _| switcher.offer_new_vaults());
         cx.notify();
         view
+    }
+
+    /// Whatever asks for a dialog of the old window, nobody sees it in this
+    /// one, which has another place for it. What is new in a version is a line
+    /// in the sidebar, and that dialog would even open by itself after an
+    /// update.
+    pub(super) fn leave_an_old_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_the_new_window() {
+            return;
+        }
+        match self.state.read(cx).overlay() {
+            Overlay::AddVault => self.open_vault_switcher(window, cx),
+            Overlay::Settings
+            | Overlay::AddEntry
+            | Overlay::EditEntry { .. }
+            | Overlay::AddGroup { .. }
+            | Overlay::RenameGroup { .. }
+            | Overlay::WhatsNew { .. }
+            | Overlay::About => {
+                self.state.update(cx, |state, cx| state.close_overlay(cx));
+            }
+            Overlay::None
+            | Overlay::Connect
+            | Overlay::Conflict
+            | Overlay::FileConflict
+            | Overlay::NotSaved
+            | Overlay::VaultSwitcher
+            | Overlay::News(_) => {}
+        }
     }
 
     #[cfg(test)]
@@ -126,19 +148,12 @@ impl AppShell {
 
     /// A dialog over the view. Tab stays in it: the view behind it can be
     /// seen at its sides, and what has the focus there would take the keys.
-    /// One without a single stop of its own is one itself, or Tab would find
-    /// none in it and go on behind it.
-    pub(super) fn over_the_view(&self, dialog: AnyElement, cx: &App) -> AnyElement {
-        let without_a_stop = matches!(
-            self.state.read(cx).overlay(),
-            Overlay::AddVault | Overlay::About | Overlay::WhatsNew { .. }
-        );
-        let focus = self.dialog_focus.clone().tab_stop(without_a_stop);
+    pub(super) fn over_the_view(&self, dialog: AnyElement) -> AnyElement {
         div()
             .absolute()
             .inset_0()
             .child(dialog)
-            .focus_trap("shell-dialog", &focus)
+            .focus_trap("shell-dialog", &self.dialog_focus)
             .into_any_element()
     }
 
@@ -170,7 +185,6 @@ impl AppShell {
         if self.main_view.is_none() {
             return screen;
         }
-        let in_halves = matches!(self.state.read(cx).overlay(), Overlay::Settings);
         div()
             .relative()
             .size_full()
@@ -182,10 +196,6 @@ impl AppShell {
                     .w_full()
                     .h(u(STRIP))
                     .overflow_hidden()
-                    // The settings have two halves in two colors. The strip
-                    // above them belongs to the window and to neither. Any
-                    // other screen goes on up to the edge of the window.
-                    .when(in_halves, |this| this.bg(cx.ds().colors.ground_bg.hsla))
                     .child(moves_the_window("shell-strip", window, cx)),
             )
             .child(div().flex_1().min_h(px(0.)).w_full().child(screen))

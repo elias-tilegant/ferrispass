@@ -384,8 +384,8 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if settings::open_beside_the_new_window(None, cx) {
-            return;
+        if self.has_the_new_window() {
+            return settings::open(None, cx);
         }
         if self.entry_draft_blocks_close(cx) {
             return;
@@ -402,8 +402,9 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if settings::open_for_the_vault_in_front(cx) {
-            return;
+        if self.has_the_new_window() {
+            let vault = settings::vault_in_front(self.state.read(cx));
+            return settings::open(vault, cx);
         }
         if self.entry_draft_blocks_close(cx) {
             return;
@@ -461,8 +462,8 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if about::open_beside_the_new_window(cx) {
-            return;
+        if self.has_the_new_window() {
+            return about::open(cx);
         }
         // Every overlay replaces the entry editor, so a draft in it has to
         // be settled first.

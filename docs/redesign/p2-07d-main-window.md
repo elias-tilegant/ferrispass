@@ -191,7 +191,7 @@ The keys that copy, show, change or type an entry do nothing to one in the trash
 
 ## What it does not do yet
 
-These still have their old shape. Settings, a sync conflict, the question about a file that another program has changed and connecting a team vault take the place of the new window, below a strip as high as a title bar that moves the window. Above the settings the strip has the color of the ground.
+These still have their old shape. A sync conflict, the question about a file that another program has changed and connecting a team vault take the place of the new window, below a strip as high as a title bar that moves the window. `the_new_window_draws_nothing_of_the_old_one` holds that nothing else of the old window shows.
 
 A window that was saved smaller than 900 x 600, which the old one allows, opens at that size and in its place.
 
@@ -205,11 +205,11 @@ And these neither window has:
 - what a sync brought: "New" and "Changed" at a row, "3 new" in the head
 - a search through all unlocked vaults at once
 - which vault belongs to a team: every vault has the ring of one's own
-- making a new vault, importing, and joining a team vault
+- importing from another program
 
 Before it can replace the old window it also needs the old screens translated, since German is off until then. What a person can still see in English with the new window:
 
 - the menu bar of the app (`install_app_menus` in `src/app/actions.rs`)
 - what an action says when it fails (`src/ui/errors.rs`, `src/app/state/`, `src/biometric/`, `src/sync/http.rs`), and why Auto-Type did nothing (`src/ui/legacy/shell/auto_type.rs`)
-- the settings, a sync conflict, SharePoint, About and What's New (`src/ui/legacy/screens/`)
+- a sync conflict and SharePoint (`src/ui/legacy/screens/`)
 - the button in the file dialog of macOS
