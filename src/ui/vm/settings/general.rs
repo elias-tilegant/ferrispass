@@ -478,7 +478,7 @@ mod tests {
                 let there = row(UpdateStatus::Idle, Some(&look));
                 assert!(there.about.text.contains("99.1"));
                 assert!(!there.about.text.contains(nothing.as_ref()));
-                assert!(there.name.contains(APP_VERSION));
+                assert!(there.name.contains(&running()));
             });
         }
     }
@@ -556,13 +556,13 @@ mod tests {
                     Trouble::NotReplaced,
                 ] {
                     let row = row(failed(trouble.clone()), None);
-                    assert!(row.about.text.contains(APP_VERSION), "{trouble:?}");
+                    assert!(row.about.text.contains(&running()), "{trouble:?}");
                     assert!(row.name.contains("99.1 "));
                     assert_eq!(actions(&row), [UpdateAction::Again]);
                 }
                 let kept = PathBuf::from("/Applications/.FerrisPass-old");
                 let row = row(failed(Trouble::Unresolved { kept }), None);
-                assert!(!row.about.text.contains(APP_VERSION));
+                assert!(!row.about.text.contains(&running()));
                 assert!(row.about.text.contains("/Applications/.FerrisPass-old"));
                 assert!(row.buttons.is_empty(), "another try would lose the path");
             });
