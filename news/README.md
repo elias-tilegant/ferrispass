@@ -42,4 +42,4 @@ An installed app leaves out what it cannot read, and a row with a condition it d
 
 ## Before 1.0
 
-The row "Saving" in `1.0.0.json` describes work on another branch. If that is not in 1.0, the row goes.
+The row "Two Macs" in `1.0.0.json` describes work on another branch. If that is not in 1.0, the row goes.

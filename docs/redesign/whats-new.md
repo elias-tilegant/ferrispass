@@ -77,7 +77,7 @@ The page is tested in the real main window, with the browser, the clipboard, Git
 
 ## Left before the release
 
-- "Saving" describes what comes from another branch, the differences between two Macs. The row goes if that is not in 1.0.
+- The row "Two Macs" describes what comes from another branch, the differences between two Macs. The row goes if that is not in 1.0.
 - "Jetzt auf Deutsch" in the head after 0.9 is true once German is switched on (`GERMAN_ENABLED`). Until then only the English sentence is shown.
 - `1.0.0.json` gets its date with the version after it.
 - Ferris is not on the page yet. His place is not part of the layout, so nothing moves when he comes.

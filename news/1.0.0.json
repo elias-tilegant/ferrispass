@@ -90,8 +90,8 @@
   "rows": [
     {
       "label": {
-        "de": "Sichern",
-        "en": "Saving"
+        "de": "Zwei Macs",
+        "en": "Two Macs"
       },
       "text": {
         "de": "Änderst du denselben Tresor an zwei Macs, kommt beides zusammen. Hast du an beiden dasselbe Passwort geändert, fragt FerrisPass, welches gilt.",

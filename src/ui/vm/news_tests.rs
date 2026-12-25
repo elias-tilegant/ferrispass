@@ -90,7 +90,7 @@ fn who_comes_from_0_9_reads_what_is_true_for_everybody() {
         ("Öffnen", "Sicherheit öffnen")
     );
     let rows = [
-        "Sichern",
+        "Zwei Macs",
         "Löschen",
         "Versionen",
         "Notfallblatt",
@@ -233,7 +233,7 @@ fn while_everything_is_locked_nothing_is_known_and_nothing_opens() {
     let page = read(Language::German, "1.0.0", Before::Unknown, &[]);
     assert_eq!(
         labels(&page),
-        ["Sichern", "Notfallblatt", "Textgröße", "Neuer Tresor"]
+        ["Zwei Macs", "Notfallblatt", "Textgröße", "Neuer Tresor"]
     );
     assert!(page.rows.iter().all(|row| row.open.is_none()));
     assert!(page.things.iter().all(|thing| thing.button.is_none()));
