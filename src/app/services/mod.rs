@@ -6,16 +6,17 @@
 //! watch on the Mac's lock screen, the next try of a save that failed, the
 //! files of entries that are saved to a disk, the first start, the sign-in to
 //! Microsoft with a code, also the one for a vault that has synced before, the
-//! files the Finder hands over, the launch files, what macOS has allowed
-//! FerrisPass, the command for Terminal, and the menu bar templates in a
-//! process-wide cache. The rules for copying a one-time code, and the clock the
-//! codes are made from, are here too.
+//! first copy of a vault in a cloud, the files the Finder hands over, the launch
+//! files, what macOS has allowed FerrisPass, the command for Terminal, and the
+//! menu bar templates in a process-wide cache. The rules for copying a one-time
+//! code, and the clock the codes are made from, are here too.
 
 pub mod activity;
 pub mod clipboard;
 pub mod copy_clock;
 mod device_code;
 pub mod emergency_sheet;
+pub mod first_copy;
 pub mod first_start;
 pub mod hotkeys;
 pub mod incoming;

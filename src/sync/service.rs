@@ -68,7 +68,7 @@ pub enum ServiceError {
     /// to the file.
     #[error("{0} cannot open the file of this vault in SharePoint or OneDrive")]
     FileRefused(String),
-    #[error("the sync settings of this vault have changed during the sign-in. Try again.")]
+    #[error("the sync settings of this vault have changed meanwhile. Try again.")]
     SettingsChanged,
     #[error("remote vault response did not identify the downloaded revision")]
     MissingRemoteEtag,
@@ -291,44 +291,117 @@ pub fn prepare_icloud_connect(
 /// Publish an already-open local vault to a brand-new iCloud Drive path.
 /// The local vault remains the working copy. If config persistence fails,
 /// remove only the remote whose bytes still match this publication.
+/// [`take_back_from_icloud`] undoes it.
 pub fn publish_icloud_binding(
     local_path: &Path,
     remote_path: &Path,
     local_bytes: &Arc<Vec<u8>>,
-) -> Result<SyncConfig, ServiceError> {
-    if config::load(local_path)?.is_some() {
-        return Err(io_error(
-            local_path,
-            io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "sync configuration already exists for this local vault",
-            ),
-        ));
-    }
-    let remote = icloud::create_remote(remote_path, local_bytes)?;
+) -> Result<SyncConfig, NotCopied> {
+    let has_none = |found: Option<SyncConfig>| match found {
+        Some(_) => Err(already_configured(local_path)),
+        None => Ok(()),
+    };
+    has_none(config::load(local_path).map_err(ServiceError::from)?)?;
+    let remote = icloud::create_remote(remote_path, local_bytes).map_err(|why| match why {
+        ICloudError::Stays { path, why } => NotCopied::CopyStays {
+            why: Box::new(ServiceError::ICloud(*why)),
+            place: path.display().to_string(),
+        },
+        why => ServiceError::from(why).into(),
+    })?;
     let config = SyncConfig::new_icloud(
         local_path.to_path_buf(),
         remote.path.clone(),
         remote.refreshed_bookmark,
         remote.revision.clone(),
     );
-    if let Err(error) = config::save(&config) {
-        if icloud::read(
-            config
-                .remote_bookmark
-                .as_deref()
-                .expect("iCloud config always has bookmark"),
-        )
-        .is_ok_and(|current| current.revision == remote.revision)
-        {
-            let _ = fs::remove_file(&remote.path);
-        }
-        return Err(error.into());
-    }
-    Ok(config)
+    let tied: Result<(), ServiceError> = super::lock::held(super::lock::INTERACTIVE, || {
+        // Another FerrisPass can have connected it meanwhile.
+        has_none(config::load_unlocked(local_path)?)?;
+        Ok(config::write_unlocked(&config)?)
+    })
+    .unwrap_or_else(|reason| Err(ConfigError::from(reason).into()));
+    let Err(why) = tied else {
+        return Ok(config);
+    };
+    Err(match take_back_the_file(&config, &[]) {
+        Ok(()) => why.into(),
+        Err(_) => copy_stays(&config, why),
+    })
 }
 
-/// Why a vault has no copy in OneDrive.
+/// Undoes [`publish_icloud_binding`], which returned `made`, for somebody who
+/// cancels. Only while the copy has what this vault has sent. Otherwise it is in
+/// use already on another Mac. If the vault has other settings by now or none,
+/// only the copy goes.
+///
+/// Not for a vault that has a change of another Mac in it already: what it has
+/// sent is theirs as well then. The app knows that before it merges.
+///
+/// After [`NotCopied::Before`] nothing is undone, and the two are still tied.
+pub fn take_back_from_icloud(made: &SyncConfig) -> Result<(), NotCopied> {
+    super::lock::held(super::lock::INTERACTIVE, || {
+        let vault = &made.local_path;
+        let now = config::load_unlocked(vault).map_err(ServiceError::from)?;
+        let now = now.filter(|now| config::same_relationship(now, made));
+        if let Some(now) = &now {
+            // The app notes no sync here that somebody can still cancel. So the
+            // command line has synced it, perhaps with a change of another Mac.
+            if now.last_etag != made.last_etag {
+                return Err(ServiceError::from(ICloudError::Conflict).into());
+            }
+            config::delete_unlocked(vault).map_err(ServiceError::from)?;
+        }
+        // Its first sync can just have sent what was saved meanwhile. Nobody has
+        // noted that yet, and it is still the file.
+        let sent = read_local(vault).map(|bytes| icloud::revision(&bytes));
+        let sent: Vec<String> = sent.into_iter().collect();
+        let Err(why) = take_back_the_file(made, &sent) else {
+            return Ok(());
+        };
+        Err(match now.map(|now| config::write_unlocked(&now)) {
+            Some(Ok(())) => why.into(),
+            None | Some(Err(_)) => copy_stays(made, why),
+        })
+    })
+    .unwrap_or_else(|reason| Err(ServiceError::from(ConfigError::from(reason)).into()))
+}
+
+/// Undoes the other half of a new copy: the vault does not sync with it any more,
+/// as after [`disconnect`], and the copy stays. If the vault has other settings by
+/// now or none, nothing changes.
+pub fn leave_the_copy(made: &SyncConfig) -> Result<(), StillConnected> {
+    super::lock::held(super::lock::INTERACTIVE, || {
+        let now = config::load_unlocked(&made.local_path)?;
+        match now.filter(|now| config::same_relationship(now, made)) {
+            Some(now) => disconnect_unlocked(&made.local_path, &now),
+            None => Ok(()),
+        }
+    })
+    .unwrap_or_else(|reason| Err(ConfigError::from(reason).into()))
+}
+
+/// `sent` are the versions that came after the first one.
+fn take_back_the_file(made: &SyncConfig, sent: &[String]) -> Result<(), ServiceError> {
+    let bookmark = made.remote_bookmark.as_deref().unwrap_or_default();
+    let path = Path::new(&made.remote_url);
+    for revision in [&made.last_etag].into_iter().chain(sent) {
+        match icloud::take_back(bookmark, path, revision) {
+            Err(ICloudError::Conflict) => {}
+            ended => return Ok(ended?),
+        }
+    }
+    Err(ICloudError::Conflict.into())
+}
+
+fn copy_stays(made: &SyncConfig, why: ServiceError) -> NotCopied {
+    NotCopied::CopyStays {
+        why: Box::new(why),
+        place: made.remote_url.clone(),
+    }
+}
+
+/// Why a vault has no copy in the cloud.
 #[derive(Debug, Error)]
 pub enum NotCopied {
     /// The vault is as it was.
@@ -339,15 +412,45 @@ pub enum NotCopied {
     /// The copy was made, and the settings or the sign-in could not be stored.
     /// The copy was not deleted then, or nobody knows whether it was, or somebody
     /// else can have made it. The vault is as it was.
-    #[error("{why}. The copy can still be in OneDrive, and this vault does not lead to it")]
+    #[error("{why}. The copy can still be there, and this vault does not lead to it")]
     CopyStays {
         why: Box<ServiceError>,
-        web_url: String,
+        /// Its address, or its path in iCloud Drive.
+        place: String,
     },
     /// The copy is there and the vault is tied to it, but without a sign-in: that
     /// could not be stored, and the settings could not be taken back.
-    #[error(transparent)]
-    WithoutSignIn(ServiceError),
+    #[error("{why}")]
+    WithoutSignIn {
+        why: ServiceError,
+        /// The settings.
+        made: Box<SyncConfig>,
+    },
+}
+
+impl NotCopied {
+    /// Whether there is a copy, or can be one.
+    pub fn leaves_something(&self) -> bool {
+        match self {
+            Self::CopyStays { .. } | Self::WithoutSignIn { .. } => true,
+            Self::NotMade(why) => matches!(why, NotMade::NobodyKnows),
+            Self::Before(_) => false,
+        }
+    }
+
+    /// Another FerrisPass has the lock, and nothing was done yet.
+    pub fn is_busy(&self) -> bool {
+        matches!(self, Self::Before(error) if error.is_busy())
+    }
+}
+
+/// `token`, or a new one if it can run out before [`copy_to_onedrive`] is done.
+/// Somebody can have thought for an hour since the sign-in.
+pub fn good_for_a_copy(token: AccessToken) -> Result<AccessToken, ServiceError> {
+    match token.is_near_expiry(Duration::from_secs(5 * 60)) {
+        true => Ok(auth::refresh(&token.refresh_token, None)?),
+        false => Ok(token),
+    }
 }
 
 /// Puts a copy of the vault at `local_path` into the OneDrive of the account that
@@ -395,7 +498,10 @@ pub fn copy_to_onedrive(
     .unwrap_or_else(|reason| Err(PublishFailure::rolled_back(ConfigError::from(reason))));
     match tied {
         Ok(()) => Ok(config),
-        Err(failure) if failure.keep_vault => Err(NotCopied::WithoutSignIn(failure.error)),
+        Err(failure) if failure.keep_vault => Err(NotCopied::WithoutSignIn {
+            why: failure.error,
+            made: Box::new(config),
+        }),
         Err(failure) => {
             // That one can have sent the same vault, and what was found is its
             // copy.
@@ -407,7 +513,7 @@ pub fn copy_to_onedrive(
                 true => failure.error.into(),
                 false => NotCopied::CopyStays {
                     why: Box::new(failure.error),
-                    web_url: copy.web_url,
+                    place: copy.web_url,
                 },
             })
         }
@@ -1068,18 +1174,24 @@ impl StillConnected {
 pub fn disconnect(local_path: &Path) -> Result<(), StillConnected> {
     super::lock::held(super::lock::INTERACTIVE, || {
         match config::load_unlocked(local_path) {
-            Ok(Some(gone)) => {
-                let left = config::others_than(local_path)?;
-                sign_in::let_go(&gone, &left.iter().collect::<Vec<_>>())?;
-            }
-            Ok(None) => return Ok(()),
+            Ok(Some(gone)) => disconnect_unlocked(local_path, &gone),
+            Ok(None) => Ok(()),
             // Damaged ones name no account. They go all the same.
-            Err(ConfigError::Parse(..)) => {}
-            Err(error) => return Err(error.into()),
+            Err(ConfigError::Parse(..)) => {
+                config::delete_unlocked(local_path).map_err(StillConnected::SettingsStay)
+            }
+            Err(error) => Err(error.into()),
         }
-        config::delete_unlocked(local_path).map_err(StillConnected::SettingsStay)
     })
     .unwrap_or_else(|reason| Err(ConfigError::from(reason).into()))
+}
+
+/// `gone` are the settings of the vault at `local_path`. The path inside them can
+/// be another one, so it does not count.
+fn disconnect_unlocked(local_path: &Path, gone: &SyncConfig) -> Result<(), StillConnected> {
+    let left = config::others_than(local_path)?;
+    sign_in::let_go(gone, &left.iter().collect::<Vec<_>>())?;
+    config::delete_unlocked(local_path).map_err(StillConnected::SettingsStay)
 }
 
 /// Wall-clock "now" as Unix seconds, or `None` if the system clock is set
@@ -1104,13 +1216,9 @@ pub fn read_local(path: &Path) -> Result<Vec<u8>, ServiceError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        AccessToken, ConfigError, ConnectResult, PublishFailure, SyncConfig, SyncProvider,
-        TokenError, disconnect, persist_connect_picked, persist_downloaded_vault, sort_kdbx_files,
-        stable_fallback_etag,
-    };
-    use crate::sync::graph::DriveItemHit;
-    use crate::sync::{config, lock, tokens};
+    use super::*;
+    use crate::sync::test_cloud::TestCloud;
+    use crate::sync::{lock, tokens};
 
     /// Another vault can be connected with the same account at that moment. If
     /// it came between the question who else needs the sign-in and the removal,
@@ -1141,6 +1249,136 @@ mod tests {
             assert_eq!(config::load(&vault.local_path).unwrap(), None);
             assert_eq!(keychain.read(account).unwrap().as_deref(), stays);
         }
+    }
+
+    struct Copied {
+        folder: tempfile::TempDir,
+        cloud: TestCloud,
+    }
+
+    impl Copied {
+        fn new() -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            fs::write(folder.path().join("Haus.kdbx"), "ours").unwrap();
+            let cloud = TestCloud::with(Vec::new());
+            Self { folder, cloud }
+        }
+
+        fn vault(&self) -> PathBuf {
+            self.folder.path().join("Haus.kdbx")
+        }
+
+        fn publish(&self) -> Result<SyncConfig, NotCopied> {
+            let bytes = Arc::new(fs::read(self.vault()).unwrap());
+            publish_icloud_binding(&self.vault(), Path::new("/drive/Haus.kdbx"), &bytes)
+        }
+
+        fn settings(&self) -> Option<SyncConfig> {
+            config::load(&self.vault()).unwrap()
+        }
+    }
+
+    /// Whoever cancels has everything as it was. If the copy is in use by then,
+    /// the two stay tied.
+    #[test]
+    fn a_copy_in_icloud_drive_can_be_taken_back() {
+        let app = Copied::new();
+        let made = app.publish().unwrap();
+        assert_eq!(app.cloud.copy(), b"ours");
+        assert_eq!(app.settings().as_ref(), Some(&made));
+
+        app.cloud.put(b"from another Mac".to_vec());
+        let before = lock::holds();
+        let error = take_back_from_icloud(&made).unwrap_err();
+        assert_eq!(lock::holds() - before, 1);
+        let is_in_use = |error: &NotCopied| {
+            let NotCopied::Before(ServiceError::ICloud(why)) = error else {
+                return false;
+            };
+            matches!(why, ICloudError::Conflict)
+        };
+        assert!(is_in_use(&error));
+        assert_eq!(app.settings().as_ref(), Some(&made));
+        assert_eq!(app.cloud.copy(), b"from another Mac");
+
+        app.cloud.put(b"ours".to_vec());
+        app.cloud.go_online(false);
+        let error = take_back_from_icloud(&made).unwrap_err();
+        assert!(matches!(error, NotCopied::Before(_)));
+        assert_eq!(app.settings().as_ref(), Some(&made));
+
+        app.cloud.go_online(true);
+        take_back_from_icloud(&made).unwrap();
+        assert_eq!((app.settings(), app.cloud.copy()), (None, Vec::new()));
+        assert_eq!(fs::read(app.vault()).unwrap(), b"ours");
+
+        // The command line has synced the two meanwhile, and nobody knows with
+        // whose changes.
+        let made = app.publish().unwrap();
+        app.cloud.put(b"merged".to_vec());
+        fs::write(app.vault(), "merged").unwrap();
+        let noted = SyncConfig {
+            last_etag: icloud::revision(b"merged"),
+            ..made.clone()
+        };
+        config::save(&noted).unwrap();
+        assert!(is_in_use(&take_back_from_icloud(&made).unwrap_err()));
+        assert_eq!(app.settings(), Some(noted));
+        assert_eq!(app.cloud.copy(), b"merged");
+        app.cloud.put(Vec::new());
+        config::delete(&app.vault()).unwrap();
+        fs::write(app.vault(), "ours").unwrap();
+
+        // Its own first sync has sent what was saved meanwhile.
+        let made = app.publish().unwrap();
+        app.cloud.put(b"not noted yet".to_vec());
+        fs::write(app.vault(), "not noted yet").unwrap();
+        take_back_from_icloud(&made).unwrap();
+        assert_eq!((app.settings(), app.cloud.copy()), (None, Vec::new()));
+        fs::write(app.vault(), "ours").unwrap();
+
+        // Somebody has disconnected it meanwhile, or connected it with something
+        // else. The copy goes all the same, or the error says where it is.
+        let theirs = SyncConfig::new_icloud(
+            app.vault(),
+            "/drive/theirs.kdbx".into(),
+            "theirs".into(),
+            "theirs".into(),
+        );
+        for settings in [None, Some(theirs)] {
+            let made = app.publish().unwrap();
+            config::delete(&app.vault()).unwrap();
+            if let Some(settings) = &settings {
+                config::save(settings).unwrap();
+            }
+            app.cloud.go_online(false);
+            let error = take_back_from_icloud(&made).unwrap_err();
+            assert!(matches!(error, NotCopied::CopyStays { .. }));
+            app.cloud.go_online(true);
+            take_back_from_icloud(&made).unwrap();
+            assert_eq!((app.settings(), app.cloud.copy()), (settings, Vec::new()));
+            config::delete(&app.vault()).unwrap();
+        }
+    }
+
+    /// Another FerrisPass connects the vault while this one makes the copy.
+    #[test]
+    fn a_copy_that_comes_too_late_goes_again() {
+        let app = Copied::new();
+        let theirs = SyncConfig::new_icloud(
+            app.vault(),
+            "/drive/theirs.kdbx".into(),
+            "theirs".into(),
+            "theirs".into(),
+        );
+        let connects = theirs.clone();
+        app.cloud
+            .before_it_answers(move || config::save(&connects).unwrap());
+        let error = app.publish().unwrap_err();
+        assert!(matches!(error, NotCopied::Before(_)));
+        assert_eq!(app.settings(), Some(theirs));
+        assert!(app.cloud.copy().is_empty(), "nothing leads to it");
+        config::delete(&app.vault()).unwrap();
     }
 
     /// A place that has a record is free only for the vault the record is

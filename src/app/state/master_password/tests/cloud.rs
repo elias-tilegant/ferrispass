@@ -697,7 +697,7 @@ fn a_first_copy_has_the_key_that_was_sent(cx: &mut TestAppContext) {
         cx.run_until_parked();
         assert!(app.session_has(&file, NEW, cx));
         assert!(app.state.read_with(cx, |state, _| {
-            state.has_sync_binding_for(&file.path) && state.connecting.is_none()
+            state.has_sync_binding_for(&file.path) && state.copies.is_empty()
         }));
         let opens = |password| {
             Database::parse(&cloud.copy(), DatabaseKey::new().with_password(password)).is_ok()
@@ -719,30 +719,39 @@ fn a_first_copy_has_the_key_that_was_sent(cx: &mut TestAppContext) {
 #[gpui::test]
 fn no_first_copy_leaves_no_old_key(cx: &mut TestAppContext) {
     // Also at the second try, after one that has failed.
-    for (cancelled, before) in [
-        (true, SyncStatus::Disconnected),
-        (false, SyncStatus::Disconnected),
-        (true, SyncStatus::Failed("no".into())),
-        (false, SyncStatus::Failed("no".into())),
+    for (cancelled, was_there, before) in [
+        (true, false, SyncStatus::Disconnected),
+        (false, false, SyncStatus::Disconnected),
+        (true, false, SyncStatus::Failed("no".into())),
+        (false, false, SyncStatus::Failed("no".into())),
+        (true, true, SyncStatus::Disconnected),
     ] {
         let app = bench(cx);
         let file = app.open("personal.kdbx", cx);
-        let (session, operation) = app.state.update(cx, |state, _| {
+        let (session, copy) = app.state.update(cx, |state, _| {
             state.sync_status = before;
-            let operation = state.connect_operations.advance();
-            state.connecting = Some((file.path.clone(), operation));
-            (state.sync_session_for(&file.path), operation)
+            let (copy, _) = state.a_copy_begins(&file.path);
+            (state.vault_session_id_for(&file.path), copy)
         });
         app.change(&file, cx);
         assert_eq!(former_keys(&app, &file, cx), 1, "it may be there");
-        app.state.update(cx, |state, _| {
+        app.state.update(cx, |state, cx| {
             if cancelled {
-                state.unwind_connect_flow();
+                state.cancel_the_copy(copy, cx);
             }
             let error = crate::sync::service::ServiceError::LocalVault("no".into());
-            let session = session.expect("unlocked");
-            state.apply_icloud_publish_result(&file.path, session, operation, Err(error));
+            let none = String::new();
+            let binding = SyncBinding {
+                config: SyncConfig::new_icloud(file.path.clone(), "/".into(), none.clone(), none),
+                access_token: AccessToken::provider_placeholder(),
+            };
+            let made = match was_there {
+                true => Ok(Some((binding, KeyNumber::default()))),
+                false => Err(error.into()),
+            };
+            state.copy_came(copy, session.expect("unlocked"), made, cx);
         });
+        cx.run_until_parked();
         assert_eq!(former_keys(&app, &file, cx), 0, "cancelled: {cancelled}");
     }
 }

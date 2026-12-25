@@ -7,6 +7,7 @@
 use super::*;
 use crate::app::confirmed::SignInTarget;
 use crate::domain::VaultGroup;
+use gpui::TestAppContext;
 use keepass::{Database, db::fields};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -47,54 +48,35 @@ fn conflict_state_debug_omits_databases_and_remote_revision() {
     assert!(rendered.contains("base_generation: 7"));
 }
 
-#[test]
-fn connect_operation_gate_rejects_stale_publication() {
+#[gpui::test]
+async fn connect_operation_gate_rejects_stale_publication() {
     let gate = ConnectOperationGate::default();
     let stale = gate.advance();
     let current = gate.advance();
 
-    assert_eq!(gate.commit_if_current(stale, || "stale"), None);
-    assert_eq!(
-        gate.commit_if_current(current, || "current"),
-        Some("current")
-    );
+    assert_eq!(gate.commit_if_current(stale, || "stale").await, None);
+    let published = gate.commit_if_current(current, || "current").await;
+    assert_eq!(published, Some("current"));
 }
 
-#[test]
-fn connect_operation_gate_orders_cleanup_before_new_publication() {
+#[gpui::test(iterations = 8)]
+fn connect_operation_gate_orders_cleanup_before_new_publication(cx: &mut TestAppContext) {
     let gate = ConnectOperationGate::default();
     let first = gate.reserve_cleanup();
     let second = gate.reserve_cleanup();
     let current = gate.advance();
-    let worker_gate = gate.clone();
     let events = Arc::new(Mutex::new(Vec::new()));
-    let worker_events = Arc::clone(&events);
-    let (started_tx, started_rx) = std::sync::mpsc::channel();
-    let (done_tx, done_rx) = std::sync::mpsc::channel();
-    let worker = std::thread::spawn(move || {
-        started_tx.send(()).expect("started");
-        let result = worker_gate.commit_if_current(current, || {
-            worker_events.lock().expect("events").push("publication");
-            "published"
-        });
-        done_tx.send(result).expect("result");
-    });
-
-    started_rx.recv().expect("worker started");
-    first.run(|| {
-        events.lock().expect("events").push("cleanup-1");
-    });
-    second.run(|| {
-        events.lock().expect("events").push("cleanup-2");
-    });
-
-    assert_eq!(
-        done_rx
-            .recv_timeout(std::time::Duration::from_secs(1))
-            .expect("publication unblocked"),
-        Some("published")
-    );
-    worker.join().expect("worker joined");
+    let (publisher, log) = (gate.clone(), events.clone());
+    cx.background_spawn(async move {
+        let publish = || log.lock().expect("events").push("publication");
+        publisher.commit_if_current(current, publish).await
+    })
+    .detach();
+    for (cleanup, name) in [(first, "cleanup-1"), (second, "cleanup-2")] {
+        cx.run_until_parked();
+        cleanup.run(|| events.lock().expect("events").push(name));
+    }
+    cx.run_until_parked();
     assert_eq!(
         *events.lock().expect("events"),
         ["cleanup-1", "cleanup-2", "publication"]
@@ -103,21 +85,54 @@ fn connect_operation_gate_orders_cleanup_before_new_publication() {
 
 /// A task can be dropped before it ran. What it had reserved would otherwise
 /// hold up every connection until the next launch.
-#[test]
-fn a_cleanup_that_never_runs_holds_up_no_publication() {
+#[gpui::test]
+fn a_cleanup_that_never_runs_holds_up_no_publication(cx: &mut TestAppContext) {
     let gate = ConnectOperationGate::default();
     let cleanup = gate.reserve_cleanup();
     let current = gate.advance();
-    let (done_tx, done_rx) = std::sync::mpsc::channel();
     let publisher = gate.clone();
-    std::thread::spawn(move || {
-        let _ = done_tx.send(publisher.commit_if_current(current, || "published"));
-    });
-    let waits = done_rx.recv_timeout(std::time::Duration::from_millis(50));
-    assert!(waits.is_err(), "it waits for the cleanup");
+    let published =
+        cx.background_spawn(async move { publisher.commit_if_current(current, || ()).await });
+    cx.run_until_parked();
+    assert!(!published.is_ready(), "it waits for the cleanup");
     drop(cleanup);
-    let published = done_rx.recv_timeout(std::time::Duration::from_secs(5));
-    assert_eq!(published.expect("it goes on"), Some("published"));
+    cx.run_until_parked();
+    assert!(published.is_ready());
+}
+
+/// The task can be dropped on the main thread, while a whole vault is being sent
+/// in the background.
+#[test]
+fn a_cleanup_that_never_runs_waits_for_no_upload() {
+    let gate = ConnectOperationGate::default();
+    let cleanup = gate.reserve_cleanup();
+    let _is_being_sent = unpoisoned(&gate.inner.commit);
+    let (done, is_done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        drop(cleanup);
+        let _ = done.send(());
+    });
+    let waited = is_done.recv_timeout(std::time::Duration::from_secs(5));
+    assert!(waited.is_ok(), "it waits for the upload");
+}
+
+/// Its own cleanup waits for its end, so it must not wait for that.
+#[gpui::test]
+fn what_nobody_wants_any_more_waits_for_no_cleanup(cx: &mut TestAppContext) {
+    let gate = ConnectOperationGate::default();
+    let is_wanted = Arc::new(AtomicBool::new(true));
+    let another = gate.reserve_cleanup();
+    let (publisher, wanted) = (gate.clone(), is_wanted.clone());
+    let published = cx.background_spawn(async move {
+        let is_wanted = || wanted.load(Ordering::Acquire);
+        publisher.commit_if(is_wanted, || ()).await
+    });
+    cx.run_until_parked();
+    is_wanted.store(false, Ordering::Release);
+    let _its_own = gate.reserve_cleanup();
+    drop(another);
+    cx.run_until_parked();
+    assert!(published.is_ready());
 }
 
 #[test]
@@ -580,18 +595,22 @@ fn stale_sync_callback_cannot_mutate_reopened_same_path_binding() {
 /// publish that finished after the user pressed Cmd+O installed vault
 /// A's binding on vault B, and B's next save uploaded its own bytes over
 /// A's remote file.
-#[test]
-fn a_binding_for_a_parked_vault_never_lands_on_the_active_one() {
-    let mut state = AppState::default();
+#[gpui::test]
+fn a_binding_for_a_parked_vault_never_lands_on_the_active_one(cx: &mut TestAppContext) {
+    let state = cx.new(|_| AppState::default());
+    state.update(cx, a_parked_vault_gets_its_binding);
+}
+
+fn a_parked_vault_gets_its_binding(state: &mut AppState, cx: &mut Context<AppState>) {
     let published = PathBuf::from("/tmp/published.kdbx");
     let switched_to = PathBuf::from("/tmp/switched-to.kdbx");
 
-    fresh_open(&mut state, published.clone(), "pw-a");
+    fresh_open(state, published.clone(), "pw-a");
     let publishing_session = state.active_vault_session_id.expect("session a");
-    let generation = state.connect_operations.advance();
+    let (copy, _) = state.a_copy_begins(&published);
     state.park_active();
 
-    fresh_open(&mut state, switched_to.clone(), "pw-b");
+    fresh_open(state, switched_to.clone(), "pw-b");
     state.sync = Some(fake_binding_for(
         "b@example.invalid",
         switched_to.clone(),
@@ -601,21 +620,16 @@ fn a_binding_for_a_parked_vault_never_lands_on_the_active_one() {
     // Its screen is still open over the vault that came to the front.
     state.connect_flow = Some(ConnectFlow::ICloudTransferring {
         message: String::new(),
-        publishes: true,
+        publishes: Some(copy),
     });
     state.overlay = Overlay::Connect;
 
     // The production callback body, not the routing helper it calls: a
     // regression that writes `state.sync` directly has to fail here.
-    state.apply_icloud_publish_result(
-        &published,
-        sync_session_of(publishing_session),
-        generation,
-        Ok(Some((
-            fake_binding_for("a@example.invalid", published.clone(), "item-a").config,
-            KeyNumber::default(),
-        ))),
-    );
+    let binding = fake_binding_for("a@example.invalid", published.clone(), "item-a");
+    let made = Ok(Some((binding, KeyNumber::default())));
+    let copied = state.copy_came(copy, publishing_session, made, cx);
+    state.say_what_became_of_the_copy(&published, copy, copied);
 
     assert_eq!(
         state
@@ -652,7 +666,7 @@ fn an_offer_to_connect_goes_with_its_vault() {
         (
             Some(ConnectFlow::ICloudTransferring {
                 message: String::new(),
-                publishes: true,
+                publishes: Some(CopyNumber::next()),
             }),
             false,
         ),
@@ -673,31 +687,41 @@ fn an_offer_to_connect_goes_with_its_vault() {
 
 /// Whoever gives up a new sign-in or a first copy gives it up for its vault,
 /// also if another one is in front by now.
-#[test]
-fn a_connection_given_up_is_over_in_its_vault() {
-    for signs_in in [true, false] {
-        let mut state = AppState::default();
-        let first = PathBuf::from("/tmp/first.kdbx");
-        fresh_open(&mut state, first.clone(), "pw-a");
-        if signs_in {
-            let binding = fake_binding_for("a@example.invalid", first.clone(), "item-a");
-            state.reconnect_target = Some(binding.config);
-        } else {
-            let operation = state.connect_operations.advance();
-            state.connecting = Some((first.clone(), operation));
+#[gpui::test]
+fn a_connection_given_up_is_over_in_its_vault(cx: &mut TestAppContext) {
+    let state = cx.new(|_| AppState::default());
+    state.update(cx, |state, cx| {
+        for signs_in in [true, false] {
+            *state = AppState::default();
+            it_is_over_in_its_vault(state, signs_in, cx);
         }
+    });
+}
+
+fn it_is_over_in_its_vault(state: &mut AppState, signs_in: bool, cx: &mut Context<AppState>) {
+    let first = PathBuf::from("/tmp/first.kdbx");
+    fresh_open(state, first.clone(), "pw-a");
+    if signs_in {
+        let binding = fake_binding_for("a@example.invalid", first.clone(), "item-a");
+        state.reconnect_target = Some(binding.config);
         state.sync_status = SyncStatus::Connecting;
-        state.park_active();
-        fresh_open(&mut state, PathBuf::from("/tmp/second.kdbx"), "pw-b");
-        state.unwind_connect_flow();
-        let status = &state.parked[&first].sync_status;
-        let is_as_before = match status {
-            SyncStatus::Reconnect { .. } => signs_in,
-            SyncStatus::Disconnected => !signs_in,
-            _ => false,
-        };
-        assert!(is_as_before, "{status:?}");
+    } else {
+        let (copy, _) = state.a_copy_begins(&first);
+        state.connect_flow = Some(ConnectFlow::ICloudTransferring {
+            message: String::new(),
+            publishes: Some(copy),
+        });
     }
+    state.park_active();
+    fresh_open(state, PathBuf::from("/tmp/second.kdbx"), "pw-b");
+    state.unwind_connect_flow(cx);
+    let status = &state.parked[&first].sync_status;
+    let is_as_before = match status {
+        SyncStatus::Reconnect { .. } => signs_in,
+        SyncStatus::Disconnected => !signs_in,
+        _ => false,
+    };
+    assert!(is_as_before, "{status:?}");
 }
 
 /// Publishing writes the file but runs no revision check, so the vault is

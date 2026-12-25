@@ -31,9 +31,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{
-    Arc, Condvar, Mutex,
+    Arc, Mutex,
     atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
+use std::task::{Poll, Waker};
 use std::time::{Duration, SystemTime};
 use zeroize::Zeroizing;
 
@@ -45,7 +46,9 @@ mod browse;
 mod changed_file;
 mod connect;
 pub(crate) use beside::Fetching;
-pub(crate) use connect::Fetched;
+pub use connect::CopyNumber;
+use connect::CopyOnItsWay;
+pub(crate) use connect::{Copied, Fetched, FirstSync};
 mod editor;
 mod failed_saves;
 mod health;
@@ -153,9 +156,17 @@ struct ConnectOperationGate {
 #[derive(Debug, Default)]
 struct ConnectOperationGateInner {
     generation: AtomicU64,
-    cleanup_pending: AtomicUsize,
+    /// Held for as long as something is written, and a whole vault can be sent
+    /// meanwhile. So only the background waits for it.
     commit: Mutex<()>,
-    cleanup_finished: Condvar,
+    /// Has a lock of its own, which nobody holds for longer than a moment.
+    cleanups: Mutex<Cleanups>,
+}
+
+#[derive(Debug, Default)]
+struct Cleanups {
+    pending: usize,
+    waiting: Vec<Waker>,
 }
 
 impl ConnectOperationGate {
@@ -173,62 +184,79 @@ impl ConnectOperationGate {
 
     /// Serialize the irreversible publication phase with cancellation.
     /// Network preparation stays outside this lock.
-    fn commit_if_current<T>(&self, generation: u64, commit: impl FnOnce() -> T) -> Option<T> {
-        let mut commit_guard = self
-            .inner
-            .commit
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        while self.inner.cleanup_pending.load(Ordering::Acquire) != 0 {
-            commit_guard = self
-                .inner
-                .cleanup_finished
-                .wait(commit_guard)
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+    async fn commit_if_current<T>(&self, generation: u64, commit: impl FnOnce() -> T) -> Option<T> {
+        self.commit_if(|| self.is_current(generation), commit).await
+    }
+
+    /// The same for something that knows by itself whether it `is_wanted`. What
+    /// nobody wants any more waits for no cleanup.
+    async fn commit_if<T>(
+        &self,
+        is_wanted: impl Fn() -> bool,
+        commit: impl FnOnce() -> T,
+    ) -> Option<T> {
+        loop {
+            std::future::poll_fn(|cx| self.cleaned_up(&is_wanted, cx)).await;
+            let _commit = unpoisoned(&self.inner.commit);
+            if !is_wanted() {
+                return None;
+            }
+            // One can have been reserved while this waited for the lock.
+            if unpoisoned(&self.inner.cleanups).pending == 0 {
+                return Some(commit());
+            }
         }
-        self.is_current(generation).then(commit)
+    }
+
+    fn cleaned_up(&self, is_wanted: impl Fn() -> bool, cx: &std::task::Context<'_>) -> Poll<()> {
+        let mut cleanups = unpoisoned(&self.inner.cleanups);
+        if cleanups.pending == 0 || !is_wanted() {
+            return Poll::Ready(());
+        }
+        cleanups.waiting.push(cx.waker().clone());
+        Poll::Pending
     }
 
     /// Reserve cleanup before returning to the event loop. Newer publication
-    /// waits until the matching cleanup has finished.
+    /// waits until the matching cleanup has finished. Older ones go on, unless
+    /// somebody ends them with [`Self::advance`].
     fn reserve_cleanup(&self) -> ReservedCleanup {
-        self.advance();
-        self.inner.cleanup_pending.fetch_add(1, Ordering::AcqRel);
+        unpoisoned(&self.inner.cleanups).pending += 1;
         ReservedCleanup(self.clone())
     }
 }
 
+fn unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// The place of a cleanup that newer publications wait for. It is given back
-/// when this goes, so a task that is dropped before it ran holds up nobody.
+/// when this goes, so a task that is dropped before it ran holds up nobody. That
+/// can be on the main thread, and it waits for nothing there.
 #[must_use]
+#[derive(Debug)]
 struct ReservedCleanup(ConnectOperationGate);
 
 impl ReservedCleanup {
     fn run<T>(self, operation: impl FnOnce() -> T) -> T {
-        let _commit = self
-            .0
-            .inner
-            .commit
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _commit = unpoisoned(&self.0.inner.commit);
         operation()
-        // The lock goes first and the place after it, which takes the lock
-        // again. No publication comes in between, since the place still
-        // counts.
+        // The lock goes first and the place after it. No publication comes in
+        // between, since the place still counts.
     }
 }
 
 impl Drop for ReservedCleanup {
     fn drop(&mut self) {
-        let inner = &self.0.inner;
-        // With the lock, or a publication that is just about to wait would
-        // miss the call.
-        let _commit = inner
-            .commit
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        inner.cleanup_pending.fetch_sub(1, Ordering::AcqRel);
-        inner.cleanup_finished.notify_all();
+        let mut cleanups = unpoisoned(&self.0.inner.cleanups);
+        cleanups.pending -= 1;
+        // All of them, also while others are pending: something can be given up
+        // by now and has to hear of it.
+        let waiting = std::mem::take(&mut cleanups.waiting);
+        drop(cleanups);
+        waiting.into_iter().for_each(Waker::wake);
     }
 }
 
@@ -363,9 +391,13 @@ pub struct AppState {
     /// Cancels stale async Connect callbacks and orders persistent publication
     /// against cleanup without blocking the UI thread.
     connect_operations: ConnectOperationGate,
-    /// The vault whose new sign-in or first copy in iCloud Drive was started
-    /// last, and with which of the operations.
+    /// The vault whose new sign-in is being written, and with which of the
+    /// operations.
     connecting: Option<(PathBuf, u64)>,
+    /// The first copies that are on their way. See [`CopyOnItsWay`].
+    copies: Vec<CopyOnItsWay>,
+    /// The vaults whose sync settings are being deleted.
+    being_disconnected: Vec<PathBuf>,
     /// SharePoint binding created by the Connect flow for a vault that has
     /// been downloaded locally but not unlocked yet. Installed only after
     /// the matching vault unlock succeeds so the previously-active vault's
@@ -804,6 +836,8 @@ impl Default for AppState {
             connect_flow: None,
             connect_operations: ConnectOperationGate::default(),
             connecting: None,
+            copies: Vec::new(),
+            being_disconnected: Vec::new(),
             pending_sync: None,
             reconnect_target: None,
             recents: Vec::new(),
@@ -1119,7 +1153,11 @@ pub enum ConnectFlow {
     /// User picked a file; downloading + persisting config.
     Downloading,
     /// Coordinated iCloud download/publication is running.
-    ICloudTransferring { message: String, publishes: bool },
+    ICloudTransferring {
+        message: String,
+        /// The first copy of a vault that this is about. `None` for a new vault.
+        publishes: Option<CopyNumber>,
+    },
     /// Anything went wrong before we hit the unlock screen. Carries a
     /// human-readable message for the UI.
     Failed(String),

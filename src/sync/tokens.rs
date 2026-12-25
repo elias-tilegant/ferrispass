@@ -126,7 +126,7 @@ pub(crate) mod fake {
     use super::TokenError;
 
     /// What macOS does with one entry instead of what it was asked for.
-    #[derive(Clone, Copy, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum Odd {
         /// Somebody pressed "Deny" when macOS asked.
         Refuses,
