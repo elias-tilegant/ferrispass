@@ -51,6 +51,7 @@ use gpui_component::Icon;
 use gpui_component::input::InputState;
 use zeroize::Zeroizing;
 
+use crate::about;
 use crate::main_window::{self, Scene};
 use crate::news;
 use crate::settings;
@@ -113,6 +114,7 @@ pub enum Page {
     Settings,
     FirstStart,
     FirstStartShared,
+    About,
     Glyphs,
     StatusShapes,
     KitGlyphs,
@@ -152,6 +154,7 @@ impl Page {
         Page::Settings,
         Page::FirstStart,
         Page::FirstStartShared,
+        Page::About,
         Page::Glyphs,
         Page::StatusShapes,
         Page::KitGlyphs,
@@ -191,6 +194,7 @@ impl Page {
             Page::Settings => "Settings parts",
             Page::FirstStart => "First start, a vault of one's own",
             Page::FirstStartShared => "First start, a shared vault",
+            Page::About => "About FerrisPass",
             Page::Glyphs => "glyphs",
             Page::StatusShapes => "status shapes",
             Page::KitGlyphs => "Kit glyphs",
@@ -229,6 +233,7 @@ impl Page {
             Page::Security => &["security"],
             Page::Settings => &["settings"],
             Page::FirstStart | Page::FirstStartShared => &["start"],
+            Page::About => &["about"],
             Page::Glyphs | Page::StatusShapes | Page::KitGlyphs => &[],
         }
     }
@@ -283,6 +288,7 @@ impl Page {
             Page::Settings => "gallery-settings",
             Page::FirstStart => "gallery-first-start",
             Page::FirstStartShared => "gallery-first-start-shared",
+            Page::About => "gallery-about",
             Page::Glyphs => "gallery-glyphs",
             Page::StatusShapes => "gallery-status-shapes",
             Page::KitGlyphs => "gallery-kit-glyphs",
@@ -324,6 +330,7 @@ pub struct Samples {
     settings: settings::Samples,
     /// The same for the pages of the first start.
     pub start: start::Samples,
+    about: about::Samples,
     /// What the lock screen on the page "Ferris" shows, and how many vaults
     /// were made there.
     night: Night,
@@ -363,6 +370,7 @@ impl Samples {
             news: news::Samples::new(),
             settings: settings::Samples::new(cx),
             start: start::Samples::new(window, cx),
+            about: about::Samples::new(),
             night: Night::default(),
             new_vaults: Rc::default(),
         };
@@ -435,6 +443,7 @@ pub fn page(page: Page, samples: &Samples, cx: &App) -> AnyElement {
         Page::Settings => settings::page(&samples.settings, cx),
         Page::FirstStart => start::page(&samples.start, start::MAKE, cx),
         Page::FirstStartShared => start::page(&samples.start, start::JOIN, cx),
+        Page::About => about::page(&samples.about),
         Page::Glyphs => glyphs(cx),
         Page::StatusShapes => status_shapes(cx),
         Page::KitGlyphs => kit_glyph_page(samples, cx),

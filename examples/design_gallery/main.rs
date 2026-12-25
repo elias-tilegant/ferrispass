@@ -12,6 +12,7 @@
 //! `docs/redesign/p1a-30-design-gallery.md` says what each page shows and
 //! how to switch the mode, the text size and the language.
 
+mod about;
 mod gallery;
 mod main_window;
 mod news;
