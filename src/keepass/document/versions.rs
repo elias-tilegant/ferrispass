@@ -377,7 +377,12 @@ impl VaultDocument {
             .map(|(name, file)| (name.to_string(), file.data.clone()))
             .collect();
         let version = Entry::clone(&version);
-        let changed_at = next_change_time(entry.times.last_modification);
+        // Later than the versions too. One can be newer than the entry, and it
+        // would be there twice if the entry got its time with all it holds.
+        let versions = entry.history.iter().flat_map(|it| it.get_entries());
+        let times = versions.map(|version| version.times.last_modification);
+        let after_the_entry = next_change_time(entry.times.last_modification);
+        let changed_at = times.map(next_change_time).fold(after_the_entry, Ord::max);
 
         if new_password {
             self.strengths.forget(id);

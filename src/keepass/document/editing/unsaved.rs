@@ -610,8 +610,10 @@ impl Unsaved {
         let mut new = now.iter().zip(&places).filter(|(_, at)| at.is_none());
         let has_become_one = new.any(|(version, _)| is_the_try(version));
         let mut before = before.filter(|_| has_become_one);
+        // One that has no date any more is an older one that says the same.
+        let time = before.and_then(|before| before.times.last_modification);
         let is_made = |it: &&mut Earlier| {
-            let mut with = it.with.iter();
+            let mut with = it.with.iter().filter(|with| with.time() == time);
             it.without.is_empty() && with.any(|with| Self::is_the_entry(before, with))
         };
         if let Some(made) = known.iter_mut().find(is_made) {

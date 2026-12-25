@@ -3331,6 +3331,33 @@ fn a_version_there_was_already_is_none_of_the_entry_now() {
     bench.no_two_states_have_one_time();
 }
 
+/// A password from before was typed again, and the try has lost a merge that
+/// somebody had to decide. Then the entry gets that password from elsewhere as
+/// well, and the next one. So it becomes a version, and that is not the one
+/// that has lost: it has a time, and stands before all the others.
+#[test]
+fn a_try_that_lost_is_not_the_version_that_says_the_same() {
+    let mut bench = Bench::with_versions(&["b"], 9);
+    let mut editing = bench.doc.edit_entry(&bench.entry).expect("the entry");
+    bench.save(&mut editing, "in the file");
+    let mut merged = Database::clone(&bench.doc.database);
+    let id = bench.doc.entry_id(&bench.entry).expect("the entry");
+    let mut entry = merged.entry_mut(id).expect("the entry");
+    let mut lost = Entry::clone(&entry);
+    lost.times.last_modification = Some(Times::epoch());
+    random::add_version(&mut entry.history, lost);
+    entry.set_protected(fields::PASSWORD, "theirs");
+    let merged = DecodedDatabase::new(merged, bench.doc.known_icons());
+    bench.doc.replace_database(merged);
+    for password in ["in the file", "c"] {
+        bench.elsewhere(|it| it.password = Zeroizing::new(password.into()));
+    }
+    bench.give_up(&mut editing);
+    let earlier = ["in the file", "theirs", "b", "in the file"];
+    assert!(bench.earlier() == earlier);
+    bench.no_two_states_have_one_time();
+}
+
 /// The vault gets its number back only if the entry is what it was, to the
 /// last version. Two versions that have changed places are as many as before.
 #[test]

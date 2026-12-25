@@ -11,6 +11,7 @@ use keepass::db::{
 };
 use proptest::prelude::*;
 
+use super::super::clock::{self, stopped::Clock};
 use super::super::open_steps::OpenSince;
 use super::*;
 use crate::keepass::repository::snapshot_from_database;
@@ -634,6 +635,28 @@ fn it_is_the_newest_change_of_the_entry() {
     assert_eq!(bring_back(&mut document, &id, 0), BroughtBack::Done);
     let changed = document.entry_times()[&id].changed_at.expect("a time");
     assert!(changed > ahead.and_utc());
+}
+
+/// After an edit was given up, for one, an entry can be older than one of its
+/// versions. With the time of that and all it holds, the entry would be the
+/// same version once more. A time that nobody believes moves nothing.
+#[test]
+fn it_never_has_the_time_of_a_version() {
+    let _clock = Clock::stop();
+    let ahead = |seconds| clock::now() + chrono::TimeDelta::seconds(seconds);
+    for (version, entry, expected) in [(0, -9, 1), (2, -9, 3), (90_000_000, 3, 4)] {
+        let (mut document, id) = grown(&[|entry| entry.set_protected(fields::PASSWORD, "pw-two")]);
+        edit(&mut document, &id, |it| {
+            it.times.last_modification = Some(ahead(entry));
+            let earlier = it.history.take().expect("a history");
+            let mut then = earlier.get_entries()[0].clone();
+            then.times.last_modification = Some(ahead(version));
+            it.history = Some(history::history_of(vec![then]));
+        });
+        assert_eq!(bring_back(&mut document, &id, 0), BroughtBack::Done);
+        let changed = document.entry_times()[&id].changed_at.expect("a time");
+        assert_eq!(changed, ahead(expected).and_utc());
+    }
 }
 
 /// A version knows the folder it was in, and that can be gone.
