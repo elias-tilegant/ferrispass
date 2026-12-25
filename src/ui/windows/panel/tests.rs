@@ -571,6 +571,7 @@ fn group_of(model: &PanelVm, window: &mut Window, cx: &mut App) -> SearchGroup {
         &model.bar(Default::default()),
         CopyThread::new("thread", ThreadState::Idle),
         &WeakEntity::new_invalid(),
+        cx.ds().colors.bg_surface.hsla,
     )
 }
 

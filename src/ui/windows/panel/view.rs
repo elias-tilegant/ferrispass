@@ -1353,7 +1353,8 @@ impl PanelView {
         let this = cx.entity().downgrade();
         let (group, shown, missing, actions) = {
             let vm = self.vm.read(cx);
-            let group = search_group(vm, &self.search, vault, &bar, thread, &this);
+            let surface = colors.bg_surface.hsla;
+            let group = search_group(vm, &self.search, vault, &bar, thread, &this, surface);
             (
                 group,
                 vm.preview(),

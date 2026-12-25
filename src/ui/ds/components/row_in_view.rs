@@ -4,8 +4,8 @@
 //! acts on has been on screen, whole, for a moment. The list knows where its
 //! rows are, so it says so here, once for every frame it paints: since when
 //! the selected row has been inside the list's window with its top and its
-//! bottom edge. A row that is cut off, scrolled away or not drawn yet has no
-//! time, and one that comes back starts a new one.
+//! bottom edge. A row that is cut off, under a fade, scrolled away or not drawn
+//! yet has no time, and one that comes back starts a new one.
 //!
 //! The panel clears the time when what the row shows changes. The time also
 //! belongs to one place in the list: asked about any other row, the answer
@@ -20,6 +20,7 @@ use gpui::{
     Bounds, IntoElement, Pixels, Styled as _, UniformListScrollHandle, canvas, point, px, size,
 };
 
+use super::main_window::{gone_above, more_below};
 use crate::ui::ds::typography::u;
 
 /// Half a point: the edges of a row that the list scrolled exactly to its
@@ -80,12 +81,14 @@ impl RowInView {
 
     /// An empty element that takes the note when it paints. The list places
     /// it after its rows, because GPUI settles where a list is scrolled to
-    /// while it lays the rows out.
+    /// while it lays the rows out. `fades` is how high those of the list are at
+    /// the upper and the lower edge, in points, while rows go on there.
     pub(super) fn watch(
         &self,
         selected: Option<usize>,
         count: usize,
         inset: f32,
+        fades: [f32; 2],
         scroll: &UniformListScrollHandle,
     ) -> impl IntoElement + use<> {
         let (this, scroll) = (self.clone(), scroll.clone());
@@ -93,9 +96,10 @@ impl RowInView {
             |_, _, _| {},
             move |_, _, window, cx| {
                 let clip = window.content_mask().bounds;
-                let inset = u(inset).to_pixels(window.rem_size());
-                let in_view =
-                    selected.filter(|index| fully_in_view(*index, count, inset, &scroll, clip));
+                let pixels = |points: f32| u(points).to_pixels(window.rem_size());
+                let (inset, fades) = (pixels(inset), fades.map(pixels));
+                let in_view = selected
+                    .filter(|index| fully_in_view(*index, count, inset, fades, &scroll, clip));
                 this.note(in_view, cx.background_executor().now());
             },
         )
@@ -107,11 +111,14 @@ impl RowInView {
 /// Whether the row at `index` of `count` is inside the list's window and
 /// inside `clip`, what the elements around the list let through, from its
 /// top to its bottom edge. All rows are as high as the first. The first one
-/// starts `inset` under the list's edge, and the rows show up to that edge.
+/// starts `inset` under the list's edge, and the rows show up to that edge, or
+/// up to the one of `fades` that is drawn there. In a list too low for a row
+/// and both fades the row alone counts, or no row would ever be in view.
 fn fully_in_view(
     index: usize,
     count: usize,
     inset: Pixels,
+    [above, below]: [Pixels; 2],
     scroll: &UniformListScrollHandle,
     clip: Bounds<Pixels>,
 ) -> bool {
@@ -133,7 +140,21 @@ fn fully_in_view(
         first + point(px(0.), height * index as f32),
         size(laid_out.item.width, height),
     );
-    let window = list.intersect(&clip);
+    // As the fades are drawn, see `main_window::fold`.
+    let handle = &state.base_handle;
+    let has_room = list.size.height >= height + above + below;
+    let above = above.min(gone_above(handle)).max(px(0.));
+    let above = if has_room { above } else { px(0.) };
+    let below = if has_room && more_below(handle) {
+        below
+    } else {
+        px(0.)
+    };
+    let seen = Bounds::from_corners(
+        list.origin + point(px(0.), above),
+        list.bottom_right() - point(px(0.), below),
+    );
+    let window = seen.intersect(&clip);
     height > px(0.)
         && row.top() >= window.top() - TOLERANCE
         && row.bottom() <= window.bottom() + TOLERANCE
@@ -151,6 +172,7 @@ mod tests {
 
     use super::super::{ResultList, Row, RowParts, Tile, VaultBadge, probe};
     use super::*;
+    use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
 
     const ROWS: usize = 40;
 
@@ -272,6 +294,78 @@ mod tests {
         assert_eq!(in_view.since(30), Some(back), "asked for, it is back");
         frame(cx);
         assert_eq!(in_view.since(30), Some(back), "asked once, scrolled once");
+    }
+
+    /// A row the list went to is in view, whichever way the keys came. With
+    /// fades it goes out of view as soon as it is under one of them, and without
+    /// them at the edge of the list.
+    #[gpui::test]
+    fn a_row_under_a_fade_is_not_in_view(cx: &mut TestAppContext) {
+        for fades in [true, false] {
+            let in_view = RowInView::new();
+            let selected = Rc::new(Cell::new(Some(0)));
+            let (seen, chosen) = (in_view.clone(), selected.clone());
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(TEXT_SIZE_STANDARD));
+                let name = SharedString::new_static("Results");
+                let list = ResultList::new("results", name, ROWS, |index, _, _| row(index))
+                    .selected(chosen.get())
+                    .report_in_view(&seen);
+                let list = if fades {
+                    list.fades_into(gpui::red())
+                } else {
+                    list
+                };
+                div().h(u(220.)).child(list).into_any_element()
+            });
+            frame(cx);
+            for step in (1..ROWS).chain((0..ROWS - 1).rev()) {
+                selected.set(Some(step));
+                let now = frame(cx);
+                assert_eq!(in_view.since(step), Some(now), "{fades} {step}");
+            }
+            // Rows are 44 points high. Row 20 comes in from below with its
+            // lower edge at 176 of 220 points, and the fade begins at 192. Row
+            // 10 comes in from above and stops right at the edge or the fade.
+            for (from, step, by, stays) in [(0, 20, 3., 5), (ROWS - 1, 10, -3., 0)] {
+                selected.set(Some(from));
+                frame(cx);
+                selected.set(Some(step));
+                frame(cx);
+                assert!(in_view.since(step).is_some(), "{fades} {step}");
+                let steps = (1..=20).take_while(|_| {
+                    scroll_by(cx, by);
+                    frame(cx);
+                    in_view.since(step).is_some()
+                });
+                let stays = if fades { stays } else { 0 };
+                assert_eq!(steps.count(), stays, "{fades} {step}");
+            }
+        }
+    }
+
+    /// In a list too low for a row and both fades the row is still in view, or
+    /// Return would never do anything there.
+    #[gpui::test]
+    fn a_row_in_a_low_list_comes_into_view(cx: &mut TestAppContext) {
+        let in_view = RowInView::new();
+        let seen = in_view.clone();
+        let selected = Rc::new(Cell::new(Some(0)));
+        let chosen = selected.clone();
+        let cx = probe::window(cx, move |_, _| {
+            let name = SharedString::new_static("Results");
+            let list = ResultList::new("results", name, ROWS, |index, _, _| row(index))
+                .selected(chosen.get())
+                .fades_into(gpui::red())
+                .report_in_view(&seen);
+            div().h(u(56.)).child(list).into_any_element()
+        });
+        frame(cx);
+        for step in [7, 3] {
+            selected.set(Some(step));
+            let now = frame(cx);
+            assert_eq!(in_view.since(step), Some(now), "{step}");
+        }
     }
 
     /// What hides a part of the list hides the row under it too.

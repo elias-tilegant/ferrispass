@@ -10,9 +10,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Text,
-    WeakEntity, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, Div, ElementId, Entity, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Text, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::InputState;
 
@@ -139,7 +139,7 @@ fn description(vm: &PanelVm, bar: &BarModel) -> SharedString {
 /// The search line over the results, under one node. A click on a row picks
 /// it, also while the action list is open, which it closes. The results do not
 /// have the keys then, so none of their rows says it is the one with the
-/// focus.
+/// focus. They fade into `surface`, which they lie on.
 pub(super) fn search_group(
     vm: &PanelVm,
     search: &Entity<InputState>,
@@ -147,6 +147,7 @@ pub(super) fn search_group(
     bar: &BarModel,
     thread: CopyThread,
     view: &WeakEntity<PanelView>,
+    surface: Hsla,
 ) -> SearchGroup {
     let description = description(vm, bar);
     let hits: Vec<Hit> = vm.results().to_vec();
@@ -173,6 +174,7 @@ pub(super) fn search_group(
     .selected(selected)
     .focused(vm.actions().is_none())
     .inset(dimension::SPACE_8)
+    .fades_into(surface)
     .on_pick(move |index, _, cx| {
         let _ = picked.update(cx, |view, cx| view.pick(index, cx));
     })

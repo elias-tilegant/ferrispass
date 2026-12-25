@@ -20,7 +20,7 @@ use crate::biometric::EnrollmentId;
 use crate::biometric::memory::InMemoryBiometricStore;
 use crate::biometric::registry::{BiometricEnrollment, BiometricRegistry};
 use crate::ui::ds::components::{CopyState, probe};
-use crate::ui::vm::panel::{Press, PressedBy, Value};
+use crate::ui::vm::panel::{MAX_HITS, Press, PressedBy, Value};
 use crate::ui::windows::panel::parts::{CopyHandler, preview};
 
 /// What someone would paste after an ordinary copy.
@@ -786,6 +786,50 @@ fn the_remembered_row_comes_into_view(cx: &mut TestAppContext) {
     assert!(seen, "the row is out of view");
     keys_at_once(cx, panel, "cmd-shift-c");
     assert_eq!(app.copied(), (1, ninth), "the first key");
+}
+
+/// Where the results go on, the last row fades into the panel, and so does the
+/// first one once rows have gone up. The arrows go through all of them, and
+/// each row they come to counts as seen: none of it is under a fade.
+#[gpui::test]
+fn long_results_fade_and_the_chosen_row_does_not(cx: &mut TestAppContext) {
+    let titles: Vec<&'static str> = (1..=MAX_HITS)
+        .map(|number| &*Box::leak(format!("Service {number}").into_boxed_str()))
+        .collect();
+    let entries: Vec<Fixture> = titles.iter().map(|title| entry(title)).collect();
+    let app = open_app(cx, &entries);
+    let panel = app.open_panel(cx);
+    let vm = app.vm(cx);
+    let fades = |cx: &mut TestAppContext| {
+        look(cx, panel);
+        let quads = panel.update(cx, |_, window, _| window.painted_quads());
+        let surfaces = quads.expect("the panel");
+        let surfaces = surfaces.iter().map(|quad| format!("{:?}", quad.background));
+        surfaces.filter(|one| one.contains("Gradient")).count()
+    };
+    let is_seen = |cx: &mut TestAppContext, row: usize| {
+        vm.read_with(cx, |vm, _| vm.in_view().since(row).is_some())
+    };
+    type_into(cx, panel, "service");
+    let at_the_top = fades(cx);
+    for row in 1..MAX_HITS {
+        keys(cx, panel, "down");
+        look(cx, panel);
+        assert!(is_seen(cx, row), "down to {row}");
+    }
+    let at_the_end = fades(cx);
+    let mut between = 0;
+    for row in (0..MAX_HITS - 1).rev() {
+        keys(cx, panel, "up");
+        look(cx, panel);
+        assert!(is_seen(cx, row), "up to {row}");
+        between = between.max(fades(cx));
+    }
+    // One result has nothing to fade.
+    type_into(cx, panel, " 9");
+    let none = fades(cx);
+    let more = [at_the_top, between, at_the_end].map(|fades| fades - none);
+    assert_eq!(more, [1, 2, 1], "below, at both edges, above");
 }
 
 /// Signing in is held back the same way, and a new selection starts the time
