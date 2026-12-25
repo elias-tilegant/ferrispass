@@ -453,6 +453,9 @@ impl AppShell {
                     view.update(cx, |view, cx| view.say(words, cx));
                 }
             }
+            // Whatever screen comes next begins at its top, the one of a lock
+            // that waits for a save as well.
+            self.lock_parts.scroll = ScrollHandle::new();
             if !self.is_covered(cx) {
                 window.focus(&self.focus_handle, cx);
             }
