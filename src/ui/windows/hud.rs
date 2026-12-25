@@ -143,7 +143,7 @@ fn counts(run: Run, ends: Instant, cancellation: &CancellationToken, cx: &mut Ap
         put_away(cx);
         return true;
     }
-    let said = Said::Starts(left.as_millis().div_ceil(1000) as u64);
+    let said = Said::Starts(left.as_secs() + u64::from(left.subsec_nanos() > 0));
     let shown = cx.global::<Display>().shown.as_ref();
     match shown.map(|shown| shown.view.clone()) {
         Some(view) => {

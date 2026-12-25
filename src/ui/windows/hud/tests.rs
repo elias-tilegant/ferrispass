@@ -369,6 +369,24 @@ fn a_countdown_is_where_somebody_looks(cx: &mut TestAppContext) {
     assert_eq!(said(cx), None, "the time is up");
 }
 
+/// The last instant is still a second, and never "in 0 seconds".
+#[gpui::test]
+fn no_countdown_says_zero(cx: &mut TestAppContext) {
+    start(cx);
+    let lasts = Duration::from_secs(1) + TICK + Duration::from_nanos(1);
+    cx.update(|cx| count_down(lasts, CancellationToken::new(), cx));
+    cx.run_until_parked();
+    let mut seconds = vec![said(cx)];
+    while said(cx).is_some() {
+        cx.executor().advance_clock(TICK);
+        cx.run_until_parked();
+        seconds.push(said(cx));
+    }
+    seconds.dedup();
+    let [two, one] = [2, 1].map(|left| Some(Said::Starts(left)));
+    assert_eq!(seconds, [two, one, None]);
+}
+
 /// Whoever goes to a window of FerrisPass does what the display asks for, and
 /// it would lie over that window until a click. The run is not over by that. A
 /// countdown stays beside a window that says nothing about it.
