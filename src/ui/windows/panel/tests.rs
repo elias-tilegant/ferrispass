@@ -2678,7 +2678,8 @@ pub(crate) fn run_in_own_home(module: &str, test: &str) -> bool {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success() && stdout.contains("test result: ok. 1 passed"),
-        "{name} failed in a home of its own:\n{stdout}\n{}",
+        "{name} failed in a home of its own, {}:\n{stdout}\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stderr)
     );
     false
