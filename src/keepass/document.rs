@@ -2179,7 +2179,7 @@ fn read_back(tmp_path: &Path) -> Result<Vec<u8>, SaveError> {
 /// the sidecar lock that already fences out other FerrisPass instances.
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
-fn publish_new_no_clobber(tmp: &Path, target: &Path) -> io::Result<()> {
+pub(crate) fn publish_new_no_clobber(tmp: &Path, target: &Path) -> io::Result<()> {
     use std::os::unix::ffi::OsStrExt as _;
     let tmp_c = std::ffi::CString::new(tmp.as_os_str().as_bytes())
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains NUL"))?;
@@ -2201,7 +2201,7 @@ fn publish_new_no_clobber(tmp: &Path, target: &Path) -> io::Result<()> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn publish_new_no_clobber(tmp: &Path, target: &Path) -> io::Result<()> {
+pub(crate) fn publish_new_no_clobber(tmp: &Path, target: &Path) -> io::Result<()> {
     publish_new_checked_rename(tmp, target)
 }
 

@@ -1,0 +1,416 @@
+//! Writes a file of an entry to the place somebody chose.
+//!
+//! It is written beside that place and moved there once all of it is on the
+//! disk, so the place holds either what it held before or the whole file. The
+//! part beside it is for this user alone, and it is gone after an error and
+//! after a stop, whenever that comes.
+
+use std::fs;
+use std::io::{self, Read as _};
+use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use crate::keepass::{EntryFile, SaveTrouble, publish_new_no_clobber};
+
+/// So much is written before looking whether to go on.
+const AT_ONCE: usize = 1 << 20;
+
+/// How every KeePass file begins.
+const VAULT: [u8; 4] = [0x03, 0xD9, 0xA2, 0x9A];
+
+/// Why a file was not saved. The place is as it was before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trouble {
+    /// Another file is there than the one macOS has asked about, or one where
+    /// there was none.
+    Taken,
+    /// It would have replaced a vault.
+    IsAVault,
+    Disk(SaveTrouble),
+}
+
+impl From<io::Error> for Trouble {
+    fn from(error: io::Error) -> Self {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            return Self::Taken;
+        }
+        Self::Disk(SaveTrouble::of_io(&error))
+    }
+}
+
+/// What tells one file on a disk from another.
+type Identity = (u64, u64);
+
+fn identity_of(path: &Path) -> Option<Identity> {
+    let about = fs::symlink_metadata(path).ok()?;
+    Some((about.dev(), about.ino()))
+}
+
+/// The place somebody chose, and the file that was there at that moment. It is
+/// the one macOS has asked about, and nothing else is replaced.
+pub(super) struct Target {
+    path: PathBuf,
+    asked_about: Option<Identity>,
+}
+
+impl Target {
+    /// Right after somebody has chosen `path`.
+    pub fn chosen(path: PathBuf) -> Self {
+        let asked_about = identity_of(&path);
+        Self { path, asked_about }
+    }
+
+    pub fn into_path(self) -> PathBuf {
+        self.path
+    }
+
+    /// Whether a vault stands there. The question of macOS is about a name,
+    /// and nobody means to throw away all of their passwords with it.
+    fn holds_a_vault(&self) -> bool {
+        // Opening a pipe waits for whoever writes to it.
+        let is_file = fs::symlink_metadata(&self.path).is_ok_and(|about| about.is_file());
+        let mut start = [0; VAULT.len()];
+        let read = |mut file: fs::File| file.read_exact(&mut start);
+        is_file && fs::File::open(&self.path).and_then(read).is_ok() && start == VAULT
+    }
+}
+
+/// A file on its way out of the vault, for whoever writes it and whoever
+/// stops it.
+#[derive(Clone)]
+pub(super) struct Leaving(Arc<State>);
+
+struct State {
+    /// What is written, until somebody takes it.
+    file: Mutex<Option<EntryFile>>,
+    is_stopped: AtomicBool,
+    /// What is on the disk beside the place, as long as it is there.
+    part: Mutex<Option<PathBuf>>,
+}
+
+fn held<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Leaving {
+    pub fn new(file: EntryFile) -> Self {
+        Self(Arc::new(State {
+            file: Mutex::new(Some(file)),
+            is_stopped: AtomicBool::new(false),
+            part: Mutex::new(None),
+        }))
+    }
+
+    /// The file, once. Nothing after a stop.
+    pub fn take(&self) -> Option<EntryFile> {
+        held(&self.0.file).take()
+    }
+
+    /// From here on nothing of it is written any more, and what waits to be
+    /// written is let go. It waits for no disk. What is on one already goes
+    /// with [`Self::clean_up`].
+    pub fn stop(&self) {
+        self.0.is_stopped.store(true, Ordering::Release);
+        drop(self.take());
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        self.0.is_stopped.load(Ordering::Acquire)
+    }
+
+    /// Takes away what has been written and not moved to its place. This can
+    /// wait for the disk.
+    pub fn clean_up(&self) {
+        if let Some(part) = held(&self.0.part).take() {
+            let _ = fs::remove_file(part);
+        }
+    }
+
+    /// Writes `file` to `target`. False if it was stopped before all of it was
+    /// there. Then, and after an error, nothing is.
+    pub fn write(&self, file: &EntryFile, target: &Target) -> Result<bool, Trouble> {
+        let written = self.write_beside(file, target);
+        self.clean_up();
+        written
+    }
+
+    fn write_beside(&self, file: &EntryFile, target: &Target) -> Result<bool, Trouble> {
+        if target.holds_a_vault() {
+            return Err(Trouble::IsAVault);
+        }
+        let Some(mut out) = self.begin(&target.path)? else {
+            return Ok(false);
+        };
+        self.fill(&mut out, file.contents())?;
+        out.sync_all()?;
+        self.move_to(target)
+    }
+
+    /// Writes until all of it is there or somebody stops it.
+    fn fill(&self, out: &mut impl io::Write, contents: &[u8]) -> io::Result<()> {
+        contents
+            .chunks(AT_ONCE)
+            .take_while(|_| !self.is_stopped())
+            .try_for_each(|piece| out.write_all(piece))
+    }
+
+    /// A new file beside `place`, for this user alone. None after a stop.
+    ///
+    /// A stop comes either before the look at it or after the name is noted,
+    /// and then whoever stops takes the file away.
+    pub fn begin(&self, place: &Path) -> io::Result<Option<fs::File>> {
+        let mut part = held(&self.0.part);
+        if self.is_stopped() {
+            return Ok(None);
+        }
+        let folder = place.parent().ok_or(io::ErrorKind::NotFound)?;
+        let path = folder.join(format!(".ferrispass-{}.part", uuid::Uuid::new_v4()));
+        let mut new = fs::OpenOptions::new();
+        let file = new.write(true).create_new(true).mode(0o600).open(&path)?;
+        *part = Some(path);
+        Ok(Some(file))
+    }
+
+    fn move_to(&self, target: &Target) -> Result<bool, Trouble> {
+        let mut part = held(&self.0.part);
+        let (Some(path), false) = (part.as_ref(), self.is_stopped()) else {
+            return Ok(false);
+        };
+        match target.asked_about {
+            None => publish_new_no_clobber(path, &target.path)?,
+            Some(asked_about) if identity_of(&target.path) == Some(asked_about) => {
+                fs::rename(path, &target.path)?;
+            }
+            Some(_) => return Err(Trouble::Taken),
+        }
+        *part = None;
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write as _;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use proptest::prelude::*;
+    use tempfile::TempDir;
+    use zeroize::Zeroizing;
+
+    use super::*;
+
+    fn a_file(contents: Vec<u8>) -> EntryFile {
+        EntryFile::new("Vertrag.pdf", Zeroizing::new(contents)).expect("it is small enough")
+    }
+
+    fn folder() -> TempDir {
+        tempfile::tempdir().expect("a folder")
+    }
+
+    fn names_in(folder: &Path) -> Vec<String> {
+        let all = fs::read_dir(folder).expect("the folder");
+        let mut names: Vec<_> = all
+            .map(|one| one.expect("a file").file_name().into_string())
+            .map(|name| name.expect("a name that can be read"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn write(file: &EntryFile, target: &Target) -> Result<bool, Trouble> {
+        Leaving::new(file.clone()).write(file, target)
+    }
+
+    /// Puts another file where one can be already, as most programs save.
+    fn put_another(place: &Path, contents: &str) {
+        let beside = place.with_extension("another");
+        fs::write(&beside, contents).expect("written");
+        fs::rename(beside, place).expect("moved");
+    }
+
+    #[test]
+    fn the_whole_file_is_there_for_this_user_alone() {
+        let folder = folder();
+        let place = folder.path().join("Vertrag.pdf");
+        for contents in [Vec::new(), vec![7; 3 * AT_ONCE + 5]] {
+            // The second time it takes the place of the first.
+            let file = a_file(contents);
+            assert_eq!(write(&file, &Target::chosen(place.clone())), Ok(true));
+            assert!(fs::read(&place).expect("it is there") == file.contents());
+            let mode = fs::metadata(&place).expect("it is there").permissions();
+            assert_eq!(mode.mode() & 0o777, 0o600);
+            assert_eq!(names_in(folder.path()), ["Vertrag.pdf"]);
+            fs::set_permissions(&place, fs::Permissions::from_mode(0o644)).expect("set");
+        }
+    }
+
+    /// macOS asks about the file that is there. If it is another one a moment
+    /// later, or if there was none, nobody was asked.
+    #[test]
+    fn only_what_macos_asked_about_is_replaced() {
+        let folder = folder();
+        let place = folder.path().join("Vertrag.pdf");
+        let file = a_file(vec![7; 10]);
+        let nothing_was_there = Target::chosen(place.clone());
+        put_another(&place, "one");
+        let one_was_there = Target::chosen(place.clone());
+        assert_eq!(write(&file, &nothing_was_there), Err(Trouble::Taken));
+        assert_eq!(fs::read(&place).expect("it is there"), b"one");
+        put_another(&place, "two");
+        assert_eq!(write(&file, &one_was_there), Err(Trouble::Taken));
+        assert_eq!(fs::read(&place).expect("it is there"), b"two");
+        assert_eq!(names_in(folder.path()), ["Vertrag.pdf"]);
+    }
+
+    /// The answer to a question about a name must not cost somebody all of
+    /// their passwords. A link to a vault is only a link.
+    #[test]
+    fn no_vault_is_replaced() {
+        let folder = folder();
+        let vault = folder.path().join("Haushalt.kdbx");
+        let kept = [&VAULT[..], b"and everything in it"].concat();
+        fs::write(&vault, &kept).expect("written");
+        let file = a_file(vec![7; 10]);
+        let trouble = write(&file, &Target::chosen(vault.clone()));
+        assert_eq!(trouble, Err(Trouble::IsAVault));
+        assert_eq!(fs::read(&vault).expect("it is there"), kept);
+        let link = folder.path().join("Vertrag.pdf");
+        std::os::unix::fs::symlink(&vault, &link).expect("a link");
+        assert_eq!(write(&file, &Target::chosen(link.clone())), Ok(true));
+        assert_eq!(fs::read(&vault).expect("it is there"), kept);
+        assert_eq!(fs::read(&link).expect("it is there"), file.contents());
+        assert_eq!(names_in(folder.path()), ["Haushalt.kdbx", "Vertrag.pdf"]);
+    }
+
+    /// What goes wrong leaves nothing half written behind.
+    #[test]
+    fn an_error_leaves_nothing_behind() {
+        let folder = folder();
+        let file = a_file(vec![7; 10]);
+        let missing = Target::chosen(folder.path().join("Gibt es nicht/Vertrag.pdf"));
+        let expected = Trouble::Disk(SaveTrouble::Missing);
+        assert_eq!(write(&file, &missing), Err(expected));
+
+        // It is written, and then a folder is in the way.
+        let taken = folder.path().join("Vertrag.pdf");
+        fs::create_dir(&taken).expect("a folder");
+        fs::write(taken.join("Notiz.txt"), "here").expect("written");
+        assert!(matches!(
+            write(&file, &Target::chosen(taken.clone())),
+            Err(Trouble::Disk(_))
+        ));
+        assert_eq!(names_in(&taken), ["Notiz.txt"]);
+        assert_eq!(names_in(folder.path()), ["Vertrag.pdf"]);
+
+        let locked = folder.path().join("Vertrag.pdf");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).expect("set");
+        let trouble = write(&file, &Target::chosen(locked.join("Neu.pdf")));
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).expect("set");
+        assert_eq!(trouble, Err(Trouble::Disk(SaveTrouble::NotAllowed)));
+        assert_eq!(names_in(&locked), ["Notiz.txt"]);
+    }
+
+    /// Nobody waits for the rest of a large file after a lock.
+    #[test]
+    fn a_stop_ends_the_writing_with_the_next_piece() {
+        struct Disk(Leaving, usize);
+        impl io::Write for Disk {
+            fn write(&mut self, piece: &[u8]) -> io::Result<usize> {
+                self.1 += piece.len();
+                self.0.stop();
+                Ok(piece.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let leaving = Leaving::new(a_file(Vec::new()));
+        let mut disk = Disk(leaving.clone(), 0);
+        let filled = leaving.fill(&mut disk, &vec![7; 3 * AT_ONCE]);
+        filled.expect("this disk takes everything");
+        assert_eq!(disk.1, AT_ONCE);
+    }
+
+    /// What can come between the choice of a place and the last step.
+    #[derive(Clone, Copy, Debug)]
+    enum Between {
+        Begins,
+        Stops,
+        /// Whoever has stopped it takes away what is there.
+        CleansUp,
+        /// Another program puts a file there.
+        Another,
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+        /// In whatever order things happen, the place holds the whole file or
+        /// what others have put there, and nothing is left beside it. After a
+        /// stop nothing comes up any more.
+        #[test]
+        fn all_of_it_or_nothing(
+            one_was_there: bool,
+            between in prop::collection::vec(
+                prop::sample::select(vec![
+                    Between::Begins, Between::Stops, Between::CleansUp, Between::Another,
+                ]),
+                0..6,
+            ),
+        ) {
+            let folder = folder();
+            let place = folder.path().join("Vertrag.pdf");
+            let mut there = one_was_there.then(|| "0".to_string());
+            if let Some(contents) = &there {
+                fs::write(&place, contents).expect("written");
+            }
+            let target = Target::chosen(place.clone());
+            let file = a_file(vec![7; 10]);
+            let leaving = Leaving::new(file.clone());
+            let (mut has_begun, mut is_stopped, mut is_another) = (false, false, false);
+            for (at, next) in between.into_iter().enumerate() {
+                match next {
+                    Between::Begins if !has_begun => {
+                        let out = leaving.begin(&place).expect("it can be written");
+                        prop_assert_eq!(out.is_none(), is_stopped);
+                        if let Some(mut out) = out {
+                            out.write_all(file.contents()).expect("written");
+                            has_begun = true;
+                        }
+                    }
+                    Between::Stops => {
+                        leaving.stop();
+                        prop_assert!(leaving.take().is_none());
+                        is_stopped = true;
+                    }
+                    Between::CleansUp if is_stopped => leaving.clean_up(),
+                    Between::Another => {
+                        let contents = format!("another, {at}");
+                        put_another(&place, &contents);
+                        there = Some(contents);
+                        is_another = true;
+                    }
+                    Between::Begins | Between::CleansUp => {}
+                }
+            }
+            let moved = leaving.move_to(&target);
+            leaving.clean_up();
+            let expected = if is_stopped || !has_begun {
+                Ok(false)
+            } else if is_another {
+                Err(Trouble::Taken)
+            } else {
+                Ok(true)
+            };
+            prop_assert_eq!(moved, expected);
+            let expected = match moved {
+                Ok(true) => Some(file.contents().to_vec()),
+                _ => there.map(String::into_bytes),
+            };
+            prop_assert_eq!(names_in(folder.path()).len(), usize::from(expected.is_some()));
+            prop_assert_eq!(fs::read(&place).ok(), expected);
+        }
+    }
+}

@@ -172,7 +172,7 @@ core-foundation = "0.10"
 # the NSError deref in the reply block); that's why the workspace lint
 # is `unsafe_code = "deny"` rather than `forbid`.
 objc2-local-authentication = "0.3"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSBitmapImageRep", "NSButton", "NSControl", "NSEvent", "NSFont", "NSFontDescriptor", "NSImage", "NSImageRep", "NSImageView", "NSMenu", "NSMenuItem", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSPasteboard", "NSPasteboardItem", "NSWorkspace", "libc"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSBitmapImageRep", "NSButton", "NSControl", "NSEvent", "NSFont", "NSFontDescriptor", "NSImage", "NSImageRep", "NSImageView", "NSMenu", "NSMenuItem", "NSPanel", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSPasteboard", "NSPasteboardItem", "NSWorkspace", "block2", "libc"] }
 objc2-foundation = "0.3"
 # The emergency sheet is set with CoreText on a page of CoreGraphics
 # (`src/platform/paper.rs`). GPUI already brings all three.

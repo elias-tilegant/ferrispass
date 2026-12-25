@@ -1,0 +1,18 @@
+_version: 2
+# "Save As…" for a file of an entry. What a disk refuses is said as in
+# save.yml.
+save_file:
+  # Over the name in the panel of macOS.
+  message:
+    en: The vault does not protect the saved file any more.
+    de: Die gesicherte Datei schützt der Tresor nicht mehr.
+  # The name of a file whose own cannot be read.
+  unnamed:
+    en: File
+    de: Datei
+  taken:
+    en: Another file is there by now. FerrisPass has not replaced it.
+    de: Dort liegt inzwischen eine andere Datei. FerrisPass hat sie nicht ersetzt.
+  is_a_vault:
+    en: That is a vault, and FerrisPass does not replace it. Choose another name.
+    de: Das ist ein Tresor, und den ersetzt FerrisPass nicht. Nimm einen anderen Namen.
