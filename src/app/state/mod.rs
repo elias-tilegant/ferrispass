@@ -45,7 +45,7 @@ mod browse;
 mod changed_file;
 mod connect;
 pub(crate) use beside::Fetching;
-pub(crate) use connect::Fetched;
+pub(crate) use connect::{Copied, Fetched, FirstSync};
 mod editor;
 mod failed_saves;
 mod health;
@@ -189,9 +189,9 @@ impl ConnectOperationGate {
     }
 
     /// Reserve cleanup before returning to the event loop. Newer publication
-    /// waits until the matching cleanup has finished.
+    /// waits until the matching cleanup has finished. Older ones go on, unless
+    /// somebody ends them with [`Self::advance`].
     fn reserve_cleanup(&self) -> ReservedCleanup {
-        self.advance();
         self.inner.cleanup_pending.fetch_add(1, Ordering::AcqRel);
         ReservedCleanup(self.clone())
     }

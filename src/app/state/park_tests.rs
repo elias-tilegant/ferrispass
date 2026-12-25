@@ -607,15 +607,14 @@ fn a_binding_for_a_parked_vault_never_lands_on_the_active_one() {
 
     // The production callback body, not the routing helper it calls: a
     // regression that writes `state.sync` directly has to fail here.
-    state.apply_icloud_publish_result(
+    let binding = fake_binding_for("a@example.invalid", published.clone(), "item-a");
+    let copied = state.copy_came(
         &published,
         sync_session_of(publishing_session),
         generation,
-        Ok(Some((
-            fake_binding_for("a@example.invalid", published.clone(), "item-a").config,
-            KeyNumber::default(),
-        ))),
+        Ok(Some((binding, KeyNumber::default()))),
     );
+    state.say_what_became_of_the_copy(&published, copied);
 
     assert_eq!(
         state

@@ -66,9 +66,14 @@ fn make_in_icloud(
 }
 
 fn reason(error: &NotCopied) -> CreateError {
-    let NotCopied::Before(error) = error else {
-        return CreateError::Other;
-    };
+    match error {
+        NotCopied::Before(error) => why_not_there(error),
+        _ => CreateError::Other,
+    }
+}
+
+/// Why there is no copy in iCloud Drive, and the vault is as it was.
+pub(crate) fn why_not_there(error: &ServiceError) -> CreateError {
     match error {
         ServiceError::ICloud(ICloudError::Io { source, .. })
             if source.kind() == io::ErrorKind::AlreadyExists =>

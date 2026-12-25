@@ -497,7 +497,7 @@ fn it_goes_into_no_other_folder() {
             true => (200, folder.into()),
             false => (200, r#"{"id": "drive"}"#.into()),
         });
-        assert!(matches!(makes("ours"), Err(NotMade::Nothing(_))));
+        assert!(matches!(makes("ours"), Err(NotMade::FolderIsTaken)));
     }
     // There is no room for it.
     let (there, _server) = one_drive();

@@ -382,6 +382,31 @@ pub enum NotCopied {
     WithoutSignIn(ServiceError),
 }
 
+impl NotCopied {
+    /// Whether there is a copy, or can be one.
+    pub fn leaves_something(&self) -> bool {
+        match self {
+            Self::CopyStays { .. } | Self::WithoutSignIn(_) => true,
+            Self::NotMade(why) => matches!(why, NotMade::NobodyKnows),
+            Self::Before(_) => false,
+        }
+    }
+
+    /// Another FerrisPass has the lock, and nothing was done yet.
+    pub fn is_busy(&self) -> bool {
+        matches!(self, Self::Before(error) if error.is_busy())
+    }
+}
+
+/// `token`, or a new one if it can run out before [`copy_to_onedrive`] is done.
+/// Somebody can have thought for an hour since the sign-in.
+pub fn good_for_a_copy(token: AccessToken) -> Result<AccessToken, ServiceError> {
+    match token.is_near_expiry(Duration::from_secs(5 * 60)) {
+        true => Ok(auth::refresh(&token.refresh_token, None)?),
+        false => Ok(token),
+    }
+}
+
 /// Puts a copy of the vault at `local_path` into the OneDrive of the account that
 /// has just signed in, and ties both together. `name` is the one it gets there.
 ///

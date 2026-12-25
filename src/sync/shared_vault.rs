@@ -4,9 +4,11 @@
 use url::Url;
 
 use crate::sync::auth::{AccessToken, AuthError};
+use crate::sync::config;
 use crate::sync::graph::{self, DriveItemHit, GraphError};
 use crate::sync::link::{FileLink, decoded};
 use crate::sync::service::{self, ServiceError};
+use crate::sync::sign_in;
 
 /// What stands between somebody and the vault. Each one has another way on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,6 +167,20 @@ pub fn account(token: &AccessToken) -> Result<Account, Stop> {
         is_guest: user.is_guest,
         one_drive: own.as_ref().and_then(OneDrive::at),
     })
+}
+
+/// The account that the vaults on this Mac sync with, if its sign-in still works.
+/// `None` if there are several, because nobody but the person knows which one is
+/// meant, and for a guest, who has no OneDrive where the vault is.
+pub fn known_account() -> Option<(AccessToken, Account)> {
+    let mut known = config::on_record().into_iter();
+    let first = known.find(|it| it.account_id.is_some())?;
+    if known.any(|it| it.account_id.is_some() && it.account_id != first.account_id) {
+        return None;
+    }
+    let token = sign_in::refresh(&first).ok()?;
+    let account = account(&token).ok()?;
+    (!account.is_guest).then_some((token, account))
 }
 
 /// The vault behind `link`.

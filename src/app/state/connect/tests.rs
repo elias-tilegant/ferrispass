@@ -238,8 +238,13 @@ fn a_copy_that_came_about_closes_only_its_dialog(cx: &mut TestAppContext) {
                 publishes: true,
             });
             let session = state.sync_session_for(&path("Mine")).expect("unlocked");
-            let copied = Ok(Some((sign_in(path("Mine")), KeyNumber::default())));
-            state.apply_icloud_publish_result(&path("Mine"), session, operation, copied);
+            let binding = SyncBinding {
+                config: sign_in(path("Mine")),
+                access_token: AccessToken::provider_placeholder(),
+            };
+            let copied = Ok(Some((binding, KeyNumber::default())));
+            let copied = state.copy_came(&path("Mine"), session, operation, copied);
+            state.say_what_became_of_the_copy(&path("Mine"), copied);
             assert_eq!(status(state, "Mine"), "Idle");
             assert_eq!(status(state, "Other"), FAILED);
             let stays = match overlay {
@@ -484,6 +489,58 @@ fn a_vault_that_arrives_leaves_an_editor_alone(cx: &mut TestAppContext) {
             assert!(state.connect_flow.is_none());
         });
     }
+}
+
+/// Whoever has cancelled does not have to hear that nothing came of it, but
+/// that something can be there. What is open by then stays as it is.
+#[gpui::test]
+fn a_cancelled_copy_only_says_what_is_there(cx: &mut TestAppContext) {
+    let nothing = || NotCopied::from(ServiceError::LocalVault("no".into()));
+    let stays = || NotCopied::CopyStays {
+        why: Box::new(ServiceError::SettingsChanged),
+        place: "/drive/Mine.kdbx".into(),
+    };
+    for (cancelled, why, is_said) in [
+        (true, nothing(), false),
+        (true, stays(), true),
+        (false, nothing(), true),
+        (false, stays(), true),
+    ] {
+        mine_behind_another(cx).update(cx, |state, cx| {
+            let operation = publish(state, path("Mine"));
+            if cancelled {
+                state.unwind_connect_flow();
+                state.open_overlay(Overlay::Connect, cx);
+                state.connect_flow = Some(ConnectFlow::PickProvider);
+            }
+            let session = state.sync_session_for(&path("Mine")).expect("unlocked");
+            let copied = state.copy_came(&path("Mine"), session, operation, Err(why));
+            state.say_what_became_of_the_copy(&path("Mine"), copied);
+            assert_eq!(notice(state).contains("was not copied"), is_said);
+            assert_eq!(status(state, "Mine"), DISCONNECTED);
+            let is_open = matches!(state.connect_flow, Some(ConnectFlow::PickProvider));
+            assert_eq!(is_open, cancelled);
+        });
+    }
+}
+
+/// Somebody cancels the first copy of one vault while another one is being
+/// connected. That one goes on.
+#[gpui::test]
+fn taking_a_copy_back_ends_no_other_connection(cx: &mut TestAppContext) {
+    let state = mine_behind_another(cx);
+    state.update(cx, |state, cx| {
+        publish(state, path("Other"));
+        state.cancel_the_copy(&path("Mine"), Some(sign_in(path("Mine"))), cx);
+        assert!(state.is_being_connected(&path("Other")));
+    });
+    cx.run_until_parked();
+    state.update(cx, |state, _| {
+        assert!(state.is_being_connected(&path("Other")));
+        assert_eq!(status(state, "Mine"), DISCONNECTED);
+        // Nothing was there to take back.
+        assert_eq!(notice(state), "");
+    });
 }
 
 /// What was written is what the vault goes on with: the settings as they are
