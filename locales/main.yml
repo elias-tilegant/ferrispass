@@ -514,8 +514,12 @@ main:
     trash_is_off:
       en: The trash of this vault is switched off.
       de: In diesem Tresor ist der Papierkorb ausgeschaltet.
-    # Said for a key that copies, shows, changes or types an entry in the
-    # trash. The buttons on its page work.
+    # Said for a key that copies, shows, changes or types an entry, while none
+    # is shown.
+    select_first:
+      en: Select an entry first.
+      de: Wähl erst einen Eintrag aus.
+    # The same for an entry in the trash. The buttons on its page work.
     restore_first:
       en: This entry is in the trash. Restore it first.
       de: Dieser Eintrag liegt im Papierkorb. Erst wiederherstellen.

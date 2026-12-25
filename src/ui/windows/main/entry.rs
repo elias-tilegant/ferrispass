@@ -40,6 +40,7 @@ use crate::ui::vm::main::{
     DetailVm, Does, EntryKey, FieldId, FieldValue, FieldVm, LineVm, ListKind, Notice, Page,
     ProductionQuestion, SystemRole, TheVersions,
 };
+use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::security::Tone;
 use crate::{tp, tr};
 
@@ -70,6 +71,8 @@ pub(super) struct PagePane {
     pub shown_buttons: Drawn<TheButtons>,
     pub shown_advice: Drawn<TheAdvice>,
     pub shown_versions: Drawn<TheVersions>,
+    /// There was no entry, and a key about one says so.
+    pub shown_no_entry: Drawn<()>,
     #[cfg(test)]
     pub drawn: usize,
     /// The entry of the last frame.
@@ -94,6 +97,7 @@ impl PagePane {
             shown_buttons: Drawn::default(),
             shown_advice: Drawn::default(),
             shown_versions: Drawn::default(),
+            shown_no_entry: Drawn::default(),
             #[cfg(test)]
             drawn: 0,
             #[cfg(test)]
@@ -917,6 +921,8 @@ impl Render for PagePane {
                 .shows(view.the_advice(), rests.advice, now);
             self.shown_versions
                 .shows(view.the_versions(), rests.versions, now);
+            let no_entry = view.wants_an_entry().then_some(());
+            self.shown_no_entry.shows(no_entry, QUESTION_RESTS, now);
         }
         let page = if form.is_some() {
             self.stop_ticking();

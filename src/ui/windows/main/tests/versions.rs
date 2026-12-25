@@ -22,7 +22,7 @@ const PASSWORDS: [&str; 4] = ["pw-first", "pw-second", "pw-third", "pw-today"];
 const A_MOMENT: Duration = Duration::from_millis(500);
 
 /// An entry that has had four passwords. It has no other secret.
-fn with_versions() -> VaultDocument {
+pub(super) fn with_versions() -> VaultDocument {
     let mut document = vault(|root| {
         folder(root, "Shops", |shops| {
             new("Bookshop")
@@ -117,7 +117,7 @@ impl App {
     }
 
     /// And the version in the row `at`.
-    fn open_a_version(&self, cx: &mut TestAppContext, at: usize) -> EntryKey {
+    pub(super) fn open_a_version(&self, cx: &mut TestAppContext, at: usize) -> EntryKey {
         let key = self.open_the_list(cx);
         let row = ["fp-version-0", "fp-version-1", "fp-version-2"][at];
         self.click_on(cx, row);
