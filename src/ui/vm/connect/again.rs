@@ -101,13 +101,13 @@ fn begins(letters: SharedString, account: Option<&str>, facts: &Facts) -> Page {
     let page = Page::new(Stage::Code(letters), tr!("connect.again.title"))
         .lead(tr!("connect.again.text"))
         .block(Block::Facts(until_then(account, facts)));
+    if facts.others.is_empty() {
+        return page;
+    }
     let others = facts.others.iter();
     let others = others.map(|vault| tr!("connect.again.name", vault = vault));
-    let names = others.collect::<Vec<_>>().join(", ");
-    match names.is_empty() {
-        true => page,
-        false => page.block(Block::Small(tr!("connect.again.others", names = names))),
-    }
+    let names = fmt::names(&others.collect::<Vec<_>>());
+    page.block(Block::Small(tr!("connect.again.others", names = names)))
 }
 
 /// Which account it takes, and what is where meanwhile.
@@ -213,9 +213,10 @@ fn done(settings: Option<&SyncConfig>, facts: &Facts, shown: Shown) -> Page {
         SyncStage::Failed(SyncFailure::FileGone) => {
             to_the_settings(stopped(tr!("connect.again.worked.file_gone")))
         }
-        SyncStage::Conflict | SyncStage::Question(_) => {
-            close(not_yet().lead(tr!("connect.again.worked.main_window")))
-        }
+        SyncStage::Conflict | SyncStage::Question(_) => not_yet()
+            .lead(tr!("connect.again.worked.main_window"))
+            .main(Act::MainWindow, tr!("connect.again.main_window"))
+            .other(Act::Done, tr!("connect.late.later")),
         SyncStage::SignInNeeded => stopped(tr!("connect.again.refused"))
             .main(Act::SignInForIt, tr!("join.blocked.sign_in_again"))
             .other(Act::Done, tr!("connect.late.later")),

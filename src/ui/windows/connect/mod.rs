@@ -570,7 +570,7 @@ impl ConnectView {
                 let link = self.facts.as_ref().and_then(Facts::link);
                 self.copies(act, link.unwrap_or_default(), cx);
             }
-            Act::Unlock => {
+            Act::Unlock | Act::MainWindow => {
                 with_the_vault_shown(&self.vault, cx, |_| {});
                 self.close(window, cx);
             }

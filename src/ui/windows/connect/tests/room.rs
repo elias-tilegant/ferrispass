@@ -62,6 +62,12 @@ fn has_room(cx: &mut TestAppContext, what: &str) {
         assert!(foot.bottom() <= sheet.bottom(), "{about}");
         let action = bounds("fp-main-action").expect("the main action");
         assert!(foot.contains(&action.center()), "{about}");
+        // A line that stands last does not sit on the button.
+        if let Some(line) = bounds("fp-connect-line") {
+            let content = bounds("fp-start-content").expect("the content");
+            let room = px(12. * width / 460.);
+            assert!(content.bottom() - line.bottom() > room - px(0.5), "{about}");
+        }
     }
 }
 

@@ -401,6 +401,11 @@ fn up_to_date_is_said_only_when_it_is() {
         if never.contains(&stage) {
             assert_eq!(acts, [Act::Settings, Act::Done], "{stage:?}");
         }
+        // What only somebody can decide is asked in the main window.
+        let asks = matches!(stage, SyncStage::Conflict | SyncStage::Question(_));
+        if asks && !never.contains(&stage) {
+            assert_eq!(acts, [Act::MainWindow, Act::Done], "{stage:?}");
+        }
     }
     let locked = Facts {
         is_open: false,

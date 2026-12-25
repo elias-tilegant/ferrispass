@@ -55,7 +55,7 @@ pub(crate) fn every_page(account: &str) -> Vec<Again> {
     }
     let mismatch = ServiceError::AccountMismatch {
         expected: account.into(),
-        got: format!("private {account}"),
+        got: format!("privat.{account}"),
     };
     let same = ServiceError::AccountOfTheSameAddress(account.into());
     for why in [mismatch, same, ServiceError::SettingsChanged] {

@@ -232,7 +232,7 @@ impl Act {
             Self::ShowTheWindow => tr!("vault_settings.sync.show_the_window"),
             Self::HowElsewhere => tr!("vault_settings.elsewhere.how"),
             Self::SyncNow => tr!("vault_settings.sync.now"),
-            Self::SignIn => tr!("vault_settings.sync.sign_in"),
+            Self::SignIn => tr!("action.sign_in_vault.label"),
             Self::LookAtVersions | Self::LookAtCost => tr!("vault_settings.sync.look"),
             Self::Disconnect => tr!("vault_settings.sync.disconnect"),
             Self::GetIcons => tr!("vault_settings.icons.get"),
@@ -454,7 +454,7 @@ impl Facts {
             SignIn::NeededBy(vaults) => Some(tp!(
                 "vault_settings.disconnect.sign_in_needed",
                 vaults.len(),
-                vaults = one_after_the_other(vaults),
+                vaults = fmt::names(vaults),
             )),
         }
     }
@@ -983,22 +983,6 @@ fn folder_of(path: &Path) -> SharedString {
     match crate::platform::finder::shown_name(folder) {
         Some(name) => display_untrusted(&name),
         None => file_name(folder),
-    }
-}
-
-/// "A", "A and B", "A, B and C".
-fn one_after_the_other(names: &[SharedString]) -> SharedString {
-    match names {
-        [] => SharedString::default(),
-        [name] => name.clone(),
-        [others @ .., last] => {
-            let others: Vec<&str> = others.iter().map(|name| &**name).collect();
-            tr!(
-                "vault_settings.disconnect.and",
-                others = others.join(", "),
-                last = last
-            )
-        }
     }
 }
 

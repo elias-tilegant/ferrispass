@@ -317,7 +317,7 @@ connect:
       de: Komm hierher zurück und versuch es noch einmal.
   no_access:
     text:
-      en: In OneDrive, this account may not create files. Nothing has been created.
+      en: This account isn’t allowed to create files in OneDrive. Nothing has been created.
       de: Dieses Konto darf in OneDrive keine Datei anlegen. Angelegt ist noch nichts.
     vault:
       en: The sign-in worked, but this account cannot get to the file. The sign-in has not been saved.
@@ -450,21 +450,22 @@ connect:
     # The sign-in is good, and the sync after it is not.
     worked:
       not_synced:
-        en: The sign-in worked. Only the sync has not worked yet.
-        de: Die Anmeldung hat geklappt. Nur der Abgleich noch nicht.
+        en: Only the sync has not worked yet.
+        de: Nur der Abgleich hat noch nicht geklappt.
       offline:
-        en: The sign-in worked. For the sync, Microsoft cannot be reached right now.
-        de: Die Anmeldung hat geklappt. Für den Abgleich ist Microsoft gerade nicht erreichbar.
+        en: For the sync, Microsoft cannot be reached right now.
+        de: Für den Abgleich ist Microsoft gerade nicht erreichbar.
       main_window:
-        en: The sign-in worked. The sync needs a decision from you in the main window.
-        de: Die Anmeldung hat geklappt. Für den Abgleich braucht FerrisPass im Hauptfenster deine Entscheidung.
+        en: The sync needs a decision from you.
+        de: Für den Abgleich braucht FerrisPass deine Entscheidung.
       # A password, a key file or both. The settings of the vault know which.
       other_password:
-        en: The sign-in worked. The copy has another password or key file than the vault here. The settings of the vault say what helps.
-        de: Die Anmeldung hat geklappt. Die Kopie hat ein anderes Passwort oder eine andere Schlüsseldatei als der Tresor hier. Was hilft, steht in den Einstellungen des Tresors.
+        en: The copy has another password or key file than the vault here. The settings of the vault say what helps.
+        de: Die Kopie hat ein anderes Passwort oder eine andere Schlüsseldatei als der Tresor hier. Was hilft, steht in den Einstellungen des Tresors.
       file_gone:
-        en: The sign-in worked. The copy is no longer there, though. The settings of the vault say what helps.
-        de: Die Anmeldung hat geklappt. Die Kopie liegt aber nicht mehr dort. Was hilft, steht in den Einstellungen des Tresors.
+        en: The copy is no longer there. The settings of the vault say what helps.
+        de: Die Kopie liegt nicht mehr dort. Was hilft, steht in den Einstellungen des Tresors.
+      # Here the title is about the lock.
       locked:
         en: "The sign-in worked.\nUnlock the vault to go on here."
         de: "Die Anmeldung hat geklappt.\nEntsperr den Tresor, dann geht es hier weiter."
@@ -472,6 +473,10 @@ connect:
     settings:
       en: Show settings…
       de: Einstellungen zeigen …
+    # The question of the sync is asked there.
+    main_window:
+      en: Decide in the main window
+      de: Im Hauptfenster entscheiden
     refused:
       en: Microsoft has turned the new sign-in down again.
       de: Microsoft hat die neue Anmeldung gleich wieder abgelehnt.
@@ -536,8 +541,8 @@ connect:
       en: Type the master password of the copy. It is a different one there.
       de: Tipp das Master-Passwort der Kopie ein. Dort ist es ein anderes.
     with_key_file:
-      en: Add the key file with “%{verb}”.
-      de: Mit „%{verb}“ nimmst du sie dazu.
+      en: Choose “%{verb}” there too.
+      de: Wähl dort auch „%{verb}“.
     key_file_alone:
       en: Choose “%{verb}” and take that file. The vault has no password.
       de: Wähl „%{verb}“ und nimm diese Datei. Ein Passwort hat der Tresor nicht.

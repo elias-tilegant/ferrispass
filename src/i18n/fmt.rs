@@ -6,8 +6,19 @@
 //! expect does not depend on the Mac they run on.
 
 use chrono::{DateTime, Datelike as _, NaiveDate, TimeZone};
+use gpui::SharedString;
 
 use super::Language;
+use crate::tr;
+
+/// Names in a sentence: "A", "A and B", "A, B and C".
+pub fn names(names: &[SharedString]) -> SharedString {
+    match names {
+        [] => SharedString::default(),
+        [name] => name.clone(),
+        [others @ .., last] => tr!("common.and", others = others.join(", "), last = last),
+    }
+}
 
 /// `n` with thousands separators for `language`.
 pub fn integer(n: u64, language: Language) -> String {
@@ -234,6 +245,22 @@ mod tests {
         assert_eq!(written_date(date, Language::German), "1. März 2026");
         let date = NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
         assert_eq!(written_date(date, Language::German), "23. Dezember 2026");
+    }
+
+    #[test]
+    fn the_last_of_several_names_follows_an_and() {
+        for (language, two, three) in [
+            (Language::English, "Club and Work", "Home, Club and Work"),
+            (Language::German, "Club und Work", "Home, Club und Work"),
+        ] {
+            crate::i18n::shown_in::with(language, || {
+                let all = ["Home", "Club", "Work"].map(SharedString::from);
+                assert_eq!(names(&[]), "");
+                assert_eq!(names(&all[2..]), "Work");
+                assert_eq!(names(&all[1..]), two);
+                assert_eq!(names(&all), three);
+            });
+        }
     }
 
     #[test]

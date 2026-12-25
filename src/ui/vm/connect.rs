@@ -249,6 +249,8 @@ pub enum Act {
     ShowTheCopy,
     CopyLink,
     Unlock,
+    /// It asks what the sync cannot decide.
+    MainWindow,
     /// The page of the vault there says what helps.
     Settings,
     Done,

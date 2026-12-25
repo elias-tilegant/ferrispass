@@ -270,9 +270,6 @@ vault_settings:
     now:
       en: Sync now
       de: Jetzt abgleichen
-    sign_in:
-      en: Sign in
-      de: Anmelden
     look:
       en: Review…
       de: Ansehen …
@@ -574,9 +571,6 @@ vault_settings:
       other:
         en: Because %{vaults} still need it, the sign-in to Microsoft stays.
         de: Weil %{vaults} sie noch brauchen, bleibt die Anmeldung bei Microsoft.
-    and:
-      en: "%{others} and %{last}"
-      de: "%{others} und %{last}"
   # A day and the time, inside a sentence.
   when:
     today:

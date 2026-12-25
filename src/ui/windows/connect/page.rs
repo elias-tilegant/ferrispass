@@ -1,6 +1,8 @@
 //! How a [`Page`] looks. What it says is decided in `ui::vm::connect`.
 
-use gpui::{Context, ParentElement as _, SharedString, Styled as _, Window, div};
+use gpui::{
+    Context, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, Window, div,
+};
 
 use super::ConnectView;
 use crate::tr;
@@ -13,9 +15,12 @@ use crate::ui::ds::components::start::{
 use crate::ui::ds::typography::u;
 use crate::ui::vm::connect::{self as vm, Act, Block, Main, Page, WayOut};
 
-/// Between two things on a page.
+/// Between a line and what stands above it. Facts have room of their own below
+/// the last one.
 const BETWEEN: f32 = 12.;
-const ABOVE_A_HINT: f32 = 14.;
+const BELOW_FACTS: f32 = 3.;
+/// Between a line and the button, on top of the 8 that every page has there.
+const BELOW_A_LINE: f32 = 4.;
 
 /// Ferris asleep, as wide as over the field for a password.
 const ASLEEP: f32 = 200.;
@@ -79,7 +84,16 @@ impl ConnectView {
             [Block::Facts(_), ..] => sheet.with_facts(),
             _ => sheet,
         };
+        let mut above = BETWEEN;
+        let below = page.main.as_ref().map_or(0., |_| BELOW_A_LINE);
+        let line = |hint: Hint, above: f32| {
+            let hint = div()
+                .debug_selector(|| "fp-connect-line".into())
+                .child(hint);
+            div().flex_none().pt(u(above)).pb(u(below)).child(hint)
+        };
         for (n, block) in page.blocks.into_iter().enumerate() {
+            let is_facts = matches!(block, Block::Facts(_));
             sheet = match block {
                 Block::Heading(words) => sheet.child(Heading::new(words)),
                 Block::Ways(ways) => sheet.child(self.choices(ways, cx)),
@@ -92,19 +106,15 @@ impl ConnectView {
                     letter.text,
                     letter.facts,
                 )),
-                Block::Small(words) => sheet.child(
-                    div()
-                        .flex_none()
-                        .pt(u(BETWEEN))
-                        .child(Hint::plain(("connect-small", n), words)),
-                ),
-                Block::Attention(words) => sheet.child(
-                    div()
-                        .flex_none()
-                        .pt(u(ABOVE_A_HINT))
-                        .child(Hint::attention(("connect-attention", n), words)),
-                ),
+                Block::Small(words) => {
+                    sheet.child(line(Hint::plain(("connect-small", n), words), above))
+                }
+                Block::Attention(words) => {
+                    let hint = Hint::attention(("connect-attention", n), words);
+                    sheet.child(line(hint, above))
+                }
             };
+            above = if is_facts { BELOW_FACTS } else { BETWEEN };
         }
         let Some(main) = page.main else {
             return sheet.ends_with_its_words();

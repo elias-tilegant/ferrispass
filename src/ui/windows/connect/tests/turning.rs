@@ -4,7 +4,8 @@ use gpui::MouseButton;
 
 use super::*;
 use crate::app::connect::again;
-use crate::app::{SyncQuestion, SyncStatus};
+use crate::app::{SyncQuestion, SyncStatus, VaultStatus};
+use crate::keepass::limits::{Argon2Variant, KdfCost};
 
 /// Stops as soon as the window has turned to `next`.
 fn until(next: At, cx: &mut TestAppContext) {
@@ -127,6 +128,39 @@ fn what_no_try_can_help_leads_to_the_settings(cx: &mut TestAppContext) {
     assert_eq!(handle(cx), None);
     let place = settings::tests::place(cx);
     assert_eq!(place, settings::Place::Vault(app.vault()));
+    app.end();
+}
+
+/// The question itself is asked in the main window.
+#[gpui::test]
+fn a_decision_leads_to_the_main_window(cx: &mut TestAppContext) {
+    let app = haus("turning-decision", cx);
+    ask_for(About::SignInAgain, app.vault(), cx);
+    let question = SyncStatus::Question {
+        about: SyncQuestion::Cost {
+            here: None,
+            there: KdfCost {
+                variant: Argon2Variant::Argon2id,
+                memory: 1024 * 1024 * 1024,
+                iterations: 40,
+                parallelism: 4,
+            },
+            put_off: false,
+        },
+        revision: "remote-revision".into(),
+    };
+    ends_with(question, &app, cx);
+    shows_again(AgainPage::Done, cx);
+    read(cx);
+    assert_eq!(page(cx).acts(), [Act::MainWindow, Act::Done]);
+    assert!(cx.update(|cx| actions::main_window(cx)).is_none());
+    click(cx, "fp-main-action");
+    assert_eq!(handle(cx), None);
+    assert!(cx.update(|cx| actions::main_window(cx)).is_some());
+    app.state.read_with(cx, |state, _| {
+        let status = state.vault_status();
+        assert!(matches!(status, VaultStatus::Open { path, .. } if *path == app.vault()));
+    });
     app.end();
 }
 
