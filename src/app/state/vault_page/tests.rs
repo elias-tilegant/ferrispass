@@ -190,6 +190,7 @@ fn the_reason_is_in_the_answer() {
             MayNotChange,
             NoAccess,
         ),
+        (403, error(["accessRestricted", ""]), MayNotChange, NoAccess),
         (507, error(["quotaLimitReached", ""]), NoRoom, NoRoom),
         (507, String::new(), NoRoom, NoRoom),
         (400, error(["quotaLimitReached", ""]), NoRoom, NoRoom),
@@ -203,6 +204,19 @@ fn the_reason_is_in_the_answer() {
         (
             403,
             error(["accessDenied", "serviceReadOnly"]),
+            Other,
+            Other,
+        ),
+        // A permission would not help.
+        (
+            403,
+            error(["accessDenied", "malwareDetected"]),
+            Other,
+            Other,
+        ),
+        (
+            403,
+            error(["accessDenied", "newInTheService"]),
             Other,
             Other,
         ),

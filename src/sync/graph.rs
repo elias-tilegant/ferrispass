@@ -84,7 +84,9 @@ pub enum GraphError {
 }
 
 /// From the list of errors that Microsoft keeps for OneDrive and SharePoint.
-const NO_PERMISSION: &str = "accessDenied";
+/// "The caller doesn't have permission to perform the action", and "Access
+/// restricted to the item's owner".
+const NO_PERMISSION: [&str; 2] = ["accessDenied", "accessRestricted"];
 const NO_ROOM: &str = "quotaLimitReached";
 /// "Resource is temporarily read-only." It says nothing about the account.
 const READ_ONLY_FOR_NOW: &str = "serviceReadOnly";
@@ -99,10 +101,18 @@ impl GraphError {
         }
     }
 
-    /// The account lacks the permission for what was asked. A 403 alone does
-    /// not say that: a rule about the device or the network has one as well.
+    /// The account lacks the permission for what was asked, and nothing in the
+    /// answer says anything else. A 403 alone does not say that: a rule about the
+    /// device or the network has one as well, and so has a file with a virus.
     pub fn is_no_permission(&self) -> bool {
-        matches!(self, Self::Status { status: 403, code: Some(code) } if code == NO_PERMISSION)
+        let Self::Status {
+            status: 403,
+            code: Some(code),
+        } = self
+        else {
+            return false;
+        };
+        NO_PERMISSION.contains(&code.as_str())
     }
 }
 
@@ -511,15 +521,21 @@ fn refused(status: u16, body: &str) -> GraphError {
 }
 
 /// Errors lie in each other, and the inner ones say more. Microsoft asks for the
-/// innermost that an app knows. Without one the outermost has to do.
+/// innermost that an app knows. Without one it is the outermost that is about
+/// something else than a permission. So one about a permission is left only if
+/// every code is about that.
 fn name_of(error: &Value) -> Option<&str> {
     fn inner<'a>(error: &&'a Value) -> Option<&'a Value> {
         error.get("innererror").or(error.get("innerError"))
     }
-    let names = std::iter::successors(Some(error), inner).map(|error| error["code"].as_str());
-    let known = [NO_PERMISSION, NO_ROOM, READ_ONLY_FOR_NOW];
-    let innermost = names.flatten().filter(|name| known.contains(name)).last();
-    innermost.or(error["code"].as_str().and_then(http::name_of_error))
+    let errors = std::iter::successors(Some(error), inner);
+    let codes = errors.filter_map(|error| error["code"].as_str());
+    let codes: Vec<&str> = codes.filter(|code| !code.is_empty()).collect();
+    let is_known = |code: &&&str| [NO_ROOM, READ_ONLY_FOR_NOW].contains(*code);
+    let is_another = |code: &&&str| !NO_PERMISSION.contains(*code);
+    let innermost = codes.iter().rev().find(is_known);
+    let code = innermost.or(codes.iter().find(is_another));
+    http::name_of_error(code.or(codes.first())?)
 }
 
 fn map_reqwest_error(error: reqwest::Error) -> GraphError {
@@ -1059,7 +1075,54 @@ mod tests {
             let read_only = ["accessDenied", "somethingElse", "serviceReadOnly"];
             assert_eq!(code(&read_only), READ_ONLY_FOR_NOW);
             assert_eq!(code(&["", "accessDenied"]), "accessDenied");
+            assert_eq!(
+                code(&["accessDenied", "malwareDetected"]),
+                "malwareDetected"
+            );
+            assert_eq!(code(&["accessDenied", "no name"]), "");
         }
+    }
+
+    /// Another permission helps only if that is all there is to it. FerrisPass
+    /// does not have to know the other code for that.
+    #[test]
+    fn a_permission_is_missing_only_if_every_code_says_so() {
+        let is_missing = |status, codes: &[&str]| {
+            let error = refused(status, &nested("innerError", codes));
+            error.is_no_permission()
+        };
+        let (denied, restricted) = ("accessDenied", "accessRestricted");
+        for codes in [
+            &[denied][..],
+            &[restricted],
+            &[denied, restricted],
+            &[denied, "", restricted],
+        ] {
+            assert!(is_missing(403, codes), "{codes:?}");
+            assert!(!is_missing(401, codes), "{codes:?}");
+        }
+        for other in [
+            "malwareDetected",
+            "virusSuspicious",
+            "provisioningNotAllowed",
+            "serviceReadOnly",
+            "quotaLimitReached",
+            "no name",
+        ] {
+            for codes in [
+                &[denied, other][..],
+                &[other, denied],
+                &[denied, other, restricted],
+                &[denied, restricted, other],
+            ] {
+                assert!(!is_missing(403, codes), "{codes:?}");
+            }
+        }
+        assert!(!is_missing(403, &[]));
+        // What the service adds to every error is no code.
+        let more = r#"{"error": {"code": "accessDenied", "message": "Access denied",
+            "innerError": {"date": "2026-12-25T10:00:00", "request-id": "1"}}}"#;
+        assert!(refused(403, more).is_no_permission());
     }
 
     #[test]
