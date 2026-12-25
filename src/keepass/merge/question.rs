@@ -261,12 +261,13 @@ impl Marks {
 
     /// Only what is asked now or was asked then. A star, another icon or
     /// another folder is no reason to ask again, if nobody asks about it.
-    fn changed_since(&self, earlier: &Self) -> Both<bool> {
-        let differs = |side: usize| {
+    /// `here` is the side that this one has had since then.
+    fn changed_since(&self, earlier: &Self, here: Side) -> Both<bool> {
+        let differs = |side: usize, then: usize| {
             let mut asked = self.asked.union(&earlier.asked);
-            asked.any(|what| self.sides[side].get(what) != earlier.sides[side].get(what))
+            asked.any(|what| self.sides[side].get(what) != earlier.sides[then].get(what))
         };
-        let changed = [0, 1].map(differs);
+        let changed = [differs(0, usize::from(here == Side::Remote)), differs(1, 1)];
         // More is asked than before, although both hold what they held: a time
         // says less by now. The answer was not about that.
         if changed == [false; 2] && !self.asked.is_subset(&earlier.asked) {
@@ -321,7 +322,12 @@ impl Question {
     /// Which side is another one now than it was in this earlier question
     /// about the same thing. An answer to that one still counts if neither is.
     pub fn changed_since(&self, earlier: &Self) -> Both<bool> {
-        self.marks.changed_since(&earlier.marks)
+        self.marks.changed_since(&earlier.marks, Side::Local)
+    }
+
+    /// The same, if this vault has taken a side by then. That is no change.
+    pub(crate) fn changed_since_the_answer(&self, earlier: &Self, taken: Side) -> Both<bool> {
+        self.marks.changed_since(&earlier.marks, taken)
     }
 
     /// A number for what both sides hold of all that is asked about, secrets

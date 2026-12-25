@@ -11,7 +11,7 @@ use uuid::Uuid;
 use super::common::told;
 use super::decide::{Content, EntryPlan, Place, other_side, stays};
 use super::deleted::{Fate, Gone, Item};
-use super::parts::{Mix, Part, Parts, differing, parts};
+use super::parts::{Mix, Part, Parts, differing, is_kept, part_of_field, parts};
 use super::question::{
     Both, Deletion, Difference, Marks, Question, Setting, Shown, Text, Thing, What, Why, mark,
 };
@@ -113,14 +113,13 @@ fn rows_of(part: &Part<String>) -> Vec<What> {
 /// What an entry shows in one row. `parts` are the ones the row is about.
 fn entry_row(entry: &EntryRef<'_>, what: &What, parts: &[Part<String>]) -> Shown {
     let field = |key: &str| {
-        let value = entry.fields.get(key);
+        let value = entry.fields.get(key).filter(|value| is_kept(value));
         let hidden = key == fields::PASSWORD || value.is_some_and(Value::is_protected);
-        let is_own = matches!(what, What::Own(_));
-        // An own field somebody has made and left empty is there.
-        or_not_set(
-            value.filter(|value| is_own || !value.get().is_empty()),
-            |value| Shown::Text(Text::new(value.get(), hidden)),
-        )
+        or_not_set(value, |value| Shown::Text(Text::new(value.get(), hidden)))
+    };
+    let has = |part: &Part<&str>| {
+        let mut kept = entry.fields.iter().filter(|(_, value)| is_kept(value));
+        kept.any(|(key, _)| part_of_field(key) == *part)
     };
     let typing = entry.autotype.as_ref();
     match what {
@@ -130,21 +129,11 @@ fn entry_row(entry: &EntryRef<'_>, what: &What, parts: &[Part<String>]) -> Shown
         What::Website => field(fields::URL),
         What::Notes => field(fields::NOTES),
         What::Own(key) => field(key),
-        What::OneTimeKey => {
-            let has_one = || {
-                let mut keys = entry.fields.keys();
-                keys.any(|key| super::parts::part_of_field(key) == Part::OneTimeKey)
-            };
-            match entry.fields.get(fields::OTP) {
-                Some(value) if !value.get().is_empty() => Shown::Text(Text::new(value.get(), true)),
-                _ if has_one() => Shown::Present,
-                _ => Shown::NotSet,
-            }
-        }
-        What::Passkey => {
-            let mut keys = entry.fields.keys();
-            present(keys.any(|key| super::parts::part_of_field(key) == Part::Passkey))
-        }
+        What::OneTimeKey => match entry.fields.get(fields::OTP) {
+            Some(value) if is_kept(value) => Shown::Text(Text::new(value.get(), true)),
+            _ => present(has(&Part::OneTimeKey)),
+        },
+        What::Passkey => present(has(&Part::Passkey)),
         What::Tags if entry.tags.is_empty() => Shown::NotSet,
         What::Tags => {
             let mut tags = entry.tags.clone();

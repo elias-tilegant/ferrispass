@@ -39,6 +39,12 @@ pub(super) fn asks(cx: &mut TestAppContext, questions: Vec<Question>) -> App {
     app
 }
 
+/// This question and another one that stays open: the last answer would put two
+/// vaults together that do not have it.
+fn and_another(question: Question) -> Vec<Question> {
+    vec![question, asked::settings(false)]
+}
+
 impl App {
     /// A press on the page, by the mouse.
     pub(super) fn presses(&self, cx: &mut TestAppContext, press: Press) {
@@ -543,7 +549,7 @@ fn an_answer_waits_for_the_rest(cx: &mut TestAppContext) {
 /// still for the verb.
 #[track_caller]
 fn goes_on_to_the_answers(cx: &mut TestAppContext, question: Question) {
-    let app = asks(cx, vec![question]);
+    let app = asks(cx, and_another(question));
     app.in_a_small_window(cx);
     app.wait(cx, A_MOMENT);
     app.focus_the_verb_that_leads_on(cx);
@@ -598,7 +604,7 @@ fn the_wheel_does_not_leave_the_keyboard_on_nothing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn another_password_begins_the_page_anew(cx: &mut TestAppContext) {
     let [before, after] = asked::a_secret_changes(asked::LATER_PASSWORD);
-    let app = asks(cx, vec![before]);
+    let app = asks(cx, and_another(before));
     app.scroll_page(cx, 4_000.);
     app.wait(cx, A_MOMENT);
     app.click_on(cx, "fp-answer-1");
@@ -615,7 +621,7 @@ fn another_password_begins_the_page_anew(cx: &mut TestAppContext) {
     let (running, elsewhere) = face(cx);
     assert!(matches!(running, copy::Face::Running(_)) && elsewhere.is_none());
 
-    app.is_asked(cx, vec![after], HashMap::new());
+    app.is_asked(cx, and_another(after), HashMap::new());
     app.shows_passwords(cx, false, false);
     assert_eq!(face(cx), (copy::Face::Nothing, Some(running)));
     app.wait(cx, A_MOMENT);
@@ -654,7 +660,7 @@ fn an_answer_that_was_given_does_not_spare_the_rest(cx: &mut TestAppContext) {
 /// to it means neither the page nor its answers.
 #[gpui::test]
 fn a_click_was_for_what_lay_over_the_page(cx: &mut TestAppContext) {
-    let app = asks(cx, vec![asked::two_passwords()]);
+    let app = asks(cx, and_another(asked::two_passwords()));
     app.with(cx, |view, window, cx| view.menu_goes(false, window, cx));
     app.eye_of(cx, Side::Local);
     app.shows_passwords(cx, false, false);
@@ -877,15 +883,6 @@ fn return_goes_on_with_the_next(cx: &mut TestAppContext) {
         seen.push(says);
     }
     assert_eq!(seen[count - 2], first, "from the last one to the top");
-    app.wait(cx, QUESTION_RESTS);
-    app.presses(cx, Press::Answer(Side::Remote));
-    app.wait(cx, QUESTION_RESTS);
-    app.keys(cx, "enter");
-    assert_eq!(
-        app.answer_on_the_page(cx),
-        Some(Side::Remote),
-        "all of them"
-    );
 }
 
 /// The button that leads on comes up with an answer. The second half of a

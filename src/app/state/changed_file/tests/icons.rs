@@ -26,7 +26,7 @@ impl File {
 }
 
 /// The icon the entry titled `title` shows.
-fn icon(document: &VaultDocument, title: &str) -> Option<FaviconImage> {
+pub(super) fn icon(document: &VaultDocument, title: &str) -> Option<FaviconImage> {
     let entries = document.snapshot().live_entries();
     let entry = entries.into_iter().find(|entry| entry.title == title);
     entry.expect("the entry").favicon.image.clone()

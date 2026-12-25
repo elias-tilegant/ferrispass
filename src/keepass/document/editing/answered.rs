@@ -33,8 +33,7 @@ impl VaultDocument {
     /// edit was the only reason to leave theirs out, and it is only without
     /// the edit that this counts. An answer that was given about the edit is
     /// none about what the entry is without it. Whether an entry stays that is
-    /// deleted elsewhere is no question about the edit, so that answer counts,
-    /// and without one it stays.
+    /// deleted elsewhere is no question about the edit, so that answer counts.
     ///
     /// The second merge can fail where the first works, for two changes of one
     /// second in the Trash for one. Then the entry without the edit is worked
@@ -74,8 +73,7 @@ impl VaultDocument {
             let is_about_the_edit =
                 question.deleted.is_none() && edit.is_some_and(|edit| !edit.is_gone());
             if is_about_the_edit || answers.of(&question.thing).is_none() {
-                let stands = question.who_has_it().unwrap_or(Side::Remote);
-                answers.give(question.thing.clone(), stands);
+                answers.give(question.thing.clone(), Side::Remote);
             }
         }
         apply(&ours.database, theirs, &answers, &report)
@@ -119,6 +117,11 @@ impl VaultDocument {
             let result = without.as_ref();
             let mut entry = result.and_then(|it| it.look_at(id, &mut contents));
             if let Some(((held, versions), without)) = entry.as_mut().zip(result) {
+                // If the vault had no trash, each of the two merges has made one.
+                let trash = self.database.recycle_bin().map(|trash| trash.id());
+                if held.was_in_trash && self.database.group(held.group).is_none() {
+                    held.group = trash.unwrap_or(held.group);
+                }
                 let icons = versions.iter_mut().map(|version| &mut version.icon);
                 for icon in icons.chain([&mut held.rest.icon]) {
                     *icon = self.icon_from(&without.database, icon.take());

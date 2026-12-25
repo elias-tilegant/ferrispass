@@ -215,7 +215,7 @@ impl MainWindowVm {
         };
         let around = Around {
             next: self.next_question(&thing),
-            outcome: Outcome::of(state, mark),
+            outcome: Outcome::of(mark),
             ..what_is_around(all, state, around, &thing)
         };
         let page = Rc::new(page(question, &around));

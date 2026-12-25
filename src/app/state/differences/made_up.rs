@@ -11,8 +11,7 @@ pub(crate) struct MadeUp {
     pub(crate) again: HashMap<Thing, Both<bool>>,
     pub(crate) other: Other,
     pub(crate) then: Option<(Thing, Then)>,
-    /// `Failed` is a merge that can't be made. A save fails with
-    /// [`AppState::fail_save_for_test`].
+    /// `Failed` comes from [`AppState::fail_save_for_test`].
     pub(crate) phase: Phase,
 }
 
@@ -38,6 +37,7 @@ impl AppState {
     /// own. Without a question nobody asks any more.
     pub(crate) fn make_up(&mut self, vault: OpenVaultId, all: MadeUp) {
         let stamp = self.decisions.next_stamp();
+        self.decisions.wishes.remove(&vault.0);
         if all.questions.is_empty() {
             self.decisions.held.remove(&vault.0);
             return;
@@ -68,14 +68,21 @@ impl AppState {
             }
         }
         asked.again = all.again;
+        if let Some((thing, then)) = all.then {
+            let is_ready = false;
+            let wish = Wish {
+                thing,
+                then,
+                is_ready,
+            };
+            self.decisions.wishes.insert(vault.0, wish);
+        }
         let held = Held {
             theirs: Rc::new(theirs),
             asked,
-            then: all.then,
             way: match all.phase {
                 Phase::Asking => Way::Asking,
-                Phase::Saving => Way::InTheVault(LATER),
-                Phase::Failed(_) => Way::Blocked,
+                Phase::Saving | Phase::Failed(_) => Way::InTheVault(LATER),
             },
             stamp,
         };
@@ -94,7 +101,7 @@ impl AppState {
             answers: answers.collect(),
             again: all.held.asked.again.clone(),
             other: all.other(),
-            then: all.held.then.clone(),
+            then: all.then().map(|(thing, then)| (thing.clone(), then)),
             phase: all.phase(),
             questions,
         })

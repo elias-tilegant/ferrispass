@@ -623,11 +623,6 @@ differences:
     all_for:
       en: With this answer FerrisPass saves all %{count}, for everyone in “%{vault}”.
       de: Mit dieser Antwort sichert FerrisPass alle %{count}, für alle in „%{vault}“.
-  # Everything is answered, and the two copies can't be put together. No file
-  # has changed.
-  not_merged:
-    en: Not saved. FerrisPass couldn’t combine the two versions. Your vault is as it was.
-    de: Nicht gesichert. FerrisPass konnte die beiden Fassungen nicht zusammenführen. Dein Tresor ist, wie er war.
   # Every answer is in the file.
   decided:
     title:

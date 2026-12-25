@@ -37,7 +37,7 @@ impl AppState {
         let Some(session) = self.vault_session_id_for(target) else {
             return;
         };
-        self.forget_questions_about_the_cloud(session);
+        self.forget_the_cloud(session);
         // There is no copy any more that an old key could be good for.
         if let Some(document) = self.document_mut_for_session(target, session) {
             document.forget_former_keys();

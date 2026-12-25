@@ -1477,7 +1477,7 @@ impl fmt::Debug for EntryDraft {
 }
 
 /// Fill a new entry from `draft`, all but its tags, its expiry and its files.
-fn apply_draft_to_entry<E>(entry: &mut E, draft: &EntryDraft)
+pub(super) fn apply_draft_to_entry<E>(entry: &mut E, draft: &EntryDraft)
 where
     E: std::ops::DerefMut<Target = keepass::db::Entry>,
 {

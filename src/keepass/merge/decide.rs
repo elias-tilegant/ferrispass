@@ -16,7 +16,7 @@ use super::answered::{Answered, seconds};
 use super::common::{Line, Lines, line_of, told};
 use super::deleted::{Fate, Gone};
 use super::parts::{
-    Mix, Part, Weighed, differing, has_a_cover_of_its_own, is_secret, parts, weigh,
+    Mix, Part, Weighed, differing, has_a_cover_of_its_own, is_kept, is_secret, parts, weigh,
 };
 use super::question::{Known, Reason, Thing, Why};
 use super::{
@@ -434,11 +434,14 @@ fn covers_more(this: &EntryRef<'_>, other: &EntryRef<'_>) -> bool {
 }
 
 /// Which of two spellings of the same both devices take. The other side, if
-/// there is only one.
+/// there is only one. The one from a file, if the open vault only has empty
+/// fields besides: the file would not get them.
 fn better_kept(ours: &EntryRef<'_>, theirs: &EntryRef<'_>) -> Side {
     let spelling = |entry: &EntryRef<'_>| {
-        let mut names: Vec<String> = entry.fields.keys().cloned().collect();
+        let kept = entry.fields.iter().filter(|(_, value)| is_kept(value));
+        let mut names: Vec<String> = kept.map(|(name, _)| name.clone()).collect();
         names.sort_unstable();
+        let is_as_saved = names.len() == entry.fields.len();
         let typing = entry.autotype.as_ref();
         (
             names,
@@ -446,6 +449,7 @@ fn better_kept(ours: &EntryRef<'_>, theirs: &EntryRef<'_>) -> Side {
             typing.map(|typing| typing.data_transfer_obfuscation),
             entry.override_url.is_some(),
             entry.quality_check,
+            is_as_saved,
         )
     };
     if spelling(ours) > spelling(theirs) {

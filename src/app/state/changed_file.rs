@@ -169,7 +169,10 @@ impl AppState {
         }
         let file = match file {
             Ok(file) => file,
-            Err(why) => return self.leave_the_file(merge, why.trouble, why.message, cx),
+            Err(why) => {
+                self.forget_questions(merge.vault, false);
+                return self.leave_the_file(merge, why.trouble, why.message, cx);
+            }
         };
         // Everything asked for until now is in the vault this merges.
         if let Some(queued) = self.saves_in_flight.get_mut(&merge.target)
@@ -217,7 +220,7 @@ impl AppState {
             );
             match merged {
                 Ok(merged) => {
-                    self.nobody_asks_about_the_file(merge.vault);
+                    self.nobody_asks(merge.vault, false);
                     self.write_over_the_file(merge, &file, merged, base_generation, cx);
                 }
                 Err(error) => self.merge_is_blocked(merge, &error, cx),
@@ -249,6 +252,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let message = format!("Merge blocked: {error}");
+        self.forget_questions(merge.vault, false);
         self.leave_the_file(merge, SaveTrouble::ChangedElsewhere, message, cx);
     }
 

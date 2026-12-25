@@ -31,13 +31,14 @@ use std::sync::{LazyLock, Mutex};
 
 use chrono::{NaiveDateTime, TimeDelta};
 use keepass::DatabaseKey;
+use keepass::config::KdfConfig;
 use keepass::db::{Database, Entry, EntryId, EntryMut, GroupId, Times, fields};
 use uuid::Uuid;
 
 use super::answered::seconds;
 use super::deleted::{self, Gone, Record};
 use super::*;
-use crate::keepass::document::group_is_within;
+use crate::keepass::document::{EntryDraft, apply_draft_to_entry, group_is_within};
 use crate::keepass::history;
 
 /// Numbers that look random and are the same in every run.
@@ -194,7 +195,7 @@ const RARE_ONES: [(Rare, u64, u64); 22] = [
     (Rare::LostWith095, 1, 28),
     (Rare::LostBy095, 1, 14),
     (Rare::SettledBy095, 1, 68),
-    (Rare::NewTime, 14, 417),
+    (Rare::NewTime, 15, 417),
     (Rare::BroughtBack, 1, 48),
     (Rare::OneSecond, 1, 98),
     (Rare::InBetween, 1, 59),
@@ -315,6 +316,9 @@ struct Setup {
     brings_back: bool,
     /// Whether somebody writes answers into the file that nobody has given.
     invents: bool,
+    /// The other copy comes out of a file, as it always does. That takes twice
+    /// as long, so it is not so in every story.
+    reads_files: bool,
 }
 
 /// Two copies before they are put together, and what is known of them. What
@@ -445,6 +449,7 @@ fn new_vault(now: NaiveDateTime, limit: isize, is_rising: bool) -> Database {
     });
     let mut db = VAULTS[usize::from(is_rising)].clone();
     db.meta.history_max_items = Some(limit);
+    db.config.kdf_config = KdfConfig::Aes { rounds: 1 };
     for id in db.iter_all_groups().map(|it| it.id()).collect::<Vec<_>>() {
         let mut folder = db.group_mut(id).expect("the folder");
         folder.times.last_modification = Some(now);
@@ -621,7 +626,17 @@ impl World {
         let id = EntryId::from_uuid(self.dice.id());
         let mut root = self.copies[mac].db.root_mut();
         let mut entry = root.add_entry_with_id(id);
-        entry.set_unprotected(fields::TITLE, format!("Entry {number}"));
+        let own = |key: &str, protected| CustomField {
+            key: key.into(),
+            value: String::new(),
+            protected,
+        };
+        let draft = EntryDraft {
+            title: format!("Entry {number}"),
+            custom_fields: vec![own(PIN, true), own("Left empty", false)],
+            ..EntryDraft::default()
+        };
+        apply_draft_to_entry(&mut entry, &draft);
         entry.times.creation = Some(now);
         entry.times.last_modification = Some(now);
         entry.times.location_changed = Some(now);
@@ -2034,6 +2049,23 @@ impl World {
         outcomes
     }
 
+    /// The copy another device gets to see. An open vault can hold something
+    /// its file does not.
+    fn as_read(&self, db: &Database) -> Database {
+        if !self.setup.reads_files {
+            return db.clone();
+        }
+        let key = || DatabaseKey::new().with_password("random");
+        let mut bytes = Vec::new();
+        db.save(&mut bytes, key()).expect("the file");
+        Database::parse(&bytes, key()).expect("the vault")
+    }
+
+    fn are_the_same(&self, copies: [usize; 2]) -> bool {
+        let [one, other] = copies.map(|at| &self.copies[at].db);
+        one == other || (self.setup.reads_files && self.as_read(one) == self.as_read(other))
+    }
+
     fn merged(&mut self, mac: usize, other: usize) -> (Database, bool, Vec<Outcome>) {
         self.merges += 1;
         let done = self.put_together(mac, other);
@@ -2049,7 +2081,8 @@ impl World {
         CLOCK.set(Some(self.now + self.copies[mac].ahead));
         let together = self.copies[mac].together.get(&other).copied();
         let known = Known::new(together.filter(|_| self.setup.knows_together), []);
-        let [local, remote] = [mac, other].map(|at| self.copies[at].db.clone());
+        let local = self.copies[mac].db.clone();
+        let remote = self.as_read(&self.copies[other].db);
         for db in [&local, &remote] {
             let every = db.iter_all_entries();
             self.note_the_times(every.flat_map(|entry| times_of(&entry)).collect());
@@ -2385,7 +2418,7 @@ impl World {
         }
         self.learn(mac, known, decided);
         self.pass_on_what_is_unwritten(mac, cloud, sends);
-        if sends || self.copies[cloud].db == self.copies[mac].db {
+        if sends || self.are_the_same([cloud, mac]) {
             self.copies[cloud].knows = self.copies[mac].knows.clone();
             self.copies[cloud].heads = self.copies[mac].heads.clone();
         }
@@ -2798,8 +2831,9 @@ fn secrets_of(db: &Database) -> HashMap<EntryId, BTreeSet<String>> {
     let mut held = HashMap::new();
     for entry in db.iter_all_entries() {
         let of = |entry: &Entry| -> Vec<String> {
-            let secrets = SECRETS.iter().filter_map(|field| entry.get(field));
-            secrets.map(str::to_string).collect()
+            // One that is empty is not in the file.
+            let secrets = SECRETS.map(|field| entry.get(field).unwrap_or_default().to_string());
+            secrets.into()
         };
         let mut secrets: BTreeSet<String> = of(&entry).into_iter().collect();
         secrets.extend(history::newest_first(&entry).flat_map(of));
@@ -2827,7 +2861,8 @@ fn holdings(db: &Database, with_times: bool, has_all: bool) -> BTreeMap<Uuid, St
         // of one second.
         earlier.sort_unstable();
         earlier.dedup();
-        let fields: BTreeMap<_, _> = entry.fields.iter().collect();
+        let fields = entry.fields.iter().filter(|(_, value)| is_kept(value));
+        let fields: BTreeMap<_, _> = fields.collect();
         let fields = fields.into_iter().map(|(key, value)| (key, value.get()));
         held.insert(
             entry.id().uuid(),
@@ -2983,6 +3018,7 @@ fn run(seed: u64, is_told: bool) {
         // Without the dice, so that the other cases stay what they were.
         brings_back: seed % 4 == 3,
         invents: seed % 16 == 13,
+        reads_files: seed.is_multiple_of(3),
     };
     let steps = 8 + dice.roll(40);
     dice.steps = vec![Vec::new()];

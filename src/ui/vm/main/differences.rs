@@ -22,7 +22,6 @@ use crate::app::differences::{Differences, Phase};
 pub use crate::app::differences::{Other, Then};
 use crate::app::{AppState, OpenVaultId, SaveStatus};
 use crate::i18n::{current_language, fmt};
-use crate::keepass::SaveTrouble;
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{
     Both, Deletion, Difference, Kind, Question, Reason, Setting, Shown, Thing, What, Which, Why,
@@ -120,23 +119,16 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    fn of(state: &AppState, mark: Mark) -> Option<Self> {
+    fn of(mark: Mark) -> Option<Self> {
         let trouble = match mark.phase {
             Phase::Asking => return None,
             Phase::Saving => return Some(Self::Saving),
             Phase::Failed(trouble) => trouble,
         };
-        // The app calls it the same when it can't put the two together. No
-        // save has failed for that then, and the vault has none of it.
-        let is_blocked =
-            trouble == SaveTrouble::ChangedElsewhere && state.save_trouble() != Some(trouble);
+        let again = trouble.remedy().saving_again_helps();
         Some(Self::NotSaved {
-            says: if is_blocked {
-                tr!("differences.not_merged")
-            } else {
-                not_saved(trouble, false).in_full()
-            },
-            again: (is_blocked || trouble.remedy().saving_again_helps()).then(|| tr!("save.again")),
+            says: not_saved(trouble, false).in_full(),
+            again: again.then(|| tr!("save.again")),
             trying: mark.trying,
         })
     }

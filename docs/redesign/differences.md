@@ -6,6 +6,8 @@ The rules under the page "Differences": what counts as a difference between two 
 
 **What only one side has changed is kept, field by field.** A new password on one Mac and a new note on the other end up in one entry. Both versions stay among the earlier ones, as far as the vault keeps any.
 
+**A field with nothing in it is no field.** A new entry has some in memory, and its file does not keep them. The same goes for a field that is not hidden and has only blanks.
+
 **Who changed what is read from the versions, not from the clocks.** For each field `common.rs` goes back from the current version of one copy to the last one the other copy has as well, by time and by content. The side that has gone on from there has the news. A trimmed list, equal times and an entry that went back to what it held before don't get in its way. If both lists have what the other side holds now, in another order, nothing says which was last: a secret is asked about, and everything else goes by its time.
 
 **A secret is never settled without a word if nobody can tell.** Secrets are the password, the one-time key, a passkey and every hidden field.
@@ -68,12 +70,14 @@ What the page works with, all on the state of the app:
 | `differences(vault)` | the questions with their answers, how many are open, whether they are about the file or the cloud, and how far the save is |
 | `answer_difference`, `answer_differences`, `take_back_answer` | one answer, one for several, none after all. The last answer saves. With a `stamp` from before the latest change, an answer does nothing |
 | `look_at_differences(vault)` | the page comes up: the two copies are compared once more if the vault has changed |
-| `decide_first(entry, then)` | somebody wants to edit an entry in question. `then()` says so on the page, `take_ready` hands it out once everything is decided, `forget_then` drops it |
+| `decide_first(entry, then)` | somebody wants to edit an entry in question. `then()` says so on the page, `take_ready` hands it out once the vault has what settles the entry, `forget_then` drops it. It is dropped as well if they edit another entry, or if a question about the other copy comes up |
 | `retry_differences`, `take_settled` | another try if the save fails, and what has been decided since the last time |
 
 An answer to several leaves out what one of the two answers would take away for good, such as a folder's name or a deletion. Those are asked about one by one.
 
-While a question about the cloud is open, saves go on, and each one compares again. An answer stays if neither side has anything else in what it decides. The timer sends nothing, and looks only at a copy that is another one than before. A question about the file comes first: a vault that cannot be saved has nothing to send.
+While a question about the cloud is open, saves go on, and each one compares again. An answer stays if neither side has anything else in what it decides. The timer sends nothing, and looks only at a copy that is another one than before. A question about the file comes first: a vault that cannot be saved has nothing to send. An answer about the file says nothing about the cloud, and the other way round.
+
+If another copy takes the place of the one in question and cannot be opened or merged, the questions go, and the save or the sync says why. The same happens if the merge fails after the last answer. The next try compares again.
 
 No type prints a value or its length. Texts out of the vault are wiped when they are dropped, and hidden ones say that they are.
 

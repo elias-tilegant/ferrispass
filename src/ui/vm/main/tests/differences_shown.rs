@@ -13,7 +13,6 @@ use super::differences::{
     settings, two_passwords, two_secrets,
 };
 use super::*;
-use crate::app::differences::Phase;
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, Reason, Shown, Thing, What};
 use crate::ui::vm::save;
@@ -417,24 +416,18 @@ fn the_page_says_why_it_is_not_saved() {
     }
 }
 
-/// The two copies can fail to go together, and then no save has failed. No
-/// sentence speaks of a file that was replaced.
+/// With the last answer it can turn out that the two copies do not go
+/// together. Then nobody is asked any more, and the window says what the save
+/// says.
 #[test]
-fn two_versions_that_do_not_go_together_have_their_own_words() {
+fn two_versions_that_do_not_go_together_are_no_question() {
     let mut window = asks(vec![two_passwords()]);
-    window.decide(|all| {
-        let thing = all.questions[0].thing.clone();
-        all.answers.insert(thing, Side::Local);
-        all.phase = Phase::Failed(SaveTrouble::ChangedElsewhere);
-    });
-    let Some(Outcome::NotSaved { says, again, .. }) = window.outcome() else {
-        panic!("it is not saved");
-    };
-    assert_eq!(
-        says,
-        "Not saved. FerrisPass couldn’t combine the two versions. Your vault is as it was."
-    );
-    assert!(again.is_some());
+    let why = SaveTrouble::ChangedElsewhere;
+    window.state.fail_save_for_test(why);
+    window.decide(|all| all.questions.clear());
+    assert!(window.vm.difference().is_none() && window.vm.all_decided().is_none());
+    let unsaved = window.vm.unsaved_beside_the_page();
+    assert_eq!(unsaved.map(|unsaved| unsaved.trouble), Some(why));
 }
 
 /// The page says "Today", so it is built anew on another day, and in another

@@ -1,6 +1,8 @@
 //! What belongs together in one entry, and what nobody has done: a cover some
 //! program has left out, a counter that has gone on, a line that reads alike.
 
+use keepass::DatabaseKey;
+use keepass::config::KdfConfig;
 use keepass::db::{AutoType, AutoTypeAssociation};
 
 use super::*;
@@ -440,6 +442,143 @@ fn two_ways_to_write_the_same_become_one() {
     let merged = without_a_word(&ours, &theirs, id);
     let there = without_a_word(&theirs, &ours, id);
     assert_eq!(names(&merged), names(&there));
+}
+
+/// The same vault after it was saved and opened again.
+fn from_its_file(db: &Database) -> Database {
+    let mut db = db.clone();
+    db.config.kdf_config = KdfConfig::Aes { rounds: 1 };
+    let key = || DatabaseKey::new().with_password("pw");
+    let mut bytes = Vec::new();
+    db.save(&mut bytes, key()).expect("the file");
+    Database::parse(&bytes, key()).expect("the vault")
+}
+
+/// Fields of every kind with nothing in them, as a new entry has them in
+/// memory, and some that only look like it.
+fn leave_empty(entry: &mut Entry) {
+    for key in [
+        fields::USERNAME,
+        fields::URL,
+        "TimeOtp-Secret",
+        "KPEX_PASSKEY_USERNAME",
+        "Own",
+    ] {
+        entry.set_unprotected(key, "");
+    }
+    entry.set_unprotected(fields::NOTES, " \n\t");
+    for key in [fields::OTP, "KPEX_PASSKEY_PRIVATE_KEY_PEM", "PIN"] {
+        entry.set_protected(key, "");
+    }
+    entry.set_protected("Blanks", "  ");
+    entry.set_unprotected("Padded", " x ");
+}
+
+/// What the library leaves out of a file is just what counts as nothing here.
+#[test]
+fn what_is_kept_is_what_the_file_says() {
+    let (mut open, id) = vault();
+    for minute in [1, 2] {
+        change(&mut open, id, minute, leave_empty);
+    }
+    let file = from_its_file(&open);
+    let versions = |db: &Database| {
+        let entry = db.entry(id).expect("it");
+        let earlier = history::newest_first(&entry).map(|version| version.fields.clone());
+        let versions = std::iter::once(entry.fields.clone()).chain(earlier);
+        versions.collect::<Vec<_>>()
+    };
+    let (mut open, file) = (versions(&open), versions(&file));
+    assert!(open != file);
+    for fields in &mut open {
+        fields.retain(|_, value| is_kept(value));
+    }
+    assert!(open == file);
+    assert_eq!(
+        file.iter().map(|it| it.len()).collect::<Vec<_>>(),
+        [4, 4, 3]
+    );
+}
+
+/// A new entry has fields nobody has filled in until its file is opened again.
+/// Next to its own copy in the cloud they are no difference, whether the entry
+/// was changed since or not, and nothing is there to send.
+#[test]
+fn a_vault_is_the_same_as_its_file() {
+    let mut document = VaultDocument::new(
+        vault().0,
+        VaultSnapshot::new(VaultGroup::default()),
+        "pw".into(),
+        None,
+    );
+    let root = document.database().root().id().to_string();
+    let own = |key: &str, protected| CustomField {
+        key: key.into(),
+        value: String::new(),
+        protected,
+    };
+    let draft = EntryDraft {
+        title: "New".into(),
+        custom_fields: vec![own("Own", false), own("PIN", true)],
+        ..EntryDraft::default()
+    };
+    let new = document.create_entry(&root, &draft).expect("an entry");
+    let changed = document.create_entry(&root, &draft).expect("an entry");
+    for user in ["one", "two"] {
+        let done = document.change_entry(&changed, |draft| draft.username = user.into());
+        done.expect("the entry");
+    }
+    let open = document.database();
+    let file = from_its_file(open);
+    let [new, changed] = [new, changed].map(|id| find_entry_id(open, &id).expect("it"));
+    assert!(open.entry(new).expect("it").fields != file.entry(new).expect("it").fields);
+    assert!(!diff(open, &file).has_local_contribution());
+    for (here, there) in [(open, &file), (&file, open)] {
+        let report = diff(here, there);
+        assert_eq!(report.questions(), []);
+        let merged = apply(here, there, &Answers::default(), &report).expect("the merge");
+        for id in [new, changed] {
+            let versions = history::digests(&merged.entry(id).expect("it"));
+            let before = history::digests(&file.entry(id).expect("it"));
+            assert!(versions == before, "a version is there twice");
+        }
+    }
+
+    // The other device goes on from the file.
+    let mut theirs = file.clone();
+    for id in [new, changed] {
+        change(&mut theirs, id, 0, |entry| entry.set_protected("PIN", "1"));
+        let mut entry = theirs.entry_mut(id).expect("it");
+        let before = open.entry(id).expect("it").times.last_modification;
+        entry.times.last_modification = before.map(|at| at + TimeDelta::seconds(1));
+    }
+    let [here, there] = [(open, &theirs), (&theirs, open)].map(|(here, there)| {
+        let report = diff(here, there);
+        assert_eq!(report.questions(), []);
+        apply(here, there, &Answers::default(), &report).expect("the merge")
+    });
+    for id in [new, changed] {
+        for merged in [&here, &there] {
+            let entry = merged.entry(id).expect("it");
+            assert_eq!(entry.get("PIN"), Some("1"));
+            let expected = history::digests(&theirs.entry(id).expect("it"));
+            assert!(history::digests(&entry) == expected);
+        }
+    }
+}
+
+/// A field somebody has made here and left empty, and the other device has it
+/// filled in and open. It is not hidden there, so it is not hidden after that.
+#[test]
+fn an_empty_field_covers_nothing() {
+    let (base, id) = vault();
+    let (mut ours, mut theirs) = (base.clone(), base);
+    change(&mut ours, id, 5, |entry| entry.set_protected("PIN", ""));
+    set(&mut theirs, id, 6, "PIN", "1234");
+    let merged = without_a_word(&ours, &theirs, id);
+    let entry = merged.entry(id).expect("it");
+    let pin = entry.fields.get("PIN").expect("it");
+    assert_eq!((pin.get().as_str(), pin.is_protected()), ("1234", false));
 }
 
 /// Nothing says who has it from whom, so the field is asked about. Whoever takes

@@ -3,12 +3,12 @@
 //! Two versions are the same when all their parts are. What programs write by
 //! themselves is no part: generated plugin data, markers, the protection of an
 //! attachment and of the usual five fields, and the two ways to write down
-//! that nothing is set.
+//! that nothing is set. Neither is what the open vault has and its file not.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::NaiveDateTime;
-use keepass::db::{AutoType, Color, CustomDataValue, EntryRef, fields};
+use keepass::db::{AutoType, Color, CustomDataValue, EntryRef, Value, fields};
 use sha2::{Digest as _, Sha256};
 use uuid::Uuid;
 
@@ -123,16 +123,26 @@ pub(super) fn part_of_field(key: &str) -> Part<&str> {
     }
 }
 
+/// Whether a field is still there when the file is read again. The library
+/// leaves out one with nothing in it, and one with blanks alone, unless those
+/// are encrypted. A new entry has such fields in memory, and next to its own
+/// copy they would look like something somebody has changed.
+pub(crate) fn is_kept(value: &Value<String>) -> bool {
+    let text = value.get();
+    if value.is_protected() {
+        !text.is_empty()
+    } else {
+        !text.trim().is_empty()
+    }
+}
+
 /// The parts of one version, with what is known of the contents of the
 /// database it is from.
 pub(super) fn parts<'a>(version: &'a EntryRef<'_>, contents: &mut Contents) -> Parts<'a> {
     let mut parts = Parts::new();
-    for (key, value) in &version.fields {
+    for (key, value) in version.fields.iter().filter(|(_, value)| is_kept(value)) {
         let text = value.get().as_str();
         match part_of_field(key) {
-            // A usual field nobody filled in is written by some programs and
-            // left out by others.
-            Part::Field(key) if is_usual(key) && text.is_empty() => {}
             Part::Field(key) => {
                 parts.insert(Part::Field(key), Held::Text(text));
                 if value.is_protected() && !is_usual(key) {
@@ -237,7 +247,7 @@ pub(super) fn is_secret(part: Part<&str>, versions: &[&EntryRef<'_>]) -> bool {
                 || versions
                     .iter()
                     .filter_map(|version| version.fields.get(key))
-                    .any(keepass::db::Value::is_protected)
+                    .any(Value::is_protected)
         }
         _ => false,
     }

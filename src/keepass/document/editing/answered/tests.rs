@@ -329,7 +329,7 @@ fn an_entry_that_is_gone_elsewhere_keeps_its_versions() {
 /// version.
 #[test]
 fn an_answer_about_the_edit_is_none_about_the_entry_without_it() {
-    for (limit, versions) in [(10, &["theirs", "old", "old"][..]), (0, &[])] {
+    for (limit, versions) in [(10, &["old", "old", "theirs"][..]), (0, &[])] {
         let case = Case {
             what: "",
             limit,
@@ -353,9 +353,91 @@ fn an_answer_about_the_edit_is_none_about_the_entry_without_it() {
         bench.doc.replace_database(merged);
         assert_eq!(bench.passwords().0, "mine");
         bench.give_up(&mut editing);
-        let (password, earlier) = bench.passwords();
+        let (password, mut earlier) = bench.passwords();
         assert_eq!(password, "theirs", "room for {limit}");
+        // Two of them are of one second.
+        earlier.sort_unstable();
         assert_eq!(earlier, versions);
+    }
+}
+
+/// Deleted for good elsewhere, and changed here since, before the edit. That
+/// question is the same one without the edit, and so is its answer.
+#[test]
+fn an_answer_about_a_deletion_is_one_without_the_edit_too() {
+    for (side, is_in_trash) in [(Side::Local, false), (Side::Remote, true)] {
+        let case = Case {
+            what: "",
+            limit: 10,
+            ours: &[("old", Some(100)), ("newer", Some(300))],
+            tries: &[("mine", 400)],
+            theirs: &[("old", Some(100))],
+            side,
+        };
+        let (mut bench, mut editing, mut theirs) = case.begins();
+        let entry = bench.entry.clone();
+        let id = bench.doc.entry_id(&entry).expect("the entry");
+        let at = theirs.held(&entry).expect("it").times.last_modification;
+        theirs.delete_entry_permanent(&entry).expect("it goes");
+        let at = at.map(|at| at + TimeDelta::seconds(100));
+        theirs.database.deleted_objects.insert(id.uuid(), at);
+
+        let known = Known::default();
+        let report = compare(&bench.doc.database, &theirs.database, &known);
+        let mut answers = Answers::default();
+        answers.give(Thing::Entry(id.uuid()), side);
+        let merged = apply(&bench.doc.database, &theirs.database, &answers, &report);
+        let merged = merged.expect("a merge");
+        let icons = bench.doc.known_icons();
+        let merged = bench
+            .doc
+            .answered(merged, &theirs.database, &answers, &known, icons);
+        bench.doc.replace_database(merged);
+        bench.give_up(&mut editing);
+        assert_eq!(bench.passwords().0, "newer", "{side:?}");
+        let held = bench.doc.held(&entry).expect("the entry");
+        assert_eq!(held.was_in_trash, is_in_trash, "{side:?}");
+    }
+}
+
+/// Deleted for good here after an edit, and changed elsewhere. Only an edit can
+/// be given up, and the deletion was none. So the answer about it stands: the
+/// entry is in the trash or where the other device has it, with their version.
+#[test]
+fn a_deletion_is_nothing_to_give_up() {
+    for (side, is_in_trash) in [(Side::Local, true), (Side::Remote, false)] {
+        let case = Case {
+            what: "",
+            limit: 10,
+            ours: &[("old", Some(100))],
+            tries: &[("mine", 200)],
+            theirs: &[("old", Some(100)), ("theirs", Some(300))],
+            side,
+        };
+        let (mut bench, mut editing, theirs) = case.begins();
+        let entry = bench.entry.clone();
+        let id = bench.doc.entry_id(&entry).expect("the entry").uuid();
+        bench.doc.delete_entry_permanent(&entry).expect("it goes");
+        let known = Known::default();
+        let report = compare(&bench.doc.database, &theirs.database, &known);
+        assert_eq!(report.questions().len(), 1);
+        let mut answers = Answers::default();
+        answers.give(Thing::Entry(id), side);
+        let merged = apply(&bench.doc.database, &theirs.database, &answers, &report);
+        let merged = merged.expect("a merge");
+        let icons = bench.doc.known_icons();
+        let merged = bench
+            .doc
+            .answered(merged, &theirs.database, &answers, &known, icons);
+        bench.doc.replace_database(merged);
+        let holds = |bench: &Bench| {
+            let held = bench.doc.held(&entry).expect("the entry");
+            (bench.passwords().0, held.was_in_trash)
+        };
+        assert_eq!(holds(&bench), ("theirs".to_string(), is_in_trash));
+        bench.give_up(&mut editing);
+        assert_eq!(holds(&bench), ("theirs".to_string(), is_in_trash));
+        assert!(bench.doc.unsaved.is_empty());
     }
 }
 
