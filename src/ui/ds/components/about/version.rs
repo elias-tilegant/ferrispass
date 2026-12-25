@@ -148,7 +148,7 @@ impl RenderOnce for VersionLine {
         let colors = cx.ds().colors;
         let line = colors.entry_line.hsla;
         let verb = match self.copied {
-            Some(copied) => QuietVerb::new((self.id.clone(), "copy"), copied).icon(FpIcon::Check),
+            Some(copied) => QuietVerb::new((self.id.clone(), "copy"), copied).done(),
             None => QuietVerb::new((self.id.clone(), "copy"), self.copy),
         };
         let verb = verb

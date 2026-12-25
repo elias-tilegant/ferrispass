@@ -4,7 +4,8 @@
 //! Broken once more by a narrow window every second line would be a stub. So
 //! the lines of a paragraph are put together again, and what somebody put on a
 //! line of its own stays there: a heading, each "Copyright", each point of a
-//! list. No word is added, changed or left out.
+//! list. Two spaces after a sentence become one. No word is added, changed or
+//! left out.
 
 /// A line that is this far in stands in the middle of its page.
 const IN_THE_MIDDLE: usize = 12;
@@ -51,7 +52,8 @@ fn together(lines: &[Line]) -> String {
             let goes_on = goes_on(before, line, widest);
             all.push(if goes_on { ' ' } else { '\n' });
         }
-        all.push_str(line.text);
+        let words: Vec<_> = line.text.split_whitespace().collect();
+        all.push_str(&words.join(" "));
     }
     all
 }
@@ -98,7 +100,7 @@ mod tests {
             Copyright (c) 2017 Somebody Else and Others\n\n\
             Permission to use, copy, modify, and/or distribute this software for any\n\
             purpose with or without fee is hereby granted, provided that the above\n\
-            copyright notice appears in all copies.\n";
+            copyright notice appears in all copies.  That is all.\n";
         assert_eq!(
             paragraphs(text),
             [
@@ -106,7 +108,7 @@ mod tests {
                 "Copyright (c) 2016 A\nCopyright (c) 2017 Somebody Else and Others",
                 "Permission to use, copy, modify, and/or distribute this software for any \
                  purpose with or without fee is hereby granted, provided that the above \
-                 copyright notice appears in all copies.",
+                 copyright notice appears in all copies. That is all.",
             ]
         );
     }
@@ -154,6 +156,7 @@ line that has more letters than the one before it has";
             prop_assert_eq!(shown, given);
             for one in &all {
                 prop_assert!(!one.is_empty() && one.trim() == one.as_str());
+                prop_assert!(!one.contains("  "));
             }
         }
     }
