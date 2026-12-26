@@ -120,6 +120,16 @@ impl AppState {
             SyncStatus::Reconnect => Some(Wait::SignIn),
             status if self.sync_waits_for_answers(vault.path, status) => Some(Wait::Answers),
             SyncStatus::Waiting => Some(Wait::Save),
+            // Nothing is sent before the answers are in the file, however the last
+            // sync had ended.
+            SyncStatus::Idle
+            | SyncStatus::Synced { .. }
+            | SyncStatus::Failed(_)
+            | SyncStatus::Question { .. }
+                if self.answers_are_not_saved(vault.path) =>
+            {
+                Some(Wait::Save)
+            }
             // The cost comes first. Until it is allowed, nobody can look at
             // what the cloud copy has.
             SyncStatus::Question {

@@ -412,6 +412,16 @@ impl AppState {
         held.is_some_and(|held| held.way == Way::Asking)
     }
 
+    /// Whether everything about the vault at `path` is answered and the save of
+    /// it has failed. Not while the first try runs.
+    pub(super) fn answers_are_not_saved(&self, path: &Path) -> bool {
+        let vault = self.vault_session_id_for(path);
+        vault.is_some_and(|vault| {
+            let held = self.decisions.held.get(&vault);
+            held.is_some_and(|held| matches!(self.phase_of(vault, held), Phase::Failed(_)))
+        })
+    }
+
     /// Another window leads to the questions about the vault at `path`, which
     /// is in front by now. Returns whether the page has any. It has them until
     /// the answers are in the file, and says so if they can't get there.
