@@ -14,6 +14,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::parts::Part;
+use super::waiting::{Against, Waiting};
 use super::{ConflictReport, Side};
 
 /// What the caller knows and the two files do not say.
@@ -31,6 +32,11 @@ pub struct Known {
     /// remembers it. It is not written down: a field can have a name that says
     /// something.
     pub(super) parts: HashMap<Thing, BTreeSet<Part<String>>>,
+    /// Answers the vault does not have yet, see [`super::waiting`].
+    pub(super) waiting: HashMap<Thing, Waiting>,
+    /// What the two copies would settle against one of these. Only while they
+    /// are compared.
+    pub(super) against: HashMap<Thing, Against>,
 }
 
 /// Numbers only. What it holds are ids and names of fields.
@@ -54,20 +60,6 @@ pub struct Open {
     pub place: bool,
     /// Whether it goes for good.
     pub deletion: bool,
-    /// What somebody has answered to that.
-    pub said: Option<Said>,
-}
-
-/// An answer that was given while another question was still open. The vault
-/// does not have it yet, so its versions do not say it. It counts all the same:
-/// what they would settle against it is asked about once more.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Said {
-    Takes(Side),
-    /// What one side has deleted stays.
-    Keeps,
-    /// It goes.
-    Deletes,
 }
 
 impl Open {
@@ -75,11 +67,6 @@ impl Open {
     /// question.
     pub(super) fn is_any(self) -> bool {
         self != Self::default()
-    }
-
-    /// Whether somebody has taken the other side.
-    pub(super) fn is_against(self, winner: Side) -> bool {
-        matches!(self.said, Some(Said::Takes(taken)) if taken != winner)
     }
 }
 
@@ -108,11 +95,11 @@ impl Known {
                 content: question.content.is_some(),
                 place: question.place.is_some(),
                 deletion: question.deleted.is_some(),
-                said: answers.of(&question.thing).map(|side| question.says(side)),
             };
             (question.thing.clone(), open)
         });
         self.open = open.collect();
+        self.keep_the_answers(report, answers);
         let parts = questions().map(|one| (one.thing.clone(), one.parts.iter().cloned().collect()));
         self.parts = parts.collect();
     }
@@ -368,14 +355,6 @@ impl Question {
             Side::Local => Side::Remote,
             Side::Remote => Side::Local,
         })
-    }
-
-    fn says(&self, side: Side) -> Said {
-        match self.deleted {
-            None => Said::Takes(side),
-            Some(deletion) if deletion.on == side => Said::Deletes,
-            Some(_) => Said::Keeps,
-        }
     }
 
     /// Whether nothing is gone with either answer: only what is in an entry

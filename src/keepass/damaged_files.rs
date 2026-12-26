@@ -23,7 +23,9 @@ use keepass::{Database, DatabaseKey};
 use rand::{Rng as _, RngCore as _, SeedableRng as _, rngs::StdRng, seq::IndexedRandom as _};
 use uuid::Uuid;
 
-use super::merge::{ApplyError, Known, Open, Resolutions, Said, Side, Thing, apply_picks, compare};
+use super::merge::{
+    Answers, ApplyError, Known, Open, Resolutions, Side, Thing, apply_picks, compare,
+};
 use super::repository::{parse_database_bytes, snapshot_from_database};
 use super::{
     BroughtBack, DecodedDatabase, EditOutcome, EntryDraft, KeePassRepository, SaveAbortHandle,
@@ -1036,19 +1038,12 @@ fn merge(ours: &Database, theirs: &Database, rng: &mut StdRng) -> Option<Databas
             content: rng.random(),
             place: rng.random(),
             deletion: rng.random(),
-            said: match rng.random_range(0..4) {
-                0 => Some(Said::Takes(Side::Local)),
-                1 => Some(Said::Keeps),
-                2 => Some(Said::Deletes),
-                _ => None,
-            },
         };
         let about = Uuid::from_u128(rng.random_range(0..0x25));
         let open = [Thing::Entry(about), Thing::Folder(about)].map(|thing| (thing, open));
         known = Known::new(together.map(|time| time.naive_utc()), open);
     }
-    let report = compare(ours, theirs, &known);
-    let mut picks = Resolutions::default();
+    let is_one_answered = rng.random();
     let mut side = || {
         if rng.random() {
             Side::Local
@@ -1056,6 +1051,20 @@ fn merge(ours: &Database, theirs: &Database, rng: &mut StdRng) -> Option<Databas
             Side::Remote
         }
     };
+    if is_one_answered {
+        // Some answers wait, and by now each side holds what the other one had.
+        let before = compare(theirs, ours, &known);
+        let mut answers = Answers::default();
+        for question in before.questions() {
+            answers.give(question.thing.clone(), side());
+            if side() == Side::Local {
+                answers.take_back(&question.thing);
+            }
+        }
+        known.keep(&before, &answers);
+    }
+    let report = compare(ours, theirs, &known);
+    let mut picks = Resolutions::default();
     let mut rows = Vec::new();
     for conflict in &report.conflicts {
         picks.entries.insert(conflict.id.clone(), side());

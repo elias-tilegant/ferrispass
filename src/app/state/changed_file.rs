@@ -190,7 +190,7 @@ impl AppState {
         let base_generation = document.generation();
         let known = self.known_about_the_file(merge.vault);
         let report = compare(document.database(), file.database(), &known);
-        if self.asks_in_the_window() && !report.questions().is_empty() {
+        if self.asks_in_the_window() && report.needs_the_window() {
             if let Err(error) = can_be_merged(document.database(), file.database()) {
                 return self.merge_is_blocked(merge, &error, cx);
             }
