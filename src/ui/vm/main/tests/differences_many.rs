@@ -113,7 +113,7 @@ fn many_begin_with_how_many_they_are() {
     assert_eq!(
         german,
         [
-            "5.012 Einträge sind verschieden",
+            "5.012 Einträge unterscheiden sich",
             "Nur einen davon musst du dir ansehen.",
             "Passwort ansehen",
         ]

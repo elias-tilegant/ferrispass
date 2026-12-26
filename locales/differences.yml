@@ -42,7 +42,7 @@ differences:
   waits:
     cloud:
       en: Until you decide, “%{vault}” does not sync.
-      de: Bis du entscheidest, gleicht „%{vault}“ nicht ab.
+      de: Bis du entscheidest, wird „%{vault}“ nicht abgeglichen.
     file:
       en: Until you decide, your changes are not in the file.
       de: Bis du entscheidest, stehen deine Änderungen nicht in der Datei.
@@ -207,6 +207,10 @@ differences:
     folder_deleted:
       en: Folder, deleted %{on}
       de: Ordner, gelöscht %{on}
+    # Beside the answer there is not much room.
+    setting:
+      en: Vault settings
+      de: Einstellungen
     # For VoiceOver: "Bookshop, Password, open".
     open:
       en: "%{name}, %{what}, open"
@@ -237,10 +241,10 @@ differences:
       de: "Verschieden: %{field}"
     several:
       en: "%{fields} are different"
-      de: "%{fields} sind verschieden"
+      de: "%{fields} unterscheiden sich"
     settings:
       en: "%{count} settings are different"
-      de: "%{count} Einstellungen sind verschieden"
+      de: "%{count} Einstellungen unterscheiden sich"
     # "Place" and not "folder": it can also be out of the trash again, in the
     # folder it was in before.
     deleted_there:
@@ -753,22 +757,22 @@ differences:
       passwords:
         one:
           en: The password is answered and stays as it is.
-          de: Das Passwort ist beantwortet und bleibt, wie es ist.
+          de: Beim Passwort hast du schon entschieden, und dabei bleibt es.
         other:
           en: The %{count} passwords are answered and stay as they are.
-          de: Die %{count} Passwörter sind beantwortet und bleiben, wie sie sind.
+          de: Bei den %{count} Passwörtern hast du schon entschieden, und dabei bleibt es.
       secrets:
         one:
           en: The secret is answered and stays as it is.
-          de: Das Geheimnis ist beantwortet und bleibt, wie es ist.
+          de: Beim Geheimnis hast du schon entschieden, und dabei bleibt es.
         other:
           en: The %{count} secrets are answered and stay as they are.
-          de: Die %{count} Geheimnisse sind beantwortet und bleiben, wie sie sind.
+          de: Bei den %{count} Geheimnissen hast du schon entschieden, und dabei bleibt es.
   # The page before the first question, from a hundred entries on.
   many:
     title:
       en: "%{count} entries are different"
-      de: "%{count} Einträge sind verschieden"
+      de: "%{count} Einträge unterscheiden sich"
     still_open:
       en: "%{count} entries are still open"
       de: "%{count} Einträge sind noch offen"

@@ -1467,7 +1467,7 @@ fn a_heading_counts_the_settings() {
     in_german(|| {
         counted(["Zwei", "Drei", "Vier", "Fünf", "Sechs", "Sieben"]);
         let heading = page(&settings(true), &around()).what;
-        assert_eq!(heading, "Zwei Einstellungen sind verschieden");
+        assert_eq!(heading, "Zwei Einstellungen unterscheiden sich");
     });
 }
 
