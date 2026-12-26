@@ -117,6 +117,9 @@ pub struct SidebarRow {
     pub words: Option<SharedString>,
     /// The place the window shows.
     pub current: bool,
+    /// The vault the window shows, where the list has another one to tell it
+    /// from.
+    pub shown: bool,
     pub end: Option<EndSign>,
     /// Somebody writes the name of this folder.
     pub naming: bool,
@@ -167,6 +170,7 @@ impl SidebarRow {
             count: None,
             words: None,
             current: false,
+            shown: false,
             end: None,
             naming: false,
             among: (0, 1),
@@ -178,17 +182,22 @@ impl SidebarRow {
         self.item.folder()
     }
 
-    /// The name with what the sign at the end says, for VoiceOver.
+    /// The name with what the row says besides, for VoiceOver.
     pub fn accessible_name(&self) -> SharedString {
-        let said = match self.end {
-            Some(EndSign::ShutChest) => tr!("main.place.vault_locked"),
-            Some(EndSign::Attention) => tr!("main.place.vault_attention"),
-            Some(EndSign::SignIn) => tr!("main.sync.sign_in_needed"),
-            Some(EndSign::Decided) => tr!("differences.decided.title"),
-            Some(EndSign::Folded) => tr!("main.place.folder_closed"),
-            Some(EndSign::Unfolded) | None => return self.name.clone(),
+        let sign = match self.end {
+            Some(EndSign::ShutChest) => Some(tr!("main.place.vault_locked")),
+            Some(EndSign::Attention) => Some(tr!("main.place.vault_attention")),
+            Some(EndSign::SignIn) => Some(tr!("main.sync.sign_in_needed")),
+            Some(EndSign::Decided) => Some(tr!("differences.decided.title")),
+            Some(EndSign::Folded) => Some(tr!("main.place.folder_closed")),
+            Some(EndSign::Unfolded) | None => None,
         };
-        format!("{}, {said}", self.name).into()
+        let shown = self.shown.then(|| tr!("main.line.shown"));
+        let said: Vec<SharedString> = [Some(self.name.clone()), shown, sign]
+            .into_iter()
+            .flatten()
+            .collect();
+        said.join(", ").into()
     }
 }
 
@@ -473,6 +482,7 @@ pub(super) fn build(
             },
             name,
         );
+        row.shown = vault.standing == VaultStanding::Shown && vaults.len() > 1;
         row.end = match vault.standing {
             VaultStanding::Locked => Some(EndSign::ShutChest),
             // It says what the foot says.
@@ -555,6 +565,7 @@ impl std::fmt::Debug for SidebarRow {
             .field("indent", &self.indent)
             .field("count", &self.count)
             .field("current", &self.current)
+            .field("shown", &self.shown)
             .field("end", &self.end)
             .field("naming", &self.naming)
             .finish()

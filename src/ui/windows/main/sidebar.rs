@@ -342,6 +342,9 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
             let item = row.item.clone();
             move |main, click, window, cx| main.open_row(&item, click, window, cx)
         }));
+    if row.shown {
+        drawn = drawn.shown(tr!("main.line.shown"));
+    }
     if let Some(about) = subject(&row.item) {
         drawn = drawn
             .held(main.has_its_menu(&about))

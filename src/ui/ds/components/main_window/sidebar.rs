@@ -144,6 +144,7 @@ pub struct PlaceRow {
     depth: usize,
     fold: Option<Fold>,
     current: bool,
+    shown: Option<SharedString>,
     held: bool,
     dropping: bool,
     accept: Option<Accept>,
@@ -173,6 +174,7 @@ impl PlaceRow {
             depth: 0,
             fold: None,
             current: false,
+            shown: None,
             held: false,
             dropping: false,
             accept: None,
@@ -268,6 +270,14 @@ impl PlaceRow {
     /// The place whose entries the list shows.
     pub fn current(mut self, current: bool) -> Self {
         self.current = current;
+        self
+    }
+
+    /// The vault whose places the sidebar shows. Its name stands out, and a
+    /// check stands at the end unless a sign does. The surface is for the
+    /// place in it. `says` is what VoiceOver reads after the name.
+    pub fn shown(mut self, says: impl Into<SharedString>) -> Self {
+        self.shown = Some(says.into());
         self
     }
 
@@ -376,16 +386,28 @@ impl PlaceRow {
         self
     }
 
+    /// The place the window shows and its vault stand out.
+    fn style_of_the_name(&self) -> TextStyle {
+        if self.current || self.shown.is_some() {
+            TextStyle::Headline
+        } else {
+            TextStyle::Body
+        }
+    }
+
     /// The name with what stands at its end.
     fn spoken_name(&self) -> SharedString {
-        match &self.end {
-            End::Words(says, _) | End::Attention(says) | End::Drawn(_, says)
-                if !says.is_empty() =>
-            {
-                format!("{}{SEPARATOR}{says}", self.name).into()
-            }
-            _ => self.name.clone(),
-        }
+        let end = match &self.end {
+            End::Words(says, _) | End::Attention(says) | End::Drawn(_, says) => Some(says),
+            End::Nothing => None,
+        };
+        let says: Vec<&str> = [Some(&self.name), self.shown.as_ref(), end]
+            .into_iter()
+            .flatten()
+            .map(|says| &**says)
+            .filter(|says| !says.is_empty())
+            .collect();
+        says.join(SEPARATOR).into()
     }
 }
 
@@ -494,6 +516,7 @@ impl RenderOnce for PlaceRow {
         // A name asks for all of its room only beside words that can do with
         // less.
         let words_give_way = matches!(self.end, End::Words(_, Some(_)));
+        let style = self.style_of_the_name();
         let name = FadingName::new(self.name.clone(), surface);
         let name = if words_give_way { name } else { name.fill() };
         let name = if self.current {
@@ -536,7 +559,13 @@ impl RenderOnce for PlaceRow {
             return naming_row(self.id, self.name, lead, field, window, cx);
         }
         let end = match self.end {
-            End::Nothing => None,
+            End::Nothing => self.shown.as_ref().map(|_| {
+                div()
+                    .debug_selector(|| "fp-place-shown".into())
+                    .flex_none()
+                    .child(glyph(FpIcon::Check, IconSize::Standard16).text_color(quiet))
+                    .into_any_element()
+            }),
             End::Words(words, short) => {
                 let words = match short {
                     Some(short) => {
@@ -632,11 +661,7 @@ impl RenderOnce for PlaceRow {
             .h(u(ROW))
             .px(u(10.))
             .rounded(px(dimension::RADIUS_MD))
-            .text_style(if self.current {
-                TextStyle::Headline
-            } else {
-                TextStyle::Body
-            })
+            .text_style(style)
             .text_color(text)
             .cursor_pointer()
             .when(self.current || over, |this| this.bg(surface))
@@ -1767,6 +1792,18 @@ mod tests {
 
     fn focus(cx: &mut TestAppContext) -> FocusHandle {
         cx.update(|cx| cx.focus_handle())
+    }
+
+    #[test]
+    fn the_shown_vault_stands_out_and_says_so() {
+        let row = || PlaceRow::new("own", "Personal");
+        assert_eq!(row().style_of_the_name(), TextStyle::Body);
+        assert_eq!(row().spoken_name(), "Personal");
+        let shown = row().shown("shown");
+        assert_eq!(shown.style_of_the_name(), TextStyle::Headline);
+        assert_eq!(shown.spoken_name(), "Personal, shown");
+        let asked = shown.attention("needs you");
+        assert_eq!(asked.spoken_name(), "Personal, shown, needs you");
     }
 
     #[test]

@@ -349,6 +349,7 @@ impl Texts {
                 count: _,
                 words,
                 current: _,
+                shown: _,
                 end: _,
                 naming: _,
                 among: _,

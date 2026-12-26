@@ -7,6 +7,7 @@ use crate::app::registry::CommandId;
 use crate::app::{SaveStatus, SyncStatus};
 use crate::sync::config::{self, AccountId, SyncConfig};
 use crate::sync::http::fake;
+use crate::ui::ds::components::main_window::heard;
 use crate::ui::vm::main::{EndSign, SidebarItem};
 use crate::ui::windows::connect::{About, shown_for_test};
 use crate::ui::windows::panel::tests::run_in_own_home;
@@ -67,6 +68,31 @@ fn the_foot_and_the_key_lead_to_the_window(cx: &mut TestAppContext) {
     assert!(app.is_open(cx), "nothing is locked for it");
 }
 
+/// Of several vaults the shown one has a check, in the place of the chest of a
+/// locked one, and VoiceOver says it. What needs somebody goes before it.
+#[gpui::test]
+fn the_shown_vault_has_a_check_until_it_needs_somebody(cx: &mut TestAppContext) {
+    let app = both_signed_out(cx);
+    let vaults = |cx: &mut TestAppContext| -> Vec<String> {
+        let said = heard::again(&mut app.see(cx));
+        let rows = said.iter().filter(|node| node.role == gpui::Role::TreeItem);
+        let names = rows.map(|node| node.name.to_string());
+        let is_vault = |name: &String| name.starts_with("Home") || name.starts_with("Work");
+        names.filter(is_vault).collect()
+    };
+    let out = ["Home, shown, Sign-in needed", "Work, Sign-in needed"];
+    assert_eq!(vaults(cx), out);
+    assert_eq!(app.at(cx, "fp-place-shown"), None);
+    app.state.update(cx, |state, cx| {
+        state.set_status_for_test(SaveStatus::Idle, SyncStatus::Idle);
+        cx.notify();
+    });
+    app.wait(cx, Duration::from_millis(500));
+    assert_eq!(vaults(cx), ["Home, shown", "Work, Sign-in needed"]);
+    let check = app.at(cx, "fp-place-shown").expect("the check");
+    assert_eq!(check.size, gpui::size(px(16.), px(16.)));
+}
+
 /// A vault that is not shown has the sign as well, and VoiceOver reads it. The way
 /// to sign in is the first thing in the menu that is about the sync.
 #[gpui::test]
@@ -83,9 +109,11 @@ fn the_menu_of_a_signed_out_vault_has_the_way_to_sign_in(cx: &mut TestAppContext
         })
     };
     // Only "Home" is on the screen.
-    for (name, before) in [("Home", &[][..]), ("Work", &["Show"][..])] {
-        let says = format!("{name}, Sign-in needed");
-        assert_eq!(sign(name, cx), (Some(EndSign::SignIn), says));
+    for (name, says, before) in [
+        ("Home", "Home, shown, Sign-in needed", &[][..]),
+        ("Work", "Work, Sign-in needed", &["Show"][..]),
+    ] {
+        assert_eq!(sign(name, cx), (Some(EndSign::SignIn), says.to_string()));
         let labels = app.with(cx, |view, _, _| {
             let commands = view.vm.commands_of(&Subject::Vault(path(name)));
             let labels = commands.iter().map(|command| command.label.to_string());

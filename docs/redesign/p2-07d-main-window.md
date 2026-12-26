@@ -108,6 +108,8 @@ GPUI begins to drag after two points. A press that slips by up to six is still a
 
 The plus beside "Vaults" offers the three ways there are: a new vault, a file on this Mac and a shared vault, under the name the first start has for it. The first and the last open a window of their own in front of this one, see [start-pages.md](start-pages.md). The file asks for its password here.
 
+Where the sidebar has more than one vault, the name of the shown one stands out and has a check at its end, as in the switcher. A sign that something needs somebody takes the place of the check. The row has no surface: that is for the place in the vault.
+
 ⌘O opens the vault switcher over the window or the lock screen: a field to search in, the vaults of the sidebar with the same names, and the same three ways. The mark begins on another vault, an unlocked one first, so ⌘O and Return go there and the same keys come back. `src/ui/vm/switcher.rs` decides all of it.
 
 While a lock waits for a save, neither leads anywhere, because no other vault can be opened then.

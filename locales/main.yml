@@ -588,7 +588,7 @@ main:
     missing:
       en: missing
       de: fehlt
-    # What VoiceOver says for the system that is shown.
+    # What VoiceOver says for the vault that is shown.
     shown:
       en: shown
       de: angezeigt

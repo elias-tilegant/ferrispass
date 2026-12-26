@@ -1392,6 +1392,12 @@ fn place_parts(cx: &App) -> Div {
             PlaceRow::new("p8", personal()).vault(VaultMark::own()),
         ),
         (
+            "the vault that is shown",
+            PlaceRow::new("p8b", personal())
+                .vault(VaultMark::own())
+                .shown(say("angezeigt", "shown")),
+        ),
+        (
             "any other vault, locked",
             PlaceRow::new("p9", "Team Hafen")
                 .vault(VaultMark::other())
