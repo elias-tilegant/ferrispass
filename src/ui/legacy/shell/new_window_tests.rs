@@ -309,6 +309,19 @@ fn an_answer_about_a_file_waits_for_what_is_decided(cx: &mut TestAppContext) {
     assert_eq!(app.overlay(cx), Overlay::None);
 }
 
+/// Questions about two versions have a page here. A dialog that nobody sees
+/// would keep the keys from everything else.
+#[gpui::test]
+fn no_question_of_the_window_before_stays_open(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    for question in [Overlay::Conflict, Overlay::FileConflict] {
+        app.state
+            .update(cx, |state, cx| state.open_overlay(question, cx));
+        cx.run_until_parked();
+        assert_eq!(app.overlay(cx), Overlay::None);
+    }
+}
+
 /// macOS shows this word on the button of its dialog.
 #[gpui::test]
 fn the_file_dialog_has_a_word_on_its_button(cx: &mut TestAppContext) {

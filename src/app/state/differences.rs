@@ -36,7 +36,7 @@ use super::*;
 use crate::keepass::merge::question::{Both, Question, Thing};
 use crate::keepass::merge::{Answers, ApplyError, Known, apply, can_be_merged, compare};
 use crate::keepass::{ChangedFile, SaveTrouble};
-use crate::sync::config::SyncProvider;
+use crate::sync::config::CloudPlace;
 use uuid::Uuid;
 
 /// Where the other copy is.
@@ -44,7 +44,7 @@ use uuid::Uuid;
 pub enum Other {
     /// In the file of the vault. Another program has written it.
     File,
-    Cloud(SyncProvider),
+    Cloud(CloudPlace),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +87,7 @@ enum Theirs {
     Cloud {
         database: Box<Database>,
         revision: String,
-        provider: SyncProvider,
+        place: CloudPlace,
         session: SyncSession,
     },
 }
@@ -158,6 +158,11 @@ impl Asked {
         self.answers.give(thing, side);
     }
 
+    fn take_back(&mut self, thing: &Thing) {
+        self.answers.take_back(thing);
+        self.report.forget_the_answer(thing);
+    }
+
     /// What is known for the next time: the same, what is asked now and what
     /// was answered to that.
     fn known_next(&self) -> Known {
@@ -215,6 +220,14 @@ struct Held {
     wish: Option<(Thing, Then)>,
 }
 
+impl Held {
+    /// The last question has gone, and an answer that waited is on its way
+    /// into the file. There is nothing to show.
+    fn asks_nothing(&self) -> bool {
+        self.asked.places.is_empty()
+    }
+}
+
 /// Everything about questions that wait for a person.
 #[derive(Default)]
 pub(super) struct Decisions {
@@ -261,6 +274,11 @@ impl Decisions {
         self.held.remove(&vault);
         self.settled.remove(&vault);
         self.ready.remove(&vault);
+    }
+
+    fn has_questions(&self, vault: &VaultSessionId) -> bool {
+        let held = self.held.get(vault);
+        held.is_some_and(|held| !held.asks_nothing())
     }
 
     /// What waits for an answer about the cloud copy of this vault, or about
@@ -339,7 +357,7 @@ impl<'a> Differences<'a> {
     pub fn other(&self) -> Other {
         match &*self.held.theirs {
             Theirs::File(_) => Other::File,
-            Theirs::Cloud { provider, .. } => Other::Cloud(*provider),
+            Theirs::Cloud { place, .. } => Other::Cloud(*place),
         }
     }
 
@@ -385,7 +403,7 @@ impl AppState {
     /// the answers are in the file, and says so if they can't get there.
     pub fn show_differences(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
         let vault = self.vault_session_id_for(path);
-        let vault = vault.filter(|vault| self.decisions.held.contains_key(vault));
+        let vault = vault.filter(|vault| self.decisions.has_questions(vault));
         self.decisions.wanted = vault;
         if vault.is_some() {
             cx.notify();
@@ -399,22 +417,45 @@ impl AppState {
     pub fn take_wanted_differences(&mut self) -> bool {
         let wanted = self.decisions.wanted.take();
         wanted.is_some_and(|vault| {
-            self.active_vault_session_id == Some(vault) && self.decisions.held.contains_key(&vault)
+            self.active_vault_session_id == Some(vault) && self.decisions.has_questions(&vault)
         })
     }
 
     /// What is to be decided about this vault, until all of it is in the file.
     pub fn differences(&self, vault: OpenVaultId) -> Option<Differences<'_>> {
         let held = self.decisions.held.get(&vault.0)?;
-        let phase = match held.way {
+        let phase = self.phase_of(vault.0, held);
+        (!held.asks_nothing()).then_some(Differences { held, phase })
+    }
+
+    fn phase_of(&self, vault: VaultSessionId, held: &Held) -> Phase {
+        match held.way {
             Way::Asking => Phase::Asking,
-            Way::InTheVault(_) => match self.trouble_of(vault.0) {
-                // That was the save which met the question.
-                None | Some(SaveTrouble::BothChanged) => Phase::Saving,
+            Way::InTheVault(_) => match self.trouble_to_say(vault) {
+                None => Phase::Saving,
                 Some(trouble) => Phase::Failed(trouble),
             },
-        };
-        Some(Differences { held, phase })
+        }
+    }
+
+    /// Whether what kept this vault out of its file is settled: it has its
+    /// answers, or nobody is asked any more and a save puts both together. The
+    /// old window asks in its own way, and always has something to choose.
+    pub(super) fn nothing_to_choose(&self, vault: VaultSessionId) -> bool {
+        match self.decisions.held.get(&vault) {
+            Some(held) => held.way != Way::Asking,
+            None => self.asks_in_the_window() && self.save_queue_contains_session(vault),
+        }
+    }
+
+    /// Whether what both sides have changed is settled and on its way into the
+    /// file: with answers, also one that waited while no question is left, or
+    /// because nothing has to be asked any more.
+    pub fn saves_the_answers(&self, vault: OpenVaultId) -> bool {
+        match self.decisions.held.get(&vault.0) {
+            Some(held) => self.phase_of(vault.0, held) == Phase::Saving,
+            None => self.trouble_of(vault.0).is_some() && self.trouble_to_say(vault.0).is_none(),
+        }
     }
 
     /// Whether somebody is asked about this entry, answered or not.
@@ -533,7 +574,7 @@ impl AppState {
         let stamp = self.decisions.next_stamp();
         let held = self.decisions.held.get_mut(&vault.0);
         if let Some(held) = held.filter(|held| held.way == Way::Asking) {
-            held.asked.answers.take_back(thing);
+            held.asked.take_back(thing);
             held.stamp = stamp;
             cx.notify();
         }
@@ -745,7 +786,7 @@ impl AppState {
         let theirs = Theirs::Cloud {
             database: Box::new(theirs),
             revision,
-            provider: binding.config.provider,
+            place: binding.config.place(),
             session,
         };
         self.apply_sync_status_for_session(target, session, SyncStatus::Waiting, cx);
@@ -788,8 +829,9 @@ impl AppState {
             // Not if nobody is asked about it any more, and nobody here has
             // decided it.
             wish = before.wish.filter(|(thing, _)| {
+                let is_decided = before.asked.answers.of(thing).is_some();
                 let was_open = before.way == Way::Asking && before.asked.is_about(thing);
-                asked.is_about(thing) || !was_open
+                asked.is_about(thing) || is_decided || !was_open
             });
         }
         if stamp.is_none() {

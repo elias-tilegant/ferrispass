@@ -36,10 +36,10 @@ use crate::app::{
 };
 use crate::i18n::fmt;
 use crate::keepass::limits::KdfCost;
-use crate::sync::config::SyncProvider;
+use crate::sync::config::{CloudPlace, SyncProvider};
 use crate::sync::icloud;
 use crate::sync::other::OtherSync;
-use crate::ui::vm::connect::{ICLOUD, ONEDRIVE, place_of};
+use crate::ui::vm::connect::{ICLOUD, ONEDRIVE};
 use crate::ui::vm::lock::cost_settings;
 use crate::ui::vm::panel::{display_untrusted, vault_name};
 use crate::ui::vm::save::sync_waits;
@@ -1077,7 +1077,7 @@ fn is_full_for_the_copy_of(vault: &Path) -> bool {
 fn is_in_onedrive(vault: &Path) -> bool {
     // Replaced as a whole, so nobody has to wait for the one who writes them.
     let settings = crate::sync::config::load_unlocked(vault).ok().flatten();
-    settings.is_some_and(|settings| place_of(&settings) == ONEDRIVE)
+    settings.is_some_and(|settings| settings.place() == CloudPlace::OneDrive)
 }
 
 fn file_name(path: &Path) -> SharedString {

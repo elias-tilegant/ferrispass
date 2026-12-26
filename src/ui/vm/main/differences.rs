@@ -267,7 +267,7 @@ fn opposite(side: Side) -> Side {
 fn side(other: Other, side: Side) -> SharedString {
     match (other, side) {
         (Other::Cloud(_), Side::Local) => tr!("differences.side.mac"),
-        (Other::Cloud(place), Side::Remote) => place.display_name().into(),
+        (Other::Cloud(place), Side::Remote) => place.name().into(),
         (Other::File, Side::Local) => tr!("differences.side.app"),
         (Other::File, Side::Remote) => tr!("differences.side.file"),
     }
@@ -278,7 +278,7 @@ fn from(other: Other, side: Side) -> SharedString {
     match (other, side) {
         (Other::Cloud(_), Side::Local) => tr!("differences.from.mac"),
         (Other::Cloud(place), Side::Remote) => {
-            tr!("differences.from.cloud", place = place.display_name())
+            tr!("differences.from.cloud", place = place.name())
         }
         (Other::File, Side::Local) => tr!("differences.from.app"),
         (Other::File, Side::Remote) => tr!("differences.from.file"),
@@ -290,7 +290,7 @@ fn on(other: Other, side: Side) -> SharedString {
     match (other, side) {
         (Other::Cloud(_), Side::Local) => tr!("differences.on.mac"),
         (Other::Cloud(place), Side::Remote) => {
-            tr!("differences.on.cloud", place = place.display_name())
+            tr!("differences.on.cloud", place = place.name())
         }
         (Other::File, Side::Local) => tr!("differences.on.app"),
         (Other::File, Side::Remote) => tr!("differences.on.file"),
@@ -310,7 +310,7 @@ fn on_first(other: Other, side: Side) -> SharedString {
     match (other, side) {
         (Other::Cloud(_), Side::Local) => tr!("differences.on_first.mac"),
         (Other::Cloud(place), Side::Remote) => {
-            tr!("differences.on_first.cloud", place = place.display_name())
+            tr!("differences.on_first.cloud", place = place.name())
         }
         (Other::File, Side::Local) => tr!("differences.on_first.app"),
         (Other::File, Side::Remote) => tr!("differences.on_first.file"),
@@ -376,7 +376,7 @@ fn in_words(day: NaiveDate, today: NaiveDate) -> String {
 /// The line under the head of the list.
 pub fn between(other: Other) -> SharedString {
     match other {
-        Other::Cloud(place) => tr!("differences.between.cloud", place = place.display_name()),
+        Other::Cloud(place) => tr!("differences.between.cloud", place = place.name()),
         Other::File => tr!("differences.between.file"),
     }
 }
@@ -1015,7 +1015,7 @@ fn answers(question: &Question, around: &Around) -> [AnswerVm; 2] {
         let label = match (other, side) {
             (Other::Cloud(_), Side::Local) => tr!("differences.answer.mac"),
             (Other::Cloud(place), Side::Remote) => {
-                tr!("differences.answer.cloud", place = place.display_name())
+                tr!("differences.answer.cloud", place = place.name())
             }
             (Other::File, Side::Local) => tr!("differences.answer.app"),
             (Other::File, Side::Remote) => tr!("differences.answer.file"),

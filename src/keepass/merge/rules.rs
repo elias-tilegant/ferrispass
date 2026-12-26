@@ -121,19 +121,16 @@ const CONTENT: Open = Open {
     content: true,
     place: false,
     deletion: false,
-    said: None,
 };
 const PLACE: Open = Open {
     content: false,
     place: true,
     deletion: false,
-    said: None,
 };
 const DELETION: Open = Open {
     content: false,
     place: false,
     deletion: true,
-    said: None,
 };
 
 /// As another program does it.
@@ -487,6 +484,39 @@ fn a_hidden_field_never_comes_back_without_its_cover() {
     assert!(entry.fields["PIN"].is_protected());
     let merged = answered(&ours, &theirs, &Known::default(), Side::Local);
     assert!(!merged.entry(id).expect("it").fields.contains_key("PIN"));
+}
+
+/// The versions say which value of a hidden field is the later one, and nothing
+/// says that of its cover. A question would show the two values, and no answer
+/// would change which one comes.
+#[test]
+fn nobody_is_asked_about_the_cover_of_a_value_that_is_settled() {
+    use super::common::Story;
+    use super::parts::{Part, parts, weigh};
+    let (mut ours, id) = vault();
+    let mut theirs = ours.clone();
+    change(&mut ours, id, 5, |entry| {
+        entry.set_unprotected("PIN", "1234")
+    });
+    change(&mut theirs, id, 6, |entry| {
+        entry.set_protected("PIN", "5678")
+    });
+    let entries = [&ours, &theirs].map(|db| db.entry(id).expect("it"));
+    let mut contents = Contents::default();
+    let [here, there] = [&entries[0], &entries[1]].map(|entry| parts(entry, &mut contents));
+    let [value, cover] = [Part::Field("PIN"), Part::Hidden("PIN")];
+    for (settled, asked) in [(true, vec![]), (false, vec![value, cover])] {
+        let weighed = weigh([&here, &there], (None, None), &|_| true, |part, _| {
+            let ahead = (settled && part == value).then_some(Side::Remote);
+            ahead.map(|side| Story {
+                ahead: Some(side),
+                had: None,
+            })
+        });
+        assert_eq!(weighed.asked.iter().copied().collect::<Vec<_>>(), asked);
+        let from = weighed.mix.picks.get(&cover).copied();
+        assert_eq!(from, settled.then_some(Side::Remote));
+    }
 }
 
 /// Without earlier versions only the time of the last exchange says that

@@ -9,7 +9,7 @@ use keepass::db::{
     CustomDataItem, CustomDataValue, Database, Entry, EntryId, History, Times, Value, fields,
 };
 
-use super::{Answers, Resolutions, Side, apply, apply_picks, diff};
+use super::{Answers, Known, Resolutions, Side, apply, apply_picks, compare, diff};
 
 const ENTRIES: usize = 5_000;
 const VERSIONS: i64 = 10;
@@ -102,6 +102,52 @@ fn a_large_vault_is_merged() {
             median(diffs),
             median(merges)
         );
+    }
+}
+
+/// Comparing it while an answer waits puts the two copies together each time,
+/// and twice if somebody has decided something else meanwhile.
+#[test]
+#[ignore = "a measurement, for a release build"]
+fn a_large_vault_is_compared_while_an_answer_waits() {
+    let start = Times::now() - TimeDelta::days(30);
+    let (base, ids) = vault(start);
+    let [here, there] = [("ours", 2), ("theirs", 3)].map(|(password, day)| {
+        let mut db = base.clone();
+        let changed = &ids[250 * day as usize..][..250];
+        change(&mut db, changed, start + TimeDelta::days(day));
+        change(&mut db, &ids[..2], start + TimeDelta::days(day));
+        for id in &ids[..2] {
+            let mut entry = db.entry_mut(*id).expect("the entry");
+            entry.set_protected(fields::PASSWORD, password);
+        }
+        db
+    });
+    let report = diff(&here, &there);
+    assert_eq!(report.questions().len(), 2);
+    let mut every = Answers::default();
+    for question in report.questions() {
+        every.give(question.thing.clone(), Side::Remote);
+    }
+    let decided = apply(&here, &there, &every, &report).expect("the merge");
+    let mut one = Answers::default();
+    one.give(report.questions()[0].thing.clone(), Side::Local);
+    let [open, waiting] = [Answers::default(), one].map(|answers| {
+        let mut known = Known::default();
+        known.keep(&report, &answers);
+        known
+    });
+    for (name, there, known) in [
+        ("nothing waits", &there, &open),
+        ("an answer waits", &there, &waiting),
+        ("and is asked about again", &decided, &waiting),
+    ] {
+        let times = (0..7).map(|_| {
+            let started = Instant::now();
+            assert!(compare(&here, there, known).needs_a_decision());
+            started.elapsed()
+        });
+        eprintln!("{name}: compare {:?}", median(times.collect()));
     }
 }
 

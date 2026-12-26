@@ -41,6 +41,8 @@ use super::*;
 use crate::keepass::document::{EntryDraft, apply_draft_to_entry, group_is_within};
 use crate::keepass::history;
 
+mod waiting;
+
 /// Numbers that look random and are the same in every run.
 struct Dice {
     state: u64,
@@ -418,6 +420,8 @@ struct World {
     moved: Vec<(EntryId, NaiveDateTime, BTreeSet<usize>)>,
     /// Nobody changes anything any more, and all Macs have this version.
     is_resting: bool,
+    /// The Mac whose answers wait. Until then it does not merge.
+    waits: Option<usize>,
     log: Vec<String>,
     /// Only one case is run, and it is told what happened in it.
     is_told: bool,
@@ -547,6 +551,7 @@ impl World {
             gone_from_the_trash: HashSet::new(),
             moved: Vec::new(),
             is_resting: false,
+            waits: None,
             log: Vec::new(),
             is_told,
         };
@@ -808,7 +813,9 @@ impl World {
             .filter(|(_, id)| *id != db.root().id() && Some(*id) != bin)
             .filter(|(_, id)| is_in_trash(db, *id) == in_trash)
             .collect();
-        folders.sort_unstable_by(|one, other| one.0.cmp(&other.0));
+        // Two of them can have one name.
+        folders
+            .sort_unstable_by(|one, other| (&one.0, one.1.uuid()).cmp(&(&other.0, other.1.uuid())));
         folders.into_iter().map(|(_, id)| id).collect()
     }
 
@@ -2175,9 +2182,12 @@ impl World {
             sides: [&local, &remote],
             known: &known,
         };
+        // While answers wait on one Mac, the stories are about those. What the
+        // others settle is looked at in the usual ones.
+        let is_looked_at = self.waits.is_none();
         // Nobody is asked about it again: not this Mac, if the outcome did not
         // reach the other copy, and not somebody else who gets it.
-        {
+        if is_looked_at {
             let is_short = self.is_short_of_versions() || (0..10).contains(&self.setup.limit);
             for [here, there] in [[&merged, &remote], [&local, &merged]] {
                 let again = compare(here, there, &known);
@@ -2245,8 +2255,10 @@ impl World {
             }
         }
         let sends = report.has_local_contribution() || !report.questions().is_empty();
-        self.look_after_what_was_taken_back(&before, &report, &merged);
-        let decided = self.judged(&before, &merged, &asked, false);
+        if is_looked_at {
+            self.look_after_what_was_taken_back(&before, &report, &merged);
+        }
+        let decided = self.judged(&before, &merged, &asked, !is_looked_at);
         for one in decided.iter().filter(|one| one.against.is_some()) {
             let (value, id) = (&one.value, one.entry);
             self.log.push(format!("  decided: {value:?} {id:?}"));
@@ -2400,6 +2412,9 @@ impl World {
 
     /// A Mac and the cloud. Gives back whether anything was written.
     fn sync(&mut self, mac: usize) -> bool {
+        if self.waits == Some(mac) {
+            return false;
+        }
         let cloud = self.copies.len() - 1;
         let (merged, sends, decided) = self.merged(mac, cloud);
         let known: BTreeSet<usize> = self.copies[mac]
@@ -2442,6 +2457,9 @@ impl World {
     /// Two Macs that each settle the same two files, one after the other, and
     /// neither has seen what came out on the other one.
     fn exchange(&mut self, mac: usize, other: usize) -> bool {
+        if [mac, other].map(Some).contains(&self.waits) {
+            return false;
+        }
         let (merged, _, decided_here) = self.merged(mac, other);
         let (theirs, _, decided_there) = self.merged(other, mac);
         let known: BTreeSet<usize> = self.copies[mac]
@@ -3037,25 +3055,16 @@ fn run(seed: u64, is_told: bool) {
     }
 }
 
-#[test]
-fn nothing_is_lost_whatever_the_macs_do() {
-    if let Some(seed) = number("FERRISPASS_RANDOM_SEED") {
-        return run(seed, true);
-    }
-    let cases = number("FERRISPASS_RANDOM_CASES").unwrap_or(300);
+/// The stories that fail.
+fn failing(every: &[u64], run: impl Fn(u64) + Sync + std::panic::RefUnwindSafe) -> Vec<u64> {
     let threads = number("FERRISPASS_RANDOM_THREADS").unwrap_or(2) as usize;
-    let from = number("FERRISPASS_RANDOM_FROM").unwrap_or(0);
-    let is_usual = from == 0 && cases == 300;
-    let also: &[u64] = if is_usual { &ALSO } else { &[] };
-    let every: Vec<u64> = (from..from + cases).chain(also.iter().copied()).collect();
+    let run = &run;
     let mut failed: Vec<u64> = std::thread::scope(|scope| {
         let threads: Vec<_> = (0..threads)
             .map(|thread| {
-                let every = &every;
                 scope.spawn(move || {
                     let seeds = every.iter().copied().skip(thread).step_by(threads);
-                    let fails =
-                        |seed: &u64| std::panic::catch_unwind(|| run(*seed, false)).is_err();
+                    let fails = |seed: &u64| std::panic::catch_unwind(|| run(*seed)).is_err();
                     seeds.filter(fails).collect::<Vec<_>>()
                 })
             })
@@ -3065,6 +3074,21 @@ fn nothing_is_lost_whatever_the_macs_do() {
             .flat_map(|thread| thread.join().expect("only what is caught"))
             .collect()
     });
+    failed.sort_unstable();
+    failed
+}
+
+#[test]
+fn nothing_is_lost_whatever_the_macs_do() {
+    if let Some(seed) = number("FERRISPASS_RANDOM_SEED") {
+        return run(seed, true);
+    }
+    let cases = number("FERRISPASS_RANDOM_CASES").unwrap_or(300);
+    let from = number("FERRISPASS_RANDOM_FROM").unwrap_or(0);
+    let is_usual = from == 0 && cases == 300;
+    let also: &[u64] = if is_usual { &ALSO } else { &[] };
+    let every: Vec<u64> = (from..from + cases).chain(also.iter().copied()).collect();
+    let failed = failing(&every, |seed| run(seed, false));
     for (limit, counts) in ["0", "1", "2", "10", "all"].iter().zip(&COUNTS) {
         let counts = counts.each_ref().map(|counts| {
             let [differ, asked, needless] = counts.each_ref().map(|count| count.load(Relaxed));
@@ -3083,7 +3107,6 @@ fn nothing_is_lost_whatever_the_macs_do() {
         eprintln!("{} times {why:?}: {few:?}", cases.len());
         (why, cases.len() as u64, usual, many)
     });
-    failed.sort_unstable();
     let known = NOT_UNDERSTOOD
         .into_iter()
         .filter(|seed| every.contains(seed));

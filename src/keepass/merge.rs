@@ -48,6 +48,7 @@ use crate::keepass::limits::KdfCost;
 use crate::keepass::repository::{STANDARD_FIELDS, collect_custom_fields, find_group_id};
 
 pub(super) mod answered;
+mod as_saved;
 mod ask;
 mod carry_out;
 mod common;
@@ -62,13 +63,15 @@ mod random;
 mod rows;
 #[cfg(test)]
 mod rules;
+mod waiting;
 pub mod words;
 
+pub(crate) use as_saved::as_saved;
 use decide::{Judge, Plan};
 pub(crate) use parts::is_kept;
 pub use question::{
-    Answers, Both, Deletion, Difference, Kind, Known, Open, Question, Reason, Said, Shown, Text,
-    Thing, What, Which, Why,
+    Answers, Both, Deletion, Difference, Kind, Known, Open, Question, Reason, Shown, Text, Thing,
+    What, Which, Why,
 };
 
 pub use words::FieldName;
@@ -333,6 +336,13 @@ impl ConflictReport {
         &self.questions
     }
 
+    /// Whether somebody has to answer something, or has answered it and the
+    /// vault does not have that yet. Then it goes into the vault before
+    /// anything is written that can fail.
+    pub fn needs_the_window(&self) -> bool {
+        !self.questions.is_empty() || self.plan.goes_by_answers
+    }
+
     /// True when the diff produced nothing at all: no decision, no remote
     /// pull, no writeback. Production splits this into the two finer checks
     /// it actually needs (`conflicts.is_empty()` gates the overlay,
@@ -428,6 +438,14 @@ pub fn diff(local: &Database, remote: &Database) -> ConflictReport {
 
 /// Build a `ConflictReport` between two unlocked databases.
 pub fn compare(local: &Database, remote: &Database, known: &Known) -> ConflictReport {
+    let report = side_by_side(local, remote, known);
+    if known.waiting.is_empty() {
+        return report;
+    }
+    waiting::hold_the_answers([local, remote], known, report)
+}
+
+fn side_by_side(local: &Database, remote: &Database, known: &Known) -> ConflictReport {
     let mut judge = Judge {
         known,
         contents: Default::default(),
@@ -2138,7 +2156,7 @@ fn group_conflicts(
                 .flatten();
             let moved = local_group.parent().map(|parent| parent.id())
                 != remote_group.parent().map(|parent| parent.id());
-            let place = || decide::place_of_folder(&local_group, &remote_group, open);
+            let place = || decide::place_of_folder(&local_group, &remote_group, known);
             let place = match moved.then(place).flatten() {
                 Some(Ok(plan)) => {
                     settled.push(plan);

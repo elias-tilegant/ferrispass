@@ -9,7 +9,7 @@ use gpui::SharedString;
 
 use super::{
     Act, Block, Fact, Facts, Leg, Page, Route, Stage, blocked_page, code_page, expired_page,
-    place_of, try_again,
+    try_again,
 };
 use crate::app::connect::again::{Again, Page as At};
 use crate::app::{SyncFailure, SyncQuestion, SyncStage};
@@ -41,7 +41,7 @@ pub fn page(again: &Again, facts: &Facts, shown: Shown, now: SystemTime) -> Page
 
 /// Where the copy is. None if nobody can read how the vault syncs.
 fn place(settings: Option<&SyncConfig>) -> Option<SharedString> {
-    settings.map(place_of)
+    settings.map(|settings| settings.place().name().into())
 }
 
 fn page_at(again: &Again, facts: &Facts, shown: Shown, now: SystemTime) -> Page {

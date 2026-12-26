@@ -1,14 +1,17 @@
 //! Another program has changed the file of the vault while an entry is edited.
 //! The form says that nothing is saved, and leads to "Differences".
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use ::keepass::db::{Database, fields};
 use ::keepass::{DatabaseKey, db::EntryId};
 
 use super::*;
-use crate::app::EditorState;
+use crate::app::{EditorState, OpenVaultId};
 use crate::keepass::SaveTrouble;
 use crate::keepass::merge::Side;
-use crate::ui::vm::main::Apart;
+use crate::ui::vm::main::{Apart, SyncState};
 use crate::ui::windows::main::differences::Press;
 
 fn id_of(database: &Database, title: &str) -> EntryId {
@@ -126,6 +129,57 @@ fn the_form_waits_for_the_choice(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_other_version_can_be_chosen(cx: &mut TestAppContext) {
     the_page_shows_the_choice(Side::Remote, "Post", cx);
+}
+
+/// The other program has taken its change back, so nobody has to choose any
+/// more. Neither the line over the fields nor the foot asks for it while the save
+/// runs that puts both together.
+#[gpui::test]
+fn nothing_asks_for_a_choice_once_there_is_none(cx: &mut TestAppContext) {
+    let saved = Saved::with_a_file(cx);
+    let app = &saved.app;
+    let before = std::fs::read(saved.there()).expect("the file");
+    saved.both_name_it(cx);
+    cx.run_until_parked();
+    assert_eq!(app.form(cx, |form| form.state), BOTH_CHANGED);
+    let at = saved.changed_at(cx, "MailboxX");
+    std::fs::write(saved.there(), before).expect("the file");
+    saved.another_program(|theirs| change(theirs, "Alarm", "Bell", at));
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let sees = Rc::clone(&seen);
+    let view = app.view.clone();
+    let _watch = cx.update(|cx| {
+        // The view has heard of it first.
+        cx.observe(&app.state, move |state, cx| {
+            let view = view.read(cx);
+            let state = state.read(cx);
+            let form = view.editor.as_ref().filter(|form| form.is_on_its_way());
+            let both_changed = state.save_trouble() == Some(SaveTrouble::BothChanged);
+            if let Some(form) = form.filter(|_| both_changed) {
+                let vault = state.open_vault().expect("a vault").id();
+                let vault = OpenVaultId::of(vault.session()).expect("a vault");
+                let is_asked = state.differences(vault).is_some();
+                let foot = view.vm.sidebar().expect("a sidebar").sync;
+                sees.borrow_mut()
+                    .push((is_asked, form.failure().is_some(), foot));
+            }
+        })
+    });
+    app.state.update(cx, |state, cx| state.save_on_request(cx));
+    cx.run_until_parked();
+    let seen = seen.take();
+    assert!(seen.iter().any(|(is_asked, ..)| *is_asked));
+    assert!(seen.iter().any(|(is_asked, ..)| !is_asked));
+    for (is_asked, line, foot) in seen {
+        assert_eq!(line, is_asked, "the line stays while there is a choice");
+        let says = if is_asked {
+            SyncState::NotSaved
+        } else {
+            SyncState::Saving
+        };
+        assert_eq!(foot, says);
+    }
+    assert_eq!(saved.titles(), ["Bell", "MailboxX", "Savings!"]);
 }
 
 /// The form of "Mailbox", with a user typed after a save that failed because

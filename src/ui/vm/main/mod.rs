@@ -1078,8 +1078,7 @@ impl MainWindowVm {
         self.name_folder(self.naming.clone());
         let vaults = state.known_vaults();
         let answers_are_saved = differences::are_being_saved(state, index.id);
-        let trouble = state.save_trouble().filter(|_| !answers_are_saved);
-        let unsaved = trouble.map(|trouble| Unsaved {
+        let unsaved = state.save_trouble_to_say().map(|trouble| Unsaved {
             trouble,
             trying: matches!(state.save_status(), SaveStatus::Saving),
         });

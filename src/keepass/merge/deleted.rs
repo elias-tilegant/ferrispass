@@ -25,7 +25,8 @@ use super::answered::{Answer, Answered, Given, seconds};
 use super::common::told;
 use super::decide::who_has_the_place;
 use super::parts::parts;
-use super::question::{Known, Open, Said, Thing};
+use super::question::{Known, Thing};
+use super::waiting::Waiting;
 use super::{Contents, MAX_CLOCK_SKEW, Side, is_future_dated};
 use crate::keepass::document::group_is_within;
 use crate::keepass::history;
@@ -182,6 +183,10 @@ impl Record {
     }
 }
 
+pub(super) fn is_in_trash(db: &Database, above: GroupId) -> bool {
+    thrown_away(db, above).is_some()
+}
+
 fn thrown_away(db: &Database, above: GroupId) -> Option<Thrown> {
     let bin = db.recycle_bin()?.id();
     if above == bin {
@@ -262,6 +267,13 @@ impl Item {
             Self::Folder(id) => id.uuid(),
         }
     }
+
+    pub(super) fn thing(self) -> Thing {
+        match self {
+            Self::Entry(id) => Thing::Entry(id.uuid()),
+            Self::Folder(id) => Thing::Folder(id.uuid()),
+        }
+    }
 }
 
 /// What becomes of something that was deleted for good on one side only.
@@ -276,18 +288,6 @@ pub(super) enum Fate {
     /// The deletion knew what the other side has, and that has a later time all
     /// the same: a clock was ahead.
     Goes,
-}
-
-impl Fate {
-    /// Somebody has decided to keep it. An answer that waits here can say the
-    /// opposite.
-    fn kept(open: Open, is_live: bool) -> Self {
-        if is_live && open.said == Some(Said::Deletes) {
-            Self::Asked(News::default())
-        } else {
-            Self::Kept
-        }
-    }
 }
 
 /// What a deletion did not know. Neither, if somebody has decided to keep it
@@ -330,10 +330,7 @@ impl Gone {
     }
 
     pub(super) fn thing(&self) -> Thing {
-        match self.item {
-            Item::Entry(id) => Thing::Entry(id.uuid()),
-            Item::Folder(id) => Thing::Folder(id.uuid()),
-        }
+        self.item.thing()
     }
 
     pub(super) fn items(&self) -> impl Iterator<Item = (Item, NaiveDateTime)> + '_ {
@@ -368,7 +365,7 @@ struct Search<'a> {
 pub(super) fn gone(local: &Database, remote: &Database, known: &Known) -> Vec<Gone> {
     let mut found = Vec::new();
     for (holder, other, on) in [(local, remote, Side::Remote), (remote, local, Side::Local)] {
-        if other.deleted_objects.is_empty() {
+        if other.deleted_objects.is_empty() && known.against.is_empty() {
             continue;
         }
         let search = Search {
@@ -395,7 +392,7 @@ impl Search<'_> {
             let Some(folder) = self.holder.group(id) else {
                 continue;
             };
-            let at = self.deleted_at(id.uuid(), self.other.group(id).is_some());
+            let at = self.deleted_at(Item::Folder(id), self.other.group(id).is_some());
             let fate = at.and_then(|at| Some((at, self.folder(&folder, at)?)));
             if let Some((at, fate)) = fate {
                 let mut gone = Gone {
@@ -419,7 +416,8 @@ impl Search<'_> {
         }
         for entry in self.holder.iter_all_entries() {
             let id = entry.id().uuid();
-            let at = self.deleted_at(id, self.other.entry(entry.id()).is_some());
+            let is_there = self.other.entry(entry.id()).is_some();
+            let at = self.deleted_at(Item::Entry(entry.id()), is_there);
             let Some(at) = at.filter(|_| !covered.contains(&id)) else {
                 continue;
             };
@@ -434,14 +432,17 @@ impl Search<'_> {
         }
     }
 
-    fn deleted_at(&self, id: Uuid, is_there: bool) -> Option<NaiveDateTime> {
-        let at = self.other.deleted_objects.get(&id).copied().flatten();
-        at.filter(|_| !is_there)
+    fn deleted_at(&self, item: Item, is_there: bool) -> Option<NaiveDateTime> {
+        if is_there {
+            return None;
+        }
+        let at = self.other.deleted_objects.get(&item.uuid()).copied();
+        at.flatten().or_else(|| self.known.let_go_at(&item.thing()))
     }
 
     fn below(&self, folder: &GroupRef<'_>, along: &mut Vec<(Item, NaiveDateTime)>) {
         let deleted = |item: Item, is_there: bool| {
-            let at = self.deleted_at(item.uuid(), is_there);
+            let at = self.deleted_at(item, is_there);
             at.map(|at| (item, at))
         };
         for entry in folder.entries() {
@@ -465,19 +466,34 @@ impl Search<'_> {
         Some(Records { every, last })
     }
 
+    /// If it would come out against an answer that waits. What was to stay and
+    /// is in the trash by now stays there, and nobody is asked. What was to go
+    /// can be in the trash here and does not end there.
+    fn once_more(&self, thing: &Thing, above: GroupId) -> Option<Fate> {
+        let overruled = self.known.against.get(thing);
+        overruled.filter(|overruled| overruled.deletion)?;
+        let goes = self.known.waiting.get(thing).is_some_and(Waiting::goes);
+        Some(if goes || !is_in_trash(self.holder, above) {
+            Fate::Asked(News::default())
+        } else {
+            Fate::Stays
+        })
+    }
+
     /// `None` to leave it to the times.
     fn folder(&self, folder: &GroupRef<'_>, at: NaiveDateTime) -> Option<Fate> {
         let id = folder.id().uuid();
+        let above = folder.parent()?.id();
+        if let Some(fate) = self.once_more(&Thing::Folder(id), above) {
+            return Some(fate);
+        }
         let answered = Answered::of_folder(folder);
         let deletion = seconds(Some(at));
-        let open = self.known.open_about(&Thing::Folder(id));
-        let above = folder.parent()?.id();
-        let is_live = thrown_away(self.holder, above).is_none();
         if answered.has_kept(deletion) {
-            return Some(Fate::kept(open, is_live));
+            return Some(Fate::Kept);
         }
-        if !is_live {
-            return None;
+        if thrown_away(self.holder, above).is_some() {
+            return answered.has_stayed(deletion).then_some(Fate::Stays);
         }
         let moved = told(folder.times.location_changed);
         let records = self.records(id, &answered, deletion);
@@ -492,7 +508,7 @@ impl Search<'_> {
                 None => self.is_since(moved),
             },
         };
-        let is_open = open.is_any();
+        let is_open = self.known.open_about(&Thing::Folder(id)).is_any();
         let is_against = |records: &Records<'_>| records.are_against(&answered);
         if news.is_any() || is_open || records.as_ref().is_some_and(is_against) {
             return Some(Fate::Asked(news));
@@ -510,14 +526,16 @@ impl Search<'_> {
         contents: &mut Contents,
     ) -> Option<Fate> {
         let id = entry.id().uuid();
+        let above = entry.parent().id();
+        if let Some(fate) = self.once_more(&Thing::Entry(id), above) {
+            return Some(fate);
+        }
         let answered = Answered::of_entry(entry);
         let deletion = seconds(Some(at));
-        let open = self.known.open_about(&Thing::Entry(id));
-        let above = entry.parent().id();
-        let is_live = thrown_away(self.holder, above).is_none();
         if answered.has_kept(deletion) {
-            return Some(Fate::kept(open, is_live));
+            return Some(Fate::Kept);
         }
+        let is_live = thrown_away(self.holder, above).is_none();
         let changed = told(entry.times.last_modification);
         let moved = told(entry.times.location_changed);
         let records = self.records(id, &answered, deletion);
@@ -543,15 +561,14 @@ impl Search<'_> {
         };
         if !is_live {
             // Nobody is asked about something in the trash. It was going to
-            // stay there, and does. So does what somebody wants to keep.
-            let is_wanted = open.said == Some(Said::Keeps);
-            if news.version || is_wanted || answered.has_stayed(deletion) {
+            // stay there, and does.
+            if news.version || answered.has_stayed(deletion) {
                 return Some(Fate::Stays);
             }
         } else {
             // Also if the deletion names this version. It names a time, and two
             // versions that are asked about can have been made in one second.
-            let is_open = open.is_any();
+            let is_open = self.known.open_about(&Thing::Entry(id)).is_any();
             let is_against = |records: &Records<'_>| records.are_against(&answered);
             if news.is_any() || is_open || records.as_ref().is_some_and(is_against) {
                 return Some(Fate::Asked(news));
@@ -682,8 +699,7 @@ impl Search<'_> {
                 Side::Remote => [&here, &there],
                 Side::Local => [&there, &here],
             };
-            let open = self.known.open_about(&Thing::Folder(here.id().uuid()));
-            if above(&there) != next && who_has_the_place(sides, open) != Some(self.on) {
+            if above(&there) != next && who_has_the_place(sides, self.known) != Some(self.on) {
                 return true;
             }
         }

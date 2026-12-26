@@ -64,7 +64,7 @@ impl App {
     }
 
     /// Puts the keyboard on the first answer, as Tab does.
-    fn focus_the_answers(&self, cx: &mut TestAppContext) {
+    pub(super) fn focus_the_answers(&self, cx: &mut TestAppContext) {
         self.keys(cx, "tab");
         self.with(cx, |view, window, cx| {
             let first = view.page_pane.read(cx).decides.stops().first_answer.clone();
@@ -340,6 +340,43 @@ fn the_button_leads_to_the_entry_wherever_it_is(cx: &mut TestAppContext) {
     }
 }
 
+/// Mostly the answer changes neither. Then the list is the one somebody came
+/// from, and a search in it goes on.
+#[gpui::test]
+fn the_button_leads_back_to_the_list_the_entry_was_in(cx: &mut TestAppContext) {
+    for is_searching in [false, true] {
+        let mut cx = cx.new_app();
+        let cx = &mut cx;
+        let (vault, _) = asked_about::one_of_each();
+        let app = open(cx, vault);
+        app.lock_screen_is_gone(cx);
+        let entry = app.id(cx, "Buchladen");
+        let question = about(asked_about::two_passwords(), &entry);
+        app.has_to_decide(cx, answered(vec![question]));
+        app.go_to_folder(cx, "Haushalt");
+        if is_searching {
+            app.keys(cx, "cmd-f");
+            app.see(cx).simulate_input("buchl");
+            cx.run_until_parked();
+        }
+        app.pick(cx, "Buchladen");
+        let list = |cx: &mut TestAppContext| {
+            app.view.read_with(cx, |view, _| {
+                (view.vm.place().clone(), view.vm.is_searching())
+            })
+        };
+        let before = list(cx);
+        assert_eq!(before.1, is_searching);
+        app.goes_to_the_differences(cx);
+        app.made_up_is_saved(cx);
+        app.wait(cx, QUESTION_RESTS);
+        app.click_on(cx, "fp-main-action");
+        assert_eq!(app.shown(cx), Some(entry), "{is_searching}");
+        assert!(list(cx) == before, "{is_searching}");
+        assert!(app.is_on_the_list(cx), "{is_searching}");
+    }
+}
+
 /// The entry of the vault is in question, and somebody wants to begin with its
 /// form. Without a field it is the key that edits.
 #[track_caller]
@@ -458,12 +495,16 @@ fn a_double_click_on_edit_goes_one_step(cx: &mut TestAppContext) {
     assert!(app.why_it_asks(cx).starts_with("Decide this first."));
     app.wait(cx, QUESTION_RESTS);
     app.click(cx, later);
+    assert_eq!((app.apart(cx), app.shown(cx)), (None, Some(entry.clone())));
+    // Nor does the second half of one on "Later" ask for the form again.
+    app.wait(cx, Duration::from_millis(200));
+    app.click(cx, later);
     assert_eq!((app.apart(cx), app.shown(cx)), (None, Some(entry)));
 }
 
-/// The form does not open under a dialog. It is there once that closes.
-#[gpui::test]
-fn the_form_waits_for_the_dialog(cx: &mut TestAppContext) {
+/// Somebody has decided about this entry and wants to edit it once that is
+/// saved.
+fn waits_for_the_form(cx: &mut TestAppContext) -> (App, EntryKey) {
     let (vault, _) = asked_about::one_of_each();
     let app = open(cx, vault);
     app.lock_screen_is_gone(cx);
@@ -476,6 +517,46 @@ fn the_form_waits_for_the_dialog(cx: &mut TestAppContext) {
     };
     app.has_to_decide(cx, all);
     app.goes_to_the_differences(cx);
+    (app, entry)
+}
+
+/// The entry is in the trash by now. There is nothing to edit, and the page does
+/// not lead to it either.
+#[gpui::test]
+fn no_form_opens_for_what_is_in_the_trash(cx: &mut TestAppContext) {
+    let (app, entry) = waits_for_the_form(cx);
+    app.state.update(cx, |state, _| {
+        let deleted = state.document_for_test().delete_entry(entry.as_str());
+        deleted.expect("the entry is there");
+    });
+    app.made_up_is_saved(cx);
+    assert!(!app.is_editing(cx));
+    let says = ["Your answer is saved.", "To all entries"].map(str::to_string);
+    assert_eq!(app.is_all_decided(cx), Some(says));
+}
+
+/// The dialog comes just after the window has heard that all is saved. The
+/// form does not open under it, and the page leads to the entry.
+#[gpui::test]
+fn the_form_does_not_open_under_a_dialog(cx: &mut TestAppContext) {
+    let (app, _) = waits_for_the_form(cx);
+    let vault = app.vault_id(cx);
+    app.with(cx, |view, _, cx| {
+        let saved = |state: &mut AppState, _: &mut Context<AppState>| state.made_up_is_saved(vault);
+        app.state.update(cx, saved);
+        view.hear_what_is_settled(cx);
+    });
+    app.open_dialog(cx);
+    app.close_dialog(cx);
+    assert!(!app.is_editing(cx));
+    let says = ["Your answer is saved.", "To the entry"].map(str::to_string);
+    assert_eq!(app.is_all_decided(cx), Some(says));
+}
+
+/// The form does not open under a dialog. It is there once that closes.
+#[gpui::test]
+fn the_form_waits_for_the_dialog(cx: &mut TestAppContext) {
+    let (app, entry) = waits_for_the_form(cx);
     app.open_dialog(cx);
     app.made_up_is_saved(cx);
     assert!(!app.is_editing(cx));
@@ -489,7 +570,7 @@ fn the_form_waits_for_the_dialog(cx: &mut TestAppContext) {
 #[gpui::test]
 fn nothing_opens_somewhere_else(cx: &mut TestAppContext) {
     type Goes = fn(&App, &mut TestAppContext);
-    let ways: [(&str, Goes); 4] = [
+    let ways: [(&str, Goes); 5] = [
         ("the empty search field", |app, cx| app.keys(cx, "cmd-f")),
         ("the name of a folder", |app, cx| {
             app.dispatch(cx, &MainNewFolder);
@@ -499,6 +580,16 @@ fn nothing_opens_somewhere_else(cx: &mut TestAppContext) {
             app.keys(cx, "cmd-f");
             app.see(cx).simulate_input("mail");
             cx.run_until_parked();
+            assert!(app.shown(cx).is_some());
+        }),
+        ("what a search has found", |app, cx| {
+            app.keys(cx, "cmd-f");
+            app.see(cx).simulate_input("mail");
+            cx.run_until_parked();
+            app.with(cx, |view, window, cx| {
+                view.focus_list(window, cx);
+                assert!(!view.search_has_focus(window, cx));
+            });
             assert!(app.shown(cx).is_some());
         }),
         ("the page about a version", |app, cx| {

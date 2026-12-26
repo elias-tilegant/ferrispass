@@ -157,6 +157,7 @@ fn one_entry_goes_on_with_that_entry() {
     window.is_saved();
     assert_eq!(window.decided().expect("the page").goes_on, "To the entry");
     assert_eq!(window.vm.decided_entry(), Some(&entry));
+    assert_eq!(window.vm.selected(), None, "the page is about no row");
     let row = window.list().keys().next().expect("a row").clone();
     let behind = window.vm.behind_a_decided_row(&row);
     assert!(behind == Some(Behind::Entry(entry)));
@@ -229,6 +230,16 @@ fn what_is_over_says_nothing() {
     let vault = window.shown_vault();
     let first = window.to_decide().questions[0].thing.clone();
     window.vm.settled(vault, std::slice::from_ref(&first));
+    assert!(window.decided().is_none());
+
+    // Another vault is in front by then, and holds the same.
+    let mut window = begin();
+    let questions = window.to_decide().questions.into_iter();
+    let things: Vec<Thing> = questions.map(|one| one.thing).collect();
+    window.state.park_for_test();
+    let other = PathBuf::from(OTHER_VAULT);
+    window.state.open_for_test(other, household());
+    window.vm.settled(window.shown_vault(), &things);
     assert!(window.decided().is_none());
 
     // Somebody was elsewhere by then.
