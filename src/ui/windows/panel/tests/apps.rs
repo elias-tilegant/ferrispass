@@ -7,7 +7,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{IntoElement as _, ParentElement as _, Styled as _, TestAppContext, VisualTestContext};
+use gpui::{
+    IntoElement as _, OwnedMenuItem, ParentElement as _, Styled as _, TestAppContext,
+    VisualTestContext,
+};
 
 use super::*;
 use crate::app::settings::{TextSize, ThemeChoice};
@@ -1854,6 +1857,44 @@ fn the_keys_in_the_action_list_work_in_the_panel(cx: &mut TestAppContext) {
     assert!(!app.vault_is_open(cx), "Cmd+L locks");
     assert!(!panel_is_open(cx), "and the panel is gone");
     assert_eq!(app.copied().0, 1);
+}
+
+/// macOS shows a command in the menus in gray when the window in front does
+/// not listen for it. Everything in the menu of the app can be chosen over the
+/// panel, and "Lock Everything" only while something is unlocked.
+#[gpui::test]
+fn the_menu_of_the_app_works_over_the_panel(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales()]);
+    let gray = |cx: &mut TestAppContext, panel: AnyWindowHandle| -> Vec<String> {
+        let menus = cx.update(|cx| cx.get_menus()).expect("the menus");
+        let menu = menus.into_iter().next().expect("the menu of the app");
+        let commands = menu.items.into_iter().filter_map(|item| match item {
+            OwnedMenuItem::Action { name, action, .. } => Some((name, action)),
+            _ => None,
+        });
+        let commands: Vec<_> = commands.collect();
+        assert!(commands.len() > 2, "the menu has its commands");
+        panel
+            .update(cx, |_, window, cx| {
+                let gray = commands
+                    .into_iter()
+                    .filter(|(_, action)| !window.is_action_available(action.as_ref(), cx));
+                gray.map(|(name, _)| name).collect()
+            })
+            .expect("the panel")
+    };
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    assert_eq!(gray(cx, panel), [""; 0]);
+    cx.dispatch_action(panel, actions::LockVault);
+    cx.run_until_parked();
+    assert!(!app.vault_is_open(cx), "it locks");
+    assert!(!panel_is_open(cx), "and the panel is gone, as with Cmd+L");
+
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    let lock = tr!("menu.app.lock_all").to_string();
+    assert_eq!(gray(cx, panel), [lock], "there is nothing left to lock");
 }
 
 /// A lock that an unsaved entry holds back is seen: Cmd+L brings the main
