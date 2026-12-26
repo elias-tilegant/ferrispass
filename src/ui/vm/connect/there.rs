@@ -9,18 +9,19 @@ use std::path::Path;
 use chrono::{DateTime, Local};
 use gpui::SharedString;
 
+use super::late::{self, Late};
 use super::{
     Act, Block, Fact, Facts, ICLOUD, Leg, Needs, ONEDRIVE, Page, Route, Stage, Way, try_again,
 };
 use crate::app::connect::copy::Cloud;
 use crate::app::connect::there::{Check, NotThis, Page as At, Sides, There};
-use crate::app::{PutTogether, SyncFailure, SyncQuestion, SyncStage, Version};
+use crate::app::{PutTogether, Version};
 use crate::i18n::fmt;
 use crate::sync::config::CloudPlace;
 use crate::sync::shared_vault::Stop;
 use crate::ui::vm::join;
 use crate::ui::vm::panel::display_untrusted;
-use crate::ui::vm::settings::vault::{after_a_pause, when};
+use crate::ui::vm::settings::vault::when;
 use crate::{tp, tr};
 
 /// What the window knows beside the steps.
@@ -496,58 +497,13 @@ fn done(there: &There, facts: &Facts, shown: &Shown, synced_at: Option<DateTime<
 }
 
 fn late(there: &There, facts: &Facts, shown: &Shown) -> Page {
-    let stage = facts.sync.as_ref().map(|sync| sync.stage);
-    // Another try only helps where nobody has to do anything first.
-    let (text, helps) = match stage {
-        Some(SyncStage::Failed(SyncFailure::MayNotChange)) => {
-            (tr!("connect.already.late.read_only"), Act::Settings)
-        }
-        Some(SyncStage::Failed(SyncFailure::NoRoom)) => {
-            (tr!("connect.already.late.no_room"), Act::Settings)
-        }
-        Some(SyncStage::Failed(SyncFailure::FileGone)) => {
-            (tr!("connect.again.worked.file_gone"), Act::Settings)
-        }
-        Some(SyncStage::Failed(SyncFailure::NoAccess)) => {
-            (tr!("connect.again.worked.no_access"), Act::Settings)
-        }
-        Some(SyncStage::Failed(SyncFailure::CopyUnreadable)) => {
-            (tr!("connect.again.worked.copy_unreadable"), Act::Settings)
-        }
-        Some(SyncStage::Failed(SyncFailure::CannotMerge)) => {
-            (tr!("connect.again.worked.cannot_merge"), Act::Settings)
-        }
-        Some(SyncStage::Question(SyncQuestion::OtherPassword)) => {
-            (tr!("connect.again.worked.other_password"), Act::Settings)
-        }
-        Some(SyncStage::Question(_) | SyncStage::Conflict) => {
-            (tr!("connect.again.worked.main_window"), Act::MainWindow)
-        }
-        // Another try would come too early.
-        Some(SyncStage::Failed(SyncFailure::Paused)) => {
-            let place = place(there, shown);
-            let paused = tr!("vault_settings.sync.paused", place = place);
-            let then = format!("{paused} {}", after_a_pause(shown.by_itself));
-            (tr!("connect.late.text", then = then), Act::Done)
-        }
-        _ => {
-            let then = after_a_pause(shown.by_itself);
-            (tr!("connect.late.text", then = then), Act::TryAgain)
-        }
+    let late = Late {
+        stage: stage(there, shown, Leg::Interrupted),
+        place: place(there, shown),
+        file: the_file(there, shown),
+        has_come: true,
     };
-    let here = Fact::new(tr!("connect.here"), tr!("connect.late.here"));
-    let page = cut(there, shown, tr!("connect.late.title"))
-        .lead(text)
-        .block(Block::Facts(vec![here, the_file(there, shown)]));
-    // A locked vault does not sync.
-    let page = match helps {
-        _ if !facts.is_open => return page.main(Act::Done, tr!("connect.done.close")),
-        Act::Done => return page.main(helps, tr!("connect.done.close")),
-        Act::Settings => page.main(helps, tr!("connect.again.settings")),
-        Act::MainWindow => page.main(helps, tr!("connect.again.main_window")),
-        _ => try_again(page),
-    };
-    page.other(Act::Done, tr!("connect.late.later"))
+    late::page(late, facts, shown.by_itself)
 }
 
 fn not_signed_in(there: &There, shown: &Shown) -> Page {

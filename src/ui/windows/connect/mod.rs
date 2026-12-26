@@ -596,6 +596,7 @@ impl ConnectView {
                     asks_the_it: self.asks_the_it,
                     has_just_asked: self.quiet.is_some(),
                     synced_at: self.synced_at,
+                    by_itself: syncs_by_itself(cx),
                 };
                 vm::copy::page(copy.read(cx).copy(), &facts, shown, now)
             }

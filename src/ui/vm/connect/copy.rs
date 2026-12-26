@@ -7,6 +7,7 @@ use chrono::{DateTime, Local};
 use gpui::SharedString;
 
 use super::elsewhere::{self, Place};
+use super::late::{self, Late};
 use super::{
     Act, Block, Fact, Facts, ICLOUD, Leg, Needs, ONEDRIVE, Page, Route, Stage, Step, Way,
     blocked_page, code_page, expired_page, file_name, try_again, wait_page,
@@ -31,6 +32,8 @@ pub struct Shown {
     pub has_just_asked: bool,
     /// When the first sync has worked.
     pub synced_at: Option<DateTime<Local>>,
+    /// FerrisPass syncs now and then without being asked.
+    pub by_itself: bool,
 }
 
 pub fn page(copy: &FirstCopy, facts: &Facts, shown: Shown, now: SystemTime) -> Page {
@@ -66,7 +69,7 @@ fn page_at(copy: &FirstCopy, facts: &Facts, shown: Shown, now: SystemTime) -> Pa
         At::Syncing => doing(copy, 1),
         At::Done if in_icloud => in_icloud_drive(copy, facts),
         At::Done => in_onedrive(copy, facts, shown),
-        At::Late => late(copy, facts),
+        At::Late => late(copy, facts, shown),
         At::NotSignedIn => not_signed_in(copy),
         At::NoRoom => no_room(copy, facts),
         At::FolderTaken => folder_taken(),
@@ -296,21 +299,14 @@ fn in_onedrive(copy: &FirstCopy, facts: &Facts, shown: Shown) -> Page {
     .main(Act::Done, tr!("connect.done.close"))
 }
 
-fn late(copy: &FirstCopy, facts: &Facts) -> Page {
-    let stage = Route::to(place(copy), true, Leg::Interrupted, Leg::Open);
-    let there = Fact::file(tr!("connect.there"), copy.name()).second(folder(copy));
-    let here = Fact::new(tr!("connect.here"), tr!("connect.late.here"));
-    let then = tr!("connect.late.by_itself");
-    let page = Page::new(stage, tr!("connect.late.title"))
-        .lead(tr!("connect.late.text", then = then))
-        .block(Block::Facts(vec![here, there]))
-        .wrong();
-    // A locked vault does not sync.
-    let page = match facts.is_open {
-        true => try_again(page),
-        false => return page.main(Act::Done, tr!("connect.done.close")),
+fn late(copy: &FirstCopy, facts: &Facts, shown: Shown) -> Page {
+    let late = Late {
+        stage: Route::to(place(copy), true, Leg::Interrupted, Leg::Open),
+        place: place(copy),
+        file: Fact::file(tr!("connect.there"), copy.name()).second(folder(copy)),
+        has_come: false,
     };
-    page.other(Act::Done, tr!("connect.late.later"))
+    late::page(late, facts, shown.by_itself)
 }
 
 fn not_signed_in(copy: &FirstCopy) -> Page {

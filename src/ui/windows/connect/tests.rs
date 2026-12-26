@@ -141,9 +141,9 @@ fn to_the_browser(cx: &mut TestAppContext) {
 
 /// Puts the window on `page` of a copy.
 fn shows_a_copy(page: CopyPage, cx: &mut TestAppContext) {
-    let mut copies = copy::tests::every_page("Haus").into_iter();
-    let copy = copies.find(|copy| copy.page() == page).expect("the page");
     with(cx, |view, _, cx| {
+        let mut copies = copy::tests::every_page_of(&view.vault, "Haus").into_iter();
+        let copy = copies.find(|copy| copy.page() == page).expect("the page");
         let Steps::Copy(service) = &view.steps else {
             panic!("a copy");
         };
