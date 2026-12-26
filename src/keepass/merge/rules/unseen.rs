@@ -188,6 +188,31 @@ fn what_one_mac_has_deleted_goes_whatever_it_has_held() {
     }
 }
 
+/// A record also stops at twenty places. Where each version was somewhere else,
+/// and two of them are of one second, it names twenty places and fewer versions.
+/// The ones before them count as known all the same.
+#[test]
+fn it_goes_if_the_places_have_filled_the_record() {
+    let (mut db, id) = vault();
+    db.meta.history_max_items = Some(-1);
+    let (bin, work) = (trash(&db), folder(&db, "Work"));
+    hide(&mut db, id, 1, fields::PASSWORD, "the oldest");
+    hide(&mut db, id, 2, fields::PASSWORD, "the next one");
+    for minute in 3..=40 {
+        let to = if minute % 2 == 0 { bin } else { work };
+        relocate(&mut db, id, minute, to);
+    }
+    let mut entry = db.entry_mut(id).expect("the entry");
+    let versions = entry.history.take().expect("the versions");
+    let mut versions = versions.get_entries().clone();
+    let latest = versions.len() - 5;
+    versions[latest].times.last_modification = versions[latest + 1].times.last_modification;
+    entry.history = Some(history::history_of(versions));
+    let file = db.clone();
+    delete_for_good(&mut db, id, 60);
+    assert!(without_a_word(&file, &db, id).entry(id).is_none());
+}
+
 /// Twenty versions and more on both, and one of them has a password nobody has
 /// sent. If it stands after the first one the record names, the entry stays, and
 /// if one of those it names is missing here. Before them nobody can tell, and it

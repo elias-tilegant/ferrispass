@@ -159,9 +159,9 @@ impl Record {
     /// what stands before them. By their place and not by their time: a clock can
     /// have been wrong. Nothing stands before them if it names all there were, or
     /// if some of them are missing here. Then this is not the list it was made
-    /// from.
+    /// from. It is full with twenty places as well, see [`Self::of_entry`].
     fn begins_at(&self, versions: &[i64]) -> usize {
-        if self.knew.len() < VERSIONS {
+        if self.knew.len().max(self.places.len()) < VERSIONS {
             return 0;
         }
         let latest = |time| versions.iter().rposition(|version| version == time);
