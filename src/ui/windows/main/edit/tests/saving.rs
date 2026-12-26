@@ -324,7 +324,39 @@ fn a_deleted_entry_comes_back(cx: &mut TestAppContext) {
     assert!(!app.is_editing(cx));
     assert_eq!(app.in_trash(cx, &key), Some(false));
     assert_eq!(app.titles(cx), ["Alarm", "Mailbox", "SavingsX"]);
-    assert!(app.says(cx).is_some(), "it says where the entry is");
+    let says = app.says(cx).expect("it says where the entry is");
+    assert_eq!(says, "Saved. The entry is out of the trash and in “Bank”.");
+}
+
+/// Somebody moves the entry on another Mac while it is edited here. It stays
+/// where it was moved to, and the save says so.
+#[gpui::test]
+fn a_move_elsewhere_is_said_after_the_save(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    let key = app.edit_entry(cx, "Mailbox");
+    app.typed(cx, " 2");
+    app.state.update(cx, |state, cx| {
+        let bank = &state.open_vault().expect("open").snapshot().root.groups[0];
+        let bank = bank.id.clone();
+        state.move_entry(key.as_str(), &bank, cx).expect("moved");
+    });
+    cx.run_until_parked();
+    app.keys(cx, "cmd-s");
+    assert!(!app.is_editing(cx));
+    let says = app.says(cx).expect("it says where the entry is");
+    assert_eq!(
+        says,
+        "Saved. The entry was moved in the meantime and is in “Bank” now."
+    );
+
+    // Nobody has moved it since.
+    app.wait(cx, QUESTION_RESTS);
+    app.edit_entry(cx, "Mailbox 2");
+    app.typed(cx, "3");
+    app.keys(cx, "cmd-s");
+    assert!(!app.is_editing(cx));
+    assert_ne!(app.says(cx), Some(says));
 }
 
 /// After a new password the page says where else to change it, with the way

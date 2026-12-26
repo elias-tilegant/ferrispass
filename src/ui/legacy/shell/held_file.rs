@@ -1,4 +1,4 @@
-//! A file from the Finder that is held over the new window. An area says what
+//! A file from the Finder that is held over the window. An area says what
 //! letting go does, over the sheet or in the place of the lock screen. The
 //! page below stays as it is, with everything typed.
 //!
@@ -21,12 +21,9 @@ impl AppShell {
     /// Whether letting go opens the file, and nothing else comes before that.
     fn takes_a_held_file(&self, cx: &App) -> bool {
         let state = self.state.read(cx);
-        let Some(view) = &self.main_view else {
-            return false;
-        };
         !self.is_covered(cx)
             && match state.vault_status() {
-                VaultStatus::Open { .. } => !view.read(cx).is_editing(),
+                VaultStatus::Open { .. } => !self.main_view.read(cx).is_editing(),
                 VaultStatus::AwaitingPassword { .. } => true,
                 _ => false,
             }
@@ -56,11 +53,7 @@ impl AppShell {
 
     fn drop_files(&mut self, files: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
         self.let_go(cx);
-        let file = match self.has_the_new_window() {
-            true => incoming::one_of(files.paths()),
-            false => files.paths().first(),
-        };
-        if let Some(file) = file {
+        if let Some(file) = incoming::one_of(files.paths()) {
             self.open_vault_from_outside(file.clone(), window, cx);
         }
     }

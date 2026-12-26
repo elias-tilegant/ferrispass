@@ -23,7 +23,6 @@ impl AppState {
     /// belongs to the relationship that just ended, whatever the user binds
     /// this vault to next.
     pub(super) fn forget_sync_relationship(&mut self, target: &Path) {
-        self.deferred_conflicts.remove(target);
         self.remote_merges_in_flight.remove(target);
         self.last_synced.remove(target);
         // The sign-in of a vault that was connected and not unlocked yet.
@@ -164,21 +163,8 @@ impl AppState {
                 self.give_up_connection();
                 true
             }
-            Overlay::AddEntry
-            | Overlay::EditEntry { .. }
-            | Overlay::AddGroup { .. }
-            | Overlay::RenameGroup { .. }
-            | Overlay::Conflict
-            | Overlay::FileConflict
-            | Overlay::NotSaved => true,
-            Overlay::None
-            | Overlay::Connect
-            | Overlay::Settings
-            | Overlay::VaultSwitcher
-            | Overlay::AddVault
-            | Overlay::WhatsNew { .. }
-            | Overlay::News(_)
-            | Overlay::About => false,
+            Overlay::NotSaved => true,
+            Overlay::None | Overlay::Connect | Overlay::VaultSwitcher | Overlay::News(_) => false,
         };
         if goes_along {
             self.overlay = Overlay::None;
@@ -193,9 +179,7 @@ impl AppState {
         if !matches!(self.vault, VaultStatus::Open { .. }) {
             return;
         }
-        self.explicit_selection = None;
         self.show_request = None;
-        self.drop_file_conflict();
         self.close_what_is_about_the_vault();
         let session_id = self
             .active_vault_session_id
@@ -205,11 +189,6 @@ impl AppState {
         let VaultStatus::Open {
             path,
             document,
-            selection,
-            selected_entry_id,
-            search_query,
-            visible_entries,
-            selected_strength,
             last_used,
         } = prev
         else {
@@ -220,11 +199,6 @@ impl AppState {
         let session = ParkedSession {
             session_id,
             document,
-            selection,
-            selected_entry_id,
-            search_query,
-            visible_entries,
-            selected_strength,
             last_used,
             save_status: std::mem::take(&mut self.save_status),
             sync: self.sync.take(),
@@ -249,11 +223,6 @@ impl AppState {
         let ParkedSession {
             session_id,
             document,
-            selection,
-            selected_entry_id,
-            search_query,
-            visible_entries,
-            selected_strength,
             last_used,
             save_status,
             sync,
@@ -263,11 +232,6 @@ impl AppState {
         self.vault = VaultStatus::Open {
             path: path.to_path_buf(),
             document,
-            selection,
-            selected_entry_id,
-            search_query,
-            visible_entries,
-            selected_strength,
             last_used,
         };
         self.active_vault_session_id = Some(session_id);
@@ -412,12 +376,7 @@ impl AppState {
         ) {
             self.remote_merges_in_flight.remove(target);
         }
-        // Same reasoning, same place: anything that is not the deferred
-        // conflict itself ends the wait, including the overlay finally
-        // opening. Doing it here is the only way it cannot be forgotten at
-        // one of the sites that set a status.
         if !matches!(status, SyncStatus::Failed(_)) {
-            self.deferred_conflicts.remove(target);
             self.sync_failures.remove(target);
         }
         if self.is_active_vault(target) {
@@ -717,9 +676,7 @@ impl AppState {
     }
 
     /// Install a merged database only in the session that initiated the save.
-    /// The existing document retains its cached key and shared storage state;
-    /// derived UI caches are rebuilt from the merged snapshot in the same
-    /// foreground update.
+    /// The existing document retains its cached key and shared storage state.
     pub(super) fn replace_database_for_session(
         &mut self,
         target: &Path,
@@ -727,31 +684,23 @@ impl AppState {
         merged: DecodedDatabase,
         cx: &mut Context<Self>,
     ) -> bool {
+        // Before it, for a mark that comes back, and after it, for one that goes.
+        self.forget_lost_marks(target, session_id);
+        let is_in_place = self.put_in_place(target, session_id, merged, cx);
+        self.forget_lost_marks(target, session_id);
+        is_in_place
+    }
+
+    fn put_in_place(
+        &mut self,
+        target: &Path,
+        session_id: VaultSessionId,
+        merged: DecodedDatabase,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.active_vault_session_id == Some(session_id) && self.is_active_vault(target) {
-            if let VaultStatus::Open {
-                document,
-                selection,
-                selected_entry_id,
-                search_query,
-                visible_entries,
-                selected_strength,
-                last_used,
-                ..
-            } = &mut self.vault
-            {
+            if let VaultStatus::Open { document, .. } = &mut self.vault {
                 document.replace_database(merged);
-                let entries =
-                    entries_for_selection(document.snapshot(), selection, search_query, last_used);
-                if !entries
-                    .iter()
-                    .any(|entry| Some(entry.id.as_str()) == selected_entry_id.as_deref())
-                {
-                    *selected_entry_id = entries.first().map(|entry| entry.id.clone());
-                }
-                *selected_strength = selected_entry_id
-                    .as_deref()
-                    .and_then(|id| document.strength_for_entry(id));
-                *visible_entries = Rc::new(entries);
                 cx.notify();
                 return true;
             }
@@ -761,23 +710,6 @@ impl AppState {
             .filter(|parked| parked.session_id == session_id)
         {
             parked.document.replace_database(merged);
-            let entries = entries_for_selection(
-                parked.document.snapshot(),
-                &parked.selection,
-                &parked.search_query,
-                &parked.last_used,
-            );
-            if !entries
-                .iter()
-                .any(|entry| Some(entry.id.as_str()) == parked.selected_entry_id.as_deref())
-            {
-                parked.selected_entry_id = entries.first().map(|entry| entry.id.clone());
-            }
-            parked.selected_strength = parked
-                .selected_entry_id
-                .as_deref()
-                .and_then(|id| parked.document.strength_for_entry(id));
-            parked.visible_entries = Rc::new(entries);
             return true;
         } else if let Some(deferred) = self
             .deferred_lock_sessions

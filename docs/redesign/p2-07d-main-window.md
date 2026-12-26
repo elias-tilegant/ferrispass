@@ -11,7 +11,7 @@ Place and size are those of the last time. A window that was saved smaller than 
 ## How it is put together
 
 ```text
-AppShell                 the root of the window: dialogs, the old screens, the lock screen
+AppShell                 the root of the window: the lock screen, the two sheets over a vault
   MainView               the model, the commands, the focus
     SidebarPane          the places and the vaults
     ListPane             search, copy thread, head of the list
@@ -32,19 +32,17 @@ AppShell                 the root of the window: dialogs, the old screens, the l
 | `on_screen.rs` | What a press can mean: what the last frame showed, and for how long |
 | `title.rs` | The title bar that is not drawn, the smallest size |
 
-`src/ui/legacy/shell/new_window.rs` puts the view into the old window. `MainView` never asks the shell for anything. What it needs of it, the lock, another vault and the dialog that chooses files, comes in as functions when it is made.
+`src/ui/legacy/shell/new_window.rs` puts the view into the window. `MainView` never asks the shell for anything. What it needs of it, the lock, another vault and the dialog that chooses files, comes in as functions when it is made.
 
-### Two selections, one that counts
+### One selection
 
-The old window keeps its selection in `AppState`, and its Auto-Type acts on that one. The new window has a selection of its own in the model. While both exist, the model's is the one people see, so it is the one every command means:
+The model has the only selection there is. The state of the app holds the vault and knows of no entry that is shown, so every command says which one it means:
 
 - What the view does itself (copy, show, edit, move, star, delete, take back, duplicate, sign in) takes the entry by its key.
-- What the old code still does (type into another window) takes the entry over first: `hand_over` sets the old selection to the entry that is shown, and only then the command goes on. An entry in the trash is not handed over, and the command ends there.
-- A request from outside, "Show in FerrisPass" or an entry that was just made, arrives through `take_show_request`, once.
+- Typing into another window is the shell's, since it goes on when this window is behind. It asks the view for the entry (`entry_to_type`), which names none in the trash.
+- A request from outside, "Show in FerrisPass" or an entry that was just made, waits in the state until the window can show it (`take_show_request`). It goes with its vault: after a lock, or when another vault comes to the front, nothing is left of it. An entry that is gone by then is not looked for.
 
-Under a dialog the commands are the old window's again, and its selection is on an entry nobody sees. `src/ui/legacy/shell/commands.rs` puts every command on the root and says for each whether it is about an entry. Those that are end there with a word about the dialog. `no_command_acts_on_an_entry_under_a_dialog` runs whatever command the root has, so a new one has to follow the rule or give a reason in the test.
-
-`every_command_means_the_entry_that_is_shown` runs each command with the focus in five places while the old selection is on another entry.
+`src/ui/legacy/shell/commands.rs` puts every command on the root and says for each whether it is about an entry. Under a dialog or the lock screen those that are end there with a word about it. `no_command_acts_on_an_entry_under_a_dialog` runs whatever command the root has, so a new one has to follow the rule or give a reason in the test. `every_command_means_the_entry_that_is_shown` runs each command with the focus in five places.
 
 ### A question is about the entry that is shown
 
@@ -140,7 +138,7 @@ Three kinds of sentences have three places, and nothing comes up in the corner o
 - What comes by itself or later is a notice: a copy that could not be deleted, a vault that is still in the list, what a lock took away. It lies on a slip of paper under the sheet, and at the foot of the lock screen, until somebody closes it or its reason is gone. The state keeps the notices (`src/app/state/notices.rs`), so a lock and a window that closes lose none. The oldest shows first and says how many there are. Two about the same matter are one. The slip never takes the keyboard, and Escape closes it only while the keyboard is on it. It comes under a hand that may be about to press something else, so its buttons and Escape mean it only if the press began after it had lain there for 300 ms, and a double click closes one.
 - Why Auto-Type did nothing is such an answer while the window is in front. That it typed needs no word there, and the words about its countdown go when that ends. Over another app the small display says both, see [typing-display.md](typing-display.md).
 
-`no_command_leaves_a_toast` runs the commands of the window and holds that the corner stays empty.
+`nothing_brings_up_a_toast` in `tests/architecture.rs` holds for all of the code that the corner stays empty.
 
 ### How strong a password is
 
@@ -191,7 +189,7 @@ Tab stays in a dialog that lies over the window, whatever has the focus when it 
 
 ⌘⌫ again takes the entry that is shown next, and ⌘Z brings them back one after another, the last one first. A press on an entry counts only when that entry was there as it began. When a sync took another one away and put it there, a press counts after 300 ms.
 
-A vault can have its trash switched off. FerrisPass leaves that setting alone: ⌘⌫ asks on the page whether to delete the entry for good and says why, and the answer is a button, as in the trash. In the old window deleting still switches the trash on again.
+A vault can have its trash switched off. FerrisPass leaves that setting alone: ⌘⌫ asks on the page whether to delete the entry for good and says why, and the answer is a button, as in the trash.
 
 ⌘⌫ in the search field deletes what was typed and never an entry, as in every text field of macOS. "To the trash" in the menu works from there as well. ⌘Z after that takes the entry back, unless something was typed since: then it is the undo of the field. Held down it does one of the two and not the other after it.
 
@@ -199,7 +197,7 @@ The keys that copy, show, change or type an entry do nothing to one in the trash
 
 While no entry is shown, the menu bar offers none of this, and the keys do nothing but let the head of the list say to select one first. ⌘⌫ says nothing, because after the last entry the head of the list offers the way back. The keys stay silent where the page is about something else: a form, an earlier version, a folder, a difference between two copies, the page about a version and "When someone leaves". In a vault without an entry there is none to select.
 
-⌘D is the star here. In the old window it duplicates, which has moved to the menu of the entry.
+⌘D is the star here. Up to 0.9.6 it duplicated, which is in the menu of the entry now.
 
 ## Secrets
 
@@ -215,10 +213,6 @@ While no entry is shown, the menu bar offers none of this, and the keys do nothi
 
 ## What it does not do yet
 
-Nothing of the old window shows in the new one. `the_new_window_draws_nothing_of_the_old_one` holds that.
-
-Neither window has these:
-
 - typing user and password into another program from a button, "Type in" and "Type there"; ⇧⌘T and the menu bar do it
 - what a sync brought: "New" and "Changed" at a row, "3 new" in the head
 - a search through all unlocked vaults at once
@@ -228,4 +222,3 @@ Neither window has these:
 German is off until everything is translated. What a person can still see in English:
 
 - what some actions say when they fail (`src/app/state/`, `src/biometric/`, `src/sync/http.rs`)
-- SharePoint (`src/ui/legacy/screens/`)

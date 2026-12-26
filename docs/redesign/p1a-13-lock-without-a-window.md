@@ -105,7 +105,7 @@ The view hears `Locked` and clears the password and key file fields, the editor,
 | `the_tasks_run_once_and_only_while_there_is_something_to_lock` | one idle check and one watch, none after a lock, both again with the next vault |
 | `the_idle_check_follows_the_settings_while_a_vault_is_open` | off and on again in the settings, with the new time |
 | `a_session_lock_ends_an_unlock_under_way`, `a_session_lock_clears_a_password_nobody_sent` | nothing opens behind the Mac's lock screen, and no password waits there |
-| `the_watch_starts_with_an_app_that_waits_for_a_password`, `a_session_lock_ends_a_sign_in_without_a_vault`, `a_pending_sync_is_something_to_lock` | the watch is there from the start of the app and over a sign-in to SharePoint |
+| `the_watch_starts_with_an_app_that_waits_for_a_password`, `a_session_lock_ends_a_download_without_a_vault`, `a_lock_ends_a_sign_in_that_is_under_way`, `a_pending_sync_is_something_to_lock` | the watch is there from the start of the app and over a sign-in to SharePoint |
 | `a_wake_up_locks_unless_the_user_is_already_back`, `a_late_wake_up_leaves_the_locked_panel_open` | a late report from macOS does not close a vault unlocked in the last 5 seconds, nor the locked panel, but does lock a vault that is open behind it, or that was being opened already when the Mac went to sleep |
 | `a_wake_up_takes_nothing_from_a_user_who_is_back` | a sign-in to SharePoint, a password somebody is typing, however long that takes, and an unlock that has just begun outlast a late report, also with an older password in the other window; a password and an unlock from before do not |
 | `a_password_nobody_sends_does_not_stay`, `an_unlock_under_way_does_not_end_with_the_time` | the idle time wipes a password on the lock screen with no vault open, and neither Touch ID nor a dialog comes up by that; a password that was sent opens its vault |
@@ -116,7 +116,7 @@ The view hears `Locked` and clears the password and key file fields, the editor,
 | `a_wake_up_tries_a_failed_save_again` | the save behind a lock, and that an open panel comes first |
 | `the_vault_on_the_screen_is_noted_before_the_lock` | the lock screen is about the vault that was in front when the lock came, whoever locked |
 | `a_quit_that_asked_nobody_wipes_too` | the copy and the launch files go when the app quits without the Quit command |
-| `a_lock_by_hand_waits_once_for_an_unsaved_entry` | Command-L and the lock button ask once and lock the second time |
+| `whoever_leaves_is_asked_and_gets_there` | Command-L and the lock button ask about an entry that is not saved, and lock after the answer |
 | `menu_quits_after_an_overdue_lock_took_the_draft`, `menu_opens_settings_after_an_overdue_lock_took_the_draft` | an entry the lock threw away holds nothing back |
 | `cmd_l_locks_a_vault_behind_another_ones_unlock_screen` | Command-L in the panel, locked over the unlock screen of a second vault |
 | `a_change_of_the_open_vault_wipes_without_a_window` | another vault in front, or a lock that did not come through `lock_all` |
@@ -125,7 +125,7 @@ The view hears `Locked` and clears the password and key file fields, the editor,
 | `the_password_is_gone_before_the_key_derivation`, `a_lock_drops_the_password_kept_for_touch_id`, `a_merge_copies_the_open_vault_after_the_decrypt` | what a lock during a key derivation leaves in memory |
 | `lock_everything_adds_nothing_to_an_overdue_lock` | one lock with one reason, and the main window for a save that still waits |
 | `each_lock_says_why_once_everything_is_gone` | the reason, and that nothing is left when a view hears it |
-| `an_automatic_lock_reports_a_move_that_was_not_saved` | the draft notice for a changed group alone |
+| `a_lock_by_itself_does_not_ask` | a lock by the clock takes what was typed, and says so afterwards, also for another folder alone |
 | `a_save_that_fails_after_the_lock_waits_for_the_next_window` | the notice, once, and only when there was no window |
 | `menu_locks_an_overdue_vault_without_a_main_window` | the vault locks and the locked panel opens |
 | `a_queued_change_and_the_windows_place_are_both_kept`, `a_write_that_had_to_wait_writes_the_newest_settings`, `a_change_that_was_not_written_goes_with_the_next_one` | no change to the settings is lost |

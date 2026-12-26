@@ -518,7 +518,6 @@ fn the_last_day_goes_with_its_page(cx: &mut TestAppContext) {
 /// "Sicherheit", and VoiceOver reads the same as ever.
 #[gpui::test]
 fn the_row_in_the_sidebar_keeps_its_name(cx: &mut TestAppContext) {
-    let _mode = ds::tests::lock_mode();
     shown_in::with(Language::German, || {
         let app = open(cx, many("Radio"));
         app.wait(cx, Duration::from_secs(2));

@@ -42,7 +42,7 @@ pub struct AppSettings {
     pub mac_idle_lock_secs: Option<u64>,
     pub clipboard_clear_secs: Option<u64>,
     /// When `true`, FerrisPass quietly checks GitHub Releases on app start
-    /// (rate-limited to ~1×/24h) and surfaces a banner if a newer build
+    /// (rate-limited to ~1×/24h) and says so in the sidebar if a newer build
     /// is available. Off-by-default would be more privacy-conservative,
     /// but the security upside of fast patch propagation in a password
     /// manager is significant - net better default is on.
@@ -200,14 +200,6 @@ impl ThemeChoice {
             ThemeChoice::System => ThemeChoice::Light,
             ThemeChoice::Light => ThemeChoice::Dark,
             ThemeChoice::Dark => ThemeChoice::System,
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ThemeChoice::System => "System",
-            ThemeChoice::Light => "Light",
-            ThemeChoice::Dark => "Dark",
         }
     }
 }
@@ -796,7 +788,7 @@ mod tests {
         );
     }
 
-    /// The new main window needs more room than the old one. One that was
+    /// The window of 0.9.6 could be smaller than this one can. One that was
     /// saved smaller opens at its smallest size, where it stood.
     #[test]
     fn a_window_saved_smaller_grows_to_the_least_size() {

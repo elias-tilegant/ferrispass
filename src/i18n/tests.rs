@@ -1832,6 +1832,9 @@ const MEANT_ALIKE: [&[&str]; 46] = [
     &["editor.check.missing", "editor.check.missing_one"],
     // The name that is there twice, where there is room for it.
     &["editor.field_name.twice", "refused.same_name_twice"],
+    // A paste that a field for a secret did not take: several lines for a
+    // password, or anything too much for a PIN.
+    &["common.pasted.lines", "common.pasted.too_much"],
     // What macOS does not allow yet: to write there, and to type into others.
     &["save.why.not_allowed", "typing.needs_permission"],
     // What was copied, to see and to hear.
@@ -1934,13 +1937,11 @@ const MEANT_ALIKE: [&[&str]; 46] = [
     &["differences.fate", "refused.no_trash"],
     // What becomes of one entry, and that each of many keeps its own.
     &["differences.at_once.stays", "differences.fate"],
-    // How many entries, and which vault.
+    // The verb over the list and the page it leads to.
     &[
-        "differences.at_once.about",
-        "vault_settings.connect.for_vault",
+        "differences.at_once.rest.title",
+        "differences.at_once.rest.verb",
     ],
-    // Which version stays is chosen in a question or decided on a page.
-    &["save.next.unlock_to_choose", "save.next.unlock_to_decide"],
     // First what is still so, then why. In each language something else begins
     // like it.
     &[

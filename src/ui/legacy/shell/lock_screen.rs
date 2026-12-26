@@ -357,28 +357,24 @@ impl AppShell {
     /// every change of the state: after a lock that had to wait for a save,
     /// and once a dialog that opened over the lock is closed.
     ///
-    /// Nothing leads back to a vault that somebody has removed. The new window
-    /// goes on to the next one then, and has no page for no vault at all: the
-    /// first start takes its place.
+    /// Nothing leads back to a vault that somebody has removed. The window goes
+    /// on to the next one then, and has no page for no vault at all: the first
+    /// start takes its place.
     pub(super) fn show_what_was_locked(&mut self, cx: &mut Context<Self>) {
         self.note_vault_on_screen(cx);
         let state = self.state.read(cx);
         // A dialog that is open already would go with the request.
-        let shows_nothing = match state.vault_status() {
-            VaultStatus::Empty => true,
-            VaultStatus::Error { .. } => self.has_the_new_window(),
-            _ => false,
-        };
+        let shows_nothing = matches!(
+            state.vault_status(),
+            VaultStatus::Empty | VaultStatus::Error { .. }
+        );
         // So would the wait for a file that has another window.
         if !shows_nothing || state.overlay().is_active() {
             return;
         }
         let before = self.lock_parts.on_screen.take();
-        let next = || state.next_vault().filter(|_| self.has_the_new_window());
-        let Some(path) = before.or_else(next) else {
-            if self.has_the_new_window() {
-                start::takes_the_place_of(self.window_handle, &self.state, cx);
-            }
+        let Some(path) = before.or_else(|| state.next_vault()) else {
+            start::takes_the_place_of(self.window_handle, &self.state, cx);
             return;
         };
         self.visit = LockVisit::default();
@@ -449,8 +445,8 @@ impl AppShell {
             if left.vault.is_some() && left.vault == open {
                 self.wake_ferris(&left, window, cx);
                 // It came while the vault was opening already.
-                if let (Some(words), Some(view)) = (left.answer, &self.main_view) {
-                    view.update(cx, |view, cx| view.say(words, cx));
+                if let Some(words) = left.answer {
+                    (self.main_view).update(cx, |view, cx| view.say(words, cx));
                 }
             }
             // Whatever screen comes next begins at its top, the one of a lock
@@ -514,7 +510,7 @@ impl AppShell {
             && self.secure_input.is_none()
             && self.password_has_caret(window, cx)
         {
-            self.hold_secure_input(window, cx);
+            self.hold_secure_input(cx);
         }
     }
 
@@ -767,22 +763,28 @@ impl AppShell {
 
     /// Says what became of something that somebody has just done in this
     /// window: in the head of the list, or on the lock screen below the
-    /// field. It stays there until the next thing is done.
-    pub(super) fn answer(
-        &mut self,
-        words: SharedString,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// field. It stays there until the next thing is done. The page about a
+    /// version makes room for it, as it does over a vault, and so does the list
+    /// of the vaults.
+    pub(super) fn answer(&mut self, words: SharedString, cx: &mut Context<Self>) {
         let is_open = matches!(self.state.read(cx).vault_status(), VaultStatus::Open { .. });
-        match &self.main_view {
-            None => Self::notify_error(window, words, cx),
-            Some(view) if is_open => view.update(cx, |view, cx| view.say(words, cx)),
-            Some(_) => {
-                self.visit.answer = Some(words);
-                cx.notify();
-            }
+        if is_open {
+            return (self.main_view).update(cx, |view, cx| view.say(words, cx));
         }
+        if self.makes_room_for_an_answer(cx) {
+            self.uncover(cx);
+        }
+        self.visit.answer = Some(words);
+        cx.notify();
+    }
+
+    /// `words` are no longer true. Something newer in their place stays.
+    pub(super) fn says_no_longer(&mut self, words: &SharedString, cx: &mut Context<Self>) {
+        if self.visit.answer.as_ref() == Some(words) {
+            self.visit.answer = None;
+            cx.notify();
+        }
+        (self.main_view).update(cx, |view, cx| view.says_no_longer(words, cx));
     }
 
     /// What was answered last on this screen, for the one of a lock that waits.

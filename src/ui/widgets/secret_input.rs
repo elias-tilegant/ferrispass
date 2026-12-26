@@ -11,7 +11,9 @@ use gpui_component::{
 };
 
 use crate::tr;
-use crate::ui::ds::components::IconButton;
+use crate::ui::ds::components::{
+    IconButton, InputKeys as _, MoreThanOne, OneLine, forget_refused_paste, refused_paste,
+};
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _};
 
@@ -37,6 +39,17 @@ pub(crate) fn protected_context_menu() -> Menu {
     ])
 }
 
+/// What a field is for, as far as its words go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Secret {
+    Password,
+    /// A field somebody has made themselves and hidden. All of what they copied
+    /// may belong in it, such as a list of recovery codes.
+    Own,
+    /// A PIN, a security code or a key for one-time codes.
+    Other,
+}
+
 /// Password-style input that prevents GPUI's normal Copy/Cut handlers from
 /// exporting a protected value as a plain clipboard item.
 #[derive(IntoElement)]
@@ -47,6 +60,7 @@ pub struct SecretInput {
     name: Option<SharedString>,
     framed_elsewhere: Option<TextStyle>,
     in_password_field: bool,
+    holds: OneLine,
 }
 
 impl SecretInput {
@@ -62,7 +76,18 @@ impl SecretInput {
             name: None,
             framed_elsewhere: None,
             in_password_field: false,
+            holds: if protected {
+                OneLine::Secret
+            } else {
+                OneLine::Words
+            },
         }
+    }
+
+    /// For the key for one-time codes, which may stand on several lines.
+    pub fn key_for_codes(mut self) -> Self {
+        self.holds = OneLine::CodeKey;
+        self
     }
 
     /// Takes note that `state` was made masked and holds a secret. A field
@@ -73,6 +98,31 @@ impl SecretInput {
         cx.default_global::<SecretInputMaskRegistry>()
             .protected
             .insert(state.downgrade(), true);
+    }
+
+    /// What to say about a paste the field for `secret` did not take. It
+    /// belongs on the line below the field, as a hint: nobody has done anything
+    /// wrong.
+    pub fn turned_away(
+        state: &Entity<InputState>,
+        secret: Secret,
+        cx: &App,
+    ) -> Option<SharedString> {
+        Some(match (refused_paste(state, cx)?, secret) {
+            (MoreThanOne::Line, Secret::Password) => tr!("common.pasted.lines"),
+            (MoreThanOne::Line, Secret::Own) => tr!("common.pasted.single_line"),
+            (MoreThanOne::Cell, _) | (_, Secret::Other) => tr!("common.pasted.too_much"),
+        })
+    }
+
+    /// Empties the field for a lock, or because its page closes, and covers what
+    /// is typed there next.
+    pub fn empty(state: &Entity<InputState>, window: &mut Window, cx: &mut App) {
+        state.update(cx, |state, cx| {
+            state.set_masked(true, window, cx);
+            state.set_value("", window, cx);
+        });
+        forget_refused_paste(state, cx);
     }
 
     /// The field's name for VoiceOver. Without one the Kit takes the
@@ -151,6 +201,7 @@ impl RenderOnce for SecretInput {
         // reveal through the mask toggle `masked` is off and `protected` is not,
         // and this capture is the only thing between the value and the clipboard.
         div()
+            .keys_of_one_line(&self.state, self.holds)
             .when(self.protected, |this| {
                 this.capture_action(|_: &input::Copy, _, cx| cx.stop_propagation())
                     .capture_action(|_: &input::Cut, _, cx| cx.stop_propagation())

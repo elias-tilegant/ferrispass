@@ -1,5 +1,5 @@
-//! An entry in the main window that nobody has saved, for the tests of what it
-//! holds up in the other windows.
+//! What the main window shows, for the tests of the other windows. Most of it
+//! is about an entry that nobody has saved, and what that holds up there.
 
 use super::*;
 use crate::app::actions::NewEntry;
@@ -8,7 +8,7 @@ use crate::app::with_shared_shell;
 /// The view of the main window.
 pub(crate) fn view(cx: &mut TestAppContext) -> Entity<MainView> {
     let view = cx.update(|cx| with_shared_shell(cx, |shell, _| shell.main_view_for_test()));
-    view.flatten().expect("the view of the main window")
+    view.expect("the view of the main window")
 }
 
 /// Somebody begins a new entry and types its name. What waits in the

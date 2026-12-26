@@ -4,7 +4,6 @@ use gpui_component::input;
 
 use super::menu::MenuKind;
 use super::*;
-use crate::app::LibrarySelection;
 use crate::app::actions::{
     CopyUrl, DeleteEntry, DuplicateEntry, EditEntry, MoveEntryToGroup, PerformAutoTypeForSelected,
 };
@@ -35,11 +34,11 @@ impl App {
         key
     }
 
-    fn used(&self, cx: &mut TestAppContext) -> Vec<String> {
-        self.state.update(cx, |state, cx| {
-            state.select_library(LibrarySelection::RecentlyUsed, cx);
-            let used = state.vault_browser().expect("a vault");
-            let used = used.entries.iter();
+    /// The titles of the entries that count as used.
+    pub(super) fn used(&self, cx: &mut TestAppContext) -> Vec<String> {
+        self.state.read_with(cx, |state, _| {
+            let vault = state.open_vault().expect("a vault");
+            let used = vault.entries_in(&Place::RecentlyUsed, "").into_iter();
             used.map(|entry| entry.title.clone()).collect()
         })
     }

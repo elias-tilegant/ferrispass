@@ -305,9 +305,7 @@ impl AppState {
             EditOutcome::Deleted(deleted) => return Ok(EditorSave::Deleted(deleted)),
         };
         editor.show_what_is_in_the_vault();
-        if let Some(entry_id) = editor.entry_id() {
-            self.show_edited_entry(entry_id, &done, cx);
-        }
+        self.show_what_was_made(&done, cx);
         if done.wrote() {
             self.save_async(cx);
         } else {
@@ -339,7 +337,6 @@ impl AppState {
         let was_unsaved = editor.is_unsaved();
         let before = document.generation();
         let was_in_file = document.is_in_file();
-        let entry_id = editor.entry_id().unwrap_or_default().to_string();
         let given_up = document.discard_editing(&mut editor.editing)?;
         editor.forget_the_rule();
         editor.show_what_is_in_the_vault();
@@ -351,12 +348,7 @@ impl AppState {
             }
         };
         if was_unsaved || document.generation() != before {
-            if editor.entry_id().is_some() {
-                self.show_edited_entry(&entry_id, &EditDone::default(), cx);
-            } else {
-                self.show_without_entry(&entry_id);
-                cx.notify();
-            }
+            cx.notify();
             self.nothing_new_to_save(before, was_in_file, cx);
             // What was given up can be what somebody is asked about.
             self.compare_again(editor.vault(), cx);

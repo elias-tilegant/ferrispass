@@ -846,9 +846,4 @@ fn an_answer_is_no_notice(cx: &mut TestAppContext) {
     assert!(app.at(cx, "fp-slip").is_none());
     let heard = heard(&app, cx);
     assert!(heard.iter().any(|node| node.value == "said in place"));
-    let toasts = app.see(cx).update(|window, cx| {
-        use gpui_component::WindowExt as _;
-        window.notifications(cx).len()
-    });
-    assert_eq!(toasts, 0);
 }

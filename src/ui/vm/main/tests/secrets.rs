@@ -1190,7 +1190,7 @@ fn the_walk_over_the_texts_reaches_what_is_shown() {
 
 /// A vault can store titles, users, addresses and notes as protected, which
 /// is about the memory of the program that has it open. The window is there
-/// to show them, as the old window and quick access do. Password and
+/// to show them, as quick access does. Password and
 /// protected extra fields stay hidden in such a vault too.
 #[test]
 fn title_user_address_and_notes_are_shown_also_when_the_vault_protects_them() {

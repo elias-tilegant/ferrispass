@@ -7,7 +7,7 @@ use gpui::{
 use gpui_component::input::InputState;
 use zeroize::Zeroizing;
 
-use super::boxes::{Body, FieldBox, has_breaks};
+use super::boxes::{Body, FieldBox};
 use super::draw::{Form, does, moves, with};
 use super::lists::{Open, OwnVerb, ROLES, rule_row};
 use super::{Answer, Key, MainView, Shown, dates};
@@ -27,13 +27,14 @@ use crate::ui::ds::components::main_window::{
     EditField, EditLine, EditNote, EntryStep, OtherVersion, PasswordField, Picks, QuietVerb,
     RuleList, SelectField, Tool,
 };
+use crate::ui::ds::components::{OneLine, fits_one_line};
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use crate::ui::shown::{line, line_of_a_secret};
 use crate::ui::vm::main::{field_name, file_name, role_word};
 use crate::ui::vm::readable::readable;
-use crate::ui::widgets::secret_input::SecretInput;
+use crate::ui::widgets::secret_input::{Secret, SecretInput};
 use crate::{tp, tr};
 
 /// The width of the name of an own field, in points.
@@ -120,8 +121,16 @@ fn look_of(field: &FormField, kind: EditKind) -> (bool, Option<f32>) {
 
 /// Builds the input of a secret. Copy and Cut do nothing in it, also while it
 /// shows: a copy goes through the button that clears the clipboard later.
-fn secret_input(state: &Entity<InputState>) -> impl FnOnce(SharedString) -> SecretInput + use<> {
+fn secret_input(
+    state: &Entity<InputState>,
+    key: &Key,
+) -> impl FnOnce(SharedString) -> SecretInput + use<> {
     let input = SecretInput::new(state, true, None);
+    let input = if *key == EntryField::OneTimeCode.into() {
+        input.key_for_codes()
+    } else {
+        input
+    };
     |name| input.name(name).in_password_field()
 }
 
@@ -161,6 +170,9 @@ impl Form<'_> {
                 } else {
                     other
                 });
+            }
+            if let Some(note) = self.pasted(shown) {
+                row = row.under(note);
             }
             if let Some(note) = self.says_under(shown) {
                 row = row.under(note);
@@ -305,6 +317,13 @@ impl Form<'_> {
                 }
                 if self.editor.is_secret(&key) {
                     text = text.uncopied();
+                }
+                if let FormField::Entry(field) = field {
+                    text = match field {
+                        EntryField::OneTimeCode => text.holds(OneLine::CodeKey),
+                        EntryField::Url => text.holds(OneLine::Link),
+                        _ => text,
+                    };
                 }
                 if let Some(width) = width {
                     text = text.width(width);
@@ -507,24 +526,23 @@ impl Form<'_> {
         };
         let shows = editor.shows(key);
         if place.has_text(self.cx) {
-            return field.typed(state, shows, secret_input(state));
+            return field.typed(state, shows, secret_input(state, key));
         }
         let secret = editor.text(key);
         if secret.is_empty() {
-            return field.empty(state, secret_input(state));
+            return field.empty(state, secret_input(state, key));
         }
         let is_password = *key == EntryField::Password.into();
         if !shows {
             let clears = key.clone();
-            let field = field.waits(state, secret_input(state));
+            let field = field.waits(state, secret_input(state, key));
             return field.on_clear(does(self.this, move |main, _, cx| {
                 main.clear_secret(&clears, cx);
             }));
         }
         let of_words = is_password
             && (editor.session.rolled()).is_some_and(|rule| rule.kind() == RuleKind::Words);
-        // An input of one line would lose the breaks of a text.
-        let one_line = !has_breaks(&secret);
+        let one_line = fits_one_line(&secret);
         let field = field.revealed(secret, of_words);
         if !one_line {
             return field.focus_handle(place.text.clone());
@@ -577,6 +595,23 @@ impl Form<'_> {
     }
 
     // ------------------------------------------- what stands under them --
+
+    /// A secret that did not take what was pasted.
+    fn pasted(&self, shown: &Shown) -> Option<EditNote> {
+        let field = &shown.slot.field;
+        let key = match shown.number {
+            Some(number) => Key::OwnValue(number),
+            None => Key::Field(field.clone()),
+        };
+        let secret = match key {
+            Key::OwnValue(_) => Secret::Own,
+            _ if *field == EntryField::Password.into() => Secret::Password,
+            _ => Secret::Other,
+        };
+        let place = self.editor.at(&key)?;
+        let words = SecretInput::turned_away(place.line()?, secret, self.cx)?;
+        Some(EditNote::new(("edit-pasted", place.id), words))
+    }
 
     fn says_under(&self, shown: &Shown) -> Option<EditNote> {
         let editor = self.editor;

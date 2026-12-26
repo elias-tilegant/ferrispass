@@ -1,5 +1,4 @@
-//! The page about a version where no vault is open: over the lock screen, and
-//! in the old window, which does not have it.
+//! The page about a version where no vault is open: over the lock screen.
 
 use std::time::Duration;
 
@@ -10,7 +9,8 @@ use crate::app::actions::OpenWhatsNew;
 use crate::app::with_shared_shell;
 use crate::app::{SaveStatus, VaultStatus};
 use crate::news::{Found, RUNS};
-use crate::ui::windows::main::tests::{App as Opened, consultant, open, open_locked};
+use crate::tr;
+use crate::ui::windows::main::tests::{App as Opened, consultant, open, window_says};
 use crate::update::{UpdateStatus, fake};
 
 /// The app with everything locked, after an update from 0.9 and the first
@@ -107,6 +107,43 @@ fn what_was_withdrawn_takes_no_page_away(cx: &mut TestAppContext) {
     assert!(title_has_the_keys(cx));
 }
 
+/// Nobody sees an answer behind the page, and later nobody knows what it was
+/// about. FerrisPass that does not quit also says so there.
+#[gpui::test]
+fn the_page_makes_room_for_an_answer(cx: &mut TestAppContext) {
+    let app = locked(cx);
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(is_there(&app, cx));
+    app.dispatch(cx, &CopyCode);
+    assert!(!is_there(&app, cx));
+    assert_eq!(window_says(cx), [Some(tr!("typing.unlock_first")), None]);
+}
+
+/// Whoever makes the page dark goes on reading. Words come only where nothing
+/// can be seen, and what they said before is not there any more afterwards.
+#[gpui::test]
+fn a_look_that_can_be_seen_leaves_the_page(cx: &mut TestAppContext) {
+    cx.update(crate::app::services::settings::keep_in_memory);
+    let app = open(cx, consultant());
+    for is_locked in [false, true] {
+        if is_locked {
+            app.lock(cx);
+        }
+        // macOS is light in a test.
+        for (look, is_seen) in [("Light", false), ("Dark", true), ("System", true)] {
+            app.dispatch(cx, &OpenWhatsNew);
+            assert!(app.at(cx, "fp-news").is_some());
+            app.keys(cx, "cmd-shift-d");
+            let what = format!("{look}, locked: {is_locked}");
+            assert_eq!(app.at(cx, "fp-news").is_some(), is_seen, "{what}");
+            let words = (!is_seen).then(|| format!("Appearance: {look}").into());
+            assert_eq!(window_says(cx), [words, None], "{what}");
+        }
+        app.keys(cx, "escape");
+        assert_eq!(window_says(cx), [None, None]);
+    }
+}
+
 /// The lock screen fades over the vault, and the page is there below it: one
 /// that was open before the vault, and one somebody asks for meanwhile.
 #[gpui::test]
@@ -168,21 +205,4 @@ fn nothing_covers_a_lock_that_waits(cx: &mut TestAppContext) {
     });
     app.dispatch(cx, &OpenWhatsNew);
     assert!(!is_there(&app, cx));
-}
-
-/// The window in its old shape has its own dialog, and no place for the page.
-#[gpui::test]
-fn the_old_window_does_not_show_it(cx: &mut TestAppContext) {
-    let app = open_locked(cx);
-    let main = cx.update(|cx| crate::app::actions::main_window(cx));
-    main.expect("the window")
-        .update(cx, |_, _, cx| {
-            with_shared_shell(cx, |shell, _| shell.main_view = None);
-        })
-        .expect("the window");
-    ask_for(&app, cx, "1.0.1");
-    app.state
-        .update(cx, |state, cx| state.ask_for_news(About::Running, cx));
-    cx.run_until_parked();
-    assert_eq!(app.overlay(cx), Overlay::None);
 }

@@ -42,7 +42,7 @@ fn opens_over(
         let made = cx.open_window(WindowOptions::default(), |window, cx| {
             cx.set_global(actions::MainWindow(window.window_handle()));
             let shell = cx.new(|cx| AppShell::new(state.clone(), window, cx));
-            view = shell.read(cx).main_view_for_test();
+            view = Some(shell.read(cx).main_view_for_test());
             cx.new(|cx| Root::new(shell, window, cx))
         });
         let window = AnyWindowHandle::from(made.expect("a window"));
@@ -79,7 +79,7 @@ fn an_entry_can_be_used_from_the_first_frame_on(cx: &mut TestAppContext) {
         let vault = state.open_vault().expect("the vault");
         let entry = vault.entries_in(&Place::AllItems, "")[0].id.clone();
         wanted = Some(entry.clone());
-        state.select_entry(entry, cx);
+        assert!(state.show_entry(&entry, cx));
     });
     let shown = app.shown(cx).map(|entry| entry.as_str().to_owned());
     assert_eq!(shown, wanted);

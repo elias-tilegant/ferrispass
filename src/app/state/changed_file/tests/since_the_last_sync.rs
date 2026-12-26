@@ -2,9 +2,10 @@
 //! when that was, and what somebody has not decided yet. Both save a question
 //! or keep one, and neither may be older than what the two copies are.
 
-use super::in_the_window::{about, window};
+use super::in_the_window::about;
 use super::*;
 use crate::keepass::StoppedClock;
+use crate::keepass::merge::Known;
 use crate::sync::config::{self, SyncConfig, local_revision};
 use crate::sync::service;
 
@@ -87,7 +88,7 @@ fn what_only_one_side_has_changed_is_no_question(cx: &mut TestAppContext) {
         return;
     }
     for is_known in [true, false] {
-        let app = window(cx);
+        let app = bench(cx);
         let drive = tempfile::tempdir().expect("a folder for the cloud");
         let file = app.open("work.kdbx", cx);
         let cloud = app.connect(&file, drive.path(), cx);
@@ -119,7 +120,7 @@ fn every_sync_says_when_both_were_the_same(cx: &mut TestAppContext) {
     }
     let clock = StoppedClock::stop();
     clock.goes_on(-86_400);
-    let app = window(cx);
+    let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
     let file = app.open("work.kdbx", cx);
     let cloud = app.connect(&file, drive.path(), cx);
@@ -162,7 +163,7 @@ fn a_push_that_finds_the_same_says_so(cx: &mut TestAppContext) {
     if !run_in_own_home(module_path!(), "a_push_that_finds_the_same_says_so") {
         return;
     }
-    let app = window(cx);
+    let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
     let file = app.open("work.kdbx", cx);
     let cloud = app.connect(&file, drive.path(), cx);
@@ -192,7 +193,7 @@ fn a_new_copy_says_when_both_were_the_same(cx: &mut TestAppContext) {
     if !run_in_own_home(module_path!(), "a_new_copy_says_when_both_were_the_same") {
         return;
     }
-    let app = window(cx);
+    let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
     let file = app.open("work.kdbx", cx);
     let cloud = app.connect(&file, drive.path(), cx);
@@ -231,7 +232,7 @@ fn what_is_open_is_known_after_a_restart(cx: &mut TestAppContext) {
         return;
     }
     for is_known in [true, false] {
-        let app = window(cx);
+        let app = bench(cx);
         let drive = tempfile::tempdir().expect("a folder for the cloud");
         let file = app.open("work.kdbx", cx);
         let cloud = app.connect(&file, drive.path(), cx);
@@ -273,7 +274,7 @@ fn what_is_open_does_not_replace_newer_settings(cx: &mut TestAppContext) {
     ) {
         return;
     }
-    let app = window(cx);
+    let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
     let file = app.open("work.kdbx", cx);
     let cloud = app.connect(&file, drive.path(), cx);
@@ -298,7 +299,7 @@ fn a_second_question_is_written_down_as_well(cx: &mut TestAppContext) {
     if !run_in_own_home(module_path!(), "a_second_question_is_written_down_as_well") {
         return;
     }
-    let app = window(cx);
+    let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
     let file = app.open("work.kdbx", cx);
     let cloud = app.connect(&file, drive.path(), cx);
@@ -334,7 +335,7 @@ fn nothing_is_open_if_the_cloud_has_the_same_again(cx: &mut TestAppContext) {
     ) {
         return;
     }
-    let app = window(cx);
+    let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
     let file = app.open("work.kdbx", cx);
     let cloud = app.connect(&file, drive.path(), cx);
@@ -362,7 +363,7 @@ fn what_is_decided_is_not_open(cx: &mut TestAppContext) {
         return;
     }
     for (is_there, is_known) in [(true, true), (false, true), (false, false)] {
-        let app = window(cx);
+        let app = bench(cx);
         let drive = tempfile::tempdir().expect("a folder for the cloud");
         let file = app.open("work.kdbx", cx);
         let cloud = app.connect(&file, drive.path(), cx);
@@ -403,7 +404,7 @@ fn what_comes_from_another_file_ends_what_is_known(cx: &mut TestAppContext) {
     ) {
         return;
     }
-    let app = window(cx);
+    let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
     let file = app.open("work.kdbx", cx);
     app.connect(&file, drive.path(), cx);
@@ -440,7 +441,7 @@ fn a_deletion_did_not_know_what_came_from_another_file(cx: &mut TestAppContext) 
     }
     let clock = StoppedClock::stop();
     clock.goes_on(-86_400);
-    let app = window(cx);
+    let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
     let file = app.open("work.kdbx", cx);
     let cloud = app.connect(&file, drive.path(), cx);
@@ -484,7 +485,7 @@ fn a_question_does_not_keep_the_time(cx: &mut TestAppContext) {
     if !run_in_own_home(module_path!(), "a_question_does_not_keep_the_time") {
         return;
     }
-    let app = window(cx);
+    let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
     let file = app.open("work.kdbx", cx);
     let cloud = app.connect(&file, drive.path(), cx);

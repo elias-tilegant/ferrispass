@@ -58,15 +58,12 @@ impl AssetSource for AppAssets {
     }
 }
 
-/// The fonts the app bundles. Atkinson Hyperlegible Mono is for secrets in the
-/// new screens; the old screens still use JetBrains Mono. Both come as
-/// separate static files per weight: GPUI gets only one weight out of a
+/// The font the app bundles: Atkinson Hyperlegible Mono, for secrets. It comes
+/// as a static file per weight, because GPUI gets only one weight out of a
 /// variable font.
-const FONTS: [&str; 4] = [
+const FONTS: [&str; 2] = [
     "fonts/AtkinsonHyperlegibleMono-Regular.ttf",
     "fonts/AtkinsonHyperlegibleMono-Medium.ttf",
-    "fonts/JetBrainsMono-Regular.ttf",
-    "fonts/JetBrainsMono-Medium.ttf",
 ];
 
 pub fn font_bytes() -> Vec<Cow<'static, [u8]>> {

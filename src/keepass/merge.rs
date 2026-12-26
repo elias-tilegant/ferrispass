@@ -65,7 +65,7 @@ mod rows;
 mod rules;
 mod trial;
 mod waiting;
-pub mod words;
+pub(crate) mod words;
 
 pub(crate) use as_saved::as_saved;
 use decide::{Judge, Plan};
@@ -95,7 +95,7 @@ pub struct EntryView {
     pub title: String,
     pub username: String,
     /// Cleartext, and wiped when the view is dropped. A conflict report holds
-    /// two of these per diverged entry for as long as the overlay is open, so
+    /// two of these per diverged entry for as long as the question is open, so
     /// leaving the buffer behind for the allocator to hand out was the one
     /// long-lived copy of the password outside the database itself.
     pub password: Zeroizing<String>,
@@ -121,7 +121,7 @@ pub struct EntryView {
 }
 
 /// Same rule as `EntryDraft::password`: a conflict report holds two of these
-/// per diverged entry for as long as the overlay is open.
+/// per diverged entry for as long as the question is open.
 const _: fn(&EntryView) = |view| {
     fn wipes_on_drop(_: &Zeroizing<String>) {}
     wipes_on_drop(&view.password);
@@ -173,7 +173,7 @@ struct AttachmentFingerprint {
 pub struct FieldDiff {
     /// Set when the two sides differ and their rendered values were equal, so
     /// the row had to name the sides to tell them apart. A renderer that
-    /// builds its own text for this row, as the overlay does for passwords,
+    /// builds its own text for this row, as one has to for passwords,
     /// has to do the same or it shows one string for two different values.
     pub sides_read_alike: bool,
     pub label: FieldName,
@@ -279,7 +279,7 @@ impl Resolutions {
 /// timestamp - the side with the strictly newer timestamp wins, no UI
 /// prompt. `apply_picks` replays these alongside the user's manual picks
 /// so the merged DB picks up the winner regardless of whether any other
-/// entries forced the overlay.
+/// entries raised a question.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AutoResolved {
     pub id: String,
@@ -289,7 +289,7 @@ pub struct AutoResolved {
     pub remote: EntryView,
 }
 
-/// The full picture handed to the Conflict overlay. `conflicts` is the list
+/// The full picture of what two copies differ in. `conflicts` is the list
 /// the user must resolve; `local_only` / `remote_only` / `auto_resolved`
 /// are auto-merged.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -307,7 +307,7 @@ pub struct ConflictReport {
     /// but skipping it could strand a local deletion or empty-group change.
     pub structural_writeback_required: bool,
     /// Entries where one side's `last_modification` sits implausibly far in
-    /// the future. Those reach the overlay because nothing can be decided
+    /// the future. Those become a question because nothing can be decided
     /// from a timestamp nobody could have written yet, and the user deserves
     /// to be told that rather than left wondering why a decision is needed.
     pub future_dated: Vec<String>,
@@ -348,7 +348,7 @@ impl ConflictReport {
 
     /// True when the diff produced nothing at all: no decision, no remote
     /// pull, no writeback. Production splits this into the two finer checks
-    /// it actually needs (`conflicts.is_empty()` gates the overlay,
+    /// it actually needs (`conflicts.is_empty()` gates the question,
     /// [`Self::has_local_contribution`] gates the upload), so this stays a
     /// test predicate rather than a third, subtly different rule.
     #[cfg(test)]
@@ -365,7 +365,7 @@ impl ConflictReport {
         // the local DB we'll start the merge from.
     }
 
-    /// True when this merge has something for a conflict screen to ask.
+    /// True when this merge has something to ask.
     ///
     /// Both kinds count. An unanswered one of either kind stops the merge. A
     /// deletion is among the `questions` only, see [`Resolutions::answers`].
@@ -401,16 +401,6 @@ impl ConflictReport {
 pub enum Side {
     Local,
     Remote,
-}
-
-/// What a conflict row is about. Entry and group ids are separate spaces, so
-/// a pick has to say which one it means.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ConflictKind {
-    Entry,
-    Group,
-    /// The database's own settings. There is one of these, so it needs no id.
-    Metadata,
 }
 
 /// A merge was refused because it could not be completed without either data
@@ -644,6 +634,8 @@ fn moved_last(local: &GroupRef<'_>, remote: &GroupRef<'_>) -> Option<Side> {
     }
 }
 
+/// Which folders are open is no difference. It is how somebody looks at the
+/// vault, and goes along with the next change.
 fn structural_state_differs(local: &Database, remote: &Database) -> bool {
     if local.deleted_objects != remote.deleted_objects || meta_local_contributes(local, remote) {
         return true;
@@ -667,7 +659,6 @@ fn structural_state_differs(local: &Database, remote: &Database) -> bool {
             || local_group.notes != remote_group.notes
             || !group_icons_equivalent(&local_group, &remote_group)
             || !custom_data_equivalent(&local_group.custom_data, &remote_group.custom_data)
-            || local_group.is_expanded != remote_group.is_expanded
             || local_group.default_autotype_sequence != remote_group.default_autotype_sequence
             || local_group.enable_autotype != remote_group.enable_autotype
             || local_group.enable_searching != remote_group.enable_searching
@@ -1147,8 +1138,8 @@ fn meta_divergences(local: &Database, remote: &Database) -> Vec<MetaDivergence> 
 ///
 /// Plugin data is opaque to this application: a browser integration keeps key
 /// associations there, and anything else a plugin wants to keep. Rendering it
-/// verbatim on a conflict screen put whatever that is in front of whoever is
-/// looking at it, and this screen is the one place that already shows two
+/// verbatim in a question put whatever that is in front of whoever is
+/// looking at it, and the question is the one place that already shows two
 /// vaults side by side. The size is shown for the same reason it is for a
 /// password: it is enough to see that the two sides hold something different.
 fn custom_data_value(item: Option<&&CustomDataItem>) -> String {
@@ -2286,8 +2277,8 @@ fn group_ancestry(db: &Database, id: GroupId) -> Vec<String> {
     path
 }
 
-/// The rows the conflict screen shows for a group. Same shape as the entry
-/// rows so the overlay renders both through one path.
+/// What a question about a group is made of. Same shape as the rows of an
+/// entry, so both go one way.
 fn group_field_diffs(local: &GroupRef<'_>, remote: &GroupRef<'_>) -> Vec<FieldDiff> {
     // An unset value and an empty one are two different things, and quoting
     // is what keeps them, and a value that contains the separators, apart.
@@ -5827,7 +5818,7 @@ mod tests {
         assert_eq!(
             report.future_dated,
             vec![id.to_string()],
-            "and the overlay can say why it is being asked"
+            "and the question can say why it is being asked"
         );
     }
 
@@ -6391,8 +6382,8 @@ mod tests {
 
     /// The rule, rather than the cases: a row that differs never shows the
     /// same text on both sides. Deciding a row on the string it renders, or
-    /// rendering two different values the same way, is how a conflict screen
-    /// asks a question it has not shown, and the answer then discards one
+    /// rendering two different values the same way, is how a question
+    /// asks about what it has not shown, and the answer then discards one
     /// side in silence.
     #[test]
     fn no_conflict_row_that_differs_reads_the_same_on_both_sides() {
@@ -8855,7 +8846,7 @@ mod tests {
         );
     }
 
-    /// The conflict overlay asks the user to pick a side. Rendering the same
+    /// A question asks the user to pick a side. Rendering the same
     /// change list in both columns asked them to choose between two identical
     /// cells.
     #[test]

@@ -3,7 +3,9 @@
 
 use super::super::differences::{AllDecided, Behind};
 use super::super::sidebar::EndSign;
-use super::differences::{deleted, one_of_each, settings, two_folders, two_passwords, two_secrets};
+use super::differences::{
+    a_folder, deleted, one_of_each, settings, two_folders, two_passwords, two_secrets,
+};
 use super::differences_at_once::{another, window_with};
 use super::differences_elsewhere::about;
 use super::differences_list::asked;
@@ -15,7 +17,7 @@ const SHOP: &str = "Haushalt/Buchladen";
 
 impl Window {
     /// Every question gets this answer, and the window has seen that.
-    fn answers_everything(&mut self, side: Side) {
+    pub(super) fn answers_everything(&mut self, side: Side) {
         let (vault, all) = (self.shown_vault(), self.to_decide());
         let things: Vec<Thing> = all.questions.iter().map(|one| one.thing.clone()).collect();
         let stamp = self.state.differences(vault).expect("questions").stamp();
@@ -24,7 +26,7 @@ impl Window {
     }
 
     /// The answers get into the file, and the window hears of it.
-    fn is_saved(&mut self) -> Refreshed {
+    pub(super) fn is_saved(&mut self) -> Refreshed {
         let vault = self.shown_vault();
         self.state.made_up_is_saved(vault);
         let things = self.state.take_settled(vault);
@@ -92,6 +94,27 @@ fn the_list_stays_once_all_is_decided() {
     assert!(window.decided().is_some() && window.vm.difference().is_none());
     window.refresh();
     assert!(window.vm.selected().is_none() && window.decided().is_some());
+}
+
+/// Many answers are looked through once, and not once more for each row.
+#[test]
+fn thousands_of_answers_are_saved_at_once() {
+    let question = two_passwords();
+    let all = (0..20_000).map(|at| another(&question, &format!("Eintrag {at:05}")));
+    let mut window = window_with(all.collect());
+    window.answers_everything(Side::Local);
+    let vault = window.shown_vault();
+    window.state.made_up_is_saved(vault);
+    let mut things = window.state.take_settled(vault);
+    // The last one is as far away as it can be.
+    things.reverse();
+    let started = std::time::Instant::now();
+    window.vm.settled(vault, &things);
+    let took = started.elapsed();
+    window.refresh();
+    let page = window.decided().expect("the page");
+    assert_eq!(page.says, "Your 20,000 answers are saved.");
+    assert!(took.as_millis() < 1_000);
 }
 
 /// The page says where the other sides are, and only of those that are there.
@@ -172,7 +195,8 @@ fn one_entry_goes_on_with_that_entry() {
     assert!(window.vm.apart().is_none() && window.sign_of_the_row().is_none());
 
     // An entry and a folder this vault never had, and something that is neither.
-    for question in [two_passwords(), two_folders(), settings(false)] {
+    let folder = a_folder(|folder, side| folder.name = side.to_string());
+    for question in [two_passwords(), folder, settings(false)] {
         let window = all_decided(vec![question], Side::Local);
         assert_eq!(window.vm.decided_entry(), None);
         let row = window.list().keys().next().expect("a row");

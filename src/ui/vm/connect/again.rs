@@ -17,7 +17,6 @@ use crate::i18n::fmt;
 use crate::sync::config::SyncConfig;
 use crate::tr;
 use crate::ui::vm::panel::display_untrusted;
-use crate::ui::vm::save::sync_waits;
 use crate::ui::vm::settings::vault::when;
 
 /// What the window knows beside the steps.
@@ -207,7 +206,7 @@ fn done(settings: Option<&SyncConfig>, facts: &Facts, shown: Shown) -> Page {
         SyncStage::Ready => close(not_yet()),
         SyncStage::Waiting => close(not_yet().lead(tr!(
             "connect.again.worked.waiting",
-            then = sync_waits(facts.has_a_page)
+            then = tr!("save.sync_waits")
         ))),
         // Another try would only find the same again. The settings of the vault
         // say more about each of them, and what helps.

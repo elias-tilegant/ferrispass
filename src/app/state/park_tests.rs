@@ -10,7 +10,6 @@ use crate::domain::VaultGroup;
 use gpui::TestAppContext;
 use keepass::{Database, db::fields};
 use std::path::PathBuf;
-use std::rc::Rc;
 
 fn fresh_open(state: &mut AppState, path: PathBuf, password: &str) {
     let document = VaultDocument::new(
@@ -20,32 +19,6 @@ fn fresh_open(state: &mut AppState, path: PathBuf, password: &str) {
         None,
     );
     state.open_for_test(path, document);
-}
-
-#[test]
-fn conflict_state_debug_omits_databases_and_remote_revision() {
-    let database_secret = "conflict-database-secret";
-    let etag_secret = "conflict-etag-secret";
-    let mut local_db = Database::new();
-    local_db
-        .root_mut()
-        .add_entry()
-        .set_unprotected(fields::NOTES, database_secret);
-    let state = ConflictState {
-        remote_db: local_db.clone(),
-        local_db,
-        remote_etag: etag_secret.into(),
-        report: Arc::default(),
-        picks: crate::keepass::merge::Resolutions::default(),
-        base_generation: 7,
-        session: sync_session_of(VaultSessionId::next()),
-    };
-
-    let rendered = format!("{state:?}");
-
-    assert!(!rendered.contains(database_secret));
-    assert!(!rendered.contains(etag_secret));
-    assert!(rendered.contains("base_generation: 7"));
 }
 
 #[gpui::test]
@@ -275,6 +248,7 @@ fn fake_binding(email: &str) -> SyncBinding {
             tenant: None,
             uploaded_local_revision: None,
             last_exchange: Default::default(),
+            only_mine: false,
         },
         access_token: AccessToken {
             access_token: "token-0".into(),
@@ -313,6 +287,7 @@ pub(super) fn fake_binding_for(email: &str, local_path: PathBuf, item_id: &str) 
             tenant: None,
             uploaded_local_revision: None,
             last_exchange: Default::default(),
+            only_mine: false,
         },
         access_token: AccessToken {
             access_token: "token-0".into(),
@@ -515,27 +490,22 @@ fn queued_sync_replaces_all_old_state_for_a_reopened_session() {
 
     queued.queue(QueuedSyncRequest {
         session: sync_session_of(old_session),
-        interactive: false,
         bytes: published(old_bytes.clone()),
     });
     queued.queue(QueuedSyncRequest {
         session: sync_session_of(old_session),
-        interactive: true,
         bytes: None,
     });
     let same_session = queued.pending.as_ref().expect("queued request");
-    assert!(same_session.interactive);
     assert!(same_session.bytes.is_none());
 
     queued.queue(QueuedSyncRequest {
         session: sync_session_of(new_session),
-        interactive: false,
         bytes: published(new_bytes.clone()),
     });
     let reopened = queued.pending.as_ref().expect("replacement request");
     assert_eq!(queued.owner, sync_session_of(old_session));
     assert_eq!(reopened.session, sync_session_of(new_session));
-    assert!(!reopened.interactive);
     assert!(
         reopened
             .bytes
@@ -924,11 +894,10 @@ fn a_new_sync_attempt_withdraws_the_remote_cost_question() {
 
     for next in [SyncStatus::Syncing, healthy] {
         state.route_sync_status(&vault, question());
-        assert!(state.remote_kdf_confirmation_for_active().is_some());
+        assert!(state.sync_question(&vault).is_some());
         state.remote_merges_in_flight.insert(vault.clone(), 7);
         state.route_sync_status(&vault, next);
         assert!(state.sync_question(&vault).is_none());
-        assert!(state.remote_kdf_confirmation_for_active().is_none());
         assert!(
             state.remote_merges_in_flight.is_empty(),
             "an older merge must not land in the middle of a new attempt \
@@ -954,59 +923,6 @@ fn a_cost_note_applies_only_to_the_vault_being_unlocked() {
         path: PathBuf::from("/vaults/b.kdbx"),
     };
     assert!(state.is_unlocking(Path::new("/vaults/b.kdbx")));
-}
-
-#[test]
-fn a_deferred_conflict_does_not_retry_itself_every_tick() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let vault = dir.path().join("deferred.kdbx");
-    let mut state = AppState::default();
-    fresh_open(&mut state, vault.clone(), "pw");
-
-    state
-        .deferred_conflicts
-        .insert(vault.clone(), "etag-at-defer".into());
-    state.route_sync_status(&vault, SyncStatus::Failed("Remote conflict".into()));
-    assert!(
-        state.deferred_conflicts.contains_key(&vault),
-        "the wait survives the status that describes it"
-    );
-
-    // Locking and disconnecting assign a status directly rather than
-    // routing one, so they clear it themselves.
-    state
-        .deferred_conflicts
-        .insert(vault.clone(), "etag-at-defer".into());
-    state.unbind(&vault);
-    assert!(!state.deferred_conflicts.contains_key(&vault));
-    state
-        .deferred_conflicts
-        .insert(vault.clone(), "etag-at-defer".into());
-    state.lock_vault_now();
-    assert!(state.deferred_conflicts.is_empty());
-
-    fresh_open(&mut state, vault.clone(), "pw");
-
-    // Anything else means the wait is over: the overlay opened, the sync
-    // succeeded, or the user disconnected.
-    for status in [
-        SyncStatus::Syncing,
-        SyncStatus::Idle,
-        SyncStatus::Synced {
-            at: chrono::Local::now(),
-            auto_merged: 0,
-        },
-        SyncStatus::Disconnected,
-    ] {
-        state
-            .deferred_conflicts
-            .insert(vault.clone(), "etag-at-defer".into());
-        state.route_sync_status(&vault, status);
-        assert!(
-            !state.deferred_conflicts.contains_key(&vault),
-            "and ends with anything that is not that status"
-        );
-    }
 }
 
 /// Disconnecting one provider and connecting another keeps the vault
@@ -1165,80 +1081,6 @@ fn a_successful_upload_records_what_it_sent() {
     );
 }
 
-/// The branch this replaces lived inside a spawn closure, so nothing
-/// could reach it: a fix to it was lost to a stray `git checkout` and
-/// only an outside reviewer noticed. Each row is a way to lose an edit.
-#[test]
-fn a_pull_only_merges_silently_when_there_is_nothing_to_decide() {
-    use crate::keepass::merge::{EntryConflict, EntryView, GroupConflict};
-
-    let nothing = ConflictReport::default();
-    let entry_conflict = ConflictReport {
-        conflicts: vec![EntryConflict {
-            id: "e1".into(),
-            local: EntryView::default(),
-            remote: EntryView::default(),
-            fields: Vec::new(),
-        }],
-        ..Default::default()
-    };
-    let group_conflict = ConflictReport {
-        group_conflicts: vec![GroupConflict {
-            id: "g1".into(),
-            name: "Banking".into(),
-            path: Vec::new(),
-            fields: Vec::new(),
-        }],
-        ..Default::default()
-    };
-
-    let settings_conflict = ConflictReport {
-        metadata_conflict: Some(crate::keepass::merge::MetadataConflict { fields: Vec::new() }),
-        ..Default::default()
-    };
-
-    let active_and_asked = |report: &ConflictReport| RemoteMergePlan::of(report, true, true, false);
-
-    assert_eq!(active_and_asked(&nothing), RemoteMergePlan::AutoMerge);
-    assert_eq!(active_and_asked(&entry_conflict), RemoteMergePlan::Ask);
-    assert_eq!(
-        active_and_asked(&group_conflict),
-        RemoteMergePlan::Ask,
-        "a group conflict alone must reach the user, not the default side"
-    );
-    assert_eq!(
-        active_and_asked(&settings_conflict),
-        RemoteMergePlan::Ask,
-        "and so must a settings conflict: the default side is uploaded"
-    );
-
-    // A parked vault, a background pull and an open editor each defer
-    // rather than seizing the screen, and none of them merges silently.
-    for (active, interactive, editing) in [
-        (false, true, false),
-        (true, false, false),
-        (true, true, true),
-    ] {
-        assert_eq!(
-            RemoteMergePlan::of(&settings_conflict, active, interactive, editing),
-            RemoteMergePlan::Defer
-        );
-        assert_eq!(
-            RemoteMergePlan::of(&group_conflict, active, interactive, editing),
-            RemoteMergePlan::Defer
-        );
-        assert_eq!(
-            RemoteMergePlan::of(&entry_conflict, active, interactive, editing),
-            RemoteMergePlan::Defer
-        );
-        assert_eq!(
-            RemoteMergePlan::of(&nothing, active, interactive, editing),
-            RemoteMergePlan::AutoMerge,
-            "with nothing to decide there is nothing to defer"
-        );
-    }
-}
-
 /// Two vaults can each be waiting for their binding restore. With one
 /// shared slot the second queued push evicted the first, and the first
 /// vault's restore then consumed and dropped the survivor: both edits
@@ -1255,7 +1097,6 @@ fn a_queued_push_survives_another_vault_queueing_and_restoring() {
         &vault_a,
         QueuedSyncRequest {
             session: sync_session_of(session_a),
-            interactive: false,
             bytes: published(Arc::new(b"vault-a-bytes".to_vec())),
         },
     );
@@ -1267,7 +1108,6 @@ fn a_queued_push_survives_another_vault_queueing_and_restoring() {
         &vault_b,
         QueuedSyncRequest {
             session: sync_session_of(session_b),
-            interactive: false,
             bytes: published(Arc::new(b"vault-b-bytes".to_vec())),
         },
     );
@@ -1298,7 +1138,6 @@ fn a_queued_push_survives_another_vault_queueing_and_restoring() {
 fn a_queued_push_debug_omits_the_vault_bytes() {
     let request = QueuedSyncRequest {
         session: sync_session_of(VaultSessionId::next()),
-        interactive: true,
         bytes: published(Arc::new(b"KDBX-ciphertext-marker".to_vec())),
     };
 
@@ -1309,7 +1148,6 @@ fn a_queued_push_debug_omits_the_vault_bytes() {
         rendered.contains("22"),
         "byte length stays visible: {rendered}"
     );
-    assert!(rendered.contains("interactive: true"), "{rendered}");
 }
 
 /// A queued push holds vault ciphertext. If the vault was locked and
@@ -1326,7 +1164,6 @@ fn a_queued_push_from_a_dead_session_is_dropped() {
         &path,
         QueuedSyncRequest {
             session: sync_session_of(first_session),
-            interactive: false,
             bytes: published(Arc::new(b"stale".to_vec())),
         },
     );
@@ -1421,54 +1258,6 @@ fn a_healthy_status_ends_the_backoff_window() {
     );
 }
 
-/// `move_entry` deliberately leaves `selected_entry_id` pointing at an
-/// entry that is no longer visible, because `vault_browser` falls back to
-/// the first row. Anything reading the raw id disagreed with the panel:
-/// after dragging the selected entry into another group the panel showed
-/// one entry and the TOTP box showed a different entry's code.
-#[test]
-fn the_shown_entry_follows_the_list_not_a_stale_selection() {
-    let mut state = AppState::default();
-    let path = PathBuf::from("/tmp/shown.kdbx");
-    fresh_open(&mut state, path, "pw");
-
-    let visible = vec![
-        VaultEntry {
-            id: "visible".into(),
-            ..VaultEntry::default()
-        },
-        VaultEntry {
-            id: "also-visible".into(),
-            ..VaultEntry::default()
-        },
-    ];
-    let VaultStatus::Open {
-        selected_entry_id,
-        visible_entries,
-        ..
-    } = &mut state.vault
-    else {
-        unreachable!("just opened");
-    };
-    *visible_entries = Rc::new(visible);
-    *selected_entry_id = Some("also-visible".into());
-    assert_eq!(state.shown_entry_id(), Some("also-visible"));
-
-    let VaultStatus::Open {
-        selected_entry_id, ..
-    } = &mut state.vault
-    else {
-        unreachable!()
-    };
-    // The selection was moved out of the current group.
-    *selected_entry_id = Some("moved-away".into());
-    assert_eq!(
-        state.shown_entry_id(),
-        Some("visible"),
-        "falls back to the row the detail panel renders"
-    );
-}
-
 /// A save that has settled into `Failed` never completes on its own. The
 /// quit handler cannot borrow AppState, so it reads this signal to tell a
 /// running save from a stuck one and stop vetoing forever.
@@ -1547,7 +1336,7 @@ fn deferred_lock_waits_for_dirty_session_and_writer_slot() {
     assert!(!state.finish_deferred_lock_if_ready());
     assert!(!state.has_any_unlocked());
     assert!(state.unlocked_paths().is_empty());
-    assert!(state.vault_browser().is_none());
+    assert!(state.open_vault().is_none());
     assert!(state.database_clone_for(&path).is_none());
     assert!(state.snapshot_sync_inputs(&path).is_none());
     assert!(!state.vault_session_is_current(&path, session_id));
@@ -1582,7 +1371,7 @@ fn failed_save_keeps_deferred_lock_armed_but_inaccessible() {
     assert!(!state.finish_deferred_lock_if_ready());
     assert!(matches!(state.vault, VaultStatus::LockedPendingSave));
     assert!(!state.has_any_unlocked());
-    assert!(state.vault_browser().is_none());
+    assert!(state.open_vault().is_none());
     assert!(state.unlocked_paths().is_empty());
     assert!(state.lock_requested_after_save);
     assert!(state.unpersisted_vault_sessions.contains(&session_id));
@@ -1928,11 +1717,10 @@ fn lock_vault_clears_parked_and_resets_sync_fields() {
     assert!(state.active_vault_session_id.is_none());
 }
 
-/// A merge works on a copy of the open vault. It is made once the remote is
-/// decrypted and not before: that takes seconds, and a lock in between would
-/// leave the copy behind. An edit made meanwhile is in it, so that is how the
-/// test tells. The generation stays the one from before, so the merge is
-/// still refused after such an edit.
+/// A merge works on the open vault as it is once the remote is decrypted, and
+/// not on a copy from before: that takes seconds, and a lock in between would
+/// leave the copy behind. The edit that makes this a question comes meanwhile,
+/// so that is how the test tells.
 #[gpui::test]
 fn a_merge_copies_the_open_vault_after_the_decrypt(cx: &mut gpui::TestAppContext) {
     use gpui::AppContext as _;
@@ -1948,13 +1736,8 @@ fn a_merge_copies_the_open_vault_after_the_decrypt(cx: &mut gpui::TestAppContext
         entry.set_protected(fields::PASSWORD, "here");
         entry.id()
     };
-    let mut remote = local.clone();
-    remote
-        .entry_mut(entry)
-        .expect("the entry")
-        .set_protected(fields::PASSWORD, "there");
     let mut remote_bytes = Vec::new();
-    remote
+    local
         .save(
             &mut remote_bytes,
             keepass::DatabaseKey::new().with_password("pw"),
@@ -1962,35 +1745,29 @@ fn a_merge_copies_the_open_vault_after_the_decrypt(cx: &mut gpui::TestAppContext
         .expect("the remote file");
 
     let state = cx.new(|_| AppState::default());
-    let before = state.update(cx, |state, cx| {
+    state.update(cx, |state, cx| {
         let snapshot = VaultSnapshot::new(VaultGroup::default());
         let document = VaultDocument::new(local.clone(), snapshot, "pw".to_string(), None);
         state.open_for_test(path.clone(), document);
         state.sync = Some(fake_binding_for("a@example.invalid", path.clone(), "item"));
         let session = sync_session(state, &path);
         let etag = "etag-1".to_string();
-        state.handle_remote_conflict_for(&path, session, remote_bytes, etag, true, cx);
+        state.handle_remote_conflict_for(&path, session, remote_bytes, etag, cx);
         assert!(state.remote_merges_in_flight.contains_key(&path));
 
-        let before = state.document_generation_for_session(&path, session.vault);
-        local
-            .root_mut()
-            .add_entry()
-            .set_unprotected(fields::TITLE, "Added meanwhile");
+        // Without this the two are the same and there is nothing to decide.
+        let mut changed = local.entry_mut(entry).expect("the entry");
+        changed.set_protected(fields::PASSWORD, "meanwhile");
         let VaultStatus::Open { document, .. } = &mut state.vault else {
             panic!("the vault is open");
         };
         document.replace_database(DecodedDatabase::new(local, document.known_icons()));
-        before
     });
     cx.run_until_parked();
 
     state.read_with(cx, |state, _| {
-        let SyncStatus::Conflict(conflict) = &state.sync_status else {
-            panic!("the test needs a conflict: {:?}", state.sync_status);
-        };
-        assert_eq!(conflict.local_db.iter_all_entries().count(), 2);
-        assert_eq!(Some(conflict.base_generation), before);
+        assert!(matches!(state.sync_status, SyncStatus::Waiting));
+        assert!(state.has_to_decide(&path));
     });
 }
 
@@ -2027,7 +1804,7 @@ fn a_damaged_file_in_the_cloud_is_not_another_password(cx: &mut gpui::TestAppCon
             state.open_for_test(path.clone(), document);
             state.sync = Some(fake_binding_for("a@example.invalid", path.clone(), "item"));
             let session = sync_session(state, &path);
-            state.handle_remote_conflict_for(&path, session, file, "etag-1".into(), true, cx);
+            state.handle_remote_conflict_for(&path, session, file, "etag-1".into(), cx);
         });
         cx.run_until_parked();
         state.read_with(cx, |state, _| match &state.sync_status {

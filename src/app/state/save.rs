@@ -90,7 +90,8 @@ impl AppState {
     }
 
     /// The file has the vault as it was at `generation`, whether or not macOS
-    /// has confirmed that.
+    /// has confirmed that. A mark that went with a change is gone there as well,
+    /// and what the file says after a lock or a quit can be somebody else's.
     pub(super) fn note_in_file(
         &mut self,
         target: &Path,
@@ -110,6 +111,11 @@ impl AppState {
         };
         if let (Some(document), Some(generation)) = (document, generation) {
             document.note_in_file(generation);
+            // What was changed while this was written can still be discarded, and
+            // then the file has the mark.
+            if document.is_in_file() {
+                self.forget_lost_marks(target, session_id);
+            }
         }
     }
 
@@ -194,12 +200,6 @@ impl AppState {
     ) {
         if !self.save_session_is_retained(&target, session_id) {
             self.end_a_change_nobody_writes(session_id, SaveTrouble::Other, cx);
-            return;
-        }
-        // Somebody is just choosing. If the file has changed once more, a save
-        // could settle the same thing past them. The changes still count as
-        // unsaved, and the answer saves them.
-        if self.asks_about(session_id) {
             return;
         }
         // A push that a failed save left undone. Nobody waits for it, so
@@ -311,6 +311,7 @@ impl AppState {
                     );
                 } else if durable {
                     state.note_saved_state(session_id, generation);
+                    state.note_moved_folders(&target, session_id);
                     if state.save_worked(session_id) {
                         // Also for a vault nobody looks at.
                         cx.notify();
@@ -357,7 +358,7 @@ impl AppState {
                 if durable && (sync_after || owed_push) {
                     let receipt = receipt.expect("durable save has a receipt");
                     let published = receipt.published();
-                    state.push_after_save(&target, session_id, sync_after, published, cx);
+                    state.push_after_save(&target, session_id, published, cx);
                 }
             });
         })
@@ -367,12 +368,11 @@ impl AppState {
     /// Chain into sync against the same vault that just saved - even if the
     /// user has switched away. `sync_now_for_path` routes its results back to
     /// whichever slot still owns `target`, so a parked vault's edit still
-    /// makes it to SharePoint. `interactive` as for any sync.
+    /// makes it to SharePoint.
     pub(super) fn push_after_save(
         &mut self,
         target: &Path,
         session_id: VaultSessionId,
-        interactive: bool,
         published: PublishedBytes,
         cx: &mut Context<Self>,
     ) {
@@ -382,7 +382,7 @@ impl AppState {
             // vault has *now*: the save carried none of its own.
             && let Some(session) = self.sync_session_for(target)
         {
-            self.sync_now_for_path_inner(target, session, interactive, Some(published), cx);
+            self.sync_now_for_path_inner(target, session, Some(published), cx);
         }
     }
 }

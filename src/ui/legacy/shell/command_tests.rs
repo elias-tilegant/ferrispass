@@ -9,28 +9,16 @@ use gpui::TestAppContext;
 use super::*;
 use crate::app::{VaultStatus, with_shared_shell};
 use crate::ui::windows::main::tests::{App as Opened, consultant, open};
-use crate::update::UpdateInfo;
-
-thread_local! {
-    static ASKED: Cell<usize> = const { Cell::new(0) };
-}
-
-/// A handler wanted to know which entry is selected.
-pub(super) fn note_the_entry_was_asked_for() {
-    ASKED.set(ASKED.get() + 1);
-}
 
 /// The commands the test does not run, and why it need not: none of them
 /// knows an entry. A new command is not in here, so it is run.
-pub(super) const LEFT_OUT: [(&str, &str); 19] = [
+const LEFT_OUT: [(&str, &str); 17] = [
     ("OpenVault", "a dialog of macOS"),
-    ("OpenConnect", "the network"),
     ("OpenReconnect", "the network"),
     ("AddSharePointVault", "the network"),
     ("InstallUpdate", "the network"),
     ("RestartToUpdate", "ends the app"),
     ("InstallTerminalCommand", "macOS asks for a password"),
-    ("DownloadFavicons", "the network"),
     ("SyncNow", "the network"),
     ("SaveVault", "writes a file"),
     ("ForgetBiometric", "the keychain"),
@@ -68,25 +56,21 @@ fn entries(app: &Opened, cx: &mut TestAppContext) -> Entries {
     Entries(all, app.copied())
 }
 
-/// The old code has the mailbox selected, and NHQ 100 is on the screen.
-fn open_with_another_one_selected(cx: &mut TestAppContext) -> Opened {
-    let app = open(cx, consultant());
-    let other = app.id(cx, "Mailbox");
-    app.state
-        .update(cx, |state, cx| state.select_entry(other.as_str(), cx));
-    cx.run_until_parked();
-    app.pick(cx, "NHQ 100");
-    app
-}
-
 #[gpui::test]
 fn no_command_acts_on_an_entry_under_a_dialog(cx: &mut TestAppContext) {
-    let app = open_with_another_one_selected(cx);
+    let app = open(cx, consultant());
+    app.pick(cx, "NHQ 100");
+    let offered = |cx: &mut TestAppContext| {
+        let window = app.window;
+        window
+            .update(cx, |_, window, cx| window.available_actions(cx))
+            .expect("the window")
+    };
+    // Those of the entry are offered only while it shows. The dialog may have
+    // some of its own.
+    let mut commands = offered(cx);
     app.open_dialog(cx);
-    let commands = app
-        .window
-        .update(cx, |_, window, cx| window.available_actions(cx))
-        .expect("the window");
+    commands.extend(offered(cx));
     let before = entries(&app, cx);
     let mut left_out: BTreeSet<_> = LEFT_OUT.iter().map(|(name, _)| *name).collect();
     let mut ran = BTreeSet::new();
@@ -97,15 +81,13 @@ fn no_command_acts_on_an_entry_under_a_dialog(cx: &mut TestAppContext) {
         if left_out.remove(name) || LEFT_OUT.iter().any(|(left_out, _)| *left_out == name) {
             continue;
         }
+        if !ran.insert(name.to_string()) {
+            continue;
+        }
         app.close_dialog(cx);
         app.open_dialog(cx);
-        ASKED.set(0);
         app.dispatch(cx, &*command);
-        assert_eq!(ASKED.get(), 0, "{name} looks up the entry nobody sees");
         assert_eq!(entries(&app, cx), before, "{name}");
-        let overlay = app.overlay(cx);
-        let old_editor = matches!(overlay, Overlay::AddEntry | Overlay::EditEntry { .. });
-        assert!(!old_editor, "{name}");
         // A new entry can be begun from everywhere. The one under the dialog
         // is not edited.
         let edits = app.is_editing(cx);
@@ -119,7 +101,6 @@ fn no_command_acts_on_an_entry_under_a_dialog(cx: &mut TestAppContext) {
             // the commands after it are to meet the dialog alone.
             app.keys(cx, "escape");
         }
-        ran.insert(name.to_string());
     }
     for name in [
         "CopyUsername",
@@ -167,45 +148,15 @@ fn the_root_gets_its_commands_in_one_place() {
     assert_eq!(handling, ["commands.rs"]);
 }
 
-fn every_overlay(app: &Opened, cx: &mut TestAppContext) -> Vec<Overlay> {
-    let entry_id = app.id(cx, "NHQ 100").as_str().to_string();
-    let root = app.state.read_with(cx, |state, _| {
-        let vault = state.open_vault().expect("an open vault");
-        vault.snapshot().root.id.clone()
-    });
-    overlays(entry_id, root)
-}
+const OVERLAYS: [Overlay; 5] = [
+    Overlay::None,
+    Overlay::Connect,
+    Overlay::NotSaved,
+    Overlay::VaultSwitcher,
+    Overlay::News(crate::news::About::Running),
+];
 
-pub(super) fn overlays(entry_id: String, root: String) -> Vec<Overlay> {
-    vec![
-        Overlay::None,
-        Overlay::Connect,
-        Overlay::Settings,
-        Overlay::AddEntry,
-        Overlay::EditEntry { entry_id },
-        Overlay::AddGroup {
-            parent_group_id: root.clone(),
-        },
-        Overlay::RenameGroup { group_id: root },
-        Overlay::Conflict,
-        Overlay::FileConflict,
-        Overlay::NotSaved,
-        Overlay::VaultSwitcher,
-        Overlay::AddVault,
-        Overlay::WhatsNew {
-            info: UpdateInfo {
-                version: "0.9.5".into(),
-                notes: String::new(),
-                pub_date: None,
-                candidate_id: None,
-                news: Vec::new(),
-            },
-        },
-        Overlay::About,
-    ]
-}
-
-/// Whether the shell gives the window's commands to the new view, and whether
+/// Whether the shell gives the window's commands to the view, and whether
 /// the view thinks that it shows. They look at different things and must come
 /// to the same answer.
 fn both_say(app: &Opened, cx: &mut TestAppContext) -> (bool, bool) {
@@ -222,13 +173,12 @@ fn both_say(app: &Opened, cx: &mut TestAppContext) -> (bool, bool) {
 #[gpui::test]
 fn the_shell_and_the_view_agree_on_whether_it_shows(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
-    for overlay in every_overlay(&app, cx) {
+    for overlay in OVERLAYS {
         let name = format!("{overlay:?}");
         app.state
             .update(cx, |state, cx| state.open_overlay(overlay, cx));
         cx.run_until_parked();
-        // A dialog of the old window goes at once.
-        let shows = !app.overlay(cx).is_active();
+        let shows = !app.overlay(cx).lies_over_the_window();
         assert_eq!(both_say(&app, cx), (shows, shows), "{name}");
         app.close_dialog(cx);
     }

@@ -120,8 +120,7 @@ fn an_answer_shows_its_icons_at_once(cx: &mut TestAppContext) {
         app.save(cx);
         assert!(app.asks(cx));
         let shown = app.state.update(cx, |state, cx| {
-            state.set_all_conflict_picks(side, cx);
-            state.apply_file_conflict(cx);
+            state.answer_all_for_test(side, cx);
             assert!(state.saves_in_flight.contains_key(&file.path));
             let document = state.document_for_test();
             ["Bank", "Theirs"].map(|title| icon(document, title))
@@ -160,9 +159,7 @@ fn the_icons_of_an_answer_to_the_sync_follow_it(cx: &mut TestAppContext) {
         app.save(cx);
         decodes::watch(cx.executor());
         app.state.update(cx, |state, cx| {
-            assert_eq!(state.overlay(), &Overlay::Conflict);
-            state.set_all_conflict_picks(Side::Remote, cx);
-            state.apply_conflict_resolution(cx);
+            assert_eq!(state.answer_all_for_test(Side::Remote, cx), 1);
             let vault = state.document_for_test();
             assert_eq!(
                 username(vault.database(), file.bank).as_deref(),

@@ -1,5 +1,6 @@
 _version: 2
-# The page "When someone leaves", for a vault other people read as well.
+# The page "When someone leaves", for a vault other people read as well. %{place}
+# is where its file is: SharePoint or OneDrive.
 after_leave:
   # The last row of the list on the page "Security".
   row:
@@ -76,11 +77,11 @@ after_leave:
         en: Remove access
         de: Zugriff entziehen
       why:
-        en: In SharePoint, stop sharing the file with this person.
-        de: Gib die Datei in SharePoint nicht mehr für diese Person frei.
+        en: In %{place}, stop sharing the file with this person.
+        de: Gib die Datei in %{place} nicht mehr für diese Person frei.
       open:
-        en: Open in SharePoint
-        de: In SharePoint öffnen
+        en: Open in %{place}
+        de: In %{place} öffnen
     team_password:
       title:
         en: Change the vault’s master password
@@ -129,8 +130,8 @@ after_leave:
           de: Alle %{count} Passwörter wurden seit dem %{day} geändert.
     versions:
       title:
-        en: Version history in SharePoint
-        de: Versionsverlauf in SharePoint
+        en: Version history in %{place}
+        de: Versionsverlauf in %{place}
       why:
         en: The older files there still open with the old master password, and so does every copy someone already has.
         de: Die älteren Dateien dort lassen sich weiter mit dem alten Master-Passwort öffnen, genau wie jede Kopie, die schon jemand hat.

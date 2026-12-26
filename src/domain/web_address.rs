@@ -180,7 +180,7 @@ fn has_a_host(url: &Url) -> bool {
         .is_some_and(|host| !host.contains(['"', '`', '{', '}']))
 }
 
-/// What the old window opens for `address`: a website, and with https in front
+/// What the browser gets for `address`: a website, and with https in front
 /// also a host with its port, as in `nas.example:5001`, which reads like a
 /// scheme.
 pub(crate) fn to_open(address: &str) -> Option<String> {

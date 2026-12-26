@@ -1,5 +1,4 @@
-//! Friendly metadata for an available update - what the UI needs to display
-//! the "FerrisPass 0.2.1 available" banner and the release-notes modal.
+//! What the windows have to know about an update that is available.
 //!
 //! Distinct from `cargo_packager_updater::Update` because that type owns
 //! HTTP state and isn't `Clone`. We extract the parts the UI cares about

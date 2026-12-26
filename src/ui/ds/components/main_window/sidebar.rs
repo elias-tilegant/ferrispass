@@ -44,8 +44,8 @@ use gpui::{
 use gpui_component::FocusableExt as _;
 use gpui_component::input::{Input, InputState};
 
-use super::super::AccessibilityId;
 use super::super::button::{ClickHandler, PRESSED_OPACITY, voiceover_press};
+use super::super::{AccessibilityId, InputKeys as _, OneLine};
 use super::control::{
     MenuHandler, Press, Tool, Underlay, inside_edge, inside_ring, keep_press, opens_menu,
     outside_ring,
@@ -55,6 +55,7 @@ use super::in_view::{DRAWN_WHOLE, brought_into_view, rows_to_draw};
 use super::mark::{MarkOn, VaultMark};
 use super::name::{FadingName, Fitting, tip, yields};
 use super::nodes::spoken;
+use crate::i18n::fmt;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::{Mode, dimension};
@@ -208,7 +209,7 @@ impl PlaceRow {
 
     /// How many there are. Without a source for the number, leave it out.
     pub fn count(self, count: usize) -> Self {
-        self.words(count.to_string())
+        self.words(fmt::count(count))
     }
 
     /// A few words, such as "3 notices".
@@ -227,7 +228,7 @@ impl PlaceRow {
     /// tooltip has them.
     pub fn or_count(mut self, count: usize) -> Self {
         if let End::Words(_, short) = &mut self.end {
-            *short = Some(count.to_string().into());
+            *short = Some(fmt::count(count).into());
         }
         self
     }
@@ -413,6 +414,7 @@ fn name_box(
         .text_color(colors.text_primary.hsla);
     keep_press(div(), focus.clone())
         .debug_selector(|| "fp-place-field".into())
+        .keys_of_one_line(field, OneLine::Words)
         .cursor_text()
         .relative()
         .flex()

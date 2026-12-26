@@ -26,10 +26,6 @@
 //! 6. Questions, answers and the other copy go with the lock and with the
 //!    vault, and those about the cloud with the connection. Written down is only
 //!    which entries the cloud is asked about, by their ids.
-//!
-//! Only the new main window has a place for this, and says so with
-//! [`AppState::ask_in_the_window`]. Without that a question opens the conflict
-//! screen as before, and nothing is held here.
 
 use super::sync::merge_blocked;
 use super::*;
@@ -231,8 +227,6 @@ impl Held {
 /// Everything about questions that wait for a person.
 #[derive(Default)]
 pub(super) struct Decisions {
-    /// Whether the window has a page for them.
-    in_the_window: bool,
     /// Another number for every change, whichever vault it is about.
     stamp: u64,
     /// Another window has led to the questions about this vault.
@@ -256,7 +250,6 @@ impl std::fmt::Debug for Decisions {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("Decisions")
-            .field("in_the_window", &self.in_the_window)
             .field("held", &self.held.len())
             .finish_non_exhaustive()
     }
@@ -268,7 +261,7 @@ impl Decisions {
         self.stamp
     }
 
-    /// With the lock. What page the window has stays as it is.
+    /// With the lock.
     pub(super) fn forget(&mut self) {
         self.wanted = None;
         self.held.clear();
@@ -413,15 +406,6 @@ fn in_question(entry: &EntryInVault) -> Option<Thing> {
 }
 
 impl AppState {
-    /// The main window has a page for questions. From now on they wait there.
-    pub fn ask_in_the_window(&mut self) {
-        self.decisions.in_the_window = true;
-    }
-
-    pub fn asks_in_the_window(&self) -> bool {
-        self.decisions.in_the_window
-    }
-
     /// Whether somebody has to answer something about the vault at `path`.
     pub fn has_to_decide(&self, path: &Path) -> bool {
         let vault = self.vault_session_id_for(path);
@@ -470,12 +454,11 @@ impl AppState {
     }
 
     /// Whether what kept this vault out of its file is settled: it has its
-    /// answers, or nobody is asked any more and a save puts both together. The
-    /// old window asks in its own way, and always has something to choose.
+    /// answers, or nobody is asked any more and a save puts both together.
     pub(super) fn nothing_to_choose(&self, vault: VaultSessionId) -> bool {
         match self.decisions.held.get(&vault) {
             Some(held) => held.way != Way::Asking,
-            None => self.asks_in_the_window() && self.save_queue_contains_session(vault),
+            None => self.save_queue_contains_session(vault),
         }
     }
 
@@ -658,8 +641,7 @@ impl AppState {
         let message = merge_blocked(&error);
         match &*held.theirs {
             Theirs::Cloud { session, .. } => {
-                let status = SyncStatus::Failed(message);
-                self.apply_sync_status_for_session(&target, *session, status, cx);
+                self.fails_with(&target, *session, message, cx);
             }
             Theirs::File(_) => {
                 let trouble = SaveTrouble::ChangedElsewhere;
@@ -749,7 +731,7 @@ impl AppState {
                 let revision = revision.clone();
                 let rows = Vec::new();
                 self.commit_merged_for(
-                    target, *session, merged, revision, 0, true, rows, state, true, cx,
+                    target, *session, merged, revision, 0, true, rows, state, cx,
                 );
             }
             _ => self.request_save_for_session(target.to_path_buf(), vault, true, cx),
@@ -824,6 +806,21 @@ impl AppState {
         }
     }
 
+    /// The copy somebody is asked about is still the one there. If a sync has
+    /// failed since, that is over, and the question is what is left.
+    pub(super) fn waits_for_answers(
+        &mut self,
+        target: &Path,
+        session: SyncSession,
+        cx: &mut Context<Self>,
+    ) {
+        let has_failed = matches!(self.sync_status_for(target), Some(SyncStatus::Failed(_)));
+        if has_failed && self.revision_in_question(target).is_some() {
+            self.sync_failures.remove(target);
+            self.apply_sync_status_for_session(target, session, SyncStatus::Waiting, cx);
+        }
+    }
+
     fn sync_binding_for(&self, target: &Path) -> Option<&SyncBinding> {
         if self.is_active_vault(target) {
             return self.sync.as_ref();
@@ -848,9 +845,8 @@ impl AppState {
             return;
         };
         if let Err(error) = can_be_merged(document.database(), &theirs) {
-            let status = SyncStatus::Failed(merge_blocked(&error));
             self.nobody_asks(session.vault, true, cx);
-            self.apply_sync_status_for_session(target, session, status, cx);
+            self.fails_with(target, session, merge_blocked(&error), cx);
             return;
         }
         let asked = Asked::new(report, known, document.generation());

@@ -21,7 +21,7 @@ Started from `rebuild` at `8980fe9` on 2026-11-01.
 
 ## The one path
 
-`ClipboardService::write_secret` is the only way FerrisPass's own copy actions put a secret on the clipboard. The main window's `copy_with_auto_clear` is now a wrapper: it calls the service and shows the toast. It no longer has a timer, a countdown task or a write token of its own; the countdown pill reads the service's deadline and re-renders when the service notifies. `CopyClock` (`src/app/services/copy_clock.rs`) follows the service for the thread in the quick access panel.
+`ClipboardService::write_secret` is the only way FerrisPass's own copy actions put a secret on the clipboard. The main window has no timer, no countdown and no write token of its own: it calls the service, and what it draws reads the service's deadline. `CopyClock` (`src/app/services/copy_clock.rs`) follows the service for the thread in the quick access panel.
 
 If the secret-aware write fails, nothing is written, an earlier copy of ours is cleared, and the caller gets the error. There is no fallback to a plain clipboard item that a history tool or Universal Clipboard would keep. That was already true in the main window and is now a rule of the service.
 
@@ -101,4 +101,4 @@ System Settings lists an app under "Paste from Other Apps" only after it has ask
 - Copying or cutting selected text out of the entry editor's unprotected fields, with the keys, the Edit menu or the context menu, is an ordinary copy and outside the clipboard rule, as described under "The one path". Notes in particular sometimes hold things people would call secret, and such a copy stays on the clipboard as a plain item until something else is copied. Routing those copies through the service would mean changing the editor's text fields in `src/ui/legacy/screens/` or `src/ui/widgets/secret_input.rs`. This step leaves the editor alone.
 - On platforms other than macOS the service falls back to GPUI's plain clipboard, as the main window did before. CI only builds for macOS, so that branch is not compiled there.
 - `private_pasteboard_reports_always_allow` relies on Apple's documented behaviour that every pasteboard except the general one always allows access.
-- `lock_clears_clipboard_ownership` builds the real `AppShell` and reads the real `settings.json`, and the lock and `quit_clears_only_unchanged_own_copy` empty the per-user launch folder, as `automatic_lock_discards_the_draft_and_says_so` already does. No test touches the general pasteboard.
+- `lock_clears_clipboard_ownership` builds the real `AppShell` and reads the real `settings.json`, and the lock and `quit_clears_only_unchanged_own_copy` empty the per-user launch folder. No test touches the general pasteboard.

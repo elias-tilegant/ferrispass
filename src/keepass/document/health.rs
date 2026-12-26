@@ -348,14 +348,16 @@ impl VaultDocument {
     /// too, or takes it in again. Says whether that changed anything.
     pub fn set_left_out(&mut self, entry: &str, left_out: bool) -> Result<bool, MutationError> {
         let id = entry_id(entry).ok_or(MutationError::EntryNotFound)?;
+        let held = self.database.entry(id);
+        let held = held.ok_or(MutationError::EntryNotFound)?;
+        if (held.quality_check == Some(false)) == left_out {
+            return Ok(false);
+        }
         let known = self.password_stamp(id);
         let mut entry = self
             .database
             .entry_mut(id)
             .ok_or(MutationError::EntryNotFound)?;
-        if (entry.quality_check == Some(false)) == left_out {
-            return Ok(false);
-        }
         let changed_at = next_change_time([entry.times.last_modification]);
         archive(&mut entry);
         // Taking the entry in again is the default, and the default is not
@@ -441,11 +443,11 @@ mod tests {
             ("random signs", "kGx7#pQ!v2Lm9"),
             ("a long one", &long),
         ] {
-            let (document, id) = with_password(password);
+            let (document, _) = with_password(password);
             let held = document.held_entries()[0].id();
             let (_, part) = document.password_to_estimate(held).expect("one");
-            let report = document.strength_for_entry(&id).expect("a report");
-            assert_eq!(part.strength(), report.strength, "{what}");
+            let whole = zxcvbn::zxcvbn(password, &[]).score() as u8;
+            assert_eq!(part.strength(), strength_of_score(whole), "{what}");
         }
     }
 
@@ -474,7 +476,9 @@ mod tests {
         let before = changed_at(&document);
         assert!(!document.held_entries()[0].left_out());
         assert!(document.set_left_out(&id, true).expect("left out"));
+        let marked = document.generation();
         assert!(!document.set_left_out(&id, true).expect("the same again"));
+        assert_eq!(document.generation(), marked);
         assert!(document.held_entries()[0].left_out());
         assert!(changed_at(&document) > before);
         let past = &document.entry_pasts()[0];

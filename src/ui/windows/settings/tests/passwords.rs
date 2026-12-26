@@ -1,9 +1,10 @@
 //! What becomes of a typed master password while somebody does something else.
 
-use gpui::{Focusable as _, KeyDownEvent, KeyUpEvent, Keystroke, Role};
+use gpui::{ClipboardItem, Focusable as _, KeyDownEvent, KeyUpEvent, Keystroke, Role, accesskit};
 use gpui_component::input::Undo;
 
 use super::*;
+use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::settings::AppSettings;
 use crate::i18n::{Language, shown_in};
 use crate::platform::key_repeat;
@@ -319,4 +320,106 @@ fn a_held_return_stays_in_its_field(cx: &mut TestAppContext) {
     assert!(is_in(cx, Field::Current));
     press(cx, "enter");
     assert!(is_in(cx, Field::New));
+}
+
+fn paste(cx: &mut TestAppContext, text: &str) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+    press(cx, "cmd-v");
+}
+
+/// Which of the fields says that it did not take a paste of several lines, by
+/// how often the sentence is there.
+fn hints(cx: &mut TestAppContext) -> usize {
+    let sentence = tr!("common.pasted.lines");
+    let said = said(cx);
+    let hints = said.iter().filter(|node| node.value == *sentence);
+    hints.clone().for_each(|hint| {
+        assert_eq!(hint.live, Some(accesskit::Live::Polite), "it is no error");
+    });
+    hints.count()
+}
+
+/// Nothing is made up in a master password: one with a line break in the
+/// middle is not taken, and the field says so in the line under it. Whoever
+/// sends what stands there still reads that it was wrong.
+#[gpui::test]
+fn a_password_of_two_lines_is_not_taken(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    type_for_touch_id(&app, cx);
+    paste(cx, "one\r\ntwo");
+    assert_eq!(typed(cx), PASSWORD);
+    assert_eq!(hints(cx), 1);
+    write(cx, "x");
+    assert_eq!(hints(cx), 0);
+    paste(cx, "one\ntwo");
+    press(cx, "enter");
+    assert!(with(cx, |view, _, _| view.wrong.is_some()));
+    assert_eq!(hints(cx), 1, "beside what is wrong");
+    press(cx, "cmd-a");
+    paste(cx, &format!("{PASSWORD}\r\n"));
+    assert_eq!(typed(cx), PASSWORD);
+    assert_eq!(hints(cx), 0);
+
+    paste(cx, "one\ntwo");
+    cx.update(|cx| lock_all(LockReason::Menu, cx));
+    cx.run_until_parked();
+    app.unlock(cx, "Work");
+    type_for_a_new_one(&app, cx);
+    assert_eq!(hints(cx), 0, "after a lock");
+    // Each of the three says it for itself.
+    paste(cx, "one\ntwo");
+    press(cx, "enter");
+    assert_eq!(hints(cx), 1);
+    paste(cx, "one\ntwo");
+    assert_eq!(hints(cx), 2);
+    press(cx, "escape");
+    press_on(cx, &Stop::Act(vault_vm::Act::ChangePassword));
+    assert_eq!(hints(cx), 0, "it went with the fields");
+}
+
+/// Behind the settings is the main window, and a key that finds nothing to do
+/// in a field gets nowhere near it.
+#[gpui::test]
+fn a_key_with_nothing_to_do_in_a_field_does_nothing(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    let try_all = |cx: &mut TestAppContext| {
+        cx.write_to_clipboard(ClipboardItem::new_string("from elsewhere".into()));
+        let step = step(cx);
+        assert!(step.is_some());
+        for key in ["cmd-c", "cmd-x", "cmd-z", "cmd-shift-z"] {
+            press(cx, key);
+            let clipboard = cx.read_from_clipboard().and_then(|item| item.text());
+            assert!(clipboard.as_deref() == Some("from elsewhere"), "{key}");
+            assert_eq!(self::step(cx), step, "{key}");
+        }
+    };
+    app.open(cx, Place::App(Page::Locking));
+    press_on(cx, &touch_id_of("Work"));
+    try_all(cx);
+    app.open(cx, vault("Work"));
+    press_on(cx, &Stop::Act(vault_vm::Act::ChangePassword));
+    try_all(cx);
+    press(cx, "enter");
+    try_all(cx);
+}
+
+/// An order of one's own is one line of words.
+#[gpui::test]
+fn an_order_takes_two_lines_as_one(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    cx.update(|cx| change_in_memory(cx, |settings| settings.auto_type_enabled = true));
+    app.open(cx, Place::App(Page::Quick));
+    press_on(cx, &Stop::Order);
+    with(cx, |view, window, cx| {
+        view.choose_order(OrderChoice::Own, window, cx);
+        view.fields.order.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.focus(window, cx);
+        });
+    });
+    paste(cx, "{USERNAME}\r\n{PASSWORD}\r\n");
+    let order = with(cx, |view, _, cx| view.fields.order.read(cx).value());
+    assert_eq!(order, "{USERNAME} {PASSWORD}");
 }

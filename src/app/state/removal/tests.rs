@@ -183,6 +183,7 @@ fn some_notes() -> VaultNotes {
     VaultNotes {
         hidden: [("an-id".to_owned(), true)].into(),
         last_day: chrono::NaiveDate::from_ymd_opt(2026, 11, 30),
+        own_marks: ["another-id".to_owned()].into(),
     }
 }
 
@@ -1135,26 +1136,17 @@ fn nothing_unsaved_is_removed(cx: &mut TestAppContext) {
         assert_eq!(app.stored("one", cx), EVERYTHING);
         assert!(app.unlocked("one", cx));
     };
-    let entry_id = || "id".to_owned();
-    for form in [
-        Overlay::AddEntry,
-        Overlay::EditEntry {
-            entry_id: entry_id(),
-        },
-        Overlay::AddGroup {
-            parent_group_id: entry_id(),
-        },
-        Overlay::RenameGroup {
-            group_id: entry_id(),
-        },
-    ] {
-        app.state.update(cx, |state, _| state.overlay = form);
-        refused(&app, cx);
-    }
+    let form = app.state.update(cx, |state, _| {
+        let vault = VaultSession(state.vault_session_id_for(&app.path("one")));
+        state.ask_for_an_unsaved_form(move |_| Some(vault));
+        vault
+    });
+    assert!(form.0.is_some());
+    refused(&app, cx);
     // A form on another vault is not in the way.
     assert_eq!(app.remove("two", cx), Ok(()));
     app.state.update(cx, |state, _| {
-        state.overlay = Overlay::None;
+        state.ask_for_an_unsaved_form(|_| None);
         let session = state.vault_session_id_for(&app.path("one")).unwrap();
         state.mark_vault_session_unpersisted(session);
     });
@@ -1260,7 +1252,7 @@ fn disconnecting_a_vault_leaves_the_others_alone(cx: &mut TestAppContext) {
         for name in ["one", "two"] {
             state.sync_for_test(&app.path(name), SyncStatus::Idle, cx);
         }
-        state.put_off_conflict_for_test(&app.path("one"), cx);
+        state.wait_for_answers_for_test(&app.path("one"), cx);
         // Behind another one, and locked.
         for name in ["one", "three"] {
             let ended = state.disconnect_sync_for(&app.path(name), cx);
@@ -1269,7 +1261,6 @@ fn disconnecting_a_vault_leaves_the_others_alone(cx: &mut TestAppContext) {
         let parked = &state.parked[&app.path("one")];
         assert!(parked.sync.is_none());
         assert!(matches!(parked.sync_status, SyncStatus::Disconnected));
-        assert!(state.deferred_conflicts.is_empty());
         assert!(state.sync_binding().is_some());
         assert!(matches!(state.sync_status(), SyncStatus::Idle));
     });
@@ -1593,4 +1584,37 @@ fn no_word_about_a_vault_outlives_its_reason(cx: &mut TestAppContext) {
         state.request_password(app.path("Work"), cx);
     });
     assert!(!says(cx), "it is on the screen");
+}
+
+/// Another vault stays open, so nothing is locked. All the same nothing of what was
+/// known about the sync of the one that goes is left.
+#[gpui::test]
+fn nothing_about_its_sync_stays_in_memory(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "nothing_about_its_sync_stays_in_memory") {
+        return;
+    }
+    let app = bench(&["one", "two"], cx);
+    for name in ["one", "two"] {
+        app.open(name, cx);
+        app.state.update(cx, |state, _| {
+            let path = app.path(name);
+            let session = state.sync_session_for(&path).expect("open");
+            let moved = (0, String::new());
+            state.may_only_read.insert(path.clone(), session);
+            let known = (session, only_mine::Access::SeenShared);
+            state.who_gets_to_it.insert(path.clone(), known);
+            state.gone_once.insert(path, session);
+            state.only_folders_moved.insert(session.vault, moved);
+        });
+    }
+    assert_eq!(app.remove("one", cx), Ok(()));
+    app.state.read_with(cx, |state, _| {
+        let two = app.path("two");
+        assert_eq!(state.may_only_read.keys().collect::<Vec<_>>(), [&two]);
+        assert_eq!(state.who_gets_to_it.keys().collect::<Vec<_>>(), [&two]);
+        assert_eq!(state.gone_once.keys().collect::<Vec<_>>(), [&two]);
+        let open = state.vault_session_id_for(&two).expect("open");
+        let moved: Vec<_> = state.only_folders_moved.keys().collect();
+        assert_eq!(moved, [&open]);
+    });
 }

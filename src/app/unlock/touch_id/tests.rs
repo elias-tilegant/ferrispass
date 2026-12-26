@@ -657,20 +657,18 @@ fn the_typed_query_never_reaches_last_used(cx: &mut TestAppContext) {
         typed.push(c);
     }
     let query = typed.take_query(std::time::SystemTime::now());
-    state.update(cx, |state, cx| state.set_search_query(query.as_str(), cx));
+    let found = state.read_with(cx, |state, _| {
+        let vault = state.open_vault().expect("the vault is open");
+        let found = vault.entries_in(&crate::app::LibrarySelection::AllItems, query.as_str());
+        found.first().expect("the search found NHQ 100").id.clone()
+    });
     assert!(
         last_used(cx).is_empty(),
         "a search marked something as recently used"
     );
 
-    let shown = state.read_with(cx, |state, _| match state.vault_status() {
-        VaultStatus::Open {
-            selected_entry_id, ..
-        } => selected_entry_id.clone().expect("the search found NHQ 100"),
-        _ => panic!("the vault is open"),
-    });
-    state.update(cx, |state, _| state.mark_selected_used());
-    assert_eq!(last_used(cx), [shown]);
+    state.update(cx, |state, _| state.mark_entry_used(&found));
+    assert_eq!(last_used(cx), [found]);
     assert!(!last_used(cx).iter().any(|key| key.contains("nhq")));
 }
 
