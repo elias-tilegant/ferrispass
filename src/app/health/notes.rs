@@ -1,7 +1,8 @@
 //! What FerrisPass keeps on this Mac about the page "Security" of a vault: the
-//! notices that are hidden here only, and the last day of somebody who leaves.
+//! notices that are hidden here only, the last day of somebody who leaves, and which
+//! marks in a private vault count.
 //!
-//! Both are for a vault other people read as well. A notice hidden for one
+//! The first two are for a vault other people read as well. A notice hidden for one
 //! person is not hidden for the others, and a day in the vault would tell all
 //! of them that somebody leaves.
 //!
@@ -11,7 +12,7 @@
 //! title, no name and nothing of a password. A file with nothing left in it
 //! is deleted.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -29,6 +30,11 @@ pub struct VaultNotes {
     /// The last day of somebody who leaves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_day: Option<NaiveDate>,
+    /// The entries that the owner of a private vault in OneDrive has marked in it, by
+    /// their ids. Another mark can be from somebody the file was shared with since,
+    /// see `only_mine.rs`.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub own_marks: BTreeSet<String>,
 }
 
 /// The file could not be read or written. The text names no path: it would
@@ -92,6 +98,7 @@ mod tests {
         VaultNotes {
             hidden: BTreeMap::from([("an-id".to_string(), true)]),
             last_day: NaiveDate::from_ymd_opt(2026, 11, 30),
+            own_marks: BTreeSet::from(["another-id".to_string()]),
         }
     }
 

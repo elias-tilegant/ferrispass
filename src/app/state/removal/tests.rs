@@ -183,6 +183,7 @@ fn some_notes() -> VaultNotes {
     VaultNotes {
         hidden: [("an-id".to_owned(), true)].into(),
         last_day: chrono::NaiveDate::from_ymd_opt(2026, 11, 30),
+        own_marks: ["another-id".to_owned()].into(),
     }
 }
 

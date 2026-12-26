@@ -665,6 +665,7 @@ impl AppState {
         match parsed {
             Ok((remote_db, key)) => {
                 self.note_copy_opened(target, session.vault, true);
+                self.forget_lost_marks(target, session.vault);
                 if self.asks_about(session.vault) || self.decides_before_the_cloud(session.vault) {
                     // The picks belong to the vault as it is, so the cloud
                     // waits. The save after the answer pushes, and meets what
