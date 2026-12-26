@@ -6,7 +6,7 @@
 use std::cell::Cell;
 
 use super::no_vault::{Main, main_window};
-use super::together::{close_all, first_start, with_all_windows};
+use super::together::{close_all, first_start, to_the_front, with_all_windows};
 use super::*;
 use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::start::purpose::Way;
@@ -151,6 +151,59 @@ fn a_window_that_was_called_off_does_not_come(cx: &mut TestAppContext) {
             let windows = close_the_others(cx, &main);
             assert_eq!(windows, 0, "{name}, called off {turns} turns later");
         }
+    }
+}
+
+/// GPUI makes the window even if a lock comes while it is on its way. The name
+/// of a vault is in its title, so it stays off the screen until that is clear.
+/// The platform of the tests does not say what is on the screen, only what is
+/// in front.
+#[gpui::test]
+fn a_window_that_a_lock_was_faster_than_is_never_seen(cx: &mut TestAppContext) {
+    let main = main_window(cx, &[VAULT]);
+    let options = cx.update(|cx| {
+        let copy = window::options_over_the_window_in_front(VAULT.into(), cx);
+        let one_more = window::options_for(Purpose::Another(Way::New), true, cx);
+        [copy, one_more].map(|options| (options.show, options.focus))
+    });
+    assert_eq!(options, [(false, false); 2]);
+    let first = cx.update(|cx| window::options_for(Purpose::First, true, cx));
+    assert!(first.show && first.focus, "nothing is behind that one");
+
+    // Somebody is in another app, and a lock that comes by itself brings
+    // nothing of FerrisPass in front of it, the main window included.
+    let in_front = |cx: &mut TestAppContext| cx.update(|cx| cx.active_window());
+    let asks: [(&str, Ask); 2] = [("a copy", a_copy), ("one more vault", one_more_vault)];
+    for (name, ask) in asks {
+        let mut off_the_screen = 0;
+        for turns in 0..TURNS {
+            main.unlock(cx, VAULT);
+            to_the_front(cx, main.window);
+            VisualTestContext::from_window(main.window, cx).deactivate_window();
+            cx.update(|cx| ask(&main, cx));
+            for _ in 0..turns {
+                cx.executor().tick();
+            }
+            let came_up = in_front(cx).is_some();
+            if !came_up {
+                off_the_screen += cx.update(|cx| cx.windows().len()) - 1;
+            }
+            cx.update(|cx| lock_all(LockReason::Idle, cx));
+            while cx.executor().tick() {
+                assert!(came_up || in_front(cx).is_none(), "{name}, {turns}");
+            }
+            cx.run_until_parked();
+            assert_eq!(cx.update(|cx| cx.windows()), [main.window], "{name}");
+        }
+        assert!(off_the_screen > 0, "{name}: no lock came in between");
+
+        main.unlock(cx, VAULT);
+        cx.update(|cx| ask(&main, cx));
+        cx.run_until_parked();
+        let windows = cx.update(|cx| cx.windows());
+        let other = windows.into_iter().find(|window| *window != main.window);
+        assert_eq!(in_front(cx), other, "{name}: it comes up without a lock");
+        close_the_others(cx, &main);
     }
 }
 

@@ -4,7 +4,7 @@ Since December 2026 FerrisPass is built on the official crates of GPUI and on GP
 
 ## What the code does differently
 
-- **Opening a window is a task.** `App::open_window` gives the window a few turns later, and dropping the task calls it off. `src/ui/windows/in_turn.rs` runs everything that opens a window one after the other, so whoever asks twice finds the first one. A test that needs a window at once takes `TestAppContext::add_window`.
+- **Opening a window is a task.** `App::open_window` gives the window a few turns later, and dropping the task calls it off. `src/ui/windows/in_turn.rs` runs everything that opens a window one after the other, so whoever asks twice finds the first one. A lock can come in between, so the window for one more vault and the one for a copy open off the screen and are activated after a second look. A test that needs a window at once takes `TestAppContext::add_window`.
 - **A key press is parsed for a system**: `Keystroke::parse_with_os(key, OperatingSystem::Mac)`. `KeyBinding::new` does that by itself.
 - **One event for every kind of scrolling**: `ScrollEvent` and `on_scroll`.
 - An element of our own needs no `impl IntoElement`.

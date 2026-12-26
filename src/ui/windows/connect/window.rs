@@ -92,7 +92,7 @@ pub(crate) fn open(about: About, vault: PathBuf, cx: &mut App) {
         };
         cx.update(|cx| {
             let too_late = is_too_late(cx);
-            let _ = opened.update(cx, |_, window, cx| {
+            let came = opened.update(cx, |_, window, cx| {
                 if too_late {
                     let_go(cx);
                     window.remove_window();
@@ -100,7 +100,7 @@ pub(crate) fn open(about: About, vault: PathBuf, cx: &mut App) {
                     window.activate_window();
                 }
             });
-            if !too_late {
+            if came.is_ok() && !too_late {
                 cx.activate(true);
             }
         });

@@ -123,8 +123,20 @@ fn options(over: Option<Bounds<Pixels>>, cx: &App) -> WindowOptions {
     }
 }
 
+/// What the window opens with. The one for one more vault stays off the screen
+/// until it is clear that no lock was faster.
+pub(super) fn options_for(purpose: Purpose, keyboard: bool, cx: &mut App) -> WindowOptions {
+    let over = over_the_main_window(points_of_the_window(cx), cx);
+    let at_once = purpose == Purpose::First;
+    WindowOptions {
+        focus: at_once && keyboard,
+        show: at_once,
+        ..options(over, cx)
+    }
+}
+
 /// The same for a window called `title` that looks like this one and opens
-/// over the one in front.
+/// over the one in front. It stays off the screen until somebody activates it.
 pub(crate) fn options_over_the_window_in_front(title: SharedString, cx: &mut App) -> WindowOptions {
     let size = points_of_the_window(cx);
     let front = cx.active_window().or_else(|| actions::main_window(cx));
@@ -133,7 +145,11 @@ pub(crate) fn options_over_the_window_in_front(title: SharedString, cx: &mut App
     if let Some(bar) = &mut options.titlebar {
         bar.title = Some(title);
     }
-    options
+    WindowOptions {
+        focus: false,
+        show: false,
+        ..options
+    }
 }
 
 fn points_of_the_window(cx: &App) -> Size<Pixels> {
@@ -239,13 +255,17 @@ fn open_for(
         if cx.update(&is_too_late) {
             return;
         }
-        come(state, purpose, file, last_page, true, cx).await;
+        let is_new = come(state, purpose, file, last_page, true, cx).await;
         cx.update(|cx| {
-            if is_too_late(cx)
-                && let Some(there) = handle(cx)
-            {
-                let _ = there.update(cx, |_, window, cx| closed(window, cx));
-            }
+            let Some(there) = handle(cx) else { return };
+            let is_too_late = is_too_late(cx);
+            let _ = there.update(cx, |_, window, cx| {
+                if is_too_late {
+                    closed(window, cx);
+                } else if is_new && purpose.is_another() {
+                    window.activate_window();
+                }
+            });
         });
     });
 }
@@ -286,6 +306,7 @@ fn file_did_not_come(file: &Path, cx: &mut App) {
 }
 
 /// Opens the window or brings it to the front, with the keyboard or without.
+/// True if it is a new one.
 async fn come(
     state: Entity<AppState>,
     purpose: Purpose,
@@ -293,17 +314,11 @@ async fn come(
     last_page: Rc<dyn LastPage>,
     keyboard: bool,
     cx: &mut AsyncApp,
-) {
+) -> bool {
     if cx.update(|cx| is_there(&state, purpose, file, &last_page, keyboard, cx)) {
-        return;
+        return false;
     }
-    let options = cx.update(|cx| {
-        let over = over_the_main_window(points_of_the_window(cx), cx);
-        WindowOptions {
-            focus: keyboard,
-            ..options(over, cx)
-        }
-    });
+    let options = cx.update(|cx| options_for(purpose, keyboard, cx));
     let opened = cx.open_window(options, move |window, cx| {
         window.on_window_should_close(cx, actions::request_window_close);
         cx.set_global(StartWindow(window.window_handle()));
@@ -314,9 +329,11 @@ async fn come(
         let ground = cx.ds().colors.ground_bg.hsla;
         cx.new(|cx| Root::new(view, window, cx).bg(ground))
     });
-    if let Err(error) = opened.await {
-        crate::app::did_not_open(&error);
+    let opened = opened.await;
+    if let Err(error) = &opened {
+        crate::app::did_not_open(error);
     }
+    opened.is_ok()
 }
 
 /// Whether nothing has to open: the window is there, or `file` did not come.
