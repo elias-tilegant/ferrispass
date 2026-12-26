@@ -9,7 +9,7 @@ use crate::app::actions::{MainNewFolder, MoveEntryToGroup, OpenWhatsNew};
 use crate::app::differences::made_up::MadeUp;
 use crate::app::differences::{Phase, Then};
 use crate::keepass::merge::Side;
-use crate::keepass::merge::question::{Question, Thing};
+use crate::keepass::merge::question::{Question, Thing, What};
 use crate::keepass::{EntryField, KeePassRepository, SaveTrouble};
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::vm::main::Apart;
@@ -639,6 +639,60 @@ fn nothing_opens_somewhere_else(cx: &mut TestAppContext) {
             assert!(app.is_all_decided(cx).is_some(), "{way}");
             assert!(!app.is_editing(cx) && app.shown(cx).is_none(), "{way}");
         }
+    }
+}
+
+/// Both passwords show while somebody gives the last answer. Once the file has
+/// it nothing of them is left, wherever the window is by then, and nothing of
+/// them is back once somebody is.
+#[gpui::test]
+fn no_password_shows_once_all_is_decided(cx: &mut TestAppContext) {
+    type Goes = fn(&App, &mut TestAppContext);
+    let ways: [(&str, Goes); 6] = [
+        ("the page", |_, _| {}),
+        ("the empty search field", |app, cx| app.keys(cx, "cmd-f")),
+        ("a search", |app, cx| {
+            app.keys(cx, "cmd-f");
+            app.see(cx).simulate_input("mail");
+            cx.run_until_parked();
+            assert_eq!(app.apart(cx), None);
+        }),
+        ("a new entry", |app, cx| {
+            app.keys(cx, "cmd-n");
+            assert!(app.is_editing(cx));
+        }),
+        ("the page about a version", |app, cx| {
+            app.dispatch(cx, &OpenWhatsNew);
+        }),
+        ("another page", |app, cx| {
+            app.with(cx, |view, window, cx| view.open_security(window, cx));
+        }),
+    ];
+    for (way, goes) in ways {
+        let mut cx = cx.new_app();
+        let cx = &mut cx;
+        let question = asked_about::two_passwords();
+        let app = asks(cx, vec![question.clone()]);
+        let shows = |cx: &mut TestAppContext| {
+            app.view.read_with(cx, |view, cx| {
+                let now = cx.background_executor().now();
+                let sides = [Side::Local, Side::Remote];
+                sides.map(|side| view.vm.shows_side(&What::Password, side, now))
+            })
+        };
+        for side in [Side::Local, Side::Remote] {
+            app.presses(cx, Press::Show(What::Password, side));
+        }
+        app.has_to_decide(cx, answered(vec![question]));
+        assert_eq!(shows(cx), [true; 2], "{way}");
+        goes(&app, cx);
+        app.made_up_is_saved(cx);
+        assert_eq!(shows(cx), [false; 2], "{way}");
+        assert!(app.at(cx, "fp-field-secret").is_none(), "{way}");
+        app.keys(cx, "escape");
+        assert_eq!(shows(cx), [false; 2], "{way}");
+        assert!(app.at(cx, "fp-field-secret").is_none(), "{way}");
+        assert_eq!(app.page_says(cx), None, "{way}");
     }
 }
 

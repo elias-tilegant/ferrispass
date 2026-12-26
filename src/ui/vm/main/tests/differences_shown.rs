@@ -522,6 +522,7 @@ proptest! {
     /// Whatever somebody does: the page is about the row that is selected, only
     /// what was asked for shows and no longer than it may, nothing goes on
     /// showing for another question, and there is no answer nobody has given.
+    /// Once the file has all answers nothing shows, wherever somebody is then.
     #[test]
     fn a_page_is_about_its_row(turns in prop::collection::vec(a_turn(), 1..40)) {
         let (_, questions) = one_of_each();
@@ -630,6 +631,19 @@ proptest! {
                 let chosen = chosen.map(|answer| answer.side);
                 prop_assert_eq!(chosen, answers.get(&page.thing).copied());
             }
+        }
+
+        if window.to_decide().questions.is_empty() {
+            return Ok(());
+        }
+        window.answers_everything(Side::Local);
+        window.is_saved();
+        for back in [false, true] {
+            if back {
+                window.search("");
+            }
+            prop_assert!(window.vm.difference().is_none());
+            prop_assert_eq!(window.shown_passwords(now), [false; 2]);
         }
     }
 }
