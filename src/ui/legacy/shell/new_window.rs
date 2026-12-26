@@ -174,7 +174,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         let view = self.main_view.clone();
-        self.state.update(cx, |state, cx| state.close_overlay(cx));
+        self.uncover(cx);
         // Once the view has heard that nothing lies over it any more. Before
         // that it takes no command.
         cx.defer_in(window, move |_, window, cx| {

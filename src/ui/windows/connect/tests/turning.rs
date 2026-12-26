@@ -192,6 +192,22 @@ fn a_decision_leads_to_the_main_window(cx: &mut TestAppContext) {
     app.end();
 }
 
+/// Connecting has a window of its own, so nothing in the main window ends it.
+#[gpui::test]
+fn a_new_entry_in_the_main_window_leaves_it_alone(cx: &mut TestAppContext) {
+    let app = haus("turning-new-entry", cx);
+    let first = page(cx);
+    cx.update(crate::app::show_main_window);
+    cx.run_until_parked();
+    let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
+    unsaved::begin(cx, main);
+    cx.run_until_parked();
+    assert!(page(cx) == first);
+    unsaved::leave(cx, main);
+    to_the_sign_in(cx);
+    app.end();
+}
+
 /// The text for the IT is part of a page, and "Back" leads to that.
 #[gpui::test]
 fn the_text_for_the_it_has_a_way_back(cx: &mut TestAppContext) {

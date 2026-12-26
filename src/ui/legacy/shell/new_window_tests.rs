@@ -10,7 +10,7 @@ use crate::tr;
 use crate::ui::ds::components::probe;
 use crate::ui::vm::start::no_vault;
 use crate::ui::windows::hud;
-use crate::ui::windows::main::tests::{consultant, open, window_says};
+use crate::ui::windows::main::tests::{consultant, open, unsaved, window_says};
 
 /// Connecting has a window of its own and lies over no other. Whoever asks
 /// only whether there is a dialog forgets that, and the keyboard goes where
@@ -68,6 +68,24 @@ fn what_everybody_sees_is_not_said(cx: &mut TestAppContext) {
     assert!(says_after(Some(Outcome::NoPassword), cx).is_some());
 }
 
+/// While the form that is open asks what is to become of it, no other opens.
+/// Until one does, the first start goes on waiting for its file.
+#[gpui::test]
+fn a_new_entry_that_has_to_wait_ends_nothing_else(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    unsaved::begin(cx, app.window);
+    let waits = Overlay::Connect;
+    app.state
+        .update(cx, |state, cx| state.open_overlay(waits.clone(), cx));
+    cx.run_until_parked();
+    shell(app.window, cx, |shell, window, cx| {
+        shell.new_entry_in_the_view(false, window, cx)
+    });
+    cx.run_until_parked();
+    assert!(unsaved::is_asked_about(cx));
+    assert_eq!(app.overlay(cx), waits);
+}
+
 /// A page that somebody decides something on stays, and nobody would see an
 /// answer behind it. So it waits on the slip.
 #[gpui::test]
@@ -117,7 +135,13 @@ fn a_command_for_an_entry_says_that_the_vault_is_locked(cx: &mut TestAppContext)
     let app = open(cx, consultant());
     cx.dispatch_action(app.window, LockVault);
     cx.run_until_parked();
-    let commands: [&dyn gpui::Action; 3] = [&CopyCode, &DeleteEntry, &PerformAutoTypeForSelected];
+    let commands: [&dyn gpui::Action; 5] = [
+        &CopyCode,
+        &DeleteEntry,
+        &PerformAutoTypeForSelected,
+        &NewEntry,
+        &GeneratePassword,
+    ];
     for command in commands {
         shell(app.window, cx, |shell, _, cx| {
             shell.tell("something else", cx)

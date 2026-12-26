@@ -5,6 +5,7 @@ use crate::app::actions::run_in_the_main_window;
 use crate::app::start::purpose::Way;
 use crate::app::{SyncStatus, VaultStatus};
 use crate::platform::key_repeat;
+use crate::tr;
 use crate::ui::vm::lock::Stage;
 use crate::ui::windows::connect;
 use crate::ui::windows::{about, settings};
@@ -316,9 +317,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.state.read(cx).open_vault().is_some() {
-            self.new_entry_in_the_view(false, window, cx);
-        }
+        self.begin_an_entry(false, window, cx);
     }
 
     /// The same with a password from the generator in it.
@@ -328,8 +327,19 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.begin_an_entry(true, window, cx);
+    }
+
+    fn begin_an_entry(
+        &mut self,
+        with_a_password: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.state.read(cx).open_vault().is_some() {
-            self.new_entry_in_the_view(true, window, cx);
+            self.new_entry_in_the_view(with_a_password, window, cx);
+        } else {
+            self.tell(tr!("typing.unlock_first"), cx);
         }
     }
 
