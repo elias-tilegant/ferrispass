@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
 use gpui::{
-    AppContext as _, Context, Entity, IntoElement, Keystroke, Modifiers, Render, TestAppContext,
-    VisualContext as _, VisualTestContext, Window,
+    Context, Entity, IntoElement, Keystroke, Modifiers, Render, TestAppContext, VisualContext as _,
+    VisualTestContext, Window,
 };
 use gpui_component::{
     Root,
@@ -443,13 +443,10 @@ fn the_keys_of_a_text_field_do_nothing_while_a_shortcut_field_listens(cx: &mut T
     assert_eq!(has(cx), ("abc".into(), 2));
 
     listen_to(QUICK, cx);
-    let why = Refusal::TooFew {
-        one_is_enough: false,
-    };
     for keys in ["⌃B", "⌃F", "⌃H", "⌃K"] {
         press(combo(keys), cx);
         assert_eq!(has(cx), ("abc".into(), 2), "{keys}");
-        let refused = listening("⌃⌥⌘P", Some((keys, why.clone())));
+        let refused = listening("⌃⌥⌘P", Some((keys, Refusal::ManyApps)));
         assert_eq!(shows(QUICK, cx), refused);
     }
     press(combo("Esc"), cx);
