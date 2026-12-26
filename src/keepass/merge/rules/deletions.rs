@@ -5,7 +5,11 @@ use super::*;
 
 /// Three devices that never meet, only through one file. Everyone takes it in,
 /// one after the other, until a whole round changes nothing.
-fn come_to_rest(mut file: Database, macs: [Database; 3], knows_together: bool) -> Database {
+pub(super) fn come_to_rest(
+    mut file: Database,
+    macs: [Database; 3],
+    knows_together: bool,
+) -> Database {
     let mut macs = macs.map(|db| (db, Known::default()));
     for round in 0..8 {
         let mut has_changed = false;
@@ -44,7 +48,7 @@ fn emptied_without_knowing(limit: isize) -> ([Database; 3], EntryId) {
     ([first, second, third], id)
 }
 
-fn notes_that_it_has_stayed(db: &Database, id: EntryId) -> Vec<String> {
+pub(super) fn notes_that_it_has_stayed(db: &Database, id: EntryId) -> Vec<String> {
     let entry = db.entry(id).expect("the entry");
     let keys = entry.custom_data.keys();
     let mut notes: Vec<String> = keys

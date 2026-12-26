@@ -10,8 +10,9 @@
 //!
 //! One sentence decides: a deletion counts only for what it knew, the version
 //! and the place. What it did not know is asked about, or stays in the trash
-//! if it is in there already. Whoever is asked and keeps it leaves an answer
-//! with the entry, see [`super::answered`].
+//! if it is in there already, also for a password that is only in an earlier
+//! version (see [`super::unseen`]). Whoever is asked and keeps it leaves an
+//! answer with the entry, see [`super::answered`].
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -22,12 +23,12 @@ use keepass::db::{
 use uuid::Uuid;
 
 use super::answered::{Answer, Answered, Given, seconds};
-use super::common::told;
+use super::common::{line_of, told};
 use super::decide::who_has_the_place;
 use super::parts::parts;
 use super::question::{Known, Thing};
 use super::waiting::Waiting;
-use super::{Contents, MAX_CLOCK_SKEW, Side, is_future_dated};
+use super::{Contents, MAX_CLOCK_SKEW, Side, is_future_dated, unseen};
 use crate::keepass::document::group_is_within;
 use crate::keepass::history;
 
@@ -53,10 +54,17 @@ pub(in crate::keepass) struct Record {
     version: i64,
     /// When it was put where it was.
     moved: i64,
-    /// The times of its earlier versions.
+    /// The times of its earlier versions, and 0 if one of them has none.
     knew: BTreeSet<i64>,
     /// When those were put where they were.
     places: BTreeSet<i64>,
+    /// The seconds in which it was changed as well as moved, on two Macs. Without
+    /// them it would not know a version it had itself. They say something about
+    /// the versions named here and about no others. So where two Macs have
+    /// deleted an entry in one second, one of the two records stands as a whole,
+    /// with these or without: taken from one into the other, they would make a
+    /// change known that this one has never heard of.
+    both: BTreeSet<i64>,
     thrown: Option<Thrown>,
     /// The deletion this one is the answer to.
     answers: Option<i64>,
@@ -74,19 +82,37 @@ enum Thrown {
 impl Record {
     /// What this copy of the vault knows of an entry it deletes now.
     pub(in crate::keepass) fn of_entry(entry: &EntryRef<'_>, at: NaiveDateTime) -> Self {
-        let earlier = history::oldest_first(entry);
-        let latest = || earlier.iter().rev().take(VERSIONS);
-        let knew = latest().map(|version| seconds(version.times.last_modification));
-        let places = latest().map(|version| seconds(version.times.location_changed));
-        Self {
+        let [mut knew, mut places] = [BTreeSet::new(), BTreeSet::new()];
+        for version in history::oldest_first(entry).iter().rev() {
+            // Two of one second are named by one time.
+            if knew.len() == VERSIONS || places.len() == VERSIONS {
+                break;
+            }
+            let times = [
+                version.times.last_modification,
+                version.times.location_changed,
+            ];
+            let [made, placed] = times.map(seconds);
+            knew.insert(made);
+            places.extend((placed != 0).then_some(placed));
+        }
+        let mut record = Self {
             at: seconds(Some(at)),
             version: seconds(entry.times.last_modification),
             moved: seconds(entry.times.location_changed),
-            knew: knew.filter(|time| *time != 0).collect(),
-            places: places.filter(|time| *time != 0).collect(),
+            knew,
+            places,
+            both: BTreeSet::new(),
             thrown: thrown_away(entry.database(), entry.parent().id()),
             answers: None,
-        }
+        };
+        let changed = line_of(entry).into_iter().filter_map(|version| {
+            let times = &version.times;
+            let [made, placed] = [times.last_modification, times.location_changed].map(seconds);
+            (record.names(made) && !record.knew(made, placed)).then_some(made)
+        });
+        record.both = changed.collect();
+        record
     }
 
     /// The same for a folder. It has no earlier versions.
@@ -112,15 +138,37 @@ impl Record {
         self
     }
 
+    fn names(&self, version: i64) -> bool {
+        version != 0 && (self.version == version || self.knew.contains(&version))
+    }
+
     /// Whether it names this version. It does so by the time, and two Macs can
     /// make one each in a second. If the entry was moved in that second where
     /// it was deleted, the move made the version it names, and one that was put
-    /// where it is before that is another one. If it was put there later, it is
-    /// taken for the same: other programs move an entry and make no version.
+    /// where it is before that is another one, unless it was changed there in
+    /// that second as well. If it was put there later, it is taken for the same:
+    /// other programs move an entry and make no version.
     fn knew(&self, version: i64, moved: i64) -> bool {
-        let is_named = self.version == version || self.knew.contains(&version);
-        let is_by_a_move = self.moved == version || self.places.contains(&version);
-        version != 0 && is_named && (moved >= version || !is_by_a_move)
+        let was_moved = self.moved == version || self.places.contains(&version);
+        let is_by_a_move = was_moved && !self.both.contains(&version);
+        self.names(version) && (moved >= version || !is_by_a_move)
+    }
+
+    /// Where the versions it names begin in this list of times, from the oldest
+    /// to the latest one. It names only so many, and nothing says whether it knew
+    /// what stands before them. By their place and not by their time: a clock can
+    /// have been wrong. Nothing stands before them if it names all there were, or
+    /// if some of them are missing here. Then this is not the list it was made
+    /// from.
+    fn begins_at(&self, versions: &[i64]) -> usize {
+        if self.knew.len() < VERSIONS {
+            return 0;
+        }
+        let latest = |time| versions.iter().rposition(|version| version == time);
+        let places: Option<Vec<usize>> = self.knew.iter().map(latest).collect();
+        places
+            .and_then(|places| places.into_iter().min())
+            .unwrap_or(0)
     }
 
     /// A clock was ahead that has dated this. So something of an earlier time can
@@ -155,6 +203,7 @@ impl Record {
                 ("moved", Ok(time)) => record.moved = time,
                 ("knew", Ok(time)) => drop(record.knew.insert(time)),
                 ("places", Ok(time)) => drop(record.places.insert(time)),
+                ("both", Ok(time)) => drop(record.both.insert(time)),
                 ("answers", Ok(time)) => record.answers = Some(time),
                 (_, Ok(_)) => {}
                 (_, Err(_)) => {
@@ -172,7 +221,12 @@ impl Record {
 
     fn write(&self) -> String {
         let mut words = vec![format!("version {} moved {}", self.version, self.moved)];
-        for (name, times) in [("knew", &self.knew), ("places", &self.places)] {
+        let lists = [
+            ("knew", &self.knew),
+            ("places", &self.places),
+            ("both", &self.both),
+        ];
+        for (name, times) in lists {
             if !times.is_empty() {
                 words.push(name.to_string());
                 words.extend(times.iter().rev().map(i64::to_string));
@@ -570,7 +624,9 @@ impl Search<'_> {
         if !is_live {
             // Nobody is asked about something in the trash. It was going to
             // stay there, and does.
-            if news.version || answered.has_stayed(deletion) {
+            let hides = |records| hides_a_secret(records, entry);
+            if news.version || answered.has_stayed(deletion) || records.as_ref().is_some_and(hides)
+            {
                 return Some(Fate::Stays);
             }
         } else {
@@ -618,10 +674,7 @@ impl Search<'_> {
             return true;
         }
         let earlier = history::oldest_first(entry);
-        let knew = |version: &EntryRef<'_>| {
-            let time = told(version.times.last_modification);
-            time.is_some_and(|time| records.knew(time, version.times.location_changed))
-        };
+        let knew = |version: &EntryRef<'_>| records.knew_version(version);
         let Some(last) = earlier.iter().rposition(knew) else {
             return false;
         };
@@ -715,6 +768,11 @@ impl<'r> Records<'r> {
         self.every.iter().any(|record| record.knew(version, moved))
     }
 
+    fn knew_version(&self, version: &EntryRef<'_>) -> bool {
+        let time = told(version.times.last_modification);
+        time.is_some_and(|time| self.knew(time, version.times.location_changed))
+    }
+
     /// Somebody has kept it here in spite of a deletion, and somebody else has
     /// agreed to that one.
     fn are_against(&self, answered: &Answered) -> bool {
@@ -722,6 +780,28 @@ impl<'r> Records<'r> {
             .answers
             .is_some_and(|deletion| answered.has_kept(deletion))
     }
+}
+
+/// Whether there is a password below the version on top that the deletions have
+/// never heard of. An entry with more versions than one of them names would
+/// never go if the ones before those counted.
+fn hides_a_secret(records: &Records<'_>, entry: &EntryRef<'_>) -> bool {
+    let earlier = history::oldest_first(entry);
+    let times: Vec<i64> = earlier
+        .iter()
+        .map(|version| seconds(version.times.last_modification))
+        .collect();
+    let every = records.every.iter();
+    let begin = every.map(|record| record.begins_at(&times)).max();
+    let (_, counted) = earlier.split_at(begin.unwrap_or(0));
+    // No time names a version that has none. But if the deletion had one as well,
+    // it is that one, or the entry would never go.
+    let knew_one_without = records.every.iter().any(|record| record.knew.contains(&0));
+    let (named, others): (Vec<_>, Vec<_>) = counted.iter().partition(|version| {
+        let has_a_time = told(version.times.last_modification).is_some();
+        records.knew_version(version) || !has_a_time && knew_one_without
+    });
+    unseen::has_a_secret(entry, &named, &others)
 }
 
 /// Let the merge delete what was known when it was deleted. The library goes by

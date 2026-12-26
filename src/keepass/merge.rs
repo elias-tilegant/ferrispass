@@ -64,6 +64,7 @@ mod rows;
 #[cfg(test)]
 mod rules;
 mod trial;
+mod unseen;
 mod waiting;
 pub mod words;
 

@@ -147,9 +147,8 @@ pub(super) fn is_open(value: &Value<String>) -> bool {
     !value.is_protected() && is_kept(value)
 }
 
-/// The parts of one version, with what is known of the contents of the
-/// database it is from.
-pub(super) fn parts<'a>(version: &'a EntryRef<'_>, contents: &mut Contents) -> Parts<'a> {
+/// Those that stand in fields. All that can be a secret is among them.
+pub(super) fn parts_in_fields<'a>(version: &'a EntryRef<'_>) -> Parts<'a> {
     let mut parts = Parts::new();
     for (key, value) in version.fields.iter().filter(|(_, value)| is_kept(value)) {
         let text = value.get().as_str();
@@ -168,6 +167,13 @@ pub(super) fn parts<'a>(version: &'a EntryRef<'_>, contents: &mut Contents) -> P
             }
         }
     }
+    parts
+}
+
+/// The parts of one version, with what is known of the contents of the
+/// database it is from.
+pub(super) fn parts<'a>(version: &'a EntryRef<'_>, contents: &mut Contents) -> Parts<'a> {
+    let mut parts = parts_in_fields(version);
     if !version.tags.is_empty() {
         let tags = version.tags.iter().map(String::as_str).collect();
         parts.insert(Part::Tags, Held::Names(tags));
