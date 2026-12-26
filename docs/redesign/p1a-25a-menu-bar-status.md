@@ -59,7 +59,7 @@ A check in the background never asks anything. If it meets a conflict, or a clou
 |---|---|
 | The vault in view has something to decide | brings the main window forward, where it waits under "Differences", and does not sync. So it is after a try that failed, without a network for example: another one would only meet the same questions |
 | The vault in view needs a new sign-in, or its cloud copy takes longer to unlock | opens the sync settings, where both are answered, and does not sync |
-| A vault that is not in view waits for any of these | leaves that vault alone. The main window comes forward only if no other vault can sync |
+| A vault that is not in view waits for any of these | leaves that vault alone, but tries one again that waits for a save. The main window comes forward only if no other vault can sync |
 
 While everything is locked, the row is there and grey if one of the vaults opened recently has a sync set up. The follower looks for the file with the sync settings and does not read it. The grey row gives its reason when the pointer rests on it: "Unlock a vault to sync".
 
@@ -102,6 +102,7 @@ The menu is built from `Facts`: how many vaults are unlocked, whether one syncs 
 | `the_menu_reads_from_top_to_bottom_in_both_languages`, `the_menu_gives_the_seconds_left_at_the_moment_it_opens` | a line or a row is missing, moves or gives an old time |
 | `sync_now_brings_a_waiting_question_forward`, `a_cost_question_in_view_leads_to_the_settings_and_stays` | a question that came up in the background is taken for a sync that can be tried again |
 | `a_vault_in_view_that_asks_something_is_not_pushed`, `a_parked_vault_with_a_question_waits_and_is_not_pushed` | a vault is uploaded again only to meet the same question, or one that waits for answers counts as failed |
+| `a_parked_vault_that_waits_for_a_save_is_tried_again` | "Sync now" passes over a vault that is not in view although its save can have gone through, or brings the main window forward for it while another vault syncs |
 | `sync_now_restores_the_sign_in_of_a_parked_vault`, `sync_now_finds_out_that_a_parked_vault_never_synced` | "Sync now" is offered for a vault that is not in view and does nothing for it |
 | `what_is_wrong_with_the_sync_takes_the_place_of_its_time`, `a_failed_sync_is_told_and_leaves_the_last_time` | the menu gives a time while a change has not reached the cloud |
 | `no_name_from_a_vault_reaches_the_item_or_its_menu` | a marker shows up |

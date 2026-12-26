@@ -27,6 +27,32 @@ const HERE: Both<bool> = Both {
     there: false,
 };
 
+/// The last sync has worked, and then a save meets the version of another program.
+/// Nothing says that all is well then, and no sync goes on without the answer.
+#[gpui::test]
+fn a_question_about_the_file_holds_a_sync_that_had_worked(cx: &mut TestAppContext) {
+    let (at, auto_merged) = (chrono::Local::now(), 0);
+    for before in [SyncStatus::Idle, SyncStatus::Synced { at, auto_merged }] {
+        let app = bench(cx);
+        let file = app.open("vault.kdbx", cx);
+        app.state.update(cx, |state, cx| {
+            state.sync_for_test(&file.path, before.clone(), cx);
+        });
+        app.change_the_same_thing(&file, cx);
+        app.save(cx);
+        assert!(app.asks(cx), "{before:?}");
+        app.state.update(cx, |state, cx| {
+            let sync = state.unlocked_vault(&file.path).and_then(|it| it.sync);
+            assert_eq!(sync.map(|it| it.stage), Some(SyncStage::Conflict));
+            assert_eq!(state.sync_overview().trouble, Some(SyncTrouble::Waits));
+            assert_eq!(state.sync_every_vault_now(cx), SyncNeeds::Window);
+            assert!(!matches!(state.sync_status(), SyncStatus::Syncing));
+        });
+        cx.run_until_parked();
+        assert!(app.asks(cx), "{before:?}");
+    }
+}
+
 /// What the page would draw.
 #[derive(Debug, PartialEq)]
 pub(super) struct Page {

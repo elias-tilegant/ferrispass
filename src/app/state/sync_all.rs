@@ -77,31 +77,33 @@ impl AppState {
     pub fn sync_every_vault_now(&mut self, cx: &mut Context<Self>) -> SyncNeeds {
         let mut needs = SyncNeeds::Nothing;
         let mut waiting = false;
+        let mut another_syncs = false;
         let mut ready = Vec::new();
         for vault in self.unlocked().filter(UnlockedVault::syncs) {
             match self.waits_for(&vault) {
-                Some(wait) if vault.active => {
-                    needs = match wait {
-                        Wait::SignIn | Wait::Cost => SyncNeeds::Settings,
-                        Wait::Answers | Wait::Save => SyncNeeds::Window,
-                    };
+                Some(wait) => {
+                    match wait {
+                        _ if !vault.active => waiting = true,
+                        Wait::SignIn | Wait::Cost => needs = SyncNeeds::Settings,
+                        Wait::Answers | Wait::Save => needs = SyncNeeds::Window,
+                    }
                     // The save may have gone through by now. Without the answers
                     // a push would only meet the same questions again.
                     if wait == Wait::Save {
                         ready.push(vault.path.to_path_buf());
                     }
                 }
-                Some(_) => waiting = true,
                 None => match SyncActivity::of(vault.status) {
                     // The other password may be the right one by now.
                     SyncActivity::Resting | SyncActivity::Failed | SyncActivity::Waiting => {
+                        another_syncs = true;
                         ready.push(vault.path.to_path_buf());
                     }
                     SyncActivity::Busy | SyncActivity::Inactive => {}
                 },
             }
         }
-        if waiting && ready.is_empty() && needs == SyncNeeds::Nothing {
+        if waiting && !another_syncs && needs == SyncNeeds::Nothing {
             needs = SyncNeeds::Window;
         }
         for path in ready {
@@ -130,10 +132,18 @@ impl AppState {
 
     /// Whether the sync of the vault at `path`, which stands at `status`, goes
     /// on only once somebody has answered, be it about the cloud copy or about
-    /// the file. A try that failed, as one without a network does, takes no
+    /// the file. A save asks about the file, and the last sync can have worked
+    /// before that. A try that failed, as one without a network does, takes no
     /// question away.
     pub(super) fn sync_waits_for_answers(&self, path: &Path, status: &SyncStatus) -> bool {
-        matches!(status, SyncStatus::Waiting | SyncStatus::Failed(_)) && self.has_to_decide(path)
+        let is_over = matches!(
+            status,
+            SyncStatus::Idle
+                | SyncStatus::Synced { .. }
+                | SyncStatus::Waiting
+                | SyncStatus::Failed(_)
+        );
+        is_over && self.has_to_decide(path)
     }
 
     fn unlocked(&self) -> impl Iterator<Item = UnlockedVault<'_>> {
@@ -553,7 +563,7 @@ mod tests {
     #[gpui::test]
     fn a_parked_vault_with_a_question_waits_and_is_not_pushed(cx: &mut TestAppContext) {
         let questions: [Ask; 3] = [
-            AppState::wait_for_answers_for_test,
+            asks_about_a_password,
             AppState::ask_about_cost_for_test,
             asks_and_then_fails,
         ];
@@ -574,6 +584,26 @@ mod tests {
                 assert_eq!(state.sync_every_vault_now(cx), SyncNeeds::Nothing);
                 assert!(waits(state));
                 assert!(matches!(status_of(state, "two"), SyncStatus::Syncing));
+            });
+        }
+    }
+
+    /// The save can have gone through since, also in a vault that is not in view.
+    /// The window comes up for it only if no other vault can sync.
+    #[gpui::test]
+    fn a_parked_vault_that_waits_for_a_save_is_tried_again(cx: &mut TestAppContext) {
+        for (another, needs) in [(false, SyncNeeds::Window), (true, SyncNeeds::Nothing)] {
+            let state = cx.new(|_| AppState::default());
+            state.update(cx, |state, cx| {
+                open(state, "one");
+                state.sync_for_test(&path("one"), SyncStatus::Waiting, cx);
+                state.park_active();
+                open(state, "two");
+                if another {
+                    state.sync_for_test(&path("two"), SyncStatus::Idle, cx);
+                }
+                assert_eq!(state.sync_every_vault_now(cx), needs);
+                assert!(matches!(status_of(state, "one"), SyncStatus::Syncing));
             });
         }
     }

@@ -159,12 +159,12 @@ impl AppState {
             },
         };
         let stage = match self.sync_status_for(target)? {
+            status if self.sync_waits_for_answers(target, status) => SyncStage::Conflict,
             SyncStatus::Connecting | SyncStatus::Restoring => SyncStage::Connecting,
             SyncStatus::Syncing => SyncStage::Running,
             SyncStatus::Disconnected | SyncStatus::Idle => SyncStage::Ready,
             SyncStatus::Synced { .. } => SyncStage::UpToDate,
             SyncStatus::Question { about, .. } => SyncStage::Question(*about),
-            status if self.sync_waits_for_answers(target, status) => SyncStage::Conflict,
             SyncStatus::Waiting => SyncStage::Waiting,
             SyncStatus::Reconnect { .. } => SyncStage::SignInNeeded,
             SyncStatus::Failed(_) => {
