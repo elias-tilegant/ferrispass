@@ -115,14 +115,38 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let bound = self.snapshot_sync_inputs_for_session(target, session.vault);
-        let is_ahead =
-            bound.is_some_and(|(config, _)| Self::local_is_ahead_of_the_cloud(target, &config));
-        if !is_ahead {
-            self.is_synced(target, session, 0, cx);
-        } else if self.may_only_read(target, session) {
-            self.keeps_its_changes(target, session, cx);
-        } else {
-            self.sync_now_for_path_inner(target, session, false, None, cx);
+        match bound.map_or(Some(false), |(config, _)| self.is_ahead(target, &config)) {
+            Some(false) => self.is_synced(target, session, 0, cx),
+            Some(true) if self.may_only_read(target, session) => {
+                self.keeps_its_changes(target, session, cx);
+            }
+            Some(true) => self.sync_now_for_path_inner(target, session, false, None, cx),
+            None => self.next_look_says_it(target, session, cx),
+        }
+    }
+
+    /// Whether something in the file here was not sent. `None` if nobody can say right
+    /// now: it cannot be read, or a save runs. That one can have written the file
+    /// already, and whether it has to be sent is noted at the end.
+    pub(super) fn is_ahead(&self, target: &Path, config: &SyncConfig) -> Option<bool> {
+        let sent = config.uploaded_local_revision.as_deref();
+        if sent.is_some_and(|name| !name.is_empty()) && self.saves_in_flight.contains_key(target) {
+            return None;
+        }
+        Self::file_is_ahead(target, config)
+    }
+
+    /// What the vault says about its sync stays as it is. But a sync that was started
+    /// ends, and so does a reason that no longer holds.
+    fn next_look_says_it(&mut self, target: &Path, session: SyncSession, cx: &mut Context<Self>) {
+        let still_holds = match self.sync_activity_for(target) {
+            Some(SyncActivity::Failed) => {
+                self.sync_failures.get(target) == Some(&SyncFailure::MayNotChange)
+            }
+            activity => activity != Some(SyncActivity::Busy),
+        };
+        if !still_holds {
+            self.apply_sync_status_for_session(target, session, SyncStatus::Idle, cx);
         }
     }
 

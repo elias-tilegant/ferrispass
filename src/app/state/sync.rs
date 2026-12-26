@@ -396,7 +396,7 @@ impl AppState {
         // Not while a question stands: until then nothing is sent, and only
         // another copy than the one it is about is worth a look.
         let is_questioned = self.questioned_revision(target).is_some();
-        if !is_questioned && !only_looks && Self::local_is_ahead_of_the_cloud(target, &config) {
+        if !is_questioned && !only_looks && self.is_ahead(target, &config) == Some(true) {
             self.sync_now_for_path_inner(target, session, false, None, cx);
             return;
         }

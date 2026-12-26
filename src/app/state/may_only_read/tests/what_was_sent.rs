@@ -261,6 +261,81 @@ fn nobody_knows_the_file_while_a_save_runs(cx: &mut TestAppContext) {
     end(reader);
 }
 
+/// The file cannot be read when the interval looks. That says neither that all of it
+/// was sent, nor that something is only here.
+#[gpui::test]
+fn a_file_nobody_can_read_says_nothing(cx: &mut TestAppContext) {
+    at_home!("a_file_nobody_can_read_says_nothing");
+    for may_write in [true, false] {
+        let all = All::new(2, cx);
+        let (reader, onedrive) = (&all.reader, &all.onedrive);
+        onedrive.go_offline(true);
+        reader.add("Mine", cx);
+        onedrive.go_offline(false);
+        onedrive.may_write.set(may_write);
+        reader.lock(cx);
+        reader.unlock(cx);
+        let mode = |mode| fs::set_permissions(&reader.vault, fs::Permissions::from_mode(mode));
+        mode(0o000).unwrap();
+        for _ in 0..2 {
+            reader.interval(cx);
+            assert_eq!(reader.page(cx).stage, SyncStage::Ready, "{may_write}");
+        }
+        mode(0o600).unwrap();
+        reader.interval(cx);
+        assert_eq!(reader.is_up_to_date(cx), may_write);
+        assert_eq!(reader.keeps_something(cx), !may_write);
+        end(reader);
+    }
+}
+
+/// A save has written the file, and the vault hears of it in a moment. A look at the
+/// cloud that ends just then sends nothing and says nothing.
+#[gpui::test]
+fn a_look_says_nothing_while_a_save_runs(cx: &mut TestAppContext) {
+    at_home!("a_look_says_nothing_while_a_save_runs");
+    for may_write in [true, false] {
+        let all = All::new(2, cx);
+        let (reader, onedrive) = (&all.reader, &all.onedrive);
+        onedrive.may_write.set(may_write);
+        if !may_write {
+            is_refused_once(&all, cx);
+        }
+        reader.interval(cx);
+        assert!(reader.is_up_to_date(cx), "{may_write}");
+        onedrive.done();
+        let sent = fs::read(&reader.vault).unwrap();
+        let saved = reader.database(cx, bytes_of);
+        reader.act(cx, |state, _| {
+            let running = QueuedSave::new(state.active_vault_session_id.unwrap());
+            state.saves_in_flight.insert(reader.vault.clone(), running);
+        });
+        fs::write(&reader.vault, saved).unwrap();
+        reader.interval(cx);
+        assert_eq!(onedrive.done(), [Done::Looked], "{may_write}");
+        assert_eq!(reader.page(cx).stage, SyncStage::UpToDate, "{may_write}");
+
+        // What was started ends all the same, and what no longer holds is not said.
+        let there = onedrive.etag();
+        for before in [SyncStatus::Syncing, SyncStatus::Failed(String::new())] {
+            reader.act(cx, |state, cx| {
+                let session = state.sync_session_for(&reader.vault).unwrap();
+                state.sync_status = before;
+                let same = Some(crate::sync::config::local_revision(&sent));
+                state.has_all_that_is_there(&reader.vault, session, there.clone(), same, cx);
+            });
+            assert_eq!(reader.page(cx).stage, SyncStage::Ready, "{may_write}");
+        }
+        fs::write(&reader.vault, &sent).unwrap();
+        reader.act(cx, |state, _| {
+            state.saves_in_flight.remove(&reader.vault);
+        });
+        reader.interval(cx);
+        assert!(reader.is_up_to_date(cx), "{may_write}");
+        end(reader);
+    }
+}
+
 /// Two people change one entry, and the later change wins. The other one is an
 /// earlier version of the entry then, and only this Mac has it.
 #[gpui::test]
