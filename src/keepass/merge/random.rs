@@ -125,6 +125,12 @@ enum Rare {
     /// about one of the two versions counts for the other one as well. A second
     /// later somebody would have been asked.
     LostInOneSecond,
+    /// A secret has gone with its entry, and nobody was asked. The entry was
+    /// changed on two devices in one second, and one of them has deleted it. A
+    /// deletion names what it knew by the time, so it seems to know both. A
+    /// second later somebody would have been asked. A move in that second is
+    /// told apart.
+    GoneInOneSecond,
     /// The same, because somebody has answered in 0.9.5, which does not write
     /// that down. What they took has a new time, and looks like a change after
     /// what they took it against. With the answer somebody would have been
@@ -197,7 +203,7 @@ enum Rare {
 /// How often each of them comes up in the usual run, and in the first 14,000
 /// cases. A seed tells the same story every time, so these are counted and not
 /// guessed. More than that is a failure, and in the usual run none at all as well.
-const RARE_ONES: [(Rare, u64, u64); 23] = [
+const RARE_ONES: [(Rare, u64, u64); 24] = [
     // 38 while a version that somebody took stood in the list where the answer
     // is, if it is gone itself. Without that 1172, 2317 and 11212 have come, and
     // 12189 and 12585 have gone. 11798 has come because the last version in
@@ -209,6 +215,8 @@ const RARE_ONES: [(Rare, u64, u64); 23] = [
     (Rare::AskedByWrongClock, 4, 167),
     (Rare::LostByAThird, 1, 2),
     (Rare::LostInOneSecond, 1, 14),
+    // With two Macs whose clocks agree and ten versions it is 4 of 14,000.
+    (Rare::GoneInOneSecond, 0, 0),
     (Rare::LostWith095, 1, 28),
     (Rare::LostBy095, 1, 13),
     // 68 as long as all copies stayed in memory. Every third story reads them
@@ -409,6 +417,12 @@ struct World {
     held: HashMap<(EntryId, Option<NaiveDateTime>), [String; 3]>,
     /// The times two versions of one entry had, wherever they were.
     two_of_one_second: HashSet<(EntryId, Option<NaiveDateTime>)>,
+    /// The changes a deletion did not know, although it names their second: the
+    /// entry was changed in it there as well.
+    seem_known: HashSet<usize>,
+    /// The entries that went without a question in a merge, and would not have
+    /// if such a change had been made a second later.
+    gone_by_a_second: HashSet<EntryId>,
     /// What was invented, by its key, and what stood there before.
     invented: HashMap<(EntryId, String), Option<CustomDataItem>>,
     /// The secrets that are gone without a word for a reason that was proven.
@@ -568,6 +582,8 @@ impl World {
             excused: RefCell::default(),
             held: HashMap::new(),
             two_of_one_second: HashSet::new(),
+            seem_known: HashSet::new(),
+            gone_by_a_second: HashSet::new(),
             invented: HashMap::new(),
             misled: RefCell::default(),
             settled_by_0_9_5: HashSet::new(),
@@ -867,6 +883,9 @@ impl World {
         let times = [entry.times.last_modification, entry.times.location_changed];
         let at = self.stamp(mac, times);
         let versions = times_of(&entry);
+        let line = super::common::line_of(&entry).into_iter();
+        let changed = line.filter(|it| it.times.location_changed != it.times.last_modification);
+        let changed: HashSet<_> = changed.map(|it| it.times.last_modification).collect();
         let mut record = Record::of_entry(&entry, at);
         if is_along {
             record = record.with_its_folder();
@@ -876,15 +895,17 @@ impl World {
         db.deleted_objects.insert(id.uuid(), Some(at));
         deleted::note(db, [(id.uuid(), record)]);
         // Somebody else can have changed it in one of these seconds. Then the
-        // deletion says that it knew that.
+        // deletion says that it knew that, unless a move has made the version.
         let copy = &self.copies[mac];
         let unheard_of = self.events.iter().enumerate().filter(|(at, event)| {
-            let mut times = versions.iter().map(|((_, time), _)| *time);
-            let is_one = event.entry == id && times.any(|time| time == Some(event.at));
+            let is_one = event.entry == id && changed.contains(&Some(event.at));
             is_one && !copy.knows.contains(at)
         });
-        let unheard_of: Vec<_> = unheard_of.map(|(_, event)| (id, Some(event.at))).collect();
-        self.two_of_one_second.extend(unheard_of);
+        let unheard_of: Vec<_> = unheard_of.map(|(at, event)| (at, event.at)).collect();
+        for (change, at) in unheard_of {
+            self.two_of_one_second.insert((id, Some(at)));
+            self.seem_known.insert(change);
+        }
         self.note_the_times(versions);
         self.happened(mac, id, Happened::Gone);
         self.copies[mac].heads.retain(|(entry, _), _| *entry != id);
@@ -2256,6 +2277,7 @@ impl World {
             sides: [&local, &remote],
             known: &known,
         };
+        self.note_what_goes_by_a_second(&before, &merged);
         // While answers wait on one Mac, the stories are about those. What the
         // others settle is looked at in the usual ones.
         let is_looked_at = self.waits.is_none();
@@ -2376,6 +2398,33 @@ impl World {
             self.gone_from_the_trash
                 .extend(thrown.map(|entry| entry.id()));
         }
+    }
+
+    /// The second is taken out: with that change a second later somebody is
+    /// asked about the deletion, or the entry stays.
+    fn note_what_goes_by_a_second(&mut self, before: &Before<'_>, merged: &Database) {
+        let seem_known = self.seem_known.iter().map(|it| self.events[*it].entry);
+        let gone: HashSet<EntryId> = seem_known
+            .filter(|id| merged.entry(*id).is_none())
+            .collect();
+        let is_by_it = |id: &EntryId| {
+            [0, 1].into_iter().any(|side| {
+                let Some(sides) = self.a_second_later(before.sides, side, *id) else {
+                    return false;
+                };
+                let report = compare(&sides[0], &sides[1], before.known);
+                let mut answers = Answers::default();
+                for question in report.questions() {
+                    answers.give(question.thing.clone(), Side::Local);
+                }
+                let mut questions = report.questions().iter();
+                questions.any(|question| question.thing == Thing::Entry(id.uuid()))
+                    || apply(&sides[0], &sides[1], &answers, &report)
+                        .is_ok_and(|merged| merged.entry(*id).is_some())
+            })
+        };
+        let gone: Vec<EntryId> = gone.into_iter().filter(is_by_it).collect();
+        self.gone_by_a_second.extend(gone);
     }
 
     /// The versions of every entry that is not the same in both copies.
@@ -2664,16 +2713,10 @@ impl World {
         }
         for (at, event) in self.events.iter().enumerate() {
             let id = event.entry;
-            // A version is known by its time, and that has no fractions.
-            let known_by_time = |later: &Event| {
-                let mut knew = later.knew.iter().map(|one| &self.events[*one]);
-                knew.any(|one| one.entry == id && one.at == event.at)
-            };
             let was_deleted = self.events.iter().any(|later| {
-                let is_known = later.knew.contains(&at) || known_by_time(later);
                 later.entry == id
                     && later.what == Happened::Gone
-                    && (is_known || self.goes_by_time(later, at))
+                    && (later.knew.contains(&at) || self.goes_by_time(later, at))
             });
             if was_deleted
                 || self.asked_whether_it_goes.contains(&id)
@@ -2708,7 +2751,7 @@ impl World {
                             self.lost_by_0_9_5.contains(&(id, value.clone())),
                         )
                         || is_pushed_out()
-                        || self.is_rare(Rare::LostInOneSecond, self.goes_with_its_second(at))
+                        || self.is_rare(Rare::GoneInOneSecond, self.goes_with_its_second(at))
                         || self.is_rare(
                             Rare::LostWith095,
                             !is_unlimited && by_0_9_5.contains(&(id, *field, value.clone())),
@@ -2787,14 +2830,15 @@ impl World {
         heads.iter().any(is_against)
     }
 
-    /// Whether a change goes along with a later one that was made in the second
-    /// of another one. Whoever has deleted that one seems to know both.
+    /// Whether the entry went only because of a second, and the deletion seems to
+    /// have known this change by it, or a later one that was made on top.
     fn goes_with_its_second(&self, change: usize) -> bool {
         let id = self.events[change].entry;
-        let mut later = self.events.iter().filter(|event| event.entry == id);
-        later.any(|later| {
-            later.knew.contains(&change) && self.two_of_one_second.contains(&(id, Some(later.at)))
-        })
+        let mut seem_known = self.seem_known.iter().map(|it| (*it, &self.events[*it]));
+        self.gone_by_a_second.contains(&id)
+            && seem_known.any(|(known, event)| {
+                known == change || event.entry == id && event.knew.contains(&change)
+            })
     }
 
     /// Whether somebody who knew this value has set another one.
