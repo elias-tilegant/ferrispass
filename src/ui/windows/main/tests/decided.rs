@@ -669,7 +669,7 @@ fn no_secret_shows_once_all_is_decided(cx: &mut TestAppContext) {
             app.with(cx, |view, window, cx| view.open_security(window, cx));
         }),
     ];
-    let secrets = [
+    let kinds = [
         ("a password", asked_about::two_passwords(), What::Password),
         (
             "an own field",
@@ -679,9 +679,9 @@ fn no_secret_shows_once_all_is_decided(cx: &mut TestAppContext) {
     ];
     let all = ways
         .into_iter()
-        .flat_map(|way| secrets.clone().map(|secret| (way, secret)));
-    for ((way, goes), (secret, question, what)) in all {
-        let case = format!("{way}, {secret}");
+        .flat_map(|way| kinds.clone().map(|kind| (way, kind)));
+    for ((way, goes), (kind, question, what)) in all {
+        let case = format!("{way}, {kind}");
         let mut cx = cx.new_app();
         let cx = &mut cx;
         let app = asks(cx, vec![question.clone()]);

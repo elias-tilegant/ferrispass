@@ -821,8 +821,8 @@ fn two_answers_about_two_versions_of_one_password_do_not_lose_one() {
                 let merged = apply(one, two, &Answers::default(), &report).expect("the merge");
                 let mut left = passwords_before(&merged, id);
                 left.push(value(&merged, id, fields::PASSWORD));
-                for password in ["ours", "theirs"] {
-                    assert!(left.iter().any(|it| it == password), "{password}: {case}");
+                for side in ["ours", "theirs"] {
+                    assert!(left.iter().any(|it| it == side), "{side}: {case}");
                 }
             }
         }
