@@ -69,7 +69,7 @@ One build script of GPUI asks cargo a question, and cargo may go to the network 
 
 **What holds them.** The shipped lock has a checksum from crates.io for each crate, and our `Cargo.lock` has the checksum of the archive that lock lies in. `scripts/verify-gpui.py` checks both.
 
-**What we do.** `scripts/fetch-crates.sh` gets the crates of both locks before the build. `scripts/without-network.sh` then runs the build with every connection refused by macOS and with cargo offline. CI and `scripts/build-mac.sh` build that way, so a build script that gets something from elsewhere fails there. If a later macOS has no `sandbox-exec` or no longer follows its rule, the script stops with an error and builds nothing. A fresh machine needs `scripts/fetch-crates.sh` once. A plain `cargo build` gets the same crates by itself, with the network on.
+**What we do.** `scripts/fetch-crates.sh` gets the crates of both locks before the build. `scripts/without-network.sh` then runs the build with every connection refused by macOS and with cargo offline. `scripts/build-mac.sh` and CI build that way, and Clippy runs that way in CI, so a build script that gets something from elsewhere fails there. If a later macOS has no `sandbox-exec` or no longer follows its rule, the script stops with an error and builds nothing. A fresh machine needs `scripts/fetch-crates.sh` once. A plain `cargo build` gets the same crates by itself, with the network on.
 
 ## Spike results
 

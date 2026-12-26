@@ -108,8 +108,8 @@ addition: it can rewrite paths to the `gpui-kit` facade. That does nothing unles
 connection while the app runs, only `hot-reload` would, and that is off.
 
 One build script calls cargo, and cargo may fetch crates for the answer. [Building without a
-network](gpui-matrix.md#building-without-a-network) says which and what holds them. Therefore CI and `scripts/build-mac.sh` fetch first
-and then build with the network off:
+network](gpui-matrix.md#building-without-a-network) says which and what holds them. Therefore `scripts/build-mac.sh` and CI fetch first
+and then build with the network off, in CI Clippy as well. Only the tests there have it, because some talk to this Mac:
 
 ```sh
 scripts/fetch-crates.sh

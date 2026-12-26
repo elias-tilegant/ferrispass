@@ -75,17 +75,19 @@ jobs:
       # `--locked` keeps the exact pins of GPUI and GPUI Kit in Cargo.toml and
       # Cargo.lock together, and every other crate in the tree is held by the
       # lock alone. A drifting lock must fail the build, not slip through.
-      # Without a network, so that a build script that gets something from
+      # Without a network up to Clippy, which is the first to run the build
+      # scripts that only the tests need, so that one that gets something from
       # elsewhere fails here and not on a release.
       - name: Build
         run: scripts/without-network.sh cargo build --locked --verbose
 
       - name: Build headless CLI
-        run: cargo build --locked --bin ferrispass-cli --verbose
+        run: scripts/without-network.sh cargo build --locked --bin ferrispass-cli --verbose
 
       - name: Clippy
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+        run: scripts/without-network.sh cargo clippy --locked --all-targets --all-features -- -D warnings
 
+      # With the network, because some tests talk to this Mac.
       - name: Test
         run: cargo test --locked --verbose
 
