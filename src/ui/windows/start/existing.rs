@@ -15,7 +15,7 @@ use gpui::{
 use gpui_component::input::{InputContentType, InputState};
 use zeroize::Zeroizing;
 
-use super::{Page, StartView, empty, file_name};
+use super::{Page, StartView, file_name};
 use crate::app::services::first_start::FirstStartService;
 use crate::app::start::flow::{FirstStart, Step};
 use crate::app::start::purpose::Purpose;
@@ -32,7 +32,7 @@ use crate::ui::ds::typography::u;
 use crate::ui::vm::lock::{Ask, CostOnScreen, Facts, Progress, Sensor, Stage, Way};
 use crate::ui::vm::panel::{display_untrusted, vault_name};
 use crate::ui::vm::start as vm;
-use crate::ui::widgets::secret_input::SecretInput;
+use crate::ui::widgets::secret_input::{Secret, SecretInput};
 
 /// What the lock screen of the chosen file keeps.
 pub(super) struct Lock {
@@ -266,7 +266,7 @@ impl StartView {
         if !read {
             return;
         }
-        empty(&self.lock.password.clone(), window, cx);
+        SecretInput::empty(&self.lock.password, window, cx);
         let opening = self.service.update(cx, |service, cx| {
             service.allow_cost(cx);
             service.unlock(password, key_file, cx)
@@ -439,6 +439,10 @@ impl StartView {
         if let Some(error) = ask.error.clone() {
             say("start-error", NoteTone::Error, error);
         }
+        let pasted = SecretInput::turned_away(&self.lock.password, Secret::Password, cx);
+        if let Some(pasted) = pasted.clone() {
+            say("start-pasted", NoteTone::Hint, pasted);
+        }
         if let Some(yubikey) = yubikey {
             say("start-yubikey", NoteTone::Hint, yubikey);
         }
@@ -476,8 +480,10 @@ impl StartView {
         // VoiceOver says at once what went wrong. It is still on the field.
         let wrong =
             (ask.error.clone()).map(|error| Announcement::new("start-error-said", error).at_once());
+        let pasted = pasted.map(|words| Announcement::new("start-pasted-said", words));
         page.children(cost)
             .children(wrong)
+            .children(pasted)
             .child(capsule)
             .children((!notes.is_empty()).then(|| {
                 div()

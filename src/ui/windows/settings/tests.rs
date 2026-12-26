@@ -128,6 +128,11 @@ pub(crate) fn is_open(cx: &mut TestAppContext) -> bool {
     cx.update(|cx| cx.has_global::<SettingsWindow>())
 }
 
+/// The page that is shown.
+pub(crate) fn shows(cx: &mut TestAppContext) -> Place {
+    with(cx, |view, _, _| view.place.clone())
+}
+
 pub(crate) fn handle(cx: &mut TestAppContext) -> AnyWindowHandle {
     cx.update(|cx| cx.global::<SettingsWindow>().handle)
 }

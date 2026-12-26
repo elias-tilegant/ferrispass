@@ -35,7 +35,9 @@ use crate::app::actions::{
 use crate::tr;
 use crate::ui::app_shell::{AppShell, LockScreen};
 use crate::ui::ds::ActiveTokens as _;
-use crate::ui::ds::components::main_window::{GONE, GROUND_MARGIN, fold, fold_above, gone_above};
+use crate::ui::ds::components::main_window::{
+    Announcement, GONE, GROUND_MARGIN, fold, fold_above, gone_above,
+};
 use crate::ui::ds::components::{
     Button, CapsuleField, Ferris, LOCK_SCREEN_WIDTH, NoteTone, Switch, TextField, WakeUp,
     field_note, field_with_notes,
@@ -44,7 +46,7 @@ use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use crate::ui::vm::lock::{Ask, CostQuestion, KeyFile, PasswordField, Stage, Way};
-use crate::ui::widgets::secret_input::SecretInput;
+use crate::ui::widgets::secret_input::{Secret, SecretInput};
 use crate::ui::windows::main::{Laid, STRIP};
 
 /// How wide the content is, in points at text size 13.
@@ -427,7 +429,7 @@ fn password_way(
                 .debug_selector(|| "unlock-submit".into())
                 .w(u(width))
                 .child(capsule),
-            notes(ask, field, width, cx),
+            notes(ask, field, shell, width, cx),
         ))
         .when(field.key_file == KeyFile::Field, |this| {
             this.child(
@@ -474,10 +476,21 @@ pub(super) type Said = (&'static str, NoteTone, SharedString);
 
 /// The sentences right below the password field, which is `width` wide. One
 /// about the key file stands at the field for that.
-fn notes(ask: &Ask, field: &PasswordField, width: f32, cx: &Context<AppShell>) -> Option<Div> {
+fn notes(
+    ask: &Ask,
+    field: &PasswordField,
+    shell: &AppShell,
+    width: f32,
+    cx: &Context<AppShell>,
+) -> Option<Div> {
     let error = said(ask)
         .filter(|_| !field.key_file_wrong)
         .map(|(id, tone, sentence)| field_note(id, tone, sentence, cx).into_any_element());
+    let pasted = SecretInput::turned_away(shell.password_input(), Secret::Password, cx);
+    // Nothing else happens after such a paste, so VoiceOver says it by itself.
+    let heard = (pasted.clone()).map(|sentence| Announcement::new("lock-pasted-said", sentence));
+    let pasted = pasted
+        .map(|sentence| field_note("lock-pasted", NoteTone::Hint, sentence, cx).into_any_element());
     let written_down = field.written_down.then(|| {
         field_note("lock-hint", NoteTone::Hint, tr!("lock.written_down"), cx).into_any_element()
     });
@@ -488,7 +501,7 @@ fn notes(ask: &Ask, field: &PasswordField, width: f32, cx: &Context<AppShell>) -
         let says = tr!("lock.secure_input_refused");
         field_note("lock-shield", NoteTone::Attention, says, cx).into_any_element()
     });
-    let notes: Vec<AnyElement> = [others_can_read, caps_lock, error, written_down]
+    let notes: Vec<AnyElement> = [others_can_read, caps_lock, error, pasted, written_down]
         .into_iter()
         .flatten()
         .collect();
@@ -503,6 +516,7 @@ fn notes(ask: &Ask, field: &PasswordField, width: f32, cx: &Context<AppShell>) -
             .px(u(dimension::SPACE_16))
             .gap(u(dimension::SPACE_8))
             .children(notes)
+            .children(heard)
     })
 }
 

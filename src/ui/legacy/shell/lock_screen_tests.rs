@@ -17,6 +17,7 @@ use crate::i18n::{Language, shown_in};
 use crate::keepass::limits::{Argon2Variant, KdfCost};
 use crate::platform::secure_input::fake::FakeApi;
 use crate::ui::ds::components::BreathPhase;
+use crate::ui::ds::components::announced;
 use crate::ui::ds::components::ferris::drawings;
 use crate::ui::ds::components::main_window::heard::{self, Heard};
 use crate::ui::ds::motion::{self, Input};
@@ -24,6 +25,7 @@ use crate::ui::ds::typography::u;
 use crate::ui::vm::lock::{Ask, KeyFile, Stage, Way};
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::start::no_vault;
+use crate::ui::widgets::secret_input::Secret;
 use crate::ui::windows::main::STRIP;
 use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, WindowHandle};
 use gpui_base::test_support::ElementSnapshot;
@@ -3308,5 +3310,75 @@ fn a_lock_drops_the_password_kept_for_touch_id(cx: &mut TestAppContext) {
         assert_eq!(kept(cx), locked_meanwhile);
         assert_eq!(lock.is_open(cx), !locked_meanwhile);
         assert_eq!(lock.store.entry_count(), usize::from(!locked_meanwhile));
+    }
+}
+
+/// Nothing is made up in a master password: one with a line break in the
+/// middle is not taken, what stood there stays, and the screen says why, in
+/// sight and for VoiceOver.
+#[gpui::test]
+fn a_pasted_password_of_two_lines_is_not_taken(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    let paste = |cx: &mut TestAppContext, text: &str| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+        cx.simulate_keystrokes(lock.handle(), "cmd-v");
+        cx.run_until_parked();
+    };
+    // The hint at the field, which VoiceOver reads out by itself.
+    let hint = |cx: &mut TestAppContext| {
+        let hint = lock.in_window(cx, |shell, _, cx| {
+            SecretInput::turned_away(&shell.password_input, Secret::Password, cx)
+        });
+        announced::heard();
+        heard::again(&mut lock.view(cx));
+        let read_out = announced::heard();
+        if let Some(hint) = &hint {
+            assert!(read_out.iter().any(|(said, _)| **said == **hint));
+        }
+        hint
+    };
+    let lines = Some(crate::tr!("common.pasted.lines"));
+    assert!(lock.password_has_focus(cx));
+    cx.simulate_input(lock.handle(), "before");
+    let height = |cx: &mut TestAppContext| lock.bounds(cx, "fp-capsule-field").map(|at| at.top());
+    let stood = height(cx);
+    paste(cx, "one\r\ntwo");
+    assert_eq!(lock.typed(cx), "before".len());
+    assert_eq!(hint(cx), lines);
+    assert_eq!(height(cx), stood, "the field stays where it is");
+    cx.simulate_input(lock.handle(), "x");
+    assert_eq!(hint(cx), None);
+
+    paste(cx, "one\ttwo");
+    assert_eq!(lock.typed(cx), "beforex".len());
+    assert_eq!(hint(cx), Some(crate::tr!("common.pasted.too_much")));
+    cx.simulate_keystrokes(lock.handle(), "cmd-a");
+    paste(cx, "pw\r\n");
+    assert_eq!(lock.typed(cx), "pw".len());
+
+    paste(cx, "one\ntwo");
+    assert_eq!(hint(cx), lines);
+    cx.update(|cx| lock_service::lock_all(LockReason::Session, cx));
+    cx.run_until_parked();
+    assert_eq!(lock.typed(cx), 0);
+    assert_eq!(hint(cx), None);
+}
+
+/// Behind the lock screen is the window of the app, and a key that finds
+/// nothing to do in the field does nothing there.
+#[gpui::test]
+fn a_key_with_nothing_to_do_in_the_password_does_nothing(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("from elsewhere".into()));
+    let before = lock.stage(cx);
+    for key in ["cmd-c", "cmd-x", "cmd-z", "cmd-shift-z"] {
+        cx.simulate_keystrokes(lock.handle(), key);
+        cx.run_until_parked();
+        let clipboard = cx.read_from_clipboard().and_then(|item| item.text());
+        assert!(clipboard.as_deref() == Some("from elsewhere"), "{key}");
+        assert!(lock.password_has_focus(cx), "{key}");
+        assert_eq!(lock.stage(cx), before, "{key}");
     }
 }

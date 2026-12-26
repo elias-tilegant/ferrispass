@@ -200,6 +200,9 @@ impl AppState {
         if let Some(config) = updated {
             // Best effort: otherwise the next look finds the same once more.
             let _ = crate::sync::config::save(&config);
+            // This can be the very copy from before. Then the settings keep what was
+            // open about it.
+            self.note_what_is_open(target, session);
         }
         self.nothing_new_there(target, session, cx);
     }

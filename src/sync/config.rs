@@ -417,7 +417,8 @@ pub fn save_unlocked(config: &SyncConfig) -> Result<(), ConfigError> {
 }
 
 /// What is known since the last exchange stays as well, if it is the same one.
-/// What is open by now only [`note_what_is_open`] changes.
+/// What is open by now only [`note_what_is_open`] changes, and who gets to the
+/// file only [`note_who_gets_to_it`].
 fn with_what_is_there(config: &SyncConfig, there: SyncConfig) -> SyncConfig {
     let mut config = config.clone();
     if !same_relationship(&there, &config) {
@@ -429,6 +430,7 @@ fn with_what_is_there(config: &SyncConfig, there: SyncConfig) -> SyncConfig {
     }
     config.account_id = config.account_id.or(there.account_id);
     config.tenant = config.tenant.or(there.tenant);
+    config.only_mine = there.only_mine;
     config
 }
 
@@ -1110,6 +1112,31 @@ mod tests {
             ..without("2")
         };
         assert_eq!(saved(&another_vault), LastExchange::default());
+    }
+
+    /// Whoever syncs has read the settings before that, and Microsoft can have said
+    /// since who gets to the file.
+    #[test]
+    fn who_gets_to_the_file_stays_with_the_file() {
+        for only_mine in [true, false] {
+            let there = SyncConfig {
+                only_mine,
+                ..fixture("/tmp/only_mine.kdbx")
+            };
+            let copy = SyncConfig {
+                only_mine: !only_mine,
+                last_etag: "newer".into(),
+                ..there.clone()
+            };
+            let saved = with_what_is_there(&copy, there.clone());
+            assert_eq!((saved.only_mine, &*saved.last_etag), (only_mine, "newer"));
+            let another_file = SyncConfig {
+                item_id: "another".into(),
+                ..copy
+            };
+            let saved = with_what_is_there(&another_file, there);
+            assert_eq!(saved.only_mine, !only_mine);
+        }
     }
 
     /// An id that was noted meanwhile ends no relationship, another one does.

@@ -29,7 +29,7 @@ use gpui_component::{FocusableExt as _, Icon, IconName};
 
 use super::focus_ring::{Outline, focus_ring, keyboard_focus_ring};
 use super::main_window::prose;
-use super::{AccessibilityId, Button, ButtonSize};
+use super::{AccessibilityId, Button, ButtonSize, InputKeys as _, OneLine};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::motion::Shake;
@@ -151,6 +151,7 @@ impl RenderOnce for TextField {
             .child(
                 div()
                     .debug_selector(|| "fp-text-field-input".into())
+                    .keys_of_one_line(&self.state, OneLine::Words)
                     .relative()
                     .child(input)
                     .children(ring),

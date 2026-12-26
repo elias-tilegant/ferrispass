@@ -63,6 +63,7 @@ pub(crate) mod fitted_text;
 mod focus_ring;
 pub mod hud;
 mod in_view;
+mod input_keys;
 pub(in crate::ui::ds) mod keycap;
 pub mod main_window;
 pub mod news;
@@ -105,6 +106,9 @@ pub use ferris::{
 };
 pub use field_card::{FieldCard, without_password};
 pub use fitted_text::{FittedText, GivesWay};
+pub use input_keys::{
+    InputKeys, MoreThanOne, OneLine, fits_one_line, forget_refused_paste, refused_paste,
+};
 pub use otp::{OtpRing, OtpSize};
 pub use result_list::{ListSelection, ResultList, ResultsDrawn, move_selection, select_by_number};
 pub use row::{Row, RowDensity, RowParts};

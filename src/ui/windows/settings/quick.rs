@@ -16,6 +16,7 @@ use crate::ui::ds::components::settings::{
     AskField, ChoiceRows, KeyCaps, OptionGroup, OptionPage, OptionRow, Recorder, RecorderShows,
     RowText, Unfolds,
 };
+use crate::ui::ds::components::{InputKeys as _, OneLine};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use crate::ui::vm::settings::quick::{self, Facts, Order, OrderChoice, ShortcutRow, Shows};
@@ -139,6 +140,9 @@ impl SettingsView {
                 .focus_ring(false)
                 .px_0()
                 .text_style(TextStyle::Identifier);
+            let input = div()
+                .keys_of_one_line(&self.fields.order, OneLine::Words)
+                .child(input);
             let field = AskField::new("own-order", input)
                 .focused(self.fields.order_has_focus(window, cx))
                 .error(self.wrong_at(None));
