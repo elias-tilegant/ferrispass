@@ -189,6 +189,7 @@ impl DifferencesVm {
     /// The same list once the answers are in the file: all of them, if each row
     /// has one and it is among `things`.
     pub(super) fn all_saved(&self, things: &[Thing]) -> Option<Self> {
+        let things: HashSet<&Thing> = things.iter().collect();
         let is_saved = |row: &Asked| row.line.from.is_some() && things.contains(&row.line.thing);
         if !self.rows.iter().all(is_saved) {
             return None;
