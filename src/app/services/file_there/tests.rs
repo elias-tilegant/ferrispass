@@ -11,6 +11,7 @@ use crate::app::state::PutTogether;
 use crate::app::state::file_there::{
     BOTH, Bench, HERE, THERE, add, bench, bytes_with, change, key, titles, tries, vault_with,
 };
+use crate::keepass::limits::MAX_KDBX_BYTES;
 use crate::sync::config::{self, SyncProvider};
 use crate::ui::windows::panel::tests::run_in_own_home;
 
@@ -416,9 +417,16 @@ fn what_was_typed_waits_only_for_the_newer_file(cx: &mut TestAppContext) {
                 assert!(window.read(cx, There::is_typed));
             }
             SyncProvider::ICloudDrive => {
-                app.there.put(b"this is no vault".to_vec());
+                let FileAt::ICloudDrive(file) = app.at() else {
+                    panic!("in iCloud Drive");
+                };
+                let file = std::fs::File::options().write(true).open(file).unwrap();
+                file.set_len(MAX_KDBX_BYTES + 1).unwrap();
                 cx.run_until_parked();
-                assert_eq!(window.page(cx), Page::NotThis);
+                assert_eq!(
+                    window.read(cx, |there| there.why_not().cloned()),
+                    Some(NotThis::TooLarge)
+                );
                 assert!(window.holds_nothing(cx));
             }
         }
