@@ -13,6 +13,8 @@ use crate::i18n::shown_in::with;
 use crate::i18n::{Language, fmt};
 use crate::ui::vm::start::whole::{STRANGE, STRANGE_SHOWN, Texts, whole};
 
+mod there;
+
 const ONE_DRIVE: &str = "https://nordhafen-my.sharepoint.com/personal/n_weiss/Documents/Haus.kdbx";
 const LIBRARY: &str = "https://nordhafen.sharepoint.com/sites/Beratung/Dokumente/Haus.kdbx";
 
@@ -123,6 +125,19 @@ fn texts(page: &Page) -> Texts {
             Block::Doing(steps, _) => steps.iter().for_each(&mut put),
             Block::Waiting(waits, left) => [waits, left].into_iter().for_each(&mut put),
             Block::Letter(letter) => put(&letter.text),
+            Block::Password(wrong) => wrong.iter().for_each(&mut put),
+            Block::Link(says) => match says {
+                LinkSays::Nothing => {}
+                LinkSays::PointsTo(says) | LinkSays::Trouble(says) => put(says),
+                LinkSays::Odd { said, what_helps } => {
+                    [said, what_helps].into_iter().for_each(&mut put);
+                }
+            },
+            // The same name can stand in more than one line.
+            Block::List(rows) => rows.iter().take(1).for_each(|row| {
+                put(&row.vault);
+                row.place.iter().chain(&row.saved).for_each(&mut put);
+            }),
         }
     }
     page.main.iter().for_each(|main| put(&main.label));
@@ -254,6 +269,10 @@ fn a_page_that_can_be_cancelled_says_so() {
     for copy in copy_steps::every_page("Haus") {
         let way_out = of_a_copy(&copy, &facts()).way_out;
         let at = copy.page();
+        // The window turns to the file that has the name.
+        if at == CopyPage::Taken {
+            continue;
+        }
         let runs = matches!(at, CopyPage::Making | CopyPage::Syncing);
         let cancels = at == CopyPage::Where || runs && copy.can_cancel();
         assert_eq!(way_out == Some(WayOut::Cancel), cancels, "{at:?}");
@@ -328,23 +347,6 @@ fn what_leads_into_another_program_has_no_return() {
         (main.act, main.has_return),
         (Some(Act::SystemSettings), false)
     );
-}
-
-/// Where the choice is somebody's own, and where a second copy would come.
-#[test]
-fn a_name_that_is_taken_asks() {
-    for copy in copy_steps::every_page("Haus") {
-        if copy.page() != CopyPage::Taken {
-            continue;
-        }
-        let page = german(|| of_a_copy(&copy, &facts()));
-        assert!(page.main.is_none());
-        let acts = page.acts();
-        let in_icloud = copy.cloud() == Cloud::ICloudDrive;
-        assert_eq!(acts.contains(&Act::OtherFolder), in_icloud);
-        assert!(acts.contains(&Act::SecondCopy));
-        assert!(texts(&page).has("Haus 2.kdbx"));
-    }
 }
 
 /// The page may not say that nothing is there while something can be.

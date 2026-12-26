@@ -23,7 +23,7 @@ use crate::keepass::merge::can_be_merged;
 use crate::keepass::{is_wrong_key, open_with_one_of};
 use crate::sync::graph::{self, GraphError};
 use crate::sync::icloud::ICloudError;
-use crate::sync::service::{self, NotCopied, ServiceError};
+use crate::sync::service::{self, ServiceError};
 
 /// Where the file is.
 #[derive(Clone)]
@@ -117,7 +117,7 @@ pub(in crate::app::state) struct WasThere {
 
 /// What the first sync of both does right now.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PutTogether {
+pub enum PutTogether {
     /// Nothing is written yet, and somebody can still cancel.
     Compares,
     SavesHere,

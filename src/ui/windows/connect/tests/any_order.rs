@@ -1,20 +1,23 @@
 //! Keys, locks, waits and other windows in any order. There is one window or
 //! none, the keyboard is always on something, the browser opens for a press and
-//! for nothing else, and at the end there is a copy with settings or neither.
+//! for nothing else, and at the end there is a copy with settings or neither. A file
+//! that was there before stays, and nobody has written into it without a tie. What
+//! somebody types for it is kept only while its page asks for that.
 
 use gpui::App;
 use gpui_component::Root;
 use rand::rngs::StdRng;
 use rand::{Rng as _, SeedableRng as _};
 
+use super::there::{is_held, is_there, keeps_the_keys, typed};
 use super::*;
 use crate::sync::config::SyncProvider;
 
 const SEEDS: u64 = 40;
 const STEPS: usize = 60;
-const KEYS: [&str; 14] = [
+const KEYS: [&str; 17] = [
     "1", "2", "enter", "enter", "enter", "enter", "escape", "up", "down", "tab", "tab", "space",
-    "cmd-c", "cmd-w",
+    "p", "p", "w", "cmd-c", "cmd-w",
 ];
 
 /// The address the browser was sent to since the last time.
@@ -33,16 +36,6 @@ fn windows(cx: &mut TestAppContext) -> usize {
         view.is_ok_and(|view| view.downcast::<ConnectView>().is_ok())
     };
     cx.update(|cx| all.iter().filter(|window| is_one(window, cx)).count())
-}
-
-/// A key goes down, and comes up a moment later.
-fn tap(cx: &mut TestAppContext, key: &str) {
-    press(cx, key);
-    if handle(cx).is_some() {
-        let keystroke = Keystroke::parse(key).unwrap();
-        see(cx).simulate_event(KeyUpEvent { keystroke });
-        cx.run_until_parked();
-    }
 }
 
 #[test]
@@ -74,6 +67,13 @@ fn whatever_is_pressed_the_window_keeps_its_promises() {
             })
             .unwrap();
         }
+        // The others find their name taken in every second one. The file is this vault,
+        // and opens with its password or with another one.
+        let was_there = (seed % 4 == 2).then(|| {
+            let file = is_there(&app, if seed % 8 == 2 { "pw" } else { "p" });
+            let before = fs::read(&file).unwrap();
+            (file, before)
+        });
         opened(cx);
         let mut done: Vec<String> = Vec::new();
         for _ in 0..STEPS {
@@ -147,6 +147,14 @@ fn whatever_is_pressed_the_window_keeps_its_promises() {
             assert!(stays || !is_locked, "{seed}: {done:?}");
             let has_the_keyboard = with(cx, |_, window, cx| window.focused(cx).is_some());
             assert!(has_the_keyboard, "{seed}: {done:?}");
+            let asks = now == At::There(TherePage::DoesNotOpen);
+            assert!(asks || typed(cx).is_empty(), "{seed}: {done:?}");
+            assert_eq!(is_held(&app, cx), !typed(cx).is_empty(), "{seed}: {done:?}");
+            let has_the_caret = with(cx, |view, window, cx| {
+                ConnectView::has_the_caret(&view.fields.password, window, cx)
+            });
+            let types = asks && has_the_caret;
+            assert_eq!(keeps_the_keys(cx), types, "{seed}: {done:?}");
         }
         // The copy is there with its settings, or neither of them.
         if handle(cx).is_some() {
@@ -154,11 +162,30 @@ fn whatever_is_pressed_the_window_keeps_its_promises() {
         }
         wait(cx);
         wait(cx);
+        assert!(
+            !is_held(&app, cx) && !keeps_the_keys(cx),
+            "{seed}: {done:?}"
+        );
         let files = fs::read_dir(&drive).map_or(0, |files| files.count());
         let in_the_drive = app
             .settings()
-            .is_some_and(|it| it.provider == SyncProvider::ICloudDrive);
-        assert_eq!(files, usize::from(in_the_drive), "{seed}: {done:?}");
+            .filter(|it| it.provider == SyncProvider::ICloudDrive)
+            .map(|it| PathBuf::from(it.remote_url));
+        let is_tied_to_it = |file: &PathBuf| {
+            in_the_drive
+                .as_ref()
+                .is_some_and(|tied| tied.ends_with(file))
+        };
+        let expected = match &was_there {
+            Some((file, _)) if is_tied_to_it(file) => 1,
+            Some(_) => 1 + usize::from(in_the_drive.is_some()),
+            None => usize::from(in_the_drive.is_some()),
+        };
+        assert_eq!(files, expected, "{seed}: {done:?}");
+        if let Some((file, before)) = &was_there {
+            let is_as_before = fs::read(file).unwrap() == *before;
+            assert!(is_as_before || is_tied_to_it(file), "{seed}: {done:?}");
+        }
         app.end();
         cx.quit();
     }
@@ -169,6 +196,9 @@ fn whatever_is_pressed_the_window_keeps_its_promises() {
         "Copy(Browser)",
         "Copy(Plan)",
         "Copy(Done)",
+        "There(Same)",
+        "There(DoesNotOpen)",
+        "There(Done)",
         "Again(Browser)",
         "Again(Done)",
         "Elsewhere",

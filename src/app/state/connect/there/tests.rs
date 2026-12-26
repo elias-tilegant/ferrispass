@@ -16,6 +16,7 @@ use crate::keepass::limits::{Argon2Variant, KdfConfirmationRequired, KdfCost};
 use crate::sync::config::{self, SyncProvider};
 use crate::sync::http::fake::{self, Asked, Serving};
 use crate::sync::icloud::fake_drive;
+use crate::sync::service::NotCopied;
 use crate::sync::tokens::fake as keychain;
 use crate::ui::windows::panel::tests::run_in_own_home;
 

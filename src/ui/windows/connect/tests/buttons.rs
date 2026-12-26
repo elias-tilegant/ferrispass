@@ -6,6 +6,7 @@ use super::turning::ends_with;
 use super::*;
 use crate::app::SyncStatus;
 use crate::app::connect::{again, copy};
+use crate::app::start::join::tests as joins;
 use crate::sync::config::SyncProvider;
 
 /// Presses what the page has, one button after the other, each on a page of its
@@ -27,10 +28,16 @@ fn press_all(
         ask_for(about, app.vault(), cx);
         show(cx);
         read(cx);
-        let Some(act) = page(cx).acts().get(at).copied() else {
+        let (at_first, page_now) = (self::at(cx), page(cx));
+        let Some(act) = page_now.acts().get(at).copied() else {
             return pressed;
         };
         at += 1;
+        // It is there and still waits for what somebody types or chooses.
+        let main = page_now.main.clone().filter(|main| main.act == Some(act));
+        if main.is_some_and(|main| !main.has_return) && act != Act::SystemSettings {
+            continue;
+        }
         cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
         cx.update(|cx| cx.open_url(""));
         finder::shown::take();
@@ -39,6 +46,8 @@ fn press_all(
             view.run(act, window, cx);
             before != (view.at, view.page(None, cx))
         });
+        let is_now = handle(cx).map(|_| (self::at(cx), page(cx)));
+        let has_turned = has_turned || is_now != Some((at_first, page_now));
         let copied = cx.read_from_clipboard().and_then(|item| item.text());
         let has_a_dialog = cx.did_prompt_for_new_path();
         if has_a_dialog {
@@ -89,6 +98,57 @@ fn every_button_of_a_copy_does_something(cx: &mut TestAppContext) {
         "OtherFolder",
         "SignInForIt",
         "SystemSettings",
+    ] {
+        assert!(pressed.contains(act), "never {act}: {pressed:?}");
+    }
+    app.end();
+}
+
+#[gpui::test]
+fn every_button_about_a_file_that_is_there_does_something(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "every_button_about_a_file_that_is_there_does_something",
+    ) {
+        return;
+    }
+    prepare(cx);
+    let app = copies::without_a_window("window-buttons-there", cx);
+    let mut pressed = BTreeSet::new();
+    let files = [
+        (Cloud::ICloudDrive, false),
+        (Cloud::OneDrive, false),
+        (Cloud::OneDrive, true),
+    ];
+    for (cloud, is_chosen) in files {
+        let every_page = || files::tests::every_page(cloud, is_chosen, "nora");
+        for number in 0..every_page().len() {
+            let there = || every_page().remove(number);
+            let what = format!("{number} {:?} {cloud:?} {is_chosen}", there().page());
+            let show = |cx: &mut TestAppContext| shows_a_file(there(), "nora", cx);
+            pressed.extend(press_all(&app, About::Copy, &what, &show, cx));
+        }
+    }
+    for number in 0..joins::every_page_to_choose("nora").len() {
+        let join = || joins::every_page_to_choose("nora").remove(number);
+        let what = format!("{number} {:?}", join().page());
+        let show = |cx: &mut TestAppContext| shows_a_choice(join(), "nora", cx);
+        pressed.extend(press_all(&app, About::Copy, &what, &show, cx));
+    }
+    for act in [
+        "SyncWithIt",
+        "SecondCopy",
+        "OtherFolder",
+        "AnotherFile",
+        "TryAgain",
+        "TakeIt",
+        "PasteLink",
+        "WithTheLink",
+        "WithoutLink",
+        "OtherAccount",
+        "SignIn",
+        "NewCode",
+        "MainWindow",
     ] {
         assert!(pressed.contains(act), "never {act}: {pressed:?}");
     }

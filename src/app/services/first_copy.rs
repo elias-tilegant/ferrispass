@@ -20,18 +20,19 @@ use crate::app::AppState;
 use crate::app::connect::copy::{Ask, Cloud, FirstCopy, Page};
 use crate::app::start::places::Places;
 use crate::app::start::{Folders, Place};
-use crate::app::state::{Copied, CopyNumber, FirstSync, Made, about_the_copy, where_it_is};
-use crate::sync::auth::AccessToken;
+use crate::app::state::{Copied, CopyNumber, FileAt, FirstSync, Made, about_the_copy, where_it_is};
+use crate::sync::auth::{AccessToken, AuthError};
 use crate::sync::graph::new_file::NotMade;
-use crate::sync::service::NotCopied;
+use crate::sync::service::{NotCopied, ServiceError};
+use crate::sync::shared_vault::Account;
 use crate::sync::{icloud, service, shared_vault};
 
 pub struct CopyService {
     copy: FirstCopy,
     state: Entity<AppState>,
-    /// Of the account that is signed in. The vault is open as long as this is
-    /// here, so the clock of the lock runs.
-    token: Option<AccessToken>,
+    /// Who is signed in. The vault is open as long as this is here, so the clock of
+    /// the lock runs.
+    signed_in: Option<(AccessToken, Account)>,
     /// The copy this has asked for last.
     number: Option<CopyNumber>,
     _subscriptions: [Subscription; 3],
@@ -42,7 +43,7 @@ impl CopyService {
         let locks = lock::install(&state, cx);
         Self {
             copy: FirstCopy::new(vault),
-            token: None,
+            signed_in: None,
             number: None,
             _subscriptions: [
                 cx.subscribe(&locks, |service, _, _: &Locked, cx| service.forget(cx)),
@@ -56,8 +57,14 @@ impl CopyService {
     /// Any page, for the tests of how it looks.
     #[cfg(test)]
     pub(crate) fn show_for_test(&mut self, copy: FirstCopy, cx: &mut Context<Self>) {
-        let account = copy.account();
-        self.token = account.map(|_| AccessToken::provider_placeholder());
+        self.signed_in = copy.account().map(|address| {
+            let account = Account {
+                address: address.to_owned(),
+                is_guest: false,
+                one_drive: None,
+            };
+            (AccessToken::provider_placeholder(), account)
+        });
         self.copy = copy;
         cx.notify();
     }
@@ -74,7 +81,7 @@ impl CopyService {
     ) {
         let ask = what(&mut self.copy);
         if self.copy.account().is_none() {
-            self.token = None;
+            self.signed_in = None;
         }
         match ask {
             Some(Ask::Known) => self.look_for_an_account(cx),
@@ -109,6 +116,34 @@ impl CopyService {
         });
     }
 
+    // The file that has the name, on [`Page::Taken`].
+
+    /// Where it is, for a look whether it is this vault.
+    pub(crate) fn file_there(&self) -> Option<FileAt> {
+        if self.copy.page() != Page::Taken {
+            return None;
+        }
+        let name = self.copy.name();
+        Some(match self.copy.cloud() {
+            Cloud::ICloudDrive => FileAt::ICloudDrive(self.copy.folder()?.join(name)),
+            Cloud::OneDrive => FileAt::OwnOneDrive {
+                name: name.to_owned(),
+                token: self.signed_in.as_ref()?.0.clone(),
+            },
+        })
+    }
+
+    /// Nobody could look at it, because the sign-in has run out.
+    pub fn sign_in_has_run_out(&mut self, cx: &mut Context<Self>) {
+        let ran_out = ServiceError::from(AuthError::InvalidGrant(None));
+        self.not_made(&NotCopied::Before(ran_out), cx);
+    }
+
+    /// The account and its sign-in, for whoever looks for a file with it.
+    pub fn signed_in_as(&self) -> Option<(AccessToken, Account)> {
+        self.signed_in.clone()
+    }
+
     /// "Cancel", and closing the window.
     pub fn cancel(&mut self, cx: &mut Context<Self>) {
         let is_under_way = matches!(self.copy.page(), Page::Making | Page::Syncing);
@@ -141,7 +176,7 @@ impl CopyService {
                     return;
                 }
                 match known {
-                    Some((token, account)) => service.signed_in(token, account.address, cx),
+                    Some((token, account)) => service.signed_in(token, account, cx),
                     None => service.act(cx, |copy| {
                         copy.nobody_is_known();
                         None
@@ -161,7 +196,7 @@ impl CopyService {
                 None
             }),
             Step::SignedIn { token, account, .. } => {
-                service.signed_in(token, account.address, cx);
+                service.signed_in(token, account, cx);
             }
             Step::Failed(stop) => service.act(cx, |copy| copy.not_signed_in(stop)),
         };
@@ -169,8 +204,9 @@ impl CopyService {
         device_code::sign_in(None, is_awaited, came, cx);
     }
 
-    fn signed_in(&mut self, token: AccessToken, address: String, cx: &mut Context<Self>) {
-        self.token = Some(token);
+    fn signed_in(&mut self, token: AccessToken, account: Account, cx: &mut Context<Self>) {
+        let address = account.address.clone();
+        self.signed_in = Some((token, account));
         self.act(cx, |copy| {
             copy.signed_in(address);
             None
@@ -182,7 +218,7 @@ impl CopyService {
     fn make(&mut self, cx: &mut Context<Self>) {
         let vault = self.copy.vault().to_path_buf();
         let name = self.copy.name().to_owned();
-        let begun = match (self.copy.cloud(), self.copy.folder(), &self.token) {
+        let begun = match (self.copy.cloud(), self.copy.folder(), &self.signed_in) {
             (Cloud::ICloudDrive, Some(folder), _) => {
                 let there = folder.join(name);
                 self.state.update(cx, |state, cx| {
@@ -204,7 +240,7 @@ impl CopyService {
                     state.copy_to_a_cloud(&vault, make, cx)
                 })
             }
-            (Cloud::OneDrive, _, Some(token)) => {
+            (Cloud::OneDrive, _, Some((token, _))) => {
                 let token = token.clone();
                 self.state.update(cx, |state, cx| {
                     let make = move |vault: &Path, bytes: &_| {

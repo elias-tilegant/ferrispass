@@ -65,23 +65,8 @@ impl FileThereService {
             FileAt::ICloudDrive(_) => Cloud::ICloudDrive,
             _ => Cloud::OneDrive,
         };
-        let locks = lock::install(&state, cx);
-        let mut service = Self {
-            there: There::new(cloud, name, is_chosen),
-            vault,
-            at: Some(at),
-            found: Kept::Nothing,
-            typed: None,
-            is_wanted: Arc::default(),
-            number: None,
-            was_tied: false,
-            _subscriptions: [
-                cx.subscribe(&locks, |service, _, _: &Locked, cx| service.forget(cx)),
-                cx.subscribe(&locks, |service, _, _: &LockWaits, cx| service.forget(cx)),
-                cx.observe(&state, |service, _, cx| service.look(cx)),
-            ],
-            state,
-        };
+        let there = There::new(cloud, name, is_chosen);
+        let mut service = Self::at(there, state, vault, Some(at), cx);
         service.act(cx, There::look);
         service
     }
@@ -94,11 +79,33 @@ impl FileThereService {
         vault: PathBuf,
         cx: &mut Context<Self>,
     ) -> Self {
-        let nowhere = FileAt::ICloudDrive(PathBuf::new());
-        let mut service = Self::new(state, vault, String::new(), nowhere, false, cx);
-        service.forget(cx);
-        service.there = there;
-        service
+        Self::at(there, state, vault, None, cx)
+    }
+
+    fn at(
+        there: There,
+        state: Entity<AppState>,
+        vault: PathBuf,
+        at: Option<FileAt>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let locks = lock::install(&state, cx);
+        Self {
+            there,
+            vault,
+            at,
+            found: Kept::Nothing,
+            typed: None,
+            is_wanted: Arc::default(),
+            number: None,
+            was_tied: false,
+            _subscriptions: [
+                cx.subscribe(&locks, |service, _, _: &Locked, cx| service.forget(cx)),
+                cx.subscribe(&locks, |service, _, _: &LockWaits, cx| service.forget(cx)),
+                cx.observe(&state, |service, _, cx| service.look(cx)),
+            ],
+            state,
+        }
     }
 
     pub fn there(&self) -> &There {

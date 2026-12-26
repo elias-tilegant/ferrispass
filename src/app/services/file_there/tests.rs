@@ -23,14 +23,13 @@ macro_rules! at_home {
 }
 
 /// The window for it.
-struct Shown<'a> {
-    app: &'a Bench,
+struct Shown {
     service: Entity<FileThereService>,
 }
 
 impl Bench {
     /// The window opens, and nobody has looked yet.
-    fn show(&self, cx: &mut TestAppContext) -> Shown<'_> {
+    fn show(&self, cx: &mut TestAppContext) -> Shown {
         cx.update(|cx| {
             share_state_for_test(cx, self.state.clone());
             lock::install(&self.state, cx);
@@ -38,11 +37,11 @@ impl Bench {
         let (state, vault) = (self.state.clone(), self.vault());
         let (name, at) = ("Haus.kdbx".to_owned(), self.at());
         let service = cx.new(|cx| FileThereService::new(state, vault, name, at, true, cx));
-        Shown { app: self, service }
+        Shown { service }
     }
 }
 
-impl Shown<'_> {
+impl Shown {
     fn read<T>(&self, cx: &TestAppContext, read: impl FnOnce(&There) -> T) -> T {
         self.service
             .read_with(cx, |service, _| read(service.there()))

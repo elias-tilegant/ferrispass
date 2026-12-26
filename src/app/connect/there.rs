@@ -9,7 +9,7 @@
 //!   more than a look, and says before what that means.
 //! - It holds neither a password nor a key.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::copy::Cloud;
 use crate::app::state::{NoLook, PutTogether, Version};

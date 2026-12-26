@@ -758,7 +758,7 @@ fn two_lines(first: SharedString, second: SharedString) -> SharedString {
 }
 
 /// Nothing is left of what was typed, and the next password is covered.
-fn empty(field: &Entity<InputState>, window: &mut Window, cx: &mut App) {
+pub(super) fn empty(field: &Entity<InputState>, window: &mut Window, cx: &mut App) {
     field.update(cx, |field, cx| {
         field.set_masked(true, window, cx);
         field.set_value("", window, cx);

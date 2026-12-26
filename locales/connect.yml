@@ -197,9 +197,6 @@ connect:
     title:
       en: The name is taken
       de: Der Name ist schon vergeben
-    text:
-      en: A file called “%{file}” is already in %{place}. FerrisPass has not changed anything.
-      de: In %{place} liegt schon eine Datei „%{file}“. FerrisPass hat nichts geändert.
     second:
       en: Create a second copy…
       de: Zweite Kopie anlegen …
@@ -209,6 +206,262 @@ connect:
     elsewhere:
       en: The copy gets the same name there.
       de: Dort bekommt die Kopie denselben Namen.
+  # A file is there already, and it can be this vault. FerrisPass looks, and then
+  # both are put together. `place` is iCloud Drive or OneDrive. "chosen" is what a
+  # page says about a file that somebody has pointed to. Otherwise it only has the
+  # name that the new copy was going to have.
+  already:
+    # On the page of the new copy in OneDrive.
+    is_there:
+      en: It is there already…
+      de: Liegt schon dort …
+    look:
+      title:
+        en: There is a file already
+        de: Dort liegt schon eine Datei
+      text:
+        en: A file called “%{file}” is already in %{place}. FerrisPass checks whether it is this vault.
+        de: „%{file}“ gibt es in %{place} schon. FerrisPass sieht nach, ob es dieser Tresor ist.
+      chosen:
+        title:
+          en: A look at the file there
+          de: Ein Blick auf die Datei dort
+        text:
+          en: FerrisPass checks whether “%{file}” is this vault.
+          de: FerrisPass sieht nach, ob „%{file}“ dieser Tresor ist.
+      step:
+        en: Checking whether it is your vault
+        de: Nachsehen, ob es dein Tresor ist
+      nothing_changes:
+        en: Nothing is changed by that.
+        de: Geändert wird dabei nichts.
+      # Somebody has saved it since the page before.
+      again:
+        en: The file has just changed, so FerrisPass has looked again.
+        de: Die Datei hat sich gerade geändert. FerrisPass hat noch einmal nachgesehen.
+    same:
+      title:
+        en: This vault is there already
+        de: Dieser Tresor liegt schon dort
+      text:
+        en: You may have set up sync on another Mac. FerrisPass has not changed anything yet.
+        de: Vielleicht hast du den Abgleich auf einem anderen Mac eingerichtet. FerrisPass hat noch nichts geändert.
+      chosen:
+        title:
+          en: This is your vault
+          de: Das ist dein Tresor
+        password:
+          en: It opens with the same master password. After the sync, both sides are the same.
+          de: Er geht mit demselben Master-Passwort auf. Nach dem Abgleich steht auf beiden Seiten dasselbe.
+        key_file:
+          en: It opens with the same key file. After the sync, both sides are the same.
+          de: Er geht mit derselben Schlüsseldatei auf. Nach dem Abgleich steht auf beiden Seiten dasselbe.
+      typed:
+        en: It opens with the password you have just typed. FerrisPass has not changed anything yet.
+        de: Er geht mit dem Passwort auf, das du eben eingetippt hast. FerrisPass hat noch nichts geändert.
+      entries:
+        one:
+          en: "%{count} entry"
+          de: "%{count} Eintrag"
+        other:
+          en: "%{count} entries"
+          de: "%{count} Einträge"
+      # `entries` is the line above, and `when` one of `vault_settings.when`.
+      saved:
+        en: "%{entries}, saved %{when}"
+        de: "%{entries}, gesichert %{when}"
+      sync:
+        en: Sync with this copy
+        de: Mit dieser Kopie abgleichen
+      sync_chosen:
+        en: Sync with this file
+        de: Damit abgleichen
+      both:
+        en: Anything on only one side will be on both.
+        de: Was nur auf einer Seite steht, hast du danach auf beiden.
+      # After somebody has typed the password of the file.
+      new_password:
+        en: The master password from here then applies there too, and your other Macs will need it.
+        de: Danach gilt auch dort das Master-Passwort von hier. Deine anderen Macs brauchen es dann ebenfalls.
+      new_key_file:
+        en: Your key file then opens it there too, without a password, and your other Macs will need it.
+        de: Danach geht er auch dort mit deiner Schlüsseldatei auf, ohne Passwort. Deine anderen Macs brauchen sie dann ebenfalls.
+      # After "msg.concurrent_change".
+      deleted:
+        en: What was deleted for good on one side is then gone on the other one too.
+        de: Was auf einer Seite endgültig gelöscht wurde, ist danach auch auf der anderen weg.
+    # What opens the vault here does not open the file.
+    closed:
+      text:
+        password:
+          en: There already is a “%{file}” in %{place} that your master password does not open. It may be this vault with an older or newer one.
+          de: In %{place} liegt schon eine „%{file}“, die dein Master-Passwort nicht öffnet. Vielleicht ist es dieser Tresor mit einem älteren oder neueren.
+        both:
+          en: There already is a “%{file}” in %{place} that your master password and your key file do not open. It may be this vault with an older or newer password.
+          de: In %{place} liegt schon eine „%{file}“, die dein Master-Passwort und deine Schlüsseldatei nicht öffnen. Vielleicht ist es dieser Tresor mit einem älteren oder neueren Passwort.
+        key_file:
+          en: There already is a “%{file}” in %{place} that your key file does not open. It may be this vault with a master password.
+          de: In %{place} liegt schon eine „%{file}“, die deine Schlüsseldatei nicht öffnet. Vielleicht ist es dieser Tresor mit einem Master-Passwort.
+      chosen:
+        title:
+          en: This file does not open
+          de: Diese Datei geht nicht auf
+        password:
+          en: “%{file}” has a different master password than your vault here. Maybe you mixed up the files. Nothing has been changed.
+          de: „%{file}“ hat ein anderes Master-Passwort als dein Tresor hier. Vielleicht hast du sie verwechselt. Geändert wurde nichts.
+        both:
+          en: “%{file}” does not open with your master password and your key file. Maybe you mixed up the files. Nothing has been changed.
+          de: „%{file}“ geht mit deinem Master-Passwort und deiner Schlüsseldatei nicht auf. Vielleicht hast du sie verwechselt. Geändert wurde nichts.
+        key_file:
+          en: “%{file}” does not open with your key file. Maybe you mixed up the files. Nothing has been changed.
+          de: „%{file}“ geht mit deiner Schlüsseldatei nicht auf. Vielleicht hast du sie verwechselt. Geändert wurde nichts.
+        # Under the field.
+        what_for:
+          en: If it is this vault after all, with an older or newer password, type that one here.
+          de: Ist es doch dieser Tresor mit einem älteren oder neueren Passwort, tipp das hier ein.
+      # The label of the field.
+      label:
+        en: Master password of the file there
+        de: Master-Passwort der Datei dort
+      what_for:
+        en: FerrisPass uses it to check whether it is the same vault. Nothing is changed by that.
+        de: FerrisPass sieht damit nach, ob es derselbe Tresor ist. Geändert wird dabei nichts.
+      check:
+        en: Check
+        de: Nachsehen
+      wrong:
+        en: It does not open with that.
+        de: Damit geht sie nicht auf.
+      wrong_key_file:
+        en: Your key file does not fit this file.
+        de: Deine Schlüsseldatei passt nicht zu dieser Datei.
+      wrong_vault:
+        en: That opens it, but it is a different vault.
+        de: Damit geht sie auf, ist aber ein anderer Tresor.
+      wrong_vault_unchanged:
+        en: That opens it, but it is a different vault. Nothing has been changed.
+        de: Damit geht sie auf, ist aber ein anderer Tresor. Geändert wurde nichts.
+    # It cannot be this vault, or nobody can tell.
+    not_this:
+      title:
+        en: This file does not fit
+        de: Diese Datei passt nicht
+      other_vault:
+        password:
+          en: “%{file}” opens with the same master password, but it is a different vault. Nothing has been changed.
+          de: „%{file}“ geht mit demselben Master-Passwort auf, ist aber ein anderer Tresor. Geändert wurde nichts.
+        key_file:
+          en: “%{file}” opens with the same key file, but it is a different vault. Nothing has been changed.
+          de: „%{file}“ geht mit derselben Schlüsseldatei auf, ist aber ein anderer Tresor. Geändert wurde nichts.
+      belongs_to:
+        en: “%{file}” already belongs to the vault “%{vault}” on this Mac. Nothing has been changed.
+        de: „%{file}“ gehört auf diesem Mac schon zum Tresor „%{vault}“. Geändert wurde nichts.
+      not_readable:
+        en: “%{file}” in %{place} cannot be read. Your vault here is fine and unchanged.
+        de: „%{file}“ in %{place} lässt sich nicht lesen. Dein Tresor hier ist in Ordnung und unverändert.
+      too_large:
+        en: “%{file}” is larger than 250 MB. FerrisPass does not sync vaults of that size. Nothing has been changed.
+        de: „%{file}“ ist größer als 250 MB. So große Tresore gleicht FerrisPass nicht ab. Geändert wurde nichts.
+      too_long:
+        en: Opening “%{file}” takes unusually much memory or time, so FerrisPass does not check it here. Nothing has been changed.
+        de: „%{file}“ zu öffnen braucht ungewöhnlich viel Speicher oder Zeit. Deshalb sieht FerrisPass hier nicht nach. Geändert wurde nichts.
+      another_file:
+        en: Choose another file
+        de: Andere Datei wählen
+    # Nobody could look.
+    stopped:
+      text:
+        en: FerrisPass could not take a look at the file.
+        de: FerrisPass konnte nicht in die Datei sehen.
+      gone:
+        title:
+          en: The file is no longer there
+          de: Die Datei liegt nicht mehr dort
+        text:
+          en: Somebody has moved, renamed or deleted it.
+          de: Jemand hat sie verschoben, umbenannt oder gelöscht.
+    # Both are put together.
+    joining:
+      compare:
+        en: Comparing both sides
+        de: Beide Seiten vergleichen
+      here:
+        en: Saving on this Mac
+        de: Auf diesem Mac sichern
+      icloud:
+        en: Saving in iCloud Drive
+        de: In iCloud Drive sichern
+      onedrive:
+        en: Uploading to OneDrive
+        de: Zu OneDrive hochladen
+      cancel:
+        en: If you cancel while it compares, everything stays as it is, here and there.
+        de: Brichst du beim Vergleichen ab, bleibt alles, wie es ist, hier und dort.
+      uploads:
+        en: You already have here what came from there. You can close the window, FerrisPass goes on uploading.
+        de: Was von dort kam, hast du hier schon. Du kannst das Fenster schließen, FerrisPass lädt trotzdem weiter hoch.
+    # Something was changed on both sides.
+    decide:
+      title:
+        en: Only you can decide this
+        de: Das kannst nur du entscheiden
+      text:
+        one:
+          en: "%{count} decision is open. Until you decide, everything stays as it is, here and there."
+          de: "%{count} Entscheidung ist offen. Bis dahin bleibt alles, wie es ist, hier und dort."
+        other:
+          en: "%{count} decisions are open. Until you decide, everything stays as it is, here and there."
+          de: "%{count} Entscheidungen sind offen. Bis dahin bleibt alles, wie es ist, hier und dort."
+      # `page` is "differences.name".
+      where:
+        en: You find them in the main window under “%{page}”. After that, the sync goes on by itself.
+        de: Du findest sie im Hauptfenster unter „%{page}“. Danach geht der Abgleich von selbst weiter.
+    # Both are the same.
+    done:
+      from_there:
+        en: From there
+        de: Von dort
+      came:
+        one:
+          en: "%{count} entry is new or changed."
+          de: "%{count} Eintrag ist neu oder geändert."
+        other:
+          en: "%{count} entries are new or changed."
+          de: "%{count} Einträge sind neu oder geändert."
+      need_password:
+        en: Need the master password from here now.
+        de: Brauchen jetzt das Master-Passwort von hier.
+      need_key_file:
+        en: Need your key file now, and no password.
+        de: Brauchen jetzt deine Schlüsseldatei und kein Passwort.
+    # The two are tied, and the first sync has stopped.
+    late:
+      read_only:
+        en: This account may only read the file there. You already have what came from there. Your changes get there once it is allowed to change the file too.
+        de: Dieses Konto darf die Datei dort nur lesen. Was von dort kam, hast du schon. Deine Änderungen kommen erst hin, wenn es sie auch ändern darf.
+      no_room:
+        en: There is no room left there. You already have what came from there. Your changes are still missing there.
+        de: Dort fehlt Platz. Was von dort kam, hast du schon. Deine Änderungen fehlen dort noch.
+  # The pages to choose a file in OneDrive for a vault that is on this Mac. Most of
+  # their words are from "join".
+  which:
+    link:
+      title:
+        en: Which file is it?
+        de: Welche Datei ist es?
+      text:
+        en: Paste the link to the file of this vault. Its menu in the browser offers “Copy link” for that.
+        de: Füg den Link zur Datei dieses Tresors ein. Im Browser bietet ihr Menü dafür „Link kopieren“ an.
+      without:
+        en: Search without a link
+        de: Ohne Link suchen
+    # Under the list.
+    next:
+      en: Next, FerrisPass checks whether it is the same vault as here. Nothing is changed by that.
+      de: FerrisPass sieht als Nächstes nach, ob es derselbe Tresor ist wie hier. Geändert wird dabei nichts.
+    none:
+      en: Microsoft sometimes needs a while to find new files. With a link to the file it works right away.
+      de: Neue Dateien findet Microsoft manchmal erst nach einer Weile. Mit einem Link zur Datei geht es sofort.
   # While it is made. The two steps are read out one after the other.
   doing:
     title:

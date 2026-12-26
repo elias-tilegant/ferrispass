@@ -26,12 +26,21 @@ fn tells(app: &copies::Bench, cx: &mut TestAppContext) {
 type Ends = (About, fn(&mut TestAppContext), At);
 
 /// The pages that say how a vault gets to another Mac.
-const LAST_PAGES: [Ends; 3] = [
+const LAST_PAGES: [Ends; 4] = [
     (About::Elsewhere, |_| {}, At::Elsewhere),
     (
         About::Copy,
         |cx| shows_a_copy(CopyPage::Done, cx),
         At::Copy(CopyPage::Done),
+    ),
+    (
+        About::Copy,
+        |cx| {
+            let pages = files::tests::every_page(Cloud::ICloudDrive, false, "Haus");
+            let is_it = |there: &There| there.page() == TherePage::Done;
+            shows_a_file(pages.into_iter().find(is_it).unwrap(), "Haus", cx);
+        },
+        At::There(TherePage::Done),
     ),
     (
         About::SignInAgain,

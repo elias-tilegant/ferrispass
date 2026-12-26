@@ -16,6 +16,7 @@ use gpui::{px, size};
 use super::*;
 use crate::app::connect::{again, copy};
 use crate::app::settings::{TextSize, ThemeChoice};
+use crate::app::start::join::tests as joins;
 use crate::i18n::Language;
 use crate::i18n::shown_in::with as speaking;
 use crate::sync::config::{SyncConfig, SyncProvider};
@@ -101,6 +102,8 @@ fn has_room(cx: &mut TestAppContext, what: &str) {
 fn facts(at: At, key_file: bool) -> Facts {
     let has_a_copy = match at {
         At::Copy(page) => matches!(page, CopyPage::Done | CopyPage::Late | CopyPage::Syncing),
+        At::There(page) => page.is_tied(),
+        At::Which(_) => false,
         At::Again(_) | At::Elsewhere => true,
     };
     let address = format!("https://nordhafen-my.sharepoint.com/personal/a/Documents/{LONG}.kdbx");
@@ -128,6 +131,9 @@ fn facts(at: At, key_file: bool) -> Facts {
 
 /// Shows the page there is now with those names, and looks at it.
 fn looks_at(cx: &mut TestAppContext, what: &str) {
+    // A page that says that FerrisPass looks comes a moment later.
+    cx.executor().advance_clock(SOON);
+    cx.run_until_parked();
     for key_file in [false, true] {
         with(cx, |view, _, cx| {
             view.facts = Some(facts(view.at, key_file));
@@ -149,6 +155,10 @@ fn every_page_of_a_copy_has_room(cx: &mut TestAppContext) {
     in_both_languages(|| {
         let mut cx = cx.clone();
         for copy in copy::tests::every_page(LONG) {
+            // The window has turned to the file that has the name.
+            if copy.page() == CopyPage::Taken {
+                continue;
+            }
             let what = format!("{:?} {:?}", copy.page(), copy.cloud());
             with(&mut cx, |view, _, cx| {
                 let Steps::Copy(service) = &view.steps else {
@@ -172,6 +182,46 @@ fn every_page_of_a_copy_has_room(cx: &mut TestAppContext) {
         "Done OneDrive, key file false in a window of 531 by 669",
         "Done OneDrive, key file false in a window of 460 by 530",
     ]);
+    app.end();
+}
+
+#[gpui::test]
+fn every_page_about_a_file_that_is_there_has_room(cx: &mut TestAppContext) {
+    let app = haus("room-there", cx);
+    let files = [
+        (Cloud::ICloudDrive, false),
+        (Cloud::OneDrive, false),
+        (Cloud::OneDrive, true),
+    ];
+    in_both_languages(|| {
+        let mut cx = cx.clone();
+        for (cloud, is_chosen) in files {
+            for (n, there) in files::tests::every_page(cloud, is_chosen, LONG)
+                .into_iter()
+                .enumerate()
+            {
+                let what = format!("{n} {:?} {cloud:?} {is_chosen}", there.page());
+                shows_a_file(there, LONG, &mut cx);
+                looks_at(&mut cx, &what);
+            }
+        }
+    });
+    all_tell_that_they_go_on_but(&[]);
+    app.end();
+}
+
+#[gpui::test]
+fn every_page_for_choosing_a_file_has_room(cx: &mut TestAppContext) {
+    let app = haus("room-which", cx);
+    in_both_languages(|| {
+        let mut cx = cx.clone();
+        for (n, join) in joins::every_page_to_choose(LONG).into_iter().enumerate() {
+            let what = format!("{n} {:?}", join.page());
+            shows_a_choice(join, LONG, &mut cx);
+            looks_at(&mut cx, &what);
+        }
+    });
+    all_tell_that_they_go_on_but(&[]);
     app.end();
 }
 

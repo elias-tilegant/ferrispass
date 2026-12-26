@@ -20,19 +20,20 @@ pub mod unlock;
 pub use recents::{RecentEntry, RecentsError};
 pub(crate) use search::match_groups;
 pub use settings::AppSettings;
-pub(crate) use state::Held;
 pub use state::differences;
 pub use state::read;
 pub use state::{
     About, AnotherConnects, AppState, BiometricAttempt, BiometricLaunch, ConflictState,
     ConnectFlow, CopyValueKind, EditorDiscard, EditorSave, EditorState, EntryInVault,
     FaviconDownloadStatus, FileState, HealthStamp, HideError, InTheWay, LibrarySelection, Notice,
-    OpenVaultId, Overlay, PasswordChange, PasswordRefused, PreviousCopy, RemovalRefused,
-    SaveStatus, ShownEntry, SignInAfterwards, StoredForVault, SyncActivity, SyncBinding,
-    SyncFailure, SyncNeeds, SyncOverview, SyncQuestion, SyncStage, SyncStatus, SyncTone,
-    SyncTrouble, TouchIdAfterwards, TouchIdRefused, UnlockPrompt, UnlockedVault, VaultBrowserModel,
-    VaultHealth, VaultIcons, VaultPasswords, VaultStatus, VaultSummary, VaultSync, VaultToCheck,
+    OpenVaultId, Overlay, PasswordChange, PasswordRefused, PreviousCopy, PutTogether,
+    RemovalRefused, SaveStatus, ShownEntry, SignInAfterwards, StoredForVault, SyncActivity,
+    SyncBinding, SyncFailure, SyncNeeds, SyncOverview, SyncQuestion, SyncStage, SyncStatus,
+    SyncTone, SyncTrouble, TouchIdAfterwards, TouchIdRefused, UnlockPrompt, UnlockedVault,
+    VaultBrowserModel, VaultHealth, VaultIcons, VaultPasswords, VaultStatus, VaultSummary,
+    VaultSync, VaultToCheck, Version,
 };
+pub(crate) use state::{FileAt, Held};
 pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 
 use crate::ui::AppShell;
