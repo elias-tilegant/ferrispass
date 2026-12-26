@@ -1114,7 +1114,6 @@ mod tests {
         assert_eq!(saved(&another_vault), LastExchange::default());
     }
 
-    /// An id that was noted meanwhile ends no relationship, another one does.
     /// Whoever syncs has read the settings before that, and Microsoft can have said
     /// since who gets to the file.
     #[test]
@@ -1140,6 +1139,7 @@ mod tests {
         }
     }
 
+    /// An id that was noted meanwhile ends no relationship, another one does.
     #[test]
     fn another_account_is_another_relationship() {
         let vault = |id: &str, address: &str| SyncConfig {
