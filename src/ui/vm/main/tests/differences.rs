@@ -404,7 +404,7 @@ fn two_passwords_are_the_usual_case() {
             all(&asks.why),
             format!(
                 "Heute geändert: hier um {here}, in iCloud Drive um {there}. \
-                 Das spätere muss nicht das richtige sein."
+                 Die spätere Änderung muss nicht die richtige sein."
             )
         );
         assert_eq!(
@@ -1467,7 +1467,7 @@ fn a_heading_counts_the_settings() {
     in_german(|| {
         counted(["Zwei", "Drei", "Vier", "Fünf", "Sechs", "Sieben"]);
         let heading = page(&settings(true), &around()).what;
-        assert_eq!(heading, "Zwei Einstellungen sind verschieden");
+        assert_eq!(heading, "Zwei Einstellungen unterscheiden sich");
     });
 }
 

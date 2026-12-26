@@ -1271,6 +1271,7 @@ impl SyncState {
 pub struct SyncLine {
     press: Press,
     state: SyncState,
+    short: Option<SharedString>,
     open: bool,
     measured: Option<Measured>,
 }
@@ -1281,9 +1282,18 @@ impl SyncLine {
         Self {
             press: Press::new(id, words),
             state,
+            short: None,
             open: false,
             measured: None,
         }
+    }
+
+    /// What the line says where the whole words have no room, which the
+    /// tooltip and VoiceOver still have. Some words are short enough in one
+    /// language and not in the other.
+    pub fn or_short(mut self, words: Option<SharedString>) -> Self {
+        self.short = words.filter(|words| *words != self.press.name);
+        self
     }
 
     /// Keeps in `at` where the line is, for what hangs over it.
@@ -1370,11 +1380,17 @@ impl RenderOnce for SyncLine {
             .when(pressable, |this| this.hover(move |style| style.bg(hover)))
             .children(self.measured.map(measure))
             .child(glyph(self.state.glyph(), IconSize::Standard16).text_color(ink))
-            .child(
-                FadingName::new(words, surface)
-                    .hover("fp-sync-line", hover)
-                    .fill(),
-            );
+            .map(|this| match self.short {
+                Some(short) => {
+                    let line = u(TextStyle::Callout.line_height());
+                    this.child(Fitting::new([words, short], line).saying_less())
+                }
+                None => this.child(
+                    FadingName::new(words, surface)
+                        .hover("fp-sync-line", hover)
+                        .fill(),
+                ),
+            });
         if !pressable {
             // While it syncs there is nothing to press, so it is a line of
             // text: no hand, no surface under the pointer, no stop for Tab.
@@ -2289,6 +2305,31 @@ mod tests {
         let line = cx.debug_bounds("fp-sync-line").expect("the line");
         cx.simulate_click(line.center(), Modifiers::default());
         assert_eq!(runs.get(), 3);
+    }
+
+    /// Without room for all of it the line says less. The tooltip and
+    /// VoiceOver have the whole words.
+    #[gpui::test]
+    fn the_line_of_the_sync_says_less_without_room(cx: &mut TestAppContext) {
+        const WORDS: [&str; 2] = ["Up to date, 10:20", "Up to date"];
+        for (wide, whole) in [(200., true), (130., false)] {
+            let line = move || {
+                let line = SyncLine::new("sync", SyncState::UpToDate, WORDS[0]);
+                let line = line.or_short(Some(WORDS[1].into()));
+                div().flex().w(px(wide)).child(line).into_any_element()
+            };
+            let said = heard::of(cx, move |_, _| line());
+            assert_eq!(said[0].value, WORDS[0]);
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(13.));
+                line()
+            });
+            let shown = cx.debug_bounds("fp-wording-0");
+            assert_eq!(shown.is_some(), whole, "{wide}");
+            let words = shown.or(cx.debug_bounds("fp-wording-last"));
+            let at = words.expect("the words").center();
+            assert_eq!(heard::tooltip_at(cx, at).is_none(), whole, "{wide}");
+        }
     }
 
     /// The head of a group that is too long fades with a tooltip, two groups

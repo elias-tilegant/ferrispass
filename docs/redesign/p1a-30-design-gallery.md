@@ -89,7 +89,7 @@ rust_i18n::set_locale(language.code());
 
 Increased contrast comes from the mode the gallery shows, not from macOS. `ds::init` at start still reads the macOS accessibility settings once, as it does in the app, and the gallery's own appearance replaces them before the first frame. Nothing is written back, so macOS and the app's settings stay as they are.
 
-The language goes to rust-i18n directly. The app shows English only for now (`GERMAN_ENABLED` is off in `src/i18n/mod.rs`), but `tr!` reads whatever language rust-i18n has, so the gallery shows the German texts without a change in `src/i18n`. The placeholder of the text field that shows one, which the Kit's input keeps as it was given, is set again on every switch.
+The language goes to rust-i18n directly. `tr!` reads whatever language rust-i18n has, so the gallery shows either language, whatever the Mac is set to. The placeholder of the text field that shows one, which the Kit's input keeps as it was given, is set again on every switch.
 
 After a change the window draws again in the new tokens and the new language. The Kit sets the window's rem size from the text size on the next frame, and the components lay out in rems, so everything grows to 15 points and back.
 

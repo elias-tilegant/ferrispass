@@ -313,7 +313,10 @@ fn a_look_says_nothing_while_a_save_runs(cx: &mut TestAppContext) {
 
         // What was started ends all the same, and what no longer holds is not said.
         let there = onedrive.etag();
-        for before in [SyncStatus::Syncing, SyncStatus::Failed(SyncFailure::Other)] {
+        for before in [
+            SyncStatus::Syncing,
+            SyncStatus::Failed(SyncFailure::Other.into()),
+        ] {
             reader.act(cx, |state, cx| {
                 let session = state.sync_session_for(&reader.vault).unwrap();
                 state.sync_status = before;

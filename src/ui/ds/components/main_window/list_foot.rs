@@ -7,8 +7,8 @@ use gpui::{
 };
 
 use super::list_head::{ListHead, TEXT_EDGE};
-use super::name::wrapped;
 use super::nodes::spoken;
+use super::prose::prose;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -59,7 +59,7 @@ impl RenderOnce for ListFoot {
         .border_color(colors.border_separator.hsla)
         .text_style(TextStyle::Callout)
         .text_color(colors.text_secondary.hsla)
-        .child(wrapped(self.words))
+        .child(prose(self.words))
     }
 }
 
@@ -104,17 +104,23 @@ mod tests {
     fn its_height_is_known_before(cx: &mut TestAppContext) {
         let long = "Until you decide, your changes are not in the file, and nothing that was \
                     changed somewhere else arrives here.";
+        let number = "Move 3 plants into their place";
         for size in [TextSize::Standard, TextSize::Large].map(text_size_points) {
-            for words in ["Short", long] {
+            for (words, wide) in [
+                ("Short", 300.),
+                (long, 300.),
+                (number, 120.),
+                (number, 130.),
+            ] {
                 let cx = probe::window(cx, move |window, _| {
                     window.set_rem_size(px(size));
-                    let list = div().w(px(300.)).child(ListFoot::new("foot", words));
+                    let list = div().w(px(wide)).child(ListFoot::new("foot", words));
                     list.into_any_element()
                 });
                 let known =
-                    cx.update(|window, _| ListFoot::height(&words.into(), px(300.), window));
+                    cx.update(|window, _| ListFoot::height(&words.into(), px(wide), window));
                 let foot = cx.debug_bounds("fp-list-foot").expect("the sentence");
-                assert!((foot.size.height - known).abs() < px(0.5));
+                assert!((foot.size.height - known).abs() < px(0.5), "{words} {wide}");
             }
         }
     }

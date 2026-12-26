@@ -9,8 +9,10 @@ use keepass::db::{
     CustomDataItem, CustomDataValue, Database, Entry, EntryId, History, Times, Value, fields,
 };
 
+use crate::keepass::document::ensure_recycle_bin;
 use crate::keepass::history;
 
+use super::deleted::{self, Record};
 use super::{Answers, Known, Resolutions, Side, apply, apply_picks, compare, diff};
 
 const ENTRIES: usize = 5_000;
@@ -149,6 +151,61 @@ fn a_large_vault_is_compared_while_an_answer_waits() {
         let times = (0..7).map(|_| {
             let started = Instant::now();
             assert!(compare(&here, there, known).needs_a_decision());
+            started.elapsed()
+        });
+        eprintln!("{name}: compare {:?}", median(times.collect()));
+    }
+}
+
+/// 500 of them lie in the trash, and the other device has emptied it. The
+/// versions of each are held against what the deletion knew.
+#[test]
+#[ignore = "a measurement, for a release build"]
+fn a_large_vault_is_compared_after_the_trash_was_emptied() {
+    let start = Times::now() - TimeDelta::days(30);
+    let (mut base, ids) = vault(start);
+    let bin = ensure_recycle_bin(&mut base);
+    let thrown = &ids[..500];
+    for (id, password) in thrown.iter().zip(0..) {
+        let mut entry = base.entry_mut(*id).expect("the entry");
+        history::archive(&mut entry);
+        entry.set_protected(fields::PASSWORD, format!("in the trash {password}"));
+        entry.move_to(bin).expect("the trash");
+        let at = Some(start + TimeDelta::days(1));
+        entry.times.last_modification = at;
+        entry.times.location_changed = at;
+    }
+    let mut emptied = base.clone();
+    let at = start + TimeDelta::days(2);
+    for id in thrown {
+        let entry = emptied.entry(*id).expect("the entry");
+        let record = Record::of_entry(&entry, at);
+        history::delete(emptied.entry_mut(*id).expect("the entry"));
+        emptied.deleted_objects.insert(id.uuid(), Some(at));
+        deleted::note(&mut emptied, [(id.uuid(), record)]);
+    }
+    // One more password in each, that the deletion has never heard of.
+    let mut unheard_of = base.clone();
+    for id in thrown {
+        let mut entry = unheard_of.entry_mut(*id).expect("the entry");
+        let versions = entry.history.take().expect("the versions");
+        let mut versions = versions.get_entries().clone();
+        let mut one = versions.last().expect("a version").clone();
+        one.set_protected(fields::PASSWORD, "never sent");
+        let time = &mut one.times.last_modification;
+        *time = time.map(|time| time + TimeDelta::minutes(1));
+        versions.push(one);
+        entry.history = Some(history::history_of(versions));
+    }
+    history::put_in_order(&mut unheard_of);
+    for (name, here, there) in [
+        ("nobody has emptied it", &base, &base),
+        ("emptied there", &base, &emptied),
+        ("and something unheard of here", &unheard_of, &emptied),
+    ] {
+        let times = (0..15).map(|_| {
+            let started = Instant::now();
+            assert!(!diff(here, there).needs_a_decision());
             started.elapsed()
         });
         eprintln!("{name}: compare {:?}", median(times.collect()));

@@ -31,6 +31,7 @@ mod menu_bar;
 mod menus;
 mod much;
 mod no_entry;
+mod not_synced;
 mod one_thing;
 mod other_commands;
 mod pages;

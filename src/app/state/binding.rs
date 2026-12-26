@@ -174,7 +174,7 @@ impl AppState {
                     repaint: self.route_sync_status_for_session(
                         path,
                         session,
-                        SyncStatus::Failed(SyncFailure::of(&error)),
+                        SyncStatus::Failed((&error).into()),
                     ),
                 }
             }
@@ -266,7 +266,7 @@ impl AppState {
         }
         match error {
             ServiceError::Auth(AuthError::InvalidGrant(_)) => SyncStatus::Reconnect,
-            error => SyncStatus::Failed(SyncFailure::of(&error)),
+            error => SyncStatus::Failed((&error).into()),
         }
     }
 

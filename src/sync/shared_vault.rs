@@ -64,7 +64,7 @@ pub(super) fn is_unknown_tenant(error: &AuthError) -> bool {
     matches!(error, AuthError::Server(said) if number_in(said) == Some(90002))
 }
 
-fn number_in(said: &str) -> Option<u32> {
+pub(super) fn number_in(said: &str) -> Option<u32> {
     let (_, rest) = said.split_once("AADSTS")?;
     let digits = rest.find(|c: char| !c.is_ascii_digit());
     rest[..digits.unwrap_or(rest.len())].parse().ok()

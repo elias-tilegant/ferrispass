@@ -190,11 +190,14 @@ fn every_catalogue_is_watched() {
 // --------------------------------------------------------------- lookups --
 
 #[test]
-fn tr_reads_english_while_german_is_off() {
-    init();
-    assert_eq!(tr!("common.cancel"), "Cancel");
-    // The German is there, just not shown.
-    assert_eq!(text_in(Language::German, "common.cancel", &[]), "Abbrechen");
+fn tr_reads_the_language_that_is_shown() {
+    for (language, cancel) in [
+        (Language::English, "Cancel"),
+        (Language::German, "Abbrechen"),
+    ] {
+        shown_in::with(language, || assert_eq!(tr!("common.cancel"), cancel));
+        assert_eq!(text_in(language, "common.cancel", &[]), cancel);
+    }
     assert_eq!(text_in(Language::English, "common.why", &[]), "Why?");
 }
 
@@ -243,23 +246,12 @@ fn one_is_singular_everything_else_plural() {
 // -------------------------------------------------------------- language --
 
 #[test]
-fn german_needs_the_switch_and_macos() {
-    for asked in Language::ALL {
-        // Switched off, every answer from macOS gives English.
-        assert_eq!(choose(false, asked), Language::English, "{asked:?}");
-        // Switched on, the UI follows macOS.
-        assert_eq!(choose(true, asked), asked, "{asked:?}");
-    }
-}
-
-#[test]
-fn the_ui_is_english_while_german_is_off() {
+fn the_tests_are_english_on_every_mac() {
+    // All of them share one locale. A Mac set to German must not change it.
     init();
-    if !GERMAN_ENABLED {
-        assert_eq!(ui_language(), Language::English);
-        assert_eq!(&*rust_i18n::locale(), "en");
-        assert_eq!(current_language(), Language::English);
-    }
+    assert_eq!(ui_language(), Language::English);
+    assert_eq!(&*rust_i18n::locale(), "en");
+    assert_eq!(current_language(), Language::English);
 }
 
 #[test]
@@ -967,7 +959,7 @@ fn the_scan_sees_through_spacing_and_renames() {
     for source in [
         "use crate::i18n::{fmt, Language};",
         "use crate::i18n::fmt::integer;",
-        "let german = crate::i18n::GERMAN_ENABLED;",
+        "let shown = crate::i18n::current_language();",
         "let a = tr!(\"x\"); // i18n::text(\"y\", &[])",
     ] {
         assert!(lookups_past_the_scan("f.rs", source).is_empty(), "{source}");
@@ -2431,32 +2423,32 @@ fn lproj_folders() -> Vec<String> {
     folders
 }
 
+/// With a folder for a language, macOS shows its own texts for the app in it,
+/// such as the Touch ID prompt. With the language in the list, it offers it in
+/// the settings of the app. Both have to be the languages of the app itself.
 #[test]
-fn german_bundle_texts_wait_for_german() {
-    // With a de.lproj in the bundle, macOS would show its own texts for the
-    // app (the Touch ID prompt, system panels) in German while the app is
-    // still English. So de.lproj ships together with the app's German.
-    let expected: &[&str] = if GERMAN_ENABLED {
-        &["de.lproj", "en.lproj"]
-    } else {
-        &["en.lproj"]
-    };
-    assert_eq!(
-        lproj_folders(),
-        expected,
-        "bundle/macos holds exactly the .lproj folders of the languages the app shows"
-    );
+fn the_bundle_speaks_the_languages_of_the_app() {
+    let codes = Language::ALL.map(Language::code);
+    let folders: BTreeSet<String> = lproj_folders().into_iter().collect();
+    let expected = codes.map(|code| format!("{code}.lproj"));
+    assert_eq!(folders, BTreeSet::from(expected), "in bundle/macos");
     let plist =
         fs::read_to_string(root().join("bundle/macos/Info.plist")).expect("read Info.plist");
     assert_eq!(
         plist_string(&plist, "CFBundleDevelopmentRegion").as_deref(),
         Some("en")
     );
-    assert_eq!(
-        plist.contains("<key>CFBundleLocalizations</key>"),
-        GERMAN_ENABLED,
-        "Info.plist offers German in the per-app language setting only once the app speaks it"
-    );
+    let offered = Regex::new(r"(?s)<key>CFBundleLocalizations</key>\s*<array>(.*?)</array>")
+        .expect("array pattern")
+        .captures(&plist)
+        .map(|found| found[1].to_string())
+        .expect("Info.plist lists its languages");
+    let offered: Vec<&str> = offered
+        .split("<string>")
+        .skip(1)
+        .filter_map(|rest| rest.split("</string>").next())
+        .collect();
+    assert_eq!(offered, codes);
 }
 
 #[test]

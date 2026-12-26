@@ -16,11 +16,11 @@ use gpui::{
 use super::folders::KeysAt;
 use super::on_screen::{Drawn, TheKeys, ThePlaces};
 use super::{MainView, on};
-use crate::app::SyncQuestion;
 use crate::app::actions::{
     InstallUpdate, MainToggleSidebar, OpenSyncSettings, RestartToUpdate, SaveVault, SyncNow,
 };
 use crate::app::read::VaultStanding;
+use crate::app::{SyncFailure, SyncQuestion};
 use crate::news::About;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
@@ -294,7 +294,7 @@ impl MainView {
     fn sync_press(state: SyncState) -> Option<SyncPress> {
         Some(match state {
             SyncState::Silent | SyncState::Running | SyncState::Saving => return None,
-            SyncState::UpToDate(_) | SyncState::Offline | SyncState::Failed => {
+            SyncState::UpToDate(_) | SyncState::Offline | SyncState::Failed(SyncFailure::Other) => {
                 |_, _, window, cx| window.dispatch_action(Box::new(SyncNow), cx)
             }
             SyncState::SignInNeeded => Self::sign_in_at_the_foot,
@@ -305,8 +305,10 @@ impl MainView {
                 }
             },
             // The settings of the vault have the question and its answers, and
-            // say what the sync waits for.
-            SyncState::Asks(_) | SyncState::Waiting => {
+            // say what the sync waits for. Where it failed for a reason with a
+            // name, another try comes too early or finds the same again, and they
+            // say what helps.
+            SyncState::Asks(_) | SyncState::Waiting | SyncState::Failed(_) => {
                 |_, _, window, cx| window.dispatch_action(Box::new(OpenSyncSettings), cx)
             }
         })
@@ -664,12 +666,13 @@ impl Render for SidebarPane {
                 SyncState::SignInNeeded => Mark::SignInNeeded,
                 SyncState::Asks(SyncQuestion::Cost { .. }) => Mark::DecisionNeeded,
                 SyncState::Offline
-                | SyncState::Failed
+                | SyncState::Failed(_)
                 | SyncState::Asks(SyncQuestion::OtherPassword) => Mark::Offline,
                 SyncState::Waiting | SyncState::Undecided => Mark::Waiting,
                 SyncState::NotSaved => Mark::NotSaved,
             };
-            let mut line = SyncLine::new("main-sync", mark, words.clone());
+            let line = SyncLine::new("main-sync", mark, words.clone());
+            let mut line = line.or_short(vm.sync.in_short());
             if let Some(press) = MainView::sync_press(vm.sync) {
                 line = line.on_click(on(&this, move |main, click: &ClickEvent, window, cx| {
                     press(main, click, window, cx);
