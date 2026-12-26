@@ -1289,9 +1289,10 @@ impl SyncLine {
     }
 
     /// What the line says where the whole words have no room, which the
-    /// tooltip and VoiceOver still have.
+    /// tooltip and VoiceOver still have. Some words are short enough in one
+    /// language and not in the other.
     pub fn or_short(mut self, words: Option<SharedString>) -> Self {
-        self.short = words;
+        self.short = words.filter(|words| *words != self.press.name);
         self
     }
 

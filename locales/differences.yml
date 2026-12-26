@@ -292,21 +292,21 @@ differences:
   why:
     edit_first:
       en: Decide this first. Editing opens right after.
-      de: Entscheide das zuerst. Danach öffnet sich das Bearbeiten.
+      de: Entscheide das zuerst. Danach kannst du den Eintrag bearbeiten.
     password_first:
       en: Decide this first. Then you can change the password.
       de: Entscheide das zuerst. Danach kannst du das Passwort ändern.
     # The same while other questions are open too.
     edit_after_all:
       en: Decide this first. Editing opens once everything is decided.
-      de: Entscheide das zuerst. Das Bearbeiten öffnet sich, sobald alles entschieden ist.
+      de: Entscheide das zuerst. Den Eintrag kannst du bearbeiten, sobald alles entschieden ist.
     password_after_all:
       en: Decide this first. You can change the password once everything is decided.
       de: Entscheide das zuerst. Das Passwort kannst du ändern, sobald alles entschieden ist.
     # The answer was about something that is another one by now.
     again:
       en: "%{on_first} it has changed once more. Your answer was for what was there before."
-      de: "%{on_first} hat es sich noch einmal geändert. Deine Antwort galt für das davor."
+      de: "%{on_first} gab es noch eine Änderung. Deine Antwort galt für den Stand davor."
     same_time:
       en: It was changed on both sides %{when}.
       de: Auf beiden Seiten %{when} geändert.
@@ -345,10 +345,10 @@ differences:
       de: Was neuer ist, weiß FerrisPass nicht.
     cannot_tell_folder:
       en: FerrisPass can’t tell which came last.
-      de: Was zuletzt war, weiß FerrisPass nicht.
+      de: Was zuletzt geschah, weiß FerrisPass nicht.
     later:
       en: The later one need not be the right one.
-      de: Das spätere muss nicht das richtige sein.
+      de: Die spätere Änderung muss nicht die richtige sein.
     deleted:
       en: "%{on_first} it was deleted forever %{when}."
       de: "%{on_first} %{when} endgültig gelöscht."
@@ -730,7 +730,7 @@ differences:
       de: Bleibt offen
     folder_open:
       en: The folder “%{name}”. Folders have no earlier versions, so FerrisPass asks about it on its own.
-      de: Der Ordner „%{name}“. Für Ordner gibt es keine frühere Version, deshalb fragt FerrisPass einzeln nach ihm.
+      de: Der Ordner „%{name}“. Für Ordner gibt es keine früheren Versionen, deshalb fragt FerrisPass danach einzeln.
     others_open:
       en: "%{names}. Not everything you don’t take there stays under “Earlier versions”, so FerrisPass asks separately."
       de: "%{names}. Dort bleibt nicht alles, was du nicht nimmst, unter „Frühere Versionen“. Deshalb fragt FerrisPass einzeln."
@@ -742,7 +742,7 @@ differences:
       de: Was du nicht nimmst, bleibt beim Eintrag unter „Frühere Versionen“.
     until_then:
       en: "%{saved} Until then you can change all of them."
-      de: "%{saved} Bis dahin kannst du alles ändern."
+      de: "%{saved} Bis dahin kannst du jede Antwort noch ändern."
     # With many entries, once the few secrets have their answers.
     rest:
       verb:

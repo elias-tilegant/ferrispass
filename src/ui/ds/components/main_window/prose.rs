@@ -73,8 +73,11 @@ fn line_in_company(line: &str) -> String {
     set
 }
 
+/// `12`, and also `5.012` or `5,012`, but not the `1.0` of a version.
 fn is_a_number(word: &str) -> bool {
-    !word.is_empty() && word.chars().all(|c| c.is_ascii_digit())
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    let mut groups = word.split(['.', ',']);
+    groups.next().is_some_and(digits) && groups.all(|group| group.len() == 3 && digits(group))
 }
 
 #[cfg(test)]
@@ -115,6 +118,14 @@ mod tests {
         );
         assert_eq!(set("Now and 5 other versions"), "Now and 5~other~versions");
         assert_eq!(set("In 12 days all is gone"), "In 12~days all is~gone");
+        assert_eq!(
+            set("Alle 5.012 Einträge sind da"),
+            "Alle 5.012~Einträge sind~da"
+        );
+        assert_eq!(
+            set("All 5,012 entries are there"),
+            "All 5,012~entries are~there"
+        );
         assert_eq!(set("Version 1.0 is here now"), "Version 1.0 is here~now");
         assert_eq!(
             set("Still 5 Donaudampfschifffahrtsgesellschaften there now"),
