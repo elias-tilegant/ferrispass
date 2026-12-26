@@ -320,10 +320,10 @@ fn an_answer_for_all_changes_no_other() {
     }
 }
 
-/// Others get the answers of a shared vault. With an account that may only read
-/// they stay on this Mac, and that can come out while the page is there.
+/// Others get the answers of a shared vault, and only of one. With an account that
+/// may only read they stay on this Mac. Both can come out while the page is there.
 #[test]
-fn nobody_else_gets_what_a_reader_answers() {
+fn a_page_says_who_gets_the_answers() {
     let names = ["Kino", "Mail"];
     for count in 1..=names.len() {
         let (mut window, vault) = one_vault("only reads", &["Buchladen"]);
@@ -345,6 +345,14 @@ fn nobody_else_gets_what_a_reader_answers() {
         assert!(is_for_everyone(&window), "{count}");
         let path = window.state.open_vault_path(vault).expect("it is open");
         let path = path.to_path_buf();
+        // Microsoft says who gets to the file after the unlock.
+        AppState::share_no_more_for_test(&path);
+        assert!(window.refresh().any(), "{count}");
+        assert!(!is_for_everyone(&window), "{count}");
+        AppState::share_for_test(&path);
+        assert!(window.refresh().any(), "{count}");
+        assert!(is_for_everyone(&window), "{count}");
+
         window.state.may_only_read_for_test(&path);
         assert!(window.refresh().any(), "{count}");
         assert!(!is_for_everyone(&window), "{count}");
