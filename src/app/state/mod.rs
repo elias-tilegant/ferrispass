@@ -14,7 +14,7 @@ use crate::biometric::{
 };
 use crate::domain::{VaultEntry, VaultSnapshot};
 use crate::keepass::limits::KdfCost;
-use crate::keepass::merge::{ConflictKind, ConflictReport, Side};
+use crate::keepass::merge::{ConflictReport, Side};
 use crate::keepass::{
     DecodedDatabase, Deleted, EditDone, EditOutcome, EntryDraft, KeyNumber, MutationError,
     OtpDisplay, PublishedBytes, SavePayload, VaultDocument,
@@ -79,7 +79,6 @@ mod updates;
 mod vault_page;
 mod versions;
 
-pub use changed_file::FileConflict;
 pub use editor::{EditorDiscard, EditorSave, EditorState, PreviousCopy};
 pub(crate) use failed_saves::UnsavedVault;
 pub use health::{
@@ -455,10 +454,6 @@ pub struct AppState {
     /// Sessions with a failed save that was to be followed by a push to the
     /// cloud. The last save of the vault brings it along.
     owed_pushes: HashSet<VaultSessionId>,
-    /// The question about a file that another program changed, while
-    /// [`Overlay::FileConflict`] shows it. It holds what was read from the
-    /// file, so it goes with the overlay and with every lock.
-    file_conflict: Option<Box<FileConflict>>,
     /// The vaults that were merged with their file, until the window has said
     /// so.
     merged_files: Vec<PathBuf>,
@@ -555,15 +550,6 @@ pub struct AppState {
     /// racy status writes. We insert before spawning and remove on
     /// completion; the auto-sync tick skips any path already present.
     auto_sync_in_flight: HashSet<PathBuf>,
-    /// Vaults whose conflict is waiting for the user rather than for the
-    /// network. A deferred conflict reports itself as failed, and a failed
-    /// sync is retried with a full push, so without this every tick pushed
-    /// the same bytes, took the same 412, downloaded the same remote and
-    /// deferred again. Cleared as soon as either side moves or the user gets
-    /// to answer. The value is the remote revision it was deferred against,
-    /// so the tick that follows can tell "still the same disagreement" from
-    /// "something new to say" without paying for the whole file again.
-    deferred_conflicts: HashMap<PathBuf, String>,
     /// Why the sync of a vault is `Failed`, for the page of the vault. Goes
     /// with that status.
     sync_failures: HashMap<PathBuf, SyncFailure>,
@@ -654,51 +640,6 @@ impl QueuedSave {
     }
 }
 
-/// What the completion of a remote pull should do with the merge report.
-///
-/// A pure decision, split out because the branch it replaced lived inside a
-/// spawn closure where nothing could reach it: a fix to it was silently lost
-/// to a stray `git checkout` and only an outside reviewer noticed. The cases
-/// it distinguishes are the ones where getting it wrong loses an edit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RemoteMergePlan {
-    /// Nothing to decide. Merge silently and push if the local side
-    /// contributed anything.
-    AutoMerge,
-    /// Open the conflict screen.
-    Ask,
-    /// Something has to be decided, but not now: the vault is parked, the
-    /// user is mid-edit, or this is a background pull that must not seize the
-    /// screen. Report and wait for an explicit "Sync now".
-    Defer,
-}
-
-impl RemoteMergePlan {
-    fn of(
-        report: &ConflictReport,
-        target_is_active: bool,
-        interactive: bool,
-        editing: bool,
-    ) -> Self {
-        // Group conflicts count here as much as entry ones. Falling through
-        // to the silent merge with one applies the default side and uploads
-        // it, which is the loss the conflict screen exists to prevent.
-        if !report.needs_a_decision() {
-            return Self::AutoMerge;
-        }
-        // The conflict screen is single-vault by design: it edits the user's
-        // active focus. And replacing an open entry editor with it throws
-        // away whatever they had typed, while the interactive push that lands
-        // here fires on every save, so an unlucky 412 can arrive at any
-        // moment. A background pull must not seize the screen either.
-        if target_is_active && interactive && !editing {
-            Self::Ask
-        } else {
-            Self::Defer
-        }
-    }
-}
-
 /// What `AppState::apply_sync_binding_restore` decided, so its caller can run
 /// the two effects that need a gpui context.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -723,7 +664,6 @@ struct QueuedSync {
 #[derive(Clone, Debug)]
 struct QueuedSyncRequest {
     session: SyncSession,
-    interactive: bool,
     bytes: Option<PublishedBytes>,
 }
 
@@ -750,18 +690,9 @@ impl QueuedSync {
         }
     }
 
+    /// The latest one counts, with nothing of one from before: a reopened
+    /// vault at the same path is a different owner.
     fn queue(&mut self, request: QueuedSyncRequest) {
-        if let Some(pending) = &mut self.pending
-            && pending.session == request.session
-        {
-            pending.interactive |= request.interactive;
-            pending.bytes = request.bytes;
-            return;
-        }
-
-        // A reopened vault at the same display path is a different owner.
-        // Replace every bit of queued state so old bytes/interactivity cannot
-        // bleed into the new session's follow-up.
         self.pending = Some(request);
     }
 }
@@ -848,7 +779,6 @@ impl Default for AppState {
             unpersisted_vault_sessions: HashSet::new(),
             failed_saves: HashMap::new(),
             owed_pushes: HashSet::new(),
-            file_conflict: None,
             merged_files: Vec::new(),
             key_changes: HashMap::new(),
             password_changes: HashMap::new(),
@@ -872,7 +802,6 @@ impl Default for AppState {
             biometric_answered: None,
             biometric_failure: None,
             auto_sync_in_flight: HashSet::new(),
-            deferred_conflicts: HashMap::new(),
             sync_failures: HashMap::new(),
             saves_in_flight: HashMap::new(),
             syncs_in_flight: HashMap::new(),
@@ -941,12 +870,10 @@ pub enum SaveStatus {
 }
 
 /// What a background tick needs to know about a vault's sync state, without
-/// copying the state itself. `SyncStatus::Conflict` owns two decrypted
-/// databases; a tick that only wants to ask "is this busy?" must not pay for
-/// them.
+/// copying the state itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncActivity {
-    /// An operation is running, or a conflict is waiting for the user.
+    /// An operation is running.
     Busy,
     /// The last operation failed or stopped before its end, and the tick owns
     /// the next try.
@@ -962,10 +889,9 @@ pub enum SyncActivity {
 impl SyncActivity {
     pub(crate) fn of(status: &SyncStatus) -> Self {
         match status {
-            SyncStatus::Syncing
-            | SyncStatus::Connecting
-            | SyncStatus::Restoring
-            | SyncStatus::Conflict(_) => SyncActivity::Busy,
+            SyncStatus::Syncing | SyncStatus::Connecting | SyncStatus::Restoring => {
+                SyncActivity::Busy
+            }
             SyncStatus::Failed(_) | SyncStatus::Waiting => SyncActivity::Failed,
             SyncStatus::Question { .. } => SyncActivity::Waiting,
             SyncStatus::Synced { .. } | SyncStatus::Idle => SyncActivity::Resting,
@@ -989,8 +915,7 @@ struct PendingSync {
     binding: SyncBinding,
 }
 
-/// How the sync of a vault stands. What a person reads about it is made of
-/// this in `ui::vm`, so there are no words in it.
+/// How the sync of a vault stands.
 #[derive(Clone, Debug, Default)]
 pub enum SyncStatus {
     /// No sync configured for this vault, or no vault open.
@@ -1008,16 +933,12 @@ pub enum SyncStatus {
     Syncing,
     /// Last operation succeeded at the given time. `chrono::Local` for the
     /// "Synced 2 minutes ago" UI string. `auto_merged` is the number of
-    /// remote-only entries that got pulled in during a git-style silent
-    /// merge - non-zero only when `handle_remote_conflict` short-circuited
-    /// past the overlay; zero for normal saves and manual conflict resolution.
+    /// remote-only entries that got pulled in during a merge nobody had to
+    /// decide anything about. Zero for normal saves and after an answer.
     Synced {
         at: chrono::DateTime<chrono::Local>,
         auto_merged: usize,
     },
-    /// Server returned 412 - local + remote diverged. UI opens the Conflict
-    /// overlay; resolution clears this back to Synced.
-    Conflict(Box<ConflictState>),
     /// The sync rests until somebody has answered. `revision` is the copy in
     /// the cloud that the question is about. Never answered by a background
     /// sync: a raised cost is what a tampered copy would look like.
@@ -1064,51 +985,6 @@ pub enum FaviconDownloadStatus {
 impl FaviconDownloadStatus {
     pub fn is_running(&self) -> bool {
         matches!(self, FaviconDownloadStatus::Running { .. })
-    }
-}
-
-/// Heavy state owned by `SyncStatus::Conflict`. Holds both decrypted
-/// databases, the report computed by `keepass::merge::diff`, the user's
-/// per-entry picks, and the remote ETag we need to send back when uploading
-/// the merged result.
-///
-/// Clone-ability is required because `SyncStatus` is `Clone` (the renderer
-/// snapshots it). The two `Database` clones inside aren't free but they're
-/// the same memcpy `save_payload` already does on every save - acceptable.
-#[derive(Clone)]
-pub struct ConflictState {
-    pub local_db: Database,
-    pub remote_db: Database,
-    pub remote_etag: String,
-    /// Shared with the screen, which reads it in every frame.
-    pub report: Arc<ConflictReport>,
-    pub picks: crate::keepass::merge::Resolutions,
-    /// `VaultDocument::generation` from before the remote was decrypted, which
-    /// is also before `local_db` was cloned. `commit_merged_for` compares against the live document before
-    /// installing the merged result - if the user edited while this
-    /// conflict sat open, the merge is recomputed instead of silently
-    /// discarding those edits.
-    pub base_generation: u64,
-    /// Exact unlocked session, and the exact sync relationship, that produced
-    /// this report. A path can be reopened, and a provider swapped, while
-    /// async conflict work is in flight.
-    session: SyncSession,
-}
-
-impl std::fmt::Debug for ConflictState {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("ConflictState")
-            .field("has_remote_etag", &!self.remote_etag.is_empty())
-            .field("conflict_count", &self.report.conflicts.len())
-            .field("local_only_count", &self.report.local_only.len())
-            .field("remote_only_count", &self.report.remote_only.len())
-            .field("auto_resolved_count", &self.report.auto_resolved.len())
-            .field("entry_pick_count", &self.picks.entries.len())
-            .field("group_pick_count", &self.picks.groups.len())
-            .field("base_generation", &self.base_generation)
-            .field("session", &self.session)
-            .finish()
     }
 }
 
@@ -1222,11 +1098,6 @@ pub enum Overlay {
     /// The pages of the first start wait for a file from iCloud Drive. They
     /// have a window of their own and say so there.
     Connect,
-    /// Conflict resolution between this copy and the cloud one.
-    Conflict,
-    /// The same between the open vault and its file, which another program
-    /// has changed.
-    FileConflict,
     /// What to do about the vault in front, whose last save failed. It goes
     /// once the vault is saved.
     NotSaved,
@@ -1337,7 +1208,6 @@ fn sync_status_label(status: &SyncStatus) -> Option<String> {
             *at,
             Local::now(),
         )),
-        SyncStatus::Conflict(_) => Some("Conflict".into()),
         SyncStatus::Failed(_) | SyncStatus::Question { .. } => Some("Sync failed".into()),
         SyncStatus::Waiting => Some(crate::tr!("main.sync.waiting").to_string()),
         SyncStatus::Reconnect { .. } => Some("Sign-in expired".into()),
@@ -1368,10 +1238,9 @@ fn sync_status_tone(status: &SyncStatus) -> SyncTone {
         SyncStatus::Connecting | SyncStatus::Restoring | SyncStatus::Syncing => {
             SyncTone::Connecting
         }
-        SyncStatus::Reconnect { .. }
-        | SyncStatus::Failed(_)
-        | SyncStatus::Question { .. }
-        | SyncStatus::Conflict(_) => SyncTone::Attention,
+        SyncStatus::Reconnect { .. } | SyncStatus::Failed(_) | SyncStatus::Question { .. } => {
+            SyncTone::Attention
+        }
         SyncStatus::Waiting => SyncTone::Waiting,
         SyncStatus::Disconnected => SyncTone::Neutral,
     }

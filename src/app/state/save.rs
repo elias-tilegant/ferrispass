@@ -192,12 +192,6 @@ impl AppState {
             self.end_a_change_nobody_writes(session_id, SaveTrouble::Other, cx);
             return;
         }
-        // Somebody is just choosing. If the file has changed once more, a save
-        // could settle the same thing past them. The changes still count as
-        // unsaved, and the answer saves them.
-        if self.asks_about(session_id) {
-            return;
-        }
         // A push that a failed save left undone. Nobody waits for it, so
         // it must not bring up a question as a push after an edit may.
         let owed_push = self.owes_a_push(session_id);
@@ -353,7 +347,7 @@ impl AppState {
                 if durable && (sync_after || owed_push) {
                     let receipt = receipt.expect("durable save has a receipt");
                     let published = receipt.published();
-                    state.push_after_save(&target, session_id, sync_after, published, cx);
+                    state.push_after_save(&target, session_id, published, cx);
                 }
             });
         })
@@ -363,12 +357,11 @@ impl AppState {
     /// Chain into sync against the same vault that just saved - even if the
     /// user has switched away. `sync_now_for_path` routes its results back to
     /// whichever slot still owns `target`, so a parked vault's edit still
-    /// makes it to SharePoint. `interactive` as for any sync.
+    /// makes it to SharePoint.
     pub(super) fn push_after_save(
         &mut self,
         target: &Path,
         session_id: VaultSessionId,
-        interactive: bool,
         published: PublishedBytes,
         cx: &mut Context<Self>,
     ) {
@@ -378,7 +371,7 @@ impl AppState {
             // vault has *now*: the save carried none of its own.
             && let Some(session) = self.sync_session_for(target)
         {
-            self.sync_now_for_path_inner(target, session, interactive, Some(published), cx);
+            self.sync_now_for_path_inner(target, session, Some(published), cx);
         }
     }
 }

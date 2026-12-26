@@ -22,12 +22,7 @@ use crate::ui::windows::main::{Host, MainView, Notices, STRIP, moves_the_window}
 fn takes_its_place(overlay: &Overlay) -> bool {
     match overlay {
         Overlay::News(_) => true,
-        Overlay::None
-        | Overlay::Connect
-        | Overlay::Conflict
-        | Overlay::FileConflict
-        | Overlay::NotSaved
-        | Overlay::VaultSwitcher => false,
+        Overlay::None | Overlay::Connect | Overlay::NotSaved | Overlay::VaultSwitcher => false,
     }
 }
 
@@ -76,10 +71,7 @@ impl AppShell {
         let view = cx.new(|cx| MainView::new(shown, host, window, cx));
         let form = view.downgrade();
         let unsaved = move |cx: &App| form.upgrade()?.read(cx).unsaved_entry(cx);
-        state.update(cx, |state, _| {
-            state.ask_in_the_window();
-            state.ask_for_an_unsaved_form(unsaved);
-        });
+        state.update(cx, |state, _| state.ask_for_an_unsaved_form(unsaved));
         view
     }
 

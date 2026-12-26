@@ -148,11 +148,9 @@ fn the_root_gets_its_commands_in_one_place() {
     assert_eq!(handling, ["commands.rs"]);
 }
 
-const OVERLAYS: [Overlay; 7] = [
+const OVERLAYS: [Overlay; 5] = [
     Overlay::None,
     Overlay::Connect,
-    Overlay::Conflict,
-    Overlay::FileConflict,
     Overlay::NotSaved,
     Overlay::VaultSwitcher,
     Overlay::News(crate::news::About::Running),

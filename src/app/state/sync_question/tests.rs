@@ -78,7 +78,6 @@ impl Bench {
                 ours,
                 generation.expect("unlocked"),
                 "etag-1".into(),
-                false,
                 cx,
             );
         });

@@ -288,10 +288,6 @@ fn why_it_failed_lasts_as_long_as_the_failure(cx: &mut TestAppContext) {
         state.apply_sync_status(&path, over, cx);
         assert_eq!(stage(state), SyncStage::SignInNeeded);
 
-        // Put off, a decision between two versions is still that decision.
-        state.put_off_conflict_for_test(&path, cx);
-        assert_eq!(stage(state), SyncStage::Conflict);
-
         // Without a binding, for a sign-in that could not be restored.
         state.sync = None;
         let offline = network(NetworkErrorKind::Connect);

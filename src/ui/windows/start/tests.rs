@@ -573,12 +573,12 @@ fn another_file_opens_beside_the_last_pages(cx: &mut TestAppContext) {
     app.on(cx, Step::Ready);
     let other = home().join("Aus dem Finder.kdbx");
     fs::write(&other, b"some vault").unwrap();
-    let can_ask = |cx: &mut TestAppContext| cx.update(actions::main_window_is_visible);
-    assert!(!can_ask(cx), "nothing the main window asks is seen here");
+    let main_window = |cx: &mut TestAppContext| cx.update(|cx| actions::real_main_window(cx));
+    assert!(main_window(cx).is_none(), "the pages are no main window");
     cx.update(|cx| incoming::open(other.clone(), cx));
     cx.run_until_parked();
-    assert!(app.is_there(cx) && can_ask(cx));
-    let main = cx.update(|cx| actions::main_window(cx)).expect("beside it");
+    assert!(app.is_there(cx));
+    let main = main_window(cx).expect("beside it");
     assert_ne!(main, app.window);
     app.keys(cx, "enter enter");
     cx.run_until_parked();

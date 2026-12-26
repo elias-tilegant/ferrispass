@@ -54,8 +54,6 @@ fn private() -> Facts {
         key_file_is_there: false,
         password_change: None,
         unsaved_behind_the_lock: false,
-        asks_elsewhere: false,
-        has_a_page: false,
         decides: false,
         stored: StoredForVault::default(),
         touch_id_is_outdated: false,
@@ -573,7 +571,7 @@ fn the_state_of_the_sync_reads_like_the_design() {
             SharePoint,
             SyncStage::Waiting,
             "Abgleich beim Sichern",
-            "Fragt FerrisPass im Hauptfenster nach der Datei, antworte erst dort.",
+            "Steht im Hauptfenster links „Unterschiede“, entscheide erst dort.",
         ),
         (
             SharePoint,

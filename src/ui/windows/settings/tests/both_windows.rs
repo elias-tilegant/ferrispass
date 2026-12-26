@@ -150,7 +150,7 @@ fn a_new_password_waits_for_no_answer(cx: &mut TestAppContext) {
     assert_eq!(change(cx), Some(failed));
     assert_eq!(app.overlay(cx), Overlay::None);
     let decide = tr!("vault_settings.new_password.decide");
-    assert!(says(cx, &decide) && !says(cx, &tr!("vault_settings.new_password.asks")));
+    assert!(says(cx, &decide));
 
     let answered = app.state.update(cx, |state, cx| {
         let shown = state.open_vault().expect("a vault").id();

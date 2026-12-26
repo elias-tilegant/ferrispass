@@ -18,7 +18,7 @@ use crate::app::kinds::{EntryKind, classify};
 use crate::app::{AppState, EntryInVault, FileState, OpenVaultId, VaultHealth};
 use crate::i18n::fmt;
 use crate::keepass::SaveTrouble;
-use crate::ui::vm::save::{InTheBar, not_saved_with_a_page};
+use crate::ui::vm::save::{InTheBar, not_saved};
 use crate::{tp, tr};
 
 /// What there is to do, large the first of it.
@@ -359,7 +359,7 @@ impl Files {
         let unsaved = states().filter_map(|(vault, file)| match file {
             Some(FileState::Failed(trouble)) => Some(UnsavedVault {
                 title: names.vault(vault.path),
-                why: not_saved_with_a_page(trouble, false).in_full(),
+                why: not_saved(trouble, false).in_full(),
                 verb: vault.shown.then(|| InTheBar::of(trouble).label()),
             }),
             _ => None,

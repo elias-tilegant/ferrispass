@@ -6,15 +6,14 @@ use std::collections::BTreeSet;
 use std::fs;
 
 use chrono::{Duration, NaiveDateTime};
-use gpui::{AnyWindowHandle, EmptyView, Entity, TestAppContext, WindowVisibility};
+use gpui::{Entity, TestAppContext};
 use keepass::DatabaseKey;
 use keepass::config::{DatabaseConfig, KdfConfig};
 use keepass::db::{EntryId, GroupId, Times, Value, fields};
 use tempfile::TempDir;
 
 use super::*;
-use crate::app::actions::MainWindow;
-use crate::app::read::VaultSession;
+use crate::app::differences::Phase;
 use crate::app::services::lock::fake_session_lock::FakeSessionLock;
 use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::services::save_retry::FIRST_PAUSE;
@@ -39,8 +38,6 @@ const STEPS: usize = 25;
 
 struct Bench {
     state: Entity<AppState>,
-    /// A question comes up only where somebody can see it.
-    main: AnyWindowHandle,
     _session: FakeSessionLock,
     folder: TempDir,
 }
@@ -71,12 +68,8 @@ fn bench(cx: &mut TestAppContext) -> Bench {
         share_state_for_test(cx, state.clone());
         session
     });
-    let main = cx.add_window(|_, _| EmptyView).into();
-    cx.update(|cx| cx.set_global(MainWindow(main)));
-    cx.run_until_parked();
     Bench {
         state,
-        main,
         _session: session,
         folder: tempfile::tempdir().expect("a folder for the vaults"),
     }
@@ -273,8 +266,24 @@ impl Bench {
     }
 
     fn asks(&self, cx: &mut TestAppContext) -> bool {
+        self.state.read_with(cx, |state, _| {
+            let vault = state.active_vault_session_id.map(OpenVaultId);
+            let asked = vault.and_then(|vault| state.differences(vault));
+            asked.is_some_and(|asked| asked.phase() == Phase::Asking)
+        })
+    }
+
+    /// Gives the same answer to everything that is asked about the vault in
+    /// front, and leaves what follows to the tasks. Returns how many it was.
+    fn start_answer(&self, side: Side, cx: &mut TestAppContext) -> usize {
         self.state
-            .read_with(cx, |state, _| state.file_conflict().is_some())
+            .update(cx, |state, cx| state.answer_all_for_test(side, cx))
+    }
+
+    fn answer(&self, side: Side, cx: &mut TestAppContext) -> usize {
+        let count = self.start_answer(side, cx);
+        cx.run_until_parked();
+        count
     }
 
     fn unsaved(&self, cx: &mut TestAppContext) -> usize {
@@ -641,17 +650,7 @@ fn the_same_thing_changed_on_both_sides_is_a_question(cx: &mut TestAppContext) {
         app.save(cx);
         assert_eq!(app.trouble(cx), Some(SaveTrouble::BothChanged));
         assert_eq!(file.read(), before);
-        app.state.update(cx, |state, cx| {
-            assert_eq!(state.overlay(), &Overlay::FileConflict);
-            let conflict = state.file_conflict().expect("the question");
-            assert_eq!(conflict.report.conflicts.len(), 1);
-            assert_eq!(conflict.picks.entries.len(), 1);
-            let id = conflict.report.conflicts[0].id.clone();
-            state.set_conflict_pick(ConflictKind::Entry, &id, side, cx);
-            state.apply_file_conflict(cx);
-            assert_eq!(state.overlay(), &Overlay::None);
-        });
-        cx.run_until_parked();
+        assert_eq!(app.answer(side, cx), 1);
         app.is_saved(&file, cx);
         let saved = file.saved();
         assert_eq!(username(&saved, file.bank).as_deref(), Some(stays));
@@ -663,17 +662,11 @@ fn the_same_thing_changed_on_both_sides_is_a_question(cx: &mut TestAppContext) {
     }
 }
 
-/// Before the answer the vault or the file can change once more.
+/// Before the answer the vault or the file can change once more. That comes
+/// along, and what was asked is not asked again.
 #[gpui::test]
 fn an_answer_counts_only_for_what_was_asked(cx: &mut TestAppContext) {
     let app = bench(cx);
-    let answer = |cx: &mut TestAppContext| {
-        app.state.update(cx, |state, cx| {
-            state.set_all_conflict_picks(Side::Remote, cx);
-            state.apply_file_conflict(cx);
-        });
-        cx.run_until_parked();
-    };
     let file = app.open("vault.kdbx", cx);
     app.change_the_same_thing(&file, cx);
     app.save(cx);
@@ -684,11 +677,7 @@ fn an_answer_counts_only_for_what_was_asked(cx: &mut TestAppContext) {
             .change_entry(&mail, |draft| draft.username = "meanwhile".to_string())
             .expect("the entry is there");
     });
-    let before = file.read();
-    answer(cx);
-    assert!(app.asks(cx), "asked again, about the vault as it is now");
-    assert_eq!(file.read(), before);
-    answer(cx);
+    assert_eq!(app.answer(Side::Remote, cx), 1);
     app.is_saved(&file, cx);
     let saved = file.saved();
     assert_eq!(username(&saved, file.bank).as_deref(), Some("theirs"));
@@ -697,81 +686,38 @@ fn an_answer_counts_only_for_what_was_asked(cx: &mut TestAppContext) {
     let file = app.open("file.kdbx", cx);
     app.change_the_same_thing(&file, cx);
     app.save(cx);
-    assert!(app.asks(cx));
     file.change(|theirs| {
         add_entry(theirs, "Meanwhile");
     });
-    answer(cx);
+    assert_eq!(app.answer(Side::Remote, cx), 1);
     app.is_saved(&file, cx);
     let saved = file.saved();
     assert_eq!(username(&saved, file.bank).as_deref(), Some("theirs"));
     assert!(titles(&saved).contains("Meanwhile"));
 }
 
-/// "Later" keeps the changes and forgets what was read. The save the person
-/// asks for brings the question up again, and no timer does.
+/// A question waits for as long as it takes. No timer saves past it.
 #[gpui::test]
-fn a_question_that_is_put_off_comes_back_when_somebody_saves(cx: &mut TestAppContext) {
+fn no_timer_saves_past_a_question(cx: &mut TestAppContext) {
     let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     app.change_the_same_thing(&file, cx);
     app.save(cx);
-    app.state.update(cx, |state, cx| {
-        assert!(state.close_overlay(cx));
-        assert!(state.file_conflict.is_none(), "a copy nobody needs");
-    });
+    let theirs = file.read();
     cx.executor().advance_clock(FIRST_PAUSE * 100);
     cx.run_until_parked();
-    assert!(!app.asks(cx));
-    assert_eq!(app.trouble(cx), Some(SaveTrouble::BothChanged));
-    app.save(cx);
     assert!(app.asks(cx));
+    assert_eq!(app.trouble(cx), Some(SaveTrouble::BothChanged));
+    assert_eq!(file.read(), theirs);
 }
 
-/// Not over a form, not for a vault behind another one, and not after a save
-/// that nobody waits for.
+/// A save is on its way, and somebody goes to another vault. What it has to
+/// ask waits in the vault it is about.
 #[gpui::test]
-fn a_question_does_not_come_up_over_other_work(cx: &mut TestAppContext) {
+fn a_question_comes_up_behind_another_vault(cx: &mut TestAppContext) {
     let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     app.change_the_same_thing(&file, cx);
-    for overlay in [Overlay::VaultSwitcher, Overlay::Conflict] {
-        app.state
-            .update(cx, |state, _| state.overlay = overlay.clone());
-        app.save(cx);
-        app.state.update(cx, |state, _| {
-            assert_eq!(state.overlay, overlay);
-            assert!(state.file_conflict.is_none());
-            state.overlay = Overlay::None;
-        });
-        assert_eq!(app.trouble(cx), Some(SaveTrouble::BothChanged));
-    }
-
-    // The form lies in the window and is no overlay.
-    // One of another vault is not in the way.
-    let vault = app.state.read_with(cx, |state, _| {
-        state.open_vault().expect("a vault").id().session()
-    });
-    let another = VaultSession(Some(VaultSessionId::next()));
-    for (form, waits) in [(Some(vault), true), (Some(another), false), (None, false)] {
-        app.state.update(cx, |state, cx| {
-            let _ = state.close_overlay(cx);
-            state.ask_for_an_unsaved_form(move |_| form);
-        });
-        app.save(cx);
-        assert_eq!(app.asks(cx), !waits);
-    }
-    app.state.update(cx, |state, cx| {
-        let _ = state.close_overlay(cx);
-    });
-
-    let unsaved = app.state.read_with(cx, |state, _| state.unsaved_vaults());
-    app.state
-        .update(cx, |state, cx| state.save_unsaved_vault(unsaved[0], cx));
-    cx.run_until_parked();
-    assert!(!app.asks(cx), "nobody asked for that one");
-
-    // The save they asked for is on its way, and they go to another vault.
     let other = app.folder.path().join("other.kdbx");
     app.state.update(cx, |state, cx| {
         state.save_async(cx);
@@ -781,50 +727,9 @@ fn a_question_does_not_come_up_over_other_work(cx: &mut TestAppContext) {
     app.state.read_with(cx, |state, _| {
         assert!(matches!(state.vault, VaultStatus::AwaitingPassword { .. }));
         assert_eq!(state.overlay(), &Overlay::None);
-        assert!(state.file_conflict.is_none());
+        assert!(state.has_to_decide(&file.path));
         assert_eq!(state.unsaved_vaults()[0].trouble, SaveTrouble::BothChanged);
     });
-}
-
-/// Whatever takes the question off the screen takes the copy of the file
-/// along.
-#[gpui::test]
-fn the_question_leaves_nothing_behind(cx: &mut TestAppContext) {
-    let app = bench(cx);
-    let file = app.open("work.kdbx", cx);
-    app.change_the_same_thing(&file, cx);
-    let ask = |cx: &mut TestAppContext| {
-        app.save(cx);
-        assert!(app.asks(cx));
-    };
-    let nothing = |cx: &mut TestAppContext| {
-        app.state.read_with(cx, |state, _| {
-            assert!(state.file_conflict.is_none());
-        });
-    };
-    ask(cx);
-    app.state.update(cx, |state, cx| {
-        state.open_overlay(Overlay::VaultSwitcher, cx)
-    });
-    nothing(cx);
-    app.state.update(cx, |state, cx| state.close_overlay(cx));
-    ask(cx);
-    let other = app.folder.path().join("other.kdbx");
-    app.state
-        .update(cx, |state, cx| state.request_password(other, cx));
-    nothing(cx);
-    app.state.update(cx, |state, cx| {
-        assert!(state.rehydrate_most_recent_park(cx));
-    });
-    ask(cx);
-    app.lock(cx);
-    nothing(cx);
-    app.state.update(cx, |state, cx| {
-        assert_eq!(state.overlay, Overlay::None);
-        state.discard_deferred_saves_and_lock(cx);
-        assert!(matches!(state.vault, VaultStatus::Empty));
-    });
-    nothing(cx);
 }
 
 /// Behind the lock both sides come together like anywhere else, and the lock
@@ -869,7 +774,7 @@ fn a_question_waits_behind_the_lock(cx: &mut TestAppContext) {
             assert!(!state.saving_again_can_help());
             assert!(state.has_to_be_unlocked_to_save());
             assert!(state.can_discard_deferred_saves());
-            assert!(state.file_conflict.is_none(), "kept behind the lock");
+            assert!(!state.has_to_decide(&file.path), "kept behind the lock");
         });
         assert_eq!(file.read(), before);
     };
@@ -897,13 +802,12 @@ fn a_question_waits_behind_the_lock(cx: &mut TestAppContext) {
     assert!(app.unlock(PASSWORD, cx));
     assert!(app.asks(cx));
     assert_eq!(file.read(), before);
-    app.state.update(cx, |state, cx| {
+    app.state.update(cx, |state, _| {
         assert!(state.deferred_lock_sessions.is_empty(), "two of the same");
         let vault = state.document_for_test().database();
         assert_eq!(username(vault, file.bank).as_deref(), Some("ours"));
-        state.apply_file_conflict(cx);
     });
-    cx.run_until_parked();
+    app.answer(Side::Local, cx);
     app.is_saved(&file, cx);
     assert_eq!(username(&file.saved(), file.bank).as_deref(), Some("ours"));
     app.lock(cx);
@@ -1328,7 +1232,7 @@ fn the_question_about_the_file_comes_before_the_cloud(cx: &mut TestAppContext) {
     app.state.update(cx, |state, cx| {
         let session = state.sync_session_for(&file.path).expect("it is synced");
         let etag = "of the other Mac".to_string();
-        state.handle_remote_conflict_for(&file.path, session, cloud.read(), etag, true, cx);
+        state.handle_remote_conflict_for(&file.path, session, cloud.read(), etag, cx);
     });
     cx.run_until_parked();
     assert!(app.asks(cx), "the other question took its place");
@@ -1338,12 +1242,10 @@ fn the_question_about_the_file_comes_before_the_cloud(cx: &mut TestAppContext) {
         SyncStatus::Waiting
     ));
 
-    app.state
-        .update(cx, |state, cx| state.apply_file_conflict(cx));
-    cx.run_until_parked();
+    assert_eq!(app.answer(Side::Local, cx), 1);
     app.is_saved(&file, cx);
+    assert!(!app.asks(cx), "asked twice");
     app.state.read_with(cx, |state, _| {
-        assert_eq!(state.overlay(), &Overlay::None);
         assert!(matches!(state.sync_status, SyncStatus::Synced { .. }));
     });
     for copy in [&file, &cloud] {

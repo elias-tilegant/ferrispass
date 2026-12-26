@@ -1251,7 +1251,7 @@ fn disconnecting_a_vault_leaves_the_others_alone(cx: &mut TestAppContext) {
         for name in ["one", "two"] {
             state.sync_for_test(&app.path(name), SyncStatus::Idle, cx);
         }
-        state.put_off_conflict_for_test(&app.path("one"), cx);
+        state.wait_for_answers_for_test(&app.path("one"), cx);
         // Behind another one, and locked.
         for name in ["one", "three"] {
             let ended = state.disconnect_sync_for(&app.path(name), cx);
@@ -1260,7 +1260,6 @@ fn disconnecting_a_vault_leaves_the_others_alone(cx: &mut TestAppContext) {
         let parked = &state.parked[&app.path("one")];
         assert!(parked.sync.is_none());
         assert!(matches!(parked.sync_status, SyncStatus::Disconnected));
-        assert!(state.deferred_conflicts.is_empty());
         assert!(state.sync_binding().is_some());
         assert!(matches!(state.sync_status(), SyncStatus::Idle));
     });

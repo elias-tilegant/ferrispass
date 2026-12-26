@@ -78,9 +78,6 @@ impl AppState {
             return;
         }
 
-        // While its vault is still where it was: it may have nothing left to
-        // save then, and doesn't wait behind the lock.
-        self.drop_file_conflict();
         self.forget_what_was_said();
         self.forget_new_passwords();
         self.deferred_lock_since = Some(std::time::Instant::now());
@@ -130,7 +127,6 @@ impl AppState {
         self.merged_files.clear();
         self.sync = None;
         self.sync_status = SyncStatus::Disconnected;
-        self.deferred_conflicts.clear();
         self.sync_history.clear();
         self.connect_operations.advance();
         self.no_copy_begins_any_more();
@@ -166,16 +162,12 @@ impl AppState {
     pub(super) fn lock_vault_now(&mut self) {
         debug_assert!(!self.has_unpersisted_save_work());
         self.forget_what_was_said();
-        // Nothing is waiting for an answer once there is nothing to answer
-        // about: the next unlock starts from whatever the file says then.
-        self.deferred_conflicts.clear();
         #[cfg(test)]
         characterization_tests::WipeWitness::observe(self.wipe_witness.as_ref());
         self.vault = VaultStatus::Empty;
         self.active_vault_session_id = None;
         self.overlay = Overlay::None;
         self.greeting.page_left();
-        self.drop_file_conflict();
         self.merged_files.clear();
         self.save_status = SaveStatus::Idle;
         self.sync = None;
@@ -378,9 +370,6 @@ impl AppState {
     /// Returns `true` only when the lock completed synchronously.
     #[must_use]
     pub fn lock_vault(&mut self, cx: &mut Context<Self>) -> bool {
-        // First of all: without its question a vault may have nothing left to
-        // save.
-        self.drop_file_conflict();
         if self.has_unpersisted_save_work() {
             self.lock_requested_after_save = true;
             self.quarantine_sessions_for_deferred_lock();

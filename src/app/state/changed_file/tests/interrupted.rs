@@ -3,7 +3,7 @@
 //! with what was answered.
 
 use super::icons::icon;
-use super::in_the_window::{about, window};
+use super::in_the_window::about;
 use super::*;
 use crate::app::differences::{Answered, Phase};
 use crate::custom_icon::{decode, tests::png};
@@ -153,7 +153,7 @@ fn name_both(database: &mut Database, file: &File, name: &str, at: NaiveDateTime
 /// Gives back whether something was still going on when it came.
 fn answers_get_through(is_cloud: bool, side: Side, way: Way, cx: &mut TestAppContext) -> bool {
     let what = format!("cloud: {is_cloud}, {side:?}, {way:?}");
-    let app = window(cx);
+    let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
     let file = app.open("work.kdbx", cx);
     let extra = {

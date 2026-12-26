@@ -528,8 +528,7 @@ mod tests {
         state.read_with(cx, |state, _| {
             assert_eq!(state.save_status, SaveStatus::Saved);
             let push = state.syncs_in_flight[&there].pending.as_ref();
-            let push = push.expect("the push was forgotten");
-            assert!(!push.interactive, "it would open a question");
+            assert!(push.is_some(), "the push was forgotten");
             assert!(!state.owes_a_push(session));
         });
     }
@@ -629,12 +628,11 @@ mod tests {
             "quitting lost an edit nobody was told about"
         );
         cx.run_until_parked();
-        // The push that the first failure left behind is not forgotten, and
-        // it still opens no question.
+        // The push that the first failure left behind is not forgotten.
         state.read_with(cx, |state, _| {
             assert_eq!(state.save_status, SaveStatus::Saved);
             let push = state.syncs_in_flight[&there].pending.as_ref();
-            assert!(!push.expect("the push was forgotten").interactive);
+            assert!(push.is_some(), "the push was forgotten");
         });
     }
 
@@ -705,7 +703,6 @@ mod tests {
             true,
             Vec::new(),
             generation,
-            true,
             cx,
         );
     }

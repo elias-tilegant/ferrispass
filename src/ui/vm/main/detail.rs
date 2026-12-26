@@ -149,9 +149,7 @@ impl Notice {
 
     pub fn text(self) -> SharedString {
         match self {
-            Self::NotSaved(unsaved) => {
-                save::not_saved_with_a_page(unsaved.trouble, false).in_full()
-            }
+            Self::NotSaved(unsaved) => save::not_saved(unsaved.trouble, false).in_full(),
             Self::Password(Expiry::In(0)) => tr!("main.notice.expires_today"),
             Self::Password(Expiry::In(days)) => tp!("main.notice.expires_in", days),
             Self::Password(Expiry::Since(0)) => tr!("main.notice.expired_today"),

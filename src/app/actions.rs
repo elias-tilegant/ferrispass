@@ -259,16 +259,6 @@ pub(crate) fn real_main_window(cx: &App) -> Option<AnyWindowHandle> {
     main_window(cx).filter(|main| start::handle(cx) != Some(*main))
 }
 
-/// Whether anybody can see the main window. Closing it only hides it, and a
-/// vault can be unlocked from the quick access panel then. Not from inside an
-/// update of the main window, where the answer is no.
-pub(crate) fn main_window_is_visible(cx: &mut App) -> bool {
-    real_main_window(cx).is_some_and(|main| {
-        main.update(cx, |_root, window, _cx| window.is_visible())
-            .unwrap_or(false)
-    })
-}
-
 /// Runs a command of the main window there. It may have waited for a save, and
 /// another window or another app can be in front by now.
 pub(crate) fn run_in_the_main_window(action: &impl gpui::Action, cx: &mut App) {

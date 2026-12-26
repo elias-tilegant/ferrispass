@@ -1,6 +1,5 @@
-//! What a save and a sync have to ask, where the main window has a page for
-//! it: nothing opens, the questions wait with their answers, and the last
-//! answer saves.
+//! What a save and a sync have to ask: nothing opens, the questions wait with
+//! their answers, and the last answer saves.
 
 use std::cell::RefCell;
 
@@ -27,13 +26,6 @@ const HERE: Both<bool> = Both {
     here: true,
     there: false,
 };
-
-/// Like the bench of the other tests, with the new main window.
-pub(super) fn window(cx: &mut TestAppContext) -> Bench {
-    let app = bench(cx);
-    app.state.update(cx, |state, _| state.ask_in_the_window());
-    app
-}
 
 /// What the page would draw.
 #[derive(Debug, PartialEq)]
@@ -169,7 +161,7 @@ fn earlier_users(database: &Database, entry: EntryId) -> Vec<String> {
 #[gpui::test]
 fn a_question_about_the_file_waits_and_its_answer_saves(cx: &mut TestAppContext) {
     for side in [Side::Local, Side::Remote] {
-        let app = window(cx);
+        let app = bench(cx);
         let file = app.open("work.kdbx", cx);
         app.change_the_same_thing(&file, cx);
         let rounds = 2_000;
@@ -223,7 +215,7 @@ fn a_question_about_the_file_waits_and_its_answer_saves(cx: &mut TestAppContext)
 /// then, and one that was given to an older page does nothing.
 #[gpui::test]
 fn the_last_of_three_answers_saves_them_all(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     app.change_three_things(&file, cx);
     app.save(cx);
@@ -277,7 +269,7 @@ fn the_last_of_three_answers_saves_them_all(cx: &mut TestAppContext) {
 /// A folder has no earlier versions, so it is asked about by itself.
 #[gpui::test]
 fn one_answer_for_all_leaves_what_would_be_gone(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     app.change_three_things(&file, cx);
     app.save(cx);
@@ -309,7 +301,7 @@ fn one_answer_for_all_leaves_what_would_be_gone(cx: &mut TestAppContext) {
 /// Everything at once is the last answer as well.
 #[gpui::test]
 fn one_answer_for_the_rest_saves(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     app.change_two(&file, &file, cx);
     app.save(cx);
@@ -331,7 +323,7 @@ fn one_answer_for_the_rest_saves(cx: &mut TestAppContext) {
 /// it was about what is still there, and is asked for again otherwise.
 #[gpui::test]
 fn an_answer_counts_only_for_what_was_there(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     app.change_two(&file, &file, cx);
     app.save(cx);
@@ -378,7 +370,7 @@ fn an_answer_counts_only_for_what_was_there(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_last_answer_looks_at_the_vault_once_more(cx: &mut TestAppContext) {
     for is_about_it in [true, false] {
-        let app = window(cx);
+        let app = bench(cx);
         let file = app.open("work.kdbx", cx);
         app.change_two(&file, &file, cx);
         app.save(cx);
@@ -409,7 +401,7 @@ fn the_last_answer_looks_at_the_vault_once_more(cx: &mut TestAppContext) {
 #[cfg(unix)]
 #[gpui::test]
 fn answers_that_are_not_saved_say_so(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     app.change_the_same_thing(&file, cx);
     app.save(cx);
@@ -450,7 +442,7 @@ fn answers_that_are_not_saved_say_so(cx: &mut TestAppContext) {
 /// once that is in the file. Another entry has nothing to wait for.
 #[gpui::test]
 fn an_edit_waits_for_the_answer(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     let vault = app.vault(cx);
     let entry = |id: EntryId| EntryInVault {
@@ -487,7 +479,7 @@ fn an_edit_waits_for_the_answer(cx: &mut TestAppContext) {
 /// in the meantime.
 #[gpui::test]
 fn a_wish_can_be_taken_back(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     for is_later in [true, false] {
         let file = app.open(&format!("{is_later}.kdbx"), cx);
         app.change_the_same_thing(&file, cx);
@@ -520,7 +512,7 @@ fn a_wish_can_be_taken_back(cx: &mut TestAppContext) {
 /// it at once.
 #[gpui::test]
 fn a_wish_goes_with_the_question_it_waits_for(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     let vault = app.vault(cx);
     app.change_two(&file, &file, cx);
@@ -564,7 +556,7 @@ fn a_wish_goes_with_the_question_it_waits_for(cx: &mut TestAppContext) {
 /// about it any more, and the edit it was decided for still begins.
 #[gpui::test]
 fn a_wish_stays_when_another_mac_decides_the_same(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     let vault = app.vault(cx);
     app.change_two(&file, &file, cx);
@@ -595,7 +587,7 @@ fn a_wish_stays_when_another_mac_decides_the_same(cx: &mut TestAppContext) {
 /// to ask.
 #[gpui::test]
 fn an_edit_does_not_wait_for_a_question_that_is_over(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     for has_another_one in [false, true] {
         let file = app.open(&format!("{has_another_one}.kdbx"), cx);
         if has_another_one {
@@ -638,7 +630,7 @@ fn an_edit_does_not_wait_for_a_question_that_is_over(cx: &mut TestAppContext) {
 /// word.
 #[gpui::test]
 fn two_people_who_answer_are_asked_once_more(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     let ours = app.state.update(cx, |state, _| {
         let document = state.document_for_test();
@@ -679,7 +671,7 @@ fn two_people_who_answer_are_asked_once_more(cx: &mut TestAppContext) {
 /// else can settle.
 #[gpui::test]
 fn an_answer_that_waits_does_not_go_over_another_one(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     app.change_three_things(&file, cx);
     let ours = app
@@ -708,7 +700,7 @@ fn an_answer_that_waits_does_not_go_over_another_one(cx: &mut TestAppContext) {
 /// not, and both are decided on another Mac. That counts for Mail.
 #[gpui::test]
 fn an_answer_about_an_entry_does_not_go_over_one_that_waits(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     app.change_two(&file, &file, cx);
     let ours = app
@@ -736,7 +728,7 @@ fn an_answer_about_an_entry_does_not_go_over_one_that_waits(cx: &mut TestAppCont
 /// changed here. That does not settle it.
 #[gpui::test]
 fn a_question_that_has_come_back_stays_when_something_else_is_changed(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     app.change_two(&file, &file, cx);
     let ours = app
@@ -760,7 +752,7 @@ fn a_question_that_has_come_back_stays_when_something_else_is_changed(cx: &mut T
 /// decided about everything, and that counts.
 #[gpui::test]
 fn an_answer_that_was_taken_back_does_not_wait(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     let vault = app.vault(cx);
     app.change_two(&file, &file, cx);
@@ -800,7 +792,7 @@ fn with_a_trash(database: &mut Database) -> GroupId {
 fn an_answer_goes_into_the_vault_also_if_nothing_is_asked_any_more(cx: &mut TestAppContext) {
     use std::os::unix::fs::PermissionsExt as _;
 
-    let app = window(cx);
+    let app = bench(cx);
     let folder = |mode| {
         fs::set_permissions(app.folder.path(), fs::Permissions::from_mode(mode)).expect("chmod");
     };
@@ -864,7 +856,7 @@ fn an_answer_goes_into_the_vault_also_if_nothing_is_asked_any_more(cx: &mut Test
 /// else that is changed here meanwhile does not take that away.
 #[gpui::test]
 fn a_wish_stays_when_its_entry_is_decided(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     let vault = app.vault(cx);
     let mut other = file.saved();
@@ -906,7 +898,7 @@ fn a_wish_stays_when_its_entry_is_decided(cx: &mut TestAppContext) {
 /// The page goes at once: whatever somebody presses there does nothing.
 #[gpui::test]
 fn the_end_of_a_question_is_told_at_once(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     let at = app.change_the_same_thing(&file, cx);
     app.save(cx);
@@ -936,7 +928,7 @@ fn the_end_of_a_question_is_told_at_once(cx: &mut TestAppContext) {
 /// wanted to edit the entry has decided nothing, so no editor opens by itself.
 #[gpui::test]
 fn a_question_can_go_by_itself(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     for has_gone_on in [false, true] {
         let file = app.open(&format!("{has_gone_on}.kdbx"), cx);
         let before = file.read();
@@ -990,7 +982,7 @@ fn a_question_about_the_cloud_can_go_by_itself(cx: &mut TestAppContext) {
         return;
     }
     for has_something_new in [false, true] {
-        let app = window(cx);
+        let app = bench(cx);
         let drive = tempfile::tempdir().expect("a folder for the cloud");
         let file = app.open("work.kdbx", cx);
         let cloud = app.connect(&file, drive.path(), cx);
@@ -1031,7 +1023,7 @@ fn the_page_stays_until_its_answer_is_saved(cx: &mut TestAppContext) {
     if !run_in_own_home(module_path!(), "the_page_stays_until_its_answer_is_saved") {
         return;
     }
-    let app = window(cx);
+    let app = bench(cx);
     let mut met = 0;
     for step in 0..STEPS {
         let drive = tempfile::tempdir().expect("a folder for the cloud");
@@ -1074,7 +1066,7 @@ fn the_page_stays_until_its_answer_is_saved(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_deletion_elsewhere_is_a_question(cx: &mut TestAppContext) {
     for side in [Side::Local, Side::Remote] {
-        let app = window(cx);
+        let app = bench(cx);
         let file = app.open("work.kdbx", cx);
         app.change_here(file.mail, "ours", cx);
         file.change(|theirs| {
@@ -1104,7 +1096,7 @@ fn a_deletion_elsewhere_is_a_question(cx: &mut TestAppContext) {
 /// first which name it is.
 #[gpui::test]
 fn nobody_is_asked_for_a_merge_that_cannot_be_made(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     let at = app.change_here(file.bank, "ours", cx);
     let mut other = Database::new();
@@ -1133,7 +1125,7 @@ fn a_lock_forgets_the_answers(cx: &mut TestAppContext) {
         return;
     }
     for is_asked_before in [true, false] {
-        let app = window(cx);
+        let app = bench(cx);
         let file = app.open("work.kdbx", cx);
         app.change_two(&file, &file, cx);
         let vault = app.vault(cx);
@@ -1167,7 +1159,7 @@ fn a_lock_forgets_the_answers(cx: &mut TestAppContext) {
 /// nothing, and it is answered from there as well.
 #[gpui::test]
 fn a_vault_behind_another_one_keeps_its_questions(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     app.change_the_same_thing(&file, cx);
     app.save(cx);
@@ -1199,27 +1191,32 @@ fn a_vault_behind_another_one_keeps_its_questions(cx: &mut TestAppContext) {
 /// the vault keeps the old one, and the question stays.
 #[gpui::test]
 fn a_new_password_does_not_wait_with_the_question(cx: &mut TestAppContext) {
-    let app = window(cx);
-    let file = app.open("work.kdbx", cx);
-    app.change_the_same_thing(&file, cx);
-    let new = zeroize::Zeroizing::new("new".to_string());
-    let judge = |_: &str, _: &[&str]| Ok::<_, ()>(());
-    let begins = app.state.update(cx, |state, cx| {
-        state.change_master_password(&file.path, PASSWORD, new, &[], judge, cx)
-    });
-    begins.expect("it begins");
-    cx.run_until_parked();
-    app.state.read_with(cx, |state, _| {
-        assert!(state.key_changes.is_empty());
-        let change = state.password_change(&file.path);
-        let trouble = SaveTrouble::BothChanged;
-        assert_eq!(change, Some(PasswordChange::Failed(trouble)));
-    });
-    assert_eq!(app.page(cx).expect("a question").open, 1);
-    app.decide(&about(file.bank), Side::Local, cx);
-    cx.run_until_parked();
-    app.is_saved(&file, cx);
-    assert_eq!(username(&file.saved(), file.bank).as_deref(), Some("ours"));
+    let app = bench(cx);
+    for is_asked_before in [false, true] {
+        let file = app.open(&format!("{is_asked_before}.kdbx"), cx);
+        app.change_the_same_thing(&file, cx);
+        if is_asked_before {
+            app.save(cx);
+        }
+        let new = zeroize::Zeroizing::new("new".to_string());
+        let judge = |_: &str, _: &[&str]| Ok::<_, ()>(());
+        let begins = app.state.update(cx, |state, cx| {
+            state.change_master_password(&file.path, PASSWORD, new, &[], judge, cx)
+        });
+        begins.expect("it begins");
+        cx.run_until_parked();
+        app.state.read_with(cx, |state, _| {
+            assert!(state.key_changes.is_empty());
+            let change = state.password_change(&file.path);
+            let trouble = SaveTrouble::BothChanged;
+            assert_eq!(change, Some(PasswordChange::Failed(trouble)));
+        });
+        assert_eq!(app.page(cx).expect("a question").open, 1);
+        app.decide(&about(file.bank), Side::Local, cx);
+        cx.run_until_parked();
+        app.is_saved(&file, cx);
+        assert_eq!(username(&file.saved(), file.bank).as_deref(), Some("ours"));
+    }
 }
 
 /// What the cloud has differs. The vault is saved as always, only the sync
@@ -1234,7 +1231,7 @@ fn a_question_about_the_cloud_waits_and_its_answer_syncs(cx: &mut TestAppContext
     ) {
         return;
     }
-    let app = window(cx);
+    let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
     let file = app.open("work.kdbx", cx);
     let cloud = app.connect(&file, drive.path(), cx);
@@ -1306,7 +1303,7 @@ fn the_file_is_asked_about_before_the_cloud(cx: &mut TestAppContext) {
     if !run_in_own_home(module_path!(), "the_file_is_asked_about_before_the_cloud") {
         return;
     }
-    let app = window(cx);
+    let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
     let file = app.open("work.kdbx", cx);
     let cloud = app.connect(&file, drive.path(), cx);
@@ -1331,7 +1328,7 @@ fn the_file_is_asked_about_before_the_cloud(cx: &mut TestAppContext) {
     app.state.update(cx, |state, cx| {
         let session = state.sync_session_for(&file.path).expect("it is synced");
         let etag = "of the other Mac".to_string();
-        state.handle_remote_conflict_for(&file.path, session, cloud.read(), etag, true, cx);
+        state.handle_remote_conflict_for(&file.path, session, cloud.read(), etag, cx);
     });
     cx.run_until_parked();
     assert_eq!(other(cx), Some(Other::File), "the cloud waits");
@@ -1359,7 +1356,7 @@ fn a_disconnected_vault_has_nothing_to_decide(cx: &mut TestAppContext) {
     if !run_in_own_home(module_path!(), "a_disconnected_vault_has_nothing_to_decide") {
         return;
     }
-    let app = window(cx);
+    let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
     let file = app.open("work.kdbx", cx);
     let cloud = app.connect(&file, drive.path(), cx);
@@ -1389,7 +1386,7 @@ fn a_disconnected_vault_keeps_its_answers(cx: &mut TestAppContext) {
     if !run_in_own_home(module_path!(), "a_disconnected_vault_keeps_its_answers") {
         return;
     }
-    let app = window(cx);
+    let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
     let file = app.open("work.kdbx", cx);
     let cloud = app.connect(&file, drive.path(), cx);
@@ -1420,7 +1417,7 @@ fn a_disconnected_vault_keeps_its_answers(cx: &mut TestAppContext) {
 /// what the file has.
 #[gpui::test]
 fn a_given_up_edit_takes_its_question_along(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     let bank = file.bank.to_string();
     let mut editor = app
@@ -1455,7 +1452,7 @@ fn a_given_up_edit_takes_its_question_along(cx: &mut TestAppContext) {
 #[cfg(unix)]
 #[gpui::test]
 fn an_edit_given_up_after_the_answer(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     for side in [Side::Local, Side::Remote] {
         for has_failed in [false, true] {
             let what = format!("{side:?}, failed: {has_failed}");
@@ -1523,7 +1520,7 @@ fn an_edit_given_up_after_the_answer_about_the_cloud(cx: &mut TestAppContext) {
         return;
     }
     for is_before in [true, false] {
-        let app = window(cx);
+        let app = bench(cx);
         let drive = tempfile::tempdir().expect("a folder for the cloud");
         let file = app.open("work.kdbx", cx);
         let cloud = app.connect(&file, drive.path(), cx);
@@ -1575,7 +1572,7 @@ fn an_edit_given_up_after_the_answer_about_the_cloud(cx: &mut TestAppContext) {
 /// a look at the same thing twice changes nothing.
 #[gpui::test]
 fn the_page_shows_what_is_there_now(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     app.change_the_same_thing(&file, cx);
     app.save(cx);
@@ -1595,37 +1592,6 @@ fn the_page_shows_what_is_there_now(cx: &mut TestAppContext) {
     assert_eq!(look(cx), new);
 }
 
-/// Without a page for questions the old screen has them, and only those it
-/// can show. Nobody hears of a deletion elsewhere, and the entry stays.
-#[gpui::test]
-fn without_a_page_everything_is_as_before(cx: &mut TestAppContext) {
-    let app = bench(cx);
-    let file = app.open("work.kdbx", cx);
-    let vault = app.vault(cx);
-    app.change_here(file.mail, "ours", cx);
-    file.change(|theirs| {
-        theirs.entry_mut(file.mail).expect("the entry").remove();
-        let at = Some(an_hour_ago());
-        theirs.deleted_objects.insert(file.mail.uuid(), at);
-    });
-    app.save(cx);
-    app.is_saved(&file, cx);
-    assert_eq!(username(&file.saved(), file.mail).as_deref(), Some("ours"));
-
-    app.change_the_same_thing(&file, cx);
-    app.save(cx);
-    assert!(app.asks(cx));
-    app.state.update(cx, |state, cx| {
-        assert_eq!(state.overlay(), &Overlay::FileConflict);
-        assert!(state.differences(vault).is_none());
-        let entry = EntryInVault {
-            vault,
-            id: file.bank.to_string().into(),
-        };
-        assert!(!state.decide_first(&entry, Then::Edit, cx));
-    });
-}
-
 /// Both copies hold the same other version. What was answered about one of
 /// them says nothing about the other one, and nobody has seen that one before.
 #[cfg(target_os = "macos")]
@@ -1634,7 +1600,7 @@ fn an_answer_is_about_one_copy(cx: &mut TestAppContext) {
     if !run_in_own_home(module_path!(), "an_answer_is_about_one_copy") {
         return;
     }
-    let app = window(cx);
+    let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
     let file = app.open("work.kdbx", cx);
     let cloud = app.connect(&file, drive.path(), cx);
@@ -1664,7 +1630,7 @@ fn an_answer_is_about_one_copy(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_answer_is_no_change_of_the_vault(cx: &mut TestAppContext) {
     for side in [Side::Local, Side::Remote] {
-        let app = window(cx);
+        let app = bench(cx);
         let file = app.open("work.kdbx", cx);
         app.change_three_things(&file, cx);
         app.save(cx);
@@ -1709,7 +1675,7 @@ fn a_wish_goes_when_another_copy_has_a_question(cx: &mut TestAppContext) {
     ) {
         return;
     }
-    let app = window(cx);
+    let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
     let file = app.open("work.kdbx", cx);
     let cloud = app.connect(&file, drive.path(), cx);
@@ -1792,7 +1758,7 @@ fn questions_go_with_the_copy_they_were_about(cx: &mut TestAppContext) {
     ] {
         for is_cloud in [true, false] {
             let what = format!("cloud: {is_cloud}, {instead:?}");
-            let app = window(cx);
+            let app = bench(cx);
             let drive = tempfile::tempdir().expect("a folder for the cloud");
             let file = app.open("work.kdbx", cx);
             let other = match is_cloud {

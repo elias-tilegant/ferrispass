@@ -229,7 +229,7 @@ impl AppState {
         });
         let waits = self.waits_for_a_sign_in(&vault);
         if let Some(session) = waits.filter(|_| !is_of_another) {
-            self.sync_now_for_path_inner(&vault, session, true, None, cx);
+            self.sync_now_for_path_inner(&vault, session, None, cx);
         }
         let others = cx.background_spawn(async move { config::others_of_the_account(&signed_in) });
         cx.spawn(async move |this, cx| {
@@ -239,7 +239,7 @@ impl AppState {
                     // Its settings name the account, so it finds the sign-in
                     // where they lead.
                     if let Some(session) = state.waits_for_a_sign_in(&vault) {
-                        state.sync_now_for_path_inner(&vault, session, false, None, cx);
+                        state.sync_now_for_path_inner(&vault, session, None, cx);
                     }
                 }
             });
@@ -252,10 +252,8 @@ impl AppState {
     fn waits_for_a_sign_in(&self, vault: &Path) -> Option<SyncSession> {
         let is_waiting = match self.sync_status_for(vault)? {
             SyncStatus::Reconnect { .. } => true,
-            // Not one that waits for somebody to decide, or for the provider.
-            SyncStatus::Failed(_) => {
-                !self.deferred_conflicts.contains_key(vault) && !self.sync_is_backing_off(vault)
-            }
+            // Not one that waits for the provider.
+            SyncStatus::Failed(_) => !self.sync_is_backing_off(vault),
             _ => false,
         };
         self.sync_session_for(vault).filter(|_| is_waiting)
@@ -492,13 +490,7 @@ impl AppState {
         let Some(request) = self.take_push_awaiting_restore(restored) else {
             return;
         };
-        self.sync_now_for_path_inner(
-            restored,
-            request.session,
-            request.interactive,
-            request.bytes,
-            cx,
-        );
+        self.sync_now_for_path_inner(restored, request.session, request.bytes, cx);
     }
 
     pub fn retry_sync_restore(&mut self, cx: &mut Context<Self>) {

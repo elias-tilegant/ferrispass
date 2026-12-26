@@ -23,7 +23,6 @@ impl AppState {
     /// belongs to the relationship that just ended, whatever the user binds
     /// this vault to next.
     pub(super) fn forget_sync_relationship(&mut self, target: &Path) {
-        self.deferred_conflicts.remove(target);
         self.remote_merges_in_flight.remove(target);
         self.last_synced.remove(target);
         // The sign-in of a vault that was connected and not unlocked yet.
@@ -164,7 +163,7 @@ impl AppState {
                 self.give_up_connection();
                 true
             }
-            Overlay::Conflict | Overlay::FileConflict | Overlay::NotSaved => true,
+            Overlay::NotSaved => true,
             Overlay::None | Overlay::Connect | Overlay::VaultSwitcher | Overlay::News(_) => false,
         };
         if goes_along {
@@ -181,7 +180,6 @@ impl AppState {
             return;
         }
         self.show_request = None;
-        self.drop_file_conflict();
         self.close_what_is_about_the_vault();
         let session_id = self
             .active_vault_session_id
@@ -378,12 +376,7 @@ impl AppState {
         ) {
             self.remote_merges_in_flight.remove(target);
         }
-        // Same reasoning, same place: anything that is not the deferred
-        // conflict itself ends the wait, including the overlay finally
-        // opening. Doing it here is the only way it cannot be forgotten at
-        // one of the sites that set a status.
         if !matches!(status, SyncStatus::Failed(_)) {
-            self.deferred_conflicts.remove(target);
             self.sync_failures.remove(target);
         }
         if self.is_active_vault(target) {

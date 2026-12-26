@@ -1033,13 +1033,10 @@ fn a_new_sign_in_is_known_to_a_vault_that_does_not_wait_for_it(cx: &mut TestAppC
 #[gpui::test]
 fn a_new_sign_in_tries_again_what_has_failed(cx: &mut TestAppContext) {
     let vault = Synced::new("failed-before");
-    for (is_deferred, expected) in [(false, "Synced"), (true, "Failed")] {
-        let state = vault.open(SyncStatus::Failed("no network".into()), cx);
+    let failed = SyncStatus::Failed("no network".into());
+    for (before, expected) in [(failed, "Synced"), (SyncStatus::Waiting, "Waiting")] {
+        let state = vault.open(before, cx);
         state.update(cx, |state, cx| {
-            if is_deferred {
-                let revision = "of the other side".to_owned();
-                (state.deferred_conflicts).insert(vault.settings.local_path.clone(), revision);
-            }
             state.signed_in_again(vault.settings.clone(), run_out(), cx);
         });
         cx.run_until_parked();
@@ -1067,7 +1064,7 @@ fn a_refusal_that_was_on_its_way_counts_for_nothing(cx: &mut TestAppContext) {
             let target = &vault.settings.local_path;
             let session = state.sync_session_for(target).expect("open");
             let (theirs, etag) = (vault.from_before.clone(), "same".to_owned());
-            state.handle_remote_conflict_for(target, session, theirs, etag, true, cx);
+            state.handle_remote_conflict_for(target, session, theirs, etag, cx);
         },
     ];
     for (number, begin) in work.into_iter().enumerate() {
@@ -1112,7 +1109,7 @@ fn a_new_sign_in_counts_while_a_merge_is_written(cx: &mut TestAppContext) {
     state.update(cx, |state, cx| {
         let session = state.sync_session_for(place).expect("open");
         let (theirs, etag) = (vault.from_before.clone(), "same".to_owned());
-        state.handle_remote_conflict_for(place, session, theirs, etag, true, cx);
+        state.handle_remote_conflict_for(place, session, theirs, etag, cx);
     });
     let is_written = |cx: &TestAppContext| {
         state.read_with(cx, |state, _| state.saves_in_flight.contains_key(place))

@@ -400,16 +400,6 @@ pub enum Side {
     Remote,
 }
 
-/// What a conflict row is about. Entry and group ids are separate spaces, so
-/// a pick has to say which one it means.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ConflictKind {
-    Entry,
-    Group,
-    /// The database's own settings. There is one of these, so it needs no id.
-    Metadata,
-}
-
 /// A merge was refused because it could not be completed without either data
 /// loss or guessing. Callers should keep both original databases untouched and
 /// surface the error as a sync conflict/failure.

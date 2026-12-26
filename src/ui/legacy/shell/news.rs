@@ -21,7 +21,7 @@ use crate::ui::windows::news::Host;
 /// Whether something would be lost with the dialog, or is decided in it.
 pub(super) fn holds_something(overlay: &Overlay) -> bool {
     match overlay {
-        Overlay::NotSaved | Overlay::Connect | Overlay::Conflict | Overlay::FileConflict => true,
+        Overlay::NotSaved | Overlay::Connect => true,
         Overlay::None | Overlay::VaultSwitcher | Overlay::News(_) => false,
     }
 }

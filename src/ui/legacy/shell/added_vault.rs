@@ -79,7 +79,7 @@ impl AppShell {
             || self.has_an_unsaved_entry(cx)
             || matches!(
                 self.state.read(cx).overlay(),
-                Overlay::Connect | Overlay::Conflict | Overlay::FileConflict | Overlay::NotSaved
+                Overlay::Connect | Overlay::NotSaved
             )
     }
 }

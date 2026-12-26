@@ -150,7 +150,6 @@ impl AppState {
         // from.
         let leaving_connect = matches!(self.overlay, Overlay::Connect);
         self.overlay = overlay;
-        self.drop_file_conflict();
         if leaving_connect {
             self.unwind_connect_flow(cx);
         }
@@ -163,7 +162,6 @@ impl AppState {
         }
         let leaving_connect = matches!(self.overlay, Overlay::Connect);
         self.overlay = Overlay::None;
-        self.drop_file_conflict();
         if leaving_connect {
             self.unwind_connect_flow(cx);
         }

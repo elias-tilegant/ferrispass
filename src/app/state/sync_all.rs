@@ -31,7 +31,7 @@ pub enum SyncTrouble {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncNeeds {
     Nothing,
-    /// The vault in view has a conflict to decide, or only vaults that are
+    /// The vault in view has something to decide, or only vaults that are
     /// not in view are left and each of them waits for the user.
     Window,
     /// What the vault in view waits for is in the sync settings: a sign-in
@@ -73,9 +73,7 @@ impl AppState {
     /// or waits for the user is left alone, and the return value says what is
     /// still up to them.
     ///
-    /// A conflict that only comes up now is put off, as in a check in the
-    /// background: nobody may be looking at the main window, and its conflict
-    /// screen would hold up the background syncs of every vault.
+    /// Nothing opens by itself: what is to be decided waits in the main window.
     pub fn sync_every_vault_now(&mut self, cx: &mut Context<Self>) -> SyncNeeds {
         let mut needs = SyncNeeds::Nothing;
         let mut waiting = false;
@@ -85,19 +83,18 @@ impl AppState {
                 Some(wait) if vault.active => {
                     needs = match wait {
                         Wait::SignIn | Wait::Cost => SyncNeeds::Settings,
-                        Wait::Conflict | Wait::PutOff => SyncNeeds::Window,
+                        Wait::Window => SyncNeeds::Window,
                     };
-                    // Only another sync brings up the screen that decides it,
-                    // and the window it is in comes forward.
-                    if wait == Wait::PutOff {
-                        ready.push((vault.path.to_path_buf(), true));
+                    // It may only wait for a save that has gone through by now.
+                    if wait == Wait::Window {
+                        ready.push(vault.path.to_path_buf());
                     }
                 }
                 Some(_) => waiting = true,
                 None => match SyncActivity::of(vault.status) {
                     // The other password may be the right one by now.
                     SyncActivity::Resting | SyncActivity::Failed | SyncActivity::Waiting => {
-                        ready.push((vault.path.to_path_buf(), false));
+                        ready.push(vault.path.to_path_buf());
                     }
                     SyncActivity::Busy | SyncActivity::Inactive => {}
                 },
@@ -106,31 +103,25 @@ impl AppState {
         if waiting && ready.is_empty() && needs == SyncNeeds::Nothing {
             needs = SyncNeeds::Window;
         }
-        for (path, may_ask) in ready {
+        for path in ready {
             if let Some(session) = self.sync_session_for(&path) {
-                self.sync_now_for_path_inner(&path, session, may_ask, None, cx);
+                self.sync_now_for_path_inner(&path, session, None, cx);
             }
         }
         needs
     }
 
-    /// What only the user can do before `vault` syncs again. The status alone
-    /// does not tell: a question that came up in the background is a sync
-    /// that failed, and a sync that failed can be tried again.
+    /// What only the user can do before `vault` syncs again.
     fn waits_for(&self, vault: &UnlockedVault) -> Option<Wait> {
         match vault.status {
             SyncStatus::Reconnect { .. } => Some(Wait::SignIn),
-            SyncStatus::Conflict(_) => Some(Wait::Conflict),
-            SyncStatus::Waiting => Some(Wait::PutOff),
+            SyncStatus::Waiting => Some(Wait::Window),
             // The cost comes first. Until it is allowed, nobody can look at
             // what the cloud copy has.
             SyncStatus::Question {
                 about: SyncQuestion::Cost { .. },
                 ..
             } => Some(Wait::Cost),
-            SyncStatus::Failed(_) if self.deferred_conflicts.contains_key(vault.path) => {
-                Some(Wait::PutOff)
-            }
             _ => None,
         }
     }
@@ -166,11 +157,9 @@ enum Wait {
     SignIn,
     /// The cloud copy takes longer to unlock than was ever allowed.
     Cost,
-    /// The conflict screen is open.
-    Conflict,
-    /// A conflict that came up while nobody could be asked, or a merge that
-    /// waits until the vault can be saved.
-    PutOff,
+    /// Something is to be decided in the main window, or the vault could not be
+    /// saved.
+    Window,
 }
 
 struct UnlockedVault<'a> {
@@ -226,11 +215,9 @@ impl AppState {
     }
 
     /// Leaves the synced vault at `path` as a check in the background does
-    /// that met a conflict.
-    pub(crate) fn put_off_conflict_for_test(&mut self, path: &Path, cx: &mut Context<Self>) {
-        self.deferred_conflicts
-            .insert(path.to_path_buf(), "remote-revision".into());
-        self.apply_sync_status(path, SyncStatus::Failed("Remote conflict".into()), cx);
+    /// that met a question.
+    pub(crate) fn wait_for_answers_for_test(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.apply_sync_status(path, SyncStatus::Waiting, cx);
     }
 
     /// The same for a cloud copy that now takes longer to unlock.
@@ -350,7 +337,7 @@ mod tests {
                 assert_eq!(state.sync_overview(), expected);
             }
             // A question that came up in the background waits as well.
-            state.put_off_conflict_for_test(&path("one"), cx);
+            state.wait_for_answers_for_test(&path("one"), cx);
             assert_eq!(state.sync_overview().trouble, Some(SyncTrouble::Waits));
 
             // Next to a vault that waits, one that failed is not the news.
@@ -475,54 +462,6 @@ mod tests {
             .status
     }
 
-    /// A check in the background never opens the conflict screen. It leaves
-    /// the sync as failed, and that must not pass for one to simply repeat.
-    #[gpui::test]
-    fn a_conflict_that_was_put_off_brings_the_window_and_its_screen(cx: &mut TestAppContext) {
-        let state = cx.new(|_| AppState::default());
-        state.update(cx, |state, cx| {
-            open(state, "one");
-            state.sync_for_test(&path("one"), SyncStatus::Idle, cx);
-            state.put_off_conflict_for_test(&path("one"), cx);
-            assert_eq!(state.sync_every_vault_now(cx), SyncNeeds::Window);
-            // The screen needs what the cloud has now, so a sync runs too.
-            assert!(matches!(status_of(state, "one"), SyncStatus::Syncing));
-        });
-    }
-
-    /// The conflict screen may only open in a window that comes forward. In a
-    /// hidden one it would hold up every other sync, seen by nobody.
-    #[gpui::test]
-    fn only_a_question_that_waited_may_open_its_screen(cx: &mut TestAppContext) {
-        let state = cx.new(|_| AppState::default());
-        state.update(cx, |state, cx| {
-            open(state, "may-ask");
-            // Without a binding the sync waits for one, where it can be seen.
-            state.sync_status = SyncStatus::Failed("no network".into());
-            let mut may_ask = |state: &mut AppState| {
-                state.sync_every_vault_now(cx);
-                let push = state.pushes_awaiting_restore.get(&path("may-ask"));
-                push.map(|push| push.interactive)
-            };
-            crate::sync::config::save(&SyncConfig::new_icloud(
-                path("may-ask"),
-                path("may-ask"),
-                String::new(),
-                String::new(),
-            ))
-            .unwrap();
-            assert_eq!(may_ask(state), Some(false));
-
-            state.sync_status = SyncStatus::Failed("Remote conflict".into());
-            state
-                .deferred_conflicts
-                .insert(path("may-ask"), "remote-revision".into());
-            assert_eq!(may_ask(state), Some(true));
-        });
-        cx.run_until_parked();
-        crate::sync::config::delete(&path("may-ask")).unwrap();
-    }
-
     #[gpui::test]
     fn a_cost_question_in_view_leads_to_the_settings_and_stays(cx: &mut TestAppContext) {
         let state = cx.new(|_| AppState::default());
@@ -530,10 +469,6 @@ mod tests {
             open(state, "one");
             state.sync_for_test(&path("one"), SyncStatus::Idle, cx);
             state.ask_about_cost_for_test(&path("one"), cx);
-            // Also when a conflict was put off before the cost went up.
-            state
-                .deferred_conflicts
-                .insert(path("one"), "remote-revision".into());
             for _ in 0..2 {
                 assert_eq!(state.sync_every_vault_now(cx), SyncNeeds::Settings);
                 assert!(matches!(
@@ -573,12 +508,12 @@ mod tests {
     fn a_parked_vault_with_a_question_waits_and_is_not_pushed(cx: &mut TestAppContext) {
         type Ask = fn(&mut AppState, &Path, &mut Context<AppState>);
         let questions: [Ask; 2] = [
-            AppState::put_off_conflict_for_test,
+            AppState::wait_for_answers_for_test,
             AppState::ask_about_cost_for_test,
         ];
         let waits = |state: &AppState| {
             let status = status_of(state, "one");
-            matches!(status, SyncStatus::Failed(_) | SyncStatus::Question { .. })
+            matches!(status, SyncStatus::Waiting | SyncStatus::Question { .. })
         };
         for ask in questions {
             let state = cx.new(|_| AppState::default());
@@ -639,7 +574,7 @@ mod tests {
             assert!(message.contains("bookmark"), "{message}");
             // The sync itself waits for the sign-in.
             let push = state.take_push_awaiting_restore(&path);
-            assert!(push.is_some_and(|push| !push.interactive && push.bytes.is_none()));
+            assert!(push.is_some_and(|push| push.bytes.is_none()));
         });
     }
 

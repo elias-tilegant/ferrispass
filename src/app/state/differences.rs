@@ -26,10 +26,6 @@
 //! 6. Questions, answers and the other copy go with the lock and with the
 //!    vault, and those about the cloud with the connection. Nothing of it is
 //!    written down.
-//!
-//! Only the new main window has a place for this, and says so with
-//! [`AppState::ask_in_the_window`]. Without that a question opens the conflict
-//! screen as before, and nothing is held here.
 
 use super::sync::merge_blocked;
 use super::*;
@@ -231,8 +227,6 @@ impl Held {
 /// Everything about questions that wait for a person.
 #[derive(Default)]
 pub(super) struct Decisions {
-    /// Whether the window has a page for them.
-    in_the_window: bool,
     /// Another number for every change, whichever vault it is about.
     stamp: u64,
     /// Another window has led to the questions about this vault.
@@ -248,7 +242,6 @@ impl std::fmt::Debug for Decisions {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("Decisions")
-            .field("in_the_window", &self.in_the_window)
             .field("held", &self.held.len())
             .finish_non_exhaustive()
     }
@@ -260,7 +253,7 @@ impl Decisions {
         self.stamp
     }
 
-    /// With the lock. What page the window has stays as it is.
+    /// With the lock.
     pub(super) fn forget(&mut self) {
         self.wanted = None;
         self.held.clear();
@@ -382,15 +375,6 @@ fn in_question(entry: &EntryInVault) -> Option<Thing> {
 }
 
 impl AppState {
-    /// The main window has a page for questions. From now on they wait there.
-    pub fn ask_in_the_window(&mut self) {
-        self.decisions.in_the_window = true;
-    }
-
-    pub fn asks_in_the_window(&self) -> bool {
-        self.decisions.in_the_window
-    }
-
     /// Whether somebody has to answer something about the vault at `path`.
     pub fn has_to_decide(&self, path: &Path) -> bool {
         let vault = self.vault_session_id_for(path);
@@ -439,12 +423,11 @@ impl AppState {
     }
 
     /// Whether what kept this vault out of its file is settled: it has its
-    /// answers, or nobody is asked any more and a save puts both together. The
-    /// old window asks in its own way, and always has something to choose.
+    /// answers, or nobody is asked any more and a save puts both together.
     pub(super) fn nothing_to_choose(&self, vault: VaultSessionId) -> bool {
         match self.decisions.held.get(&vault) {
             Some(held) => held.way != Way::Asking,
-            None => self.asks_in_the_window() && self.save_queue_contains_session(vault),
+            None => self.save_queue_contains_session(vault),
         }
     }
 
@@ -714,7 +697,7 @@ impl AppState {
                 let revision = revision.clone();
                 let rows = Vec::new();
                 self.commit_merged_for(
-                    target, *session, merged, revision, 0, true, rows, state, true, cx,
+                    target, *session, merged, revision, 0, true, rows, state, cx,
                 );
             }
             _ => self.request_save_for_session(target.to_path_buf(), vault, true, cx),

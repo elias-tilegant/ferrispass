@@ -716,7 +716,6 @@ fn a_waiting_lock_over_one_vault_says_its_name_once(cx: &mut TestAppContext) {
 fn a_waiting_lock_speaks_of_two_versions_after_its_save(cx: &mut TestAppContext) {
     let app = bench(cx);
     let main = app.open_window(cx);
-    app.state.update(cx, |state, _| state.ask_in_the_window());
     app.unlock(cx);
     lock_over_a_save_that_fails(&app, cx);
     let both_changed = SaveTrouble::BothChanged;

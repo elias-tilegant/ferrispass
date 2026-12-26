@@ -169,9 +169,6 @@ save:
     changed_elsewhere:
       en: FerrisPass doesn’t overwrite the file. Note what you changed and lock the vault. On the lock screen choose “Discard changes”, then unlock the vault again.
       de: FerrisPass überschreibt die Datei nicht. Notier dir, was du geändert hast, und sperr den Tresor. Wähl auf dem Sperrbildschirm „Änderungen verwerfen“ und entsperre den Tresor dann neu.
-    both_changed:
-      en: Choose which version stays.
-      de: Wähl aus, welche Fassung bleibt.
     other_key:
       en: FerrisPass doesn’t overwrite the file. Note what you changed and lock the vault. On the lock screen choose “Discard changes”, then unlock the vault with the new password or key file.
       de: FerrisPass überschreibt die Datei nicht. Notier dir, was du geändert hast, und sperr den Tresor. Wähl auf dem Sperrbildschirm „Änderungen verwerfen“ und entsperre den Tresor dann mit dem neuen Passwort oder der neuen Schlüsseldatei.
@@ -205,16 +202,12 @@ save:
     old_format:
       en: Convert the file in KeePassXC, then save again.
       de: Wandle die Datei in KeePassXC um, dann sichere erneut.
-    # Behind the lock, where nobody can note a change, delete an entry or
-    # choose between two.
-    unlock_to_choose:
-      en: Unlock the vault and choose which version stays.
-      de: Entsperre den Tresor und wähl aus, welche Fassung bleibt.
-    # The same two where the main window has the page “Differences”. Nothing
-    # comes up there by itself.
+    # What was changed twice waits on that page, and nothing comes up by itself.
     decide:
       en: Decide under “Differences” what stays.
       de: Entscheide unter „Unterschiede“, was bleibt.
+    # Behind the lock, where nobody can note a change, delete an entry or
+    # choose between two.
     unlock_to_decide:
       en: Unlock the vault and decide under “Differences” what stays.
       de: Entsperre den Tresor und entscheide unter „Unterschiede“, was bleibt.
@@ -461,10 +454,6 @@ save:
   # Below main.sync.waiting, in the settings: a sync stopped that found
   # something new in the cloud while a question about two versions was open.
   sync_waits:
-    en: If FerrisPass asks about the file in the main window, answer there first.
-    de: Fragt FerrisPass im Hauptfenster nach der Datei, antworte erst dort.
-  # The same where the main window has the page “Differences”.
-  sync_waits_for_the_page:
     en: If “Differences” is on the left in the main window, decide there first.
     de: Steht im Hauptfenster links „Unterschiede“, entscheide erst dort.
   # The first attempt to quit while changes are not saved. The second one goes

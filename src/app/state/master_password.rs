@@ -243,18 +243,11 @@ impl AppState {
         trouble: SaveTrouble,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.new_key_for(session).is_some() {
-            // The page of the vault says so, also of one nobody looks at.
-            cx.notify();
-        }
-        self.end_key_change(session, trouble)
-    }
-
-    /// The same for a caller that says itself that something is new.
-    pub(super) fn end_key_change(&mut self, session: VaultSessionId, trouble: SaveTrouble) -> bool {
         let Some(change) = self.key_changes.remove(&session) else {
             return false;
         };
+        // The page of the vault says so, also of one nobody looks at.
+        cx.notify();
         self.password_changes
             .insert(change.target.clone(), PasswordChange::Failed(trouble));
         change.in_the_file.is_some()
@@ -352,7 +345,7 @@ impl AppState {
             && !up_to_date
             && let Some(session) = self.sync_session_for(target)
         {
-            self.sync_now_for_path_inner(target, session, false, None, cx);
+            self.sync_now_for_path_inner(target, session, None, cx);
         }
     }
 

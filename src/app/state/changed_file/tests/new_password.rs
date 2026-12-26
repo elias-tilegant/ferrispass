@@ -1,6 +1,6 @@
 //! A new master password on its way into a file that another program has
-//! written. It goes along with the merge or with the answer, or the old one
-//! stays, for the file and for the vault alike.
+//! written. It goes along with the merge, or the old one stays, for the file
+//! and for the vault alike.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -37,14 +37,6 @@ impl Bench {
             .state
             .read_with(cx, |state, _| state.password_change(&file.path));
         change.expect("one was begun")
-    }
-
-    fn answer(&self, side: Side, cx: &mut TestAppContext) {
-        self.state.update(cx, |state, cx| {
-            state.set_all_conflict_picks(side, cx);
-            state.apply_file_conflict(cx);
-        });
-        cx.run_until_parked();
     }
 
     /// The change went through: the vault and the file have the new password
@@ -177,124 +169,38 @@ fn a_change_begun_during_a_merge_gets_a_save_of_its_own(cx: &mut TestAppContext)
     }
 }
 
-/// The file waits as the other program wrote it, and the save of the answer
-/// has the new password in it. It makes no difference whether it was typed
-/// before the question or under it.
+/// The file has something only a person can decide about. The change has failed
+/// with that. If the new password was all that was not in the file, nothing
+/// waits for a save, and no lock waits either.
 #[gpui::test]
-fn the_answer_takes_the_new_password_along(cx: &mut TestAppContext) {
+fn a_question_ends_the_change(cx: &mut TestAppContext) {
     let app = bench(cx);
-    for (side, stays) in [(Side::Local, "ours"), (Side::Remote, "theirs")] {
-        for before in [true, false] {
-            let file = app.open(&format!("{stays}-{before}.kdbx"), cx);
+    for unsaved in [false, true] {
+        let name = format!("{unsaved}.kdbx");
+        let (file, theirs) = if unsaved {
+            let file = app.open(&name, cx);
             app.change_the_same_thing(&file, cx);
+            app.state.update(cx, |state, cx| state.save_async(cx));
             let theirs = file.read();
-            if before {
-                app.start_change(&file, cx);
-                cx.run_until_parked();
-                assert!(app.asks(cx));
-            } else {
-                app.save(cx);
-                assert!(app.asks(cx));
-                app.start_change(&file, cx);
-                cx.run_until_parked();
+            (file, theirs)
+        } else {
+            overwritten(&app, &name, cx)
+        };
+        app.start_change(&file, cx);
+        cx.run_until_parked();
+        assert!(app.asks(cx), "{name}");
+        app.has_the_old_password(&file, SaveTrouble::BothChanged, unsaved, cx);
+        assert_eq!(file.read(), theirs, "{name}");
+        app.lock(cx);
+        app.state.update(cx, |state, cx| {
+            let waits = matches!(state.vault, VaultStatus::LockedPendingSave);
+            assert_eq!(waits, unsaved);
+            if waits {
+                state.discard_deferred_saves_and_lock(cx);
             }
-            assert_eq!(app.change_of(&file, cx), PasswordChange::Running);
-            assert_eq!(file.read(), theirs, "it was not asked for that");
-            app.answer(side, cx);
-            let saved = app.has_the_new_password(&file, cx);
-            assert_eq!(username(&saved, file.bank).as_deref(), Some(stays));
-        }
-    }
-}
-
-/// The answer is in the vault and does not get into the file. The new password
-/// has failed with that, and the answer waits with the old one.
-#[gpui::test]
-fn an_answer_that_is_not_saved_waits_with_the_old_password(cx: &mut TestAppContext) {
-    let app = bench(cx);
-    let (file, _) = overwritten(&app, "work.kdbx", cx);
-    app.start_change(&file, cx);
-    cx.run_until_parked();
-    let away = file.path.with_extension("away");
-    fs::rename(&file.path, &away).expect("the file moves");
-    app.answer(Side::Remote, cx);
-    app.has_the_old_password(&file, SaveTrouble::Missing, true, cx);
-    fs::rename(&away, &file.path).expect("the file comes back");
-    app.save(cx);
-    app.is_saved(&file, cx);
-    assert_eq!(
-        username(&file.saved(), file.bank).as_deref(),
-        Some("theirs")
-    );
-}
-
-/// Whatever takes the question away without an answer ends the change, and
-/// says so. If the new password was all that was not in the file, nothing
-/// waits for a save after that, and no lock waits either.
-#[gpui::test]
-fn without_an_answer_the_old_password_stays(cx: &mut TestAppContext) {
-    let app = bench(cx);
-    type Way = fn(&Bench, &mut TestAppContext);
-    let ways: [(&str, Way); 5] = [
-        ("later", |app, cx| {
-            app.state.update(cx, |state, cx| state.close_overlay(cx));
-        }),
-        ("another sheet", |app, cx| {
-            app.state.update(cx, |state, cx| {
-                state.open_overlay(Overlay::VaultSwitcher, cx)
-            });
-        }),
-        ("another vault", |app, cx| {
-            let other = app.folder.path().join("other.kdbx");
-            app.state
-                .update(cx, |state, cx| state.request_password(other, cx));
-        }),
-        // At once, and not only when the download has ended.
-        ("a file from iCloud Drive", |app, cx| {
-            let drive = app.folder.path().join("Drive");
-            fs::create_dir_all(&drive).expect("a folder");
-            crate::sync::icloud::fake_drive::add(&drive);
-            let other = drive.join("Other.kdbx");
-            fs::write(&other, "a vault").expect("a file");
-            app.state.update(cx, |state, cx| {
-                state.open_vault_file(other, app.folder.path(), cx);
-                assert_eq!(state.overlay, Overlay::Connect);
-                assert!(state.key_changes.is_empty(), "it still waits");
-                state.close_overlay(cx);
-            });
-        }),
-        ("a lock", |app, cx| app.lock(cx)),
-    ];
-    let trouble = SaveTrouble::BothChanged;
-    for (way, go) in ways {
-        for unsaved in [false, true] {
-            let name = format!("{way}-{unsaved}.kdbx");
-            let (file, theirs) = if unsaved {
-                let file = app.open(&name, cx);
-                app.change_the_same_thing(&file, cx);
-                app.state.update(cx, |state, cx| state.save_async(cx));
-                let theirs = file.read();
-                (file, theirs)
-            } else {
-                overwritten(&app, &name, cx)
-            };
-            app.start_change(&file, cx);
-            cx.run_until_parked();
-            assert!(app.asks(cx), "{way}");
-            go(&app, cx);
-            cx.run_until_parked();
-            app.has_the_old_password(&file, trouble, unsaved, cx);
-            assert_eq!(file.read(), theirs, "{way}");
-            app.lock(cx);
-            app.state.update(cx, |state, cx| {
-                let waits = matches!(state.vault, VaultStatus::LockedPendingSave);
-                assert_eq!(waits, unsaved, "{way}");
-                if waits {
-                    state.discard_deferred_saves_and_lock(cx);
-                }
-                assert!(matches!(state.vault, VaultStatus::Empty), "{way}");
-            });
-        }
+            assert!(matches!(state.vault, VaultStatus::Empty), "{name}");
+        });
+        assert_eq!(file.read(), theirs, "{name}");
     }
 }
 
@@ -439,156 +345,104 @@ fn the_cloud_gets_the_new_password_with_the_merge(cx: &mut TestAppContext) {
     }
 }
 
-/// Where the sync of the vault at `path` stands, in front or not.
-fn sync_of(state: &AppState, path: &Path) -> SyncStatus {
-    if state.is_active_vault(path) {
-        return state.sync_status.clone();
-    }
-    state.parked[path].sync_status.clone()
-}
-
-/// Every way in which a question goes without an answer and the vault stays
-/// unlocked.
-type Way = fn(&Bench, &mut TestAppContext);
-const AWAY: [(&str, Way); 3] = [
-    ("later", |app, cx| {
-        app.state.update(cx, |state, cx| state.close_overlay(cx));
-    }),
-    ("another sheet", |app, cx| {
-        app.state.update(cx, |state, cx| {
-            state.open_overlay(Overlay::VaultSwitcher, cx)
-        });
-    }),
-    ("another vault", |app, cx| {
-        let other = app.folder.path().join("other.kdbx");
-        app.state
-            .update(cx, |state, cx| state.request_password(other, cx));
-    }),
-];
-
-/// The save before it has left its push to the new password. If that ends
-/// without an answer, nobody is told that the cloud has everything, and no
-/// sync is started that would only find a file nobody has read. The next save
-/// brings it there.
+/// The save before it has left its push to the new password. If that meets a
+/// question, nobody is told that the cloud has everything, and no sync is
+/// started that would only find a file nobody has read. The answer brings it
+/// there.
 #[cfg(target_os = "macos")]
 #[gpui::test]
-fn the_cloud_is_not_forgotten_without_an_answer(cx: &mut TestAppContext) {
+fn the_cloud_is_not_forgotten_under_a_question(cx: &mut TestAppContext) {
     if !run_in_own_home(
         module_path!(),
-        "the_cloud_is_not_forgotten_without_an_answer",
+        "the_cloud_is_not_forgotten_under_a_question",
     ) {
         return;
     }
     let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
-    for (way, go) in AWAY {
-        let file = app.open(&format!("{way}.kdbx"), cx);
-        let cloud = app.connect(&file, drive.path(), cx);
-        let mut theirs = file.saved();
-        app.start_edit(file.bank, "ours", cx);
-        app.start_change(&file, cx);
-        while app.state.read_with(cx, |state, _| {
-            state.saves_in_flight[&file.path].pending_session.is_some()
-        }) {
-            assert!(cx.executor().tick(), "the change did not follow");
-        }
-        let ours = file.saved();
-        let bank = ours.entry(file.bank).expect("the entry");
-        let at = bank.times.last_modification.expect("a time");
-        rename_user(&mut theirs, file.bank, "theirs", at);
-        file.write(&bytes_of(&theirs, PASSWORD));
-        let before = cloud.read();
-        cx.run_until_parked();
-        assert!(app.asks(cx));
-        assert_eq!(cloud.read(), before, "it was left to the change");
-        go(&app, cx);
-        cx.run_until_parked();
-        app.has_the_old_password(&file, SaveTrouble::BothChanged, false, cx);
-        assert_eq!(cloud.read(), before);
-        app.state.read_with(cx, |state, _| {
-            let status = sync_of(state, &file.path);
-            assert!(matches!(status, SyncStatus::Waiting), "{way}: {status:?}");
-        });
-        app.state.update(cx, |state, cx| {
-            state.close_overlay(cx);
-            state.request_password(file.path.clone(), cx);
-        });
-        app.save(cx);
-        assert!(app.asks(cx), "{way}");
-        app.answer(Side::Local, cx);
-        cx.executor().advance_clock(FIRST_PAUSE);
-        cx.run_until_parked();
-        assert_eq!(cloud.read(), file.read(), "{way}");
-        let bank = username(&file.saved(), file.bank);
-        assert_eq!(bank.as_deref(), Some("ours"), "{way}");
-        app.state.read_with(cx, |state, _| {
-            let status = state.sync_status();
-            assert!(matches!(status, SyncStatus::Synced { .. }), "{status:?}");
-        });
+    let file = app.open("work.kdbx", cx);
+    let cloud = app.connect(&file, drive.path(), cx);
+    let mut theirs = file.saved();
+    app.start_edit(file.bank, "ours", cx);
+    app.start_change(&file, cx);
+    while app.state.read_with(cx, |state, _| {
+        state.saves_in_flight[&file.path].pending_session.is_some()
+    }) {
+        assert!(cx.executor().tick(), "the change did not follow");
     }
+    let ours = file.saved();
+    let bank = ours.entry(file.bank).expect("the entry");
+    let at = bank.times.last_modification.expect("a time");
+    rename_user(&mut theirs, file.bank, "theirs", at);
+    file.write(&bytes_of(&theirs, PASSWORD));
+    let before = cloud.read();
+    cx.run_until_parked();
+    assert!(app.asks(cx));
+    app.has_the_old_password(&file, SaveTrouble::BothChanged, false, cx);
+    assert_eq!(cloud.read(), before, "it was left to the change");
+    let status = app.sync_status(cx);
+    assert!(matches!(status, SyncStatus::Waiting), "{status:?}");
+
+    app.answer(Side::Local, cx);
+    cx.executor().advance_clock(FIRST_PAUSE);
+    cx.run_until_parked();
+    assert_eq!(cloud.read(), file.read());
+    let bank = username(&file.saved(), file.bank);
+    assert_eq!(bank.as_deref(), Some("ours"));
+    let status = app.sync_status(cx);
+    assert!(matches!(status, SyncStatus::Synced { .. }), "{status:?}");
 }
 
-/// The cloud has everything that was saved here. Then a change that ends
-/// without an answer leaves the sync as it was, also if a sync had stopped for
-/// the question.
+/// The cloud has everything that was saved here. A change that fails with a
+/// question leaves the sync as it was, and a sync that meets the question then
+/// waits for the answer.
 #[cfg(target_os = "macos")]
 #[gpui::test]
-fn a_question_that_goes_leaves_a_vault_in_sync_alone(cx: &mut TestAppContext) {
+fn a_change_that_fails_leaves_a_vault_in_sync_alone(cx: &mut TestAppContext) {
     if !run_in_own_home(
         module_path!(),
-        "a_question_that_goes_leaves_a_vault_in_sync_alone",
+        "a_change_that_fails_leaves_a_vault_in_sync_alone",
     ) {
         return;
     }
     let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
-    for (way, go) in AWAY {
-        for waits in [false, true] {
-            let file = app.open(&format!("{way}-{waits}.kdbx"), cx);
-            let cloud = app.connect(&file, drive.path(), cx);
-            let mut theirs = file.saved();
-            app.edit(file.bank, "ours", cx);
-            let ours = file.saved();
-            assert_eq!(cloud.read(), file.read(), "it is in sync");
-            let bank = ours.entry(file.bank).expect("the entry");
-            let at = bank.times.last_modification.expect("a time");
-            rename_user(&mut theirs, file.bank, "theirs", at);
-            file.write(&bytes_of(&theirs, PASSWORD));
-            app.start_change(&file, cx);
-            cx.run_until_parked();
-            assert!(app.asks(cx), "{way}");
-            if waits {
-                cloud.change(|theirs| {
-                    add_entry(theirs, "Another Mac");
-                });
-                app.state.update(cx, |state, cx| {
-                    let session = state.sync_session_for(&file.path).expect("it is synced");
-                    let etag = "of the other Mac".to_string();
-                    let copy = cloud.read();
-                    state.handle_remote_conflict_for(&file.path, session, copy, etag, true, cx);
-                });
-                cx.run_until_parked();
-                let status = app
-                    .state
-                    .read_with(cx, |state, _| state.sync_status.clone());
-                assert!(matches!(status, SyncStatus::Waiting), "{status:?}");
-            }
-            go(&app, cx);
-            cx.run_until_parked();
-            app.has_the_old_password(&file, SaveTrouble::BothChanged, false, cx);
-            app.state.read_with(cx, |state, _| {
-                let status = sync_of(state, &file.path);
-                let is_as_before = match status {
-                    SyncStatus::Synced { .. } => !waits,
-                    SyncStatus::Idle => waits,
-                    _ => false,
-                };
-                assert!(is_as_before, "{way}, {waits}: {status:?}");
-            });
-            app.state.update(cx, |state, cx| {
-                state.close_overlay(cx);
-            });
-        }
+    let file = app.open("work.kdbx", cx);
+    let cloud = app.connect(&file, drive.path(), cx);
+    let mut theirs = file.saved();
+    app.edit(file.bank, "ours", cx);
+    let ours = file.saved();
+    assert_eq!(cloud.read(), file.read(), "it is in sync");
+    let bank = ours.entry(file.bank).expect("the entry");
+    let at = bank.times.last_modification.expect("a time");
+    rename_user(&mut theirs, file.bank, "theirs", at);
+    file.write(&bytes_of(&theirs, PASSWORD));
+    app.start_change(&file, cx);
+    cx.run_until_parked();
+    assert!(app.asks(cx));
+    app.has_the_old_password(&file, SaveTrouble::BothChanged, false, cx);
+    let status = app.sync_status(cx);
+    assert!(matches!(status, SyncStatus::Synced { .. }), "{status:?}");
+
+    cloud.change(|theirs| {
+        add_entry(theirs, "Another Mac");
+    });
+    app.state.update(cx, |state, cx| {
+        let session = state.sync_session_for(&file.path).expect("it is synced");
+        let etag = "of the other Mac".to_string();
+        state.handle_remote_conflict_for(&file.path, session, cloud.read(), etag, cx);
+    });
+    cx.run_until_parked();
+    let status = app.sync_status(cx);
+    assert!(matches!(status, SyncStatus::Waiting), "{status:?}");
+    app.answer(Side::Remote, cx);
+    app.is_saved(&file, cx);
+    let status = app.sync_status(cx);
+    assert!(matches!(status, SyncStatus::Synced { .. }), "{status:?}");
+    for copy in [&file, &cloud] {
+        let saved = copy.saved();
+        assert_eq!(username(&saved, file.bank).as_deref(), Some("theirs"));
+        assert!(titles(&saved).contains("Another Mac"));
     }
 
     // The same without a question: with that file nobody can merge.
@@ -683,9 +537,11 @@ fn an_answer_that_fails_leaves_another_save_alone(cx: &mut TestAppContext) {
         let new = document.expect("just held").new_key(NEW);
         state.start_key_change(&file.path, other, new, NEW.to_string().into());
         state.start_save(file.path.clone(), other, true, cx);
-        let conflict = state.file_conflict.as_mut().expect("a question");
-        conflict.picks = Resolutions::default();
-        state.apply_file_conflict(cx);
+        // Nothing puts a vault with another root together with the file.
+        let document = state.document_for_test();
+        let another = DecodedDatabase::new(Database::new(), document.known_icons());
+        document.replace_database(another);
+        state.answer_all_for_test(Side::Local, cx);
     });
     cx.run_until_parked();
     assert_eq!(opened(&file).0, NEW, "it was written");
@@ -789,18 +645,6 @@ fn a_change_whose_vault_is_gone_has_an_end(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     app.is_settled(&file, "queued", cx);
-
-    // While somebody is asked.
-    let (file, _) = overwritten(&app, "asked.kdbx", cx);
-    let again = KeePassRepository::open_with_password(&file.path, PASSWORD).expect("it opens");
-    app.start_change(&file, cx);
-    cx.run_until_parked();
-    assert!(app.asks(cx));
-    app.state.update(cx, |state, _| {
-        state.open_for_test(file.path.clone(), again);
-    });
-    app.answer(Side::Local, cx);
-    app.is_settled(&file, "asked", cx);
 }
 
 /// The change failed because another program has given the file another key.

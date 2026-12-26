@@ -110,7 +110,6 @@ fn facts(at: At, key_file: bool) -> Facts {
         is_listed: true,
         in_icloud: false,
         is_open: true,
-        has_a_page: true,
         has_password: true,
         key_file: key_file.then(|| format!("/Users/n/{LONG}.keyx").into()),
         size: Some(1_234_567),
