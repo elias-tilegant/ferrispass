@@ -5,8 +5,10 @@ use super::together::*;
 use super::*;
 use crate::app::actions::LockVault;
 use crate::app::services::menubar;
+use crate::app::settings::TextSize;
 use crate::app::start::purpose::Way;
 use crate::app::{Overlay, with_shared_shell};
+use crate::platform::on_display;
 use crate::ui::windows::main::tests::unsaved;
 use crate::ui::windows::main::tests::window_says;
 use crate::ui::windows::settings::tests as options;
@@ -401,6 +403,43 @@ fn a_vault_that_goes_at_once_is_not_asked_for(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     app.on(cx, Step::Open);
+}
+
+/// It stands beside the main window in the Dock and in the menu "Window", and
+/// VoiceOver says the name when it comes to the front. macOS is asked about it
+/// by the same name. As the only window it is FerrisPass.
+#[gpui::test]
+fn it_has_a_name_of_its_own(cx: &mut TestAppContext) {
+    let begins_as = |purpose, cx: &mut TestAppContext| {
+        let options = cx.update(|cx| window::options_for(purpose, true, cx));
+        options.titlebar.and_then(|bar| bar.title)
+    };
+    let (app, _) = one_more(cx, Way::New);
+    for (purpose, name) in [
+        (Purpose::First, "FerrisPass"),
+        (Purpose::Another(Way::New), "Add vault"),
+    ] {
+        assert_eq!(begins_as(purpose, cx).as_deref(), Some(name));
+    }
+    let name = |cx: &mut TestAppContext| app.see(cx).window_title();
+    on_display::fake::take_looked_at();
+    options::make_the_text(cx, TextSize::Large);
+    app.see(cx).run_until_parked();
+    assert_eq!(on_display::fake::take_looked_at(), ["Add vault"]);
+    let draw = |cx: &mut TestAppContext| {
+        app.with(cx, |_, window, _| window.refresh());
+        cx.run_until_parked();
+    };
+    shown_in::with(Language::German, || {
+        draw(cx);
+        assert_eq!(name(cx).as_deref(), Some("Tresor hinzufügen"));
+    });
+    draw(cx);
+    app.state.update(cx, |state, cx| {
+        state.remove_vault(Path::new(WORK), cx).expect("it goes");
+    });
+    cx.run_until_parked();
+    assert_eq!(name(cx).as_deref(), Some("FerrisPass"));
 }
 
 /// The vault in the main window goes instead, and it was the only one.
