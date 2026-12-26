@@ -239,6 +239,42 @@ fn it_goes_if_the_places_have_filled_the_record() {
     assert!(without_a_word(&file, &db, id).entry(id).is_none());
 }
 
+/// The same record, and the other Mac lacks a version of which only the place
+/// tells that. Its list is not the one the record was made from, so nothing in
+/// it counts as known by the order.
+#[test]
+fn a_password_stays_if_a_place_of_the_record_is_missing() {
+    for is_one_missing in [true, false] {
+        let (mut base, id) = vault();
+        base.meta.history_max_items = Some(-1);
+        let bin = trash(&base);
+        relocate(&mut base, id, 60, bin);
+        let mut first = base.entry_mut(id).expect("the entry");
+        let versions = first.history.take().expect("the versions");
+        let version = |made, placed| {
+            let mut one = versions.get_entries()[0].clone();
+            one.times.last_modification = Some(at(made));
+            one.times.location_changed = Some(at(placed));
+            one
+        };
+        let named = [version(2, 2)].into_iter();
+        let named: Vec<_> = named
+            .chain((2..=20).map(|it| version(it, it + 1)))
+            .collect();
+        let mut never_sent = version(1, 1);
+        never_sent.set_protected(fields::PASSWORD, "never sent");
+        let there = named.iter().skip(usize::from(is_one_missing)).cloned();
+        let there = [never_sent].into_iter().chain(there).collect();
+        first.history = Some(history::history_of(there));
+        let mut gone = base.clone();
+        let mut second = gone.entry_mut(id).expect("the entry");
+        second.history = Some(history::history_of(named));
+        delete_for_good(&mut gone, id, 80);
+        let is_there = without_a_word(&base, &gone, id).entry(id).is_some();
+        assert_eq!(is_there, is_one_missing);
+    }
+}
+
 /// Twenty versions and more on both, and one of them has a password nobody has
 /// sent. If it stands after the first one the record names, the entry stays, and
 /// if one of those it names is missing here. Before them nobody can tell, and it

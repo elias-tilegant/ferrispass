@@ -155,21 +155,22 @@ impl Record {
         self.names(version) && (moved >= version || !is_by_a_move)
     }
 
-    /// Where the versions it names begin in this list of times, from the oldest
-    /// to the latest one. It names only so many, and nothing says whether it knew
-    /// what stands before them. By their place and not by their time: a clock can
-    /// have been wrong. Nothing stands before them if it names all there were, or
-    /// if some of them are missing here. Then this is not the list it was made
-    /// from. It is full with twenty places as well, see [`Self::of_entry`].
-    fn begins_at(&self, versions: &[i64]) -> usize {
+    /// Where the versions it names begin in this list, from the oldest to the
+    /// latest one, each with when it was made and when it was put where it was.
+    /// It names only so many, and nothing says whether it knew what stands before
+    /// them. That goes by the order and not by the time: a clock can have been
+    /// wrong. Nothing stands before them if it names all there were, or if a
+    /// version or a place is missing here. Then this is not the list it was made
+    /// from. It is full with twenty of either, see [`Self::of_entry`].
+    fn begins_at(&self, versions: &[[i64; 2]]) -> usize {
         if self.knew.len().max(self.places.len()) < VERSIONS {
             return 0;
         }
-        let latest = |time| versions.iter().rposition(|version| version == time);
-        let places: Option<Vec<usize>> = self.knew.iter().map(latest).collect();
-        places
-            .and_then(|places| places.into_iter().min())
-            .unwrap_or(0)
+        let latest = |one: usize, time| versions.iter().rposition(|times| times[one] == time);
+        let made = self.knew.iter().map(|time| latest(0, *time));
+        let placed = self.places.iter().map(|time| latest(1, *time));
+        let found: Option<Vec<usize>> = made.chain(placed).collect();
+        found.and_then(|found| found.into_iter().min()).unwrap_or(0)
     }
 
     /// A clock was ahead that has dated this. So something of an earlier time can
@@ -267,8 +268,7 @@ fn named_by(key: &str) -> Option<(Uuid, i64)> {
     Some((Uuid::parse_str(id).ok()?, at))
 }
 
-/// By what was deleted. Each version of an entry is looked up in all of them, so
-/// no more are taken than this app writes into a file.
+/// By what was deleted, the latest ones first.
 fn records(db: &Database) -> HashMap<Uuid, Vec<Record>> {
     let mut records: HashMap<Uuid, Vec<Record>> = HashMap::new();
     for (key, item) in &db.meta.custom_data {
@@ -280,7 +280,6 @@ fn records(db: &Database) -> HashMap<Uuid, Vec<Record>> {
     }
     for of_one in records.values_mut() {
         of_one.sort_unstable_by_key(|record| Reverse(record.at));
-        of_one.truncate(MOST);
     }
     records
 }
@@ -526,11 +525,13 @@ impl Search<'_> {
 
     /// What is known of the deletions nobody has decided against here, and the
     /// record of the last one. That is missing if another program has deleted
-    /// it.
+    /// it. Each version of an entry is looked up in all of them, so beside the
+    /// last one no more are taken than this app writes into a file.
     fn records<'r>(&'r self, id: Uuid, answered: &Answered, at: i64) -> Option<Records<'r>> {
         let every = self.deleted.get(&id)?.iter();
-        let every: Vec<&Record> = every.filter(|it| !answered.has_kept(it.at)).collect();
-        let last = every.iter().copied().find(|it| it.at == at)?;
+        let every = every.filter(|it| !answered.has_kept(it.at));
+        let last = every.clone().find(|it| it.at == at)?;
+        let every = every.take(MOST).chain([last]).collect();
         Some(Records { every, last })
     }
 
@@ -794,9 +795,12 @@ impl<'r> Records<'r> {
 /// never go if the ones before those counted.
 fn hides_a_secret(records: &Records<'_>, entry: &EntryRef<'_>) -> bool {
     let earlier = history::oldest_first(entry);
-    let times: Vec<i64> = earlier
+    let times: Vec<[i64; 2]> = earlier
         .iter()
-        .map(|version| seconds(version.times.last_modification))
+        .map(|version| {
+            let times = &version.times;
+            [times.last_modification, times.location_changed].map(seconds)
+        })
         .collect();
     let every = records.every.iter();
     let begin = every.map(|record| record.begins_at(&times)).max();

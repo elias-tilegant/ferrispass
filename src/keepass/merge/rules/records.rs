@@ -180,7 +180,8 @@ fn a_merge_hands_a_record_on_with_every_word() {
 }
 
 /// This app leaves two hundred records in a file. If somebody makes up more for
-/// one entry, the oldest ones are not read.
+/// one entry, the oldest ones do not count. The one of the deletion itself always
+/// does, or the entry would go as if another program had deleted it.
 #[test]
 fn no_more_records_are_read_than_this_app_writes() {
     let (mut base, id) = vault();
@@ -196,13 +197,13 @@ fn no_more_records_are_read_than_this_app_writes() {
     };
     let first = text(record(&known, id, 15));
     gone.meta.custom_data.insert(key(id, 15), first);
-    for (made_up, stays) in [(198, false), (199, true)] {
+    for (from, made_up, stays) in [(100, 198, false), (100, 199, true), (401, 200, true)] {
         let mut gone = with_record(&gone, id, 400, "version 1 moved 1".into());
-        for minute in 100..100 + made_up {
+        for minute in from..from + made_up {
             let one = text("version 1 moved 1".into());
             gone.meta.custom_data.insert(key(id, minute), one);
         }
         let is_there = without_a_word(&base, &gone, id).entry(id).is_some();
-        assert_eq!(is_there, stays, "{made_up}");
+        assert_eq!(is_there, stays, "{made_up} from {from}");
     }
 }
