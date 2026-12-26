@@ -187,8 +187,12 @@ fn same(there: &There, facts: &Facts, shown: &Shown) -> Page {
         tr!("connect.already.same.deleted")
     );
     if is_chosen {
+        // That both sides are the same afterwards is said above.
+        let page = match there.is_typed() {
+            true => page.block(Block::Small(becomes)),
+            false => page,
+        };
         return page
-            .block(Block::Small(becomes))
             .block(Block::Small(what_counts.into()))
             .main(Act::SyncWithIt, tr!("connect.already.same.sync_chosen"));
     }
@@ -251,8 +255,10 @@ fn closed(there: &There, facts: &Facts, shown: &Shown) -> Page {
         Check::Wrong => Some(tr!("connect.already.closed.wrong")),
         Check::KeyFileDoesNotFit => Some(tr!("connect.already.closed.wrong_key_file")),
         // The words above the field have said already that nothing has changed.
-        Check::AnotherVault if there.is_chosen() => Some(tr!("connect.already.closed.wrong_vault")),
-        Check::AnotherVault => Some(tr!("connect.already.closed.wrong_vault_unchanged")),
+        Check::AnotherVault if there.is_chosen() => {
+            Some(tr!("connect.already.closed.wrong_vault.chosen"))
+        }
+        Check::AnotherVault => Some(tr!("connect.already.closed.wrong_vault.taken")),
     };
     let page = cut(there, title)
         .lead(text)
@@ -316,7 +322,11 @@ fn not_this(there: &There, facts: &Facts, shown: &Shown) -> Page {
             file = name,
             place = place(there)
         ),
-        Some(NotThis::TooLarge) => tr!("connect.already.not_this.too_large", file = name),
+        Some(NotThis::TooLarge) => tr!(
+            "connect.already.not_this.too_large",
+            file = name,
+            limit = "250 MB"
+        ),
         Some(NotThis::TakesTooLong) => tr!("connect.already.not_this.too_long", file = name),
     };
     if there.is_chosen() {

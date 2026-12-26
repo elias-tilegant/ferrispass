@@ -1816,7 +1816,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 47] = [
+const MEANT_ALIKE: [&[&str]; 52] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not. After a question it is "anyway".
@@ -1981,6 +1981,24 @@ const MEANT_ALIKE: [&[&str]; 47] = [
     &["connect.failed.title", "join.trouble.unknown"],
     // What the settings lead to, and the page that says how.
     &["connect.elsewhere.title", "vault_settings.elsewhere.name"],
+    &[
+        "connect.already.stopped.gone.title",
+        "vault_settings.sync.file_gone",
+    ],
+    // It does not open, or it is not this vault.
+    &[
+        "connect.already.closed.chosen",
+        "connect.already.not_this.title",
+    ],
+    // A file that is looked at for the first time, and the copy of a vault that syncs.
+    &[
+        "connect.already.closed.wrong_key_file",
+        "vault_settings.sync.other_key_file",
+    ],
+    // An account that may read a file, and one that may not.
+    &["connect.already.late.read_only", "join.no_access.file"],
+    // What is there already: for a copy, and for a new vault.
+    &["connect.already.look.title", "start.place.error.name_taken"],
 ];
 
 /// How many words two texts may share at their start before they count as
@@ -1989,9 +2007,14 @@ const SAME_OPENING: usize = 4;
 
 /// One message in several forms, of which a page shows the one that fits. To
 /// the rule they are one text, as the two forms of a plural are.
-const FORMS: [&str; 13] = [
+const FORMS: [&str; 18] = [
     "connect.again.safe",
     "connect.again.worked",
+    "connect.already.closed.chosen",
+    "connect.already.closed.text",
+    "connect.already.closed.wrong_vault",
+    "connect.already.not_this.other_vault",
+    "connect.already.same.chosen",
     "connect.elsewhere.take",
     "connect.plan.needs",
     "differences.fate",

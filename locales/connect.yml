@@ -257,8 +257,8 @@ connect:
           en: It opens with the same key file. After the sync, both sides are the same.
           de: Er geht mit derselben Schlüsseldatei auf. Nach dem Abgleich steht auf beiden Seiten dasselbe.
       typed:
-        en: It opens with the password you have just typed. FerrisPass has not changed anything yet.
-        de: Er geht mit dem Passwort auf, das du eben eingetippt hast. FerrisPass hat noch nichts geändert.
+        en: The password you have just typed opens it. FerrisPass has not changed anything yet.
+        de: Er geht mit dem eben eingetippten Passwort auf. FerrisPass hat noch nichts geändert.
       entries:
         one:
           en: "%{count} entry"
@@ -288,26 +288,26 @@ connect:
         de: Danach geht er auch dort mit deiner Schlüsseldatei auf, ohne Passwort. Deine anderen Macs brauchen sie dann ebenfalls.
       # After "msg.concurrent_change".
       deleted:
-        en: What was deleted for good on one side is then gone on the other one too.
+        en: What was deleted forever on one side is then gone on the other one too.
         de: Was auf einer Seite endgültig gelöscht wurde, ist danach auch auf der anderen weg.
     # What opens the vault here does not open the file.
     closed:
       text:
         password:
-          en: There already is a “%{file}” in %{place} that your master password does not open. It may be this vault with an older or newer one.
-          de: In %{place} liegt schon eine „%{file}“, die dein Master-Passwort nicht öffnet. Vielleicht ist es dieser Tresor mit einem älteren oder neueren.
+          en: There is already a “%{file}” in %{place} that your master password does not open. It may be this vault with an older or newer one.
+          de: In %{place} liegt schon eine „%{file}“, die mit deinem Master-Passwort nicht aufgeht. Vielleicht ist es dieser Tresor mit einem älteren oder neueren.
         both:
-          en: There already is a “%{file}” in %{place} that your master password and your key file do not open. It may be this vault with an older or newer password.
-          de: In %{place} liegt schon eine „%{file}“, die dein Master-Passwort und deine Schlüsseldatei nicht öffnen. Vielleicht ist es dieser Tresor mit einem älteren oder neueren Passwort.
+          en: There is already a “%{file}” in %{place} that your master password and your key file do not open. It may be this vault with an older or newer password.
+          de: In %{place} liegt schon eine „%{file}“, die mit deinem Master-Passwort und deiner Schlüsseldatei nicht aufgeht. Vielleicht ist es dieser Tresor mit einem älteren oder neueren Passwort.
         key_file:
-          en: There already is a “%{file}” in %{place} that your key file does not open. It may be this vault with a master password.
-          de: In %{place} liegt schon eine „%{file}“, die deine Schlüsseldatei nicht öffnet. Vielleicht ist es dieser Tresor mit einem Master-Passwort.
+          en: There is already a “%{file}” in %{place} that your key file does not open. It may be this vault with a master password.
+          de: In %{place} liegt schon eine „%{file}“, die mit deiner Schlüsseldatei nicht aufgeht. Vielleicht ist es dieser Tresor mit einem Master-Passwort.
       chosen:
         title:
           en: This file does not open
           de: Diese Datei geht nicht auf
         password:
-          en: “%{file}” has a different master password than your vault here. Maybe you mixed up the files. Nothing has been changed.
+          en: The master password of “%{file}” is not the one of your vault here. Maybe you mixed up the files. Nothing has been changed.
           de: „%{file}“ hat ein anderes Master-Passwort als dein Tresor hier. Vielleicht hast du sie verwechselt. Geändert wurde nichts.
         both:
           en: “%{file}” does not open with your master password and your key file. Maybe you mixed up the files. Nothing has been changed.
@@ -321,7 +321,7 @@ connect:
           de: Ist es doch dieser Tresor mit einem älteren oder neueren Passwort, tipp das hier ein.
       # The label of the field.
       label:
-        en: Master password of the file there
+        en: Master password of that file
         de: Master-Passwort der Datei dort
       what_for:
         en: FerrisPass uses it to check whether it is the same vault. Nothing is changed by that.
@@ -336,11 +336,13 @@ connect:
         en: Your key file does not fit this file.
         de: Deine Schlüsseldatei passt nicht zu dieser Datei.
       wrong_vault:
-        en: That opens it, but it is a different vault.
-        de: Damit geht sie auf, ist aber ein anderer Tresor.
-      wrong_vault_unchanged:
-        en: That opens it, but it is a different vault. Nothing has been changed.
-        de: Damit geht sie auf, ist aber ein anderer Tresor. Geändert wurde nichts.
+        # The text above the field says already that nothing has been changed.
+        chosen:
+          en: That opens it, but it is a different vault.
+          de: Damit geht sie auf, ist aber ein anderer Tresor.
+        taken:
+          en: That opens it, but it is a different vault. Nothing has been changed.
+          de: Damit geht sie auf, ist aber ein anderer Tresor. Geändert wurde nichts.
     # It cannot be this vault, or nobody can tell.
     not_this:
       title:
@@ -360,11 +362,11 @@ connect:
         en: “%{file}” in %{place} cannot be read. Your vault here is fine and unchanged.
         de: „%{file}“ in %{place} lässt sich nicht lesen. Dein Tresor hier ist in Ordnung und unverändert.
       too_large:
-        en: “%{file}” is larger than 250 MB. FerrisPass does not sync vaults of that size. Nothing has been changed.
-        de: „%{file}“ ist größer als 250 MB. So große Tresore gleicht FerrisPass nicht ab. Geändert wurde nichts.
+        en: “%{file}” is larger than %{limit}. FerrisPass does not sync vaults of that size. Nothing has been changed.
+        de: „%{file}“ ist größer als %{limit}. So große Tresore gleicht FerrisPass nicht ab. Geändert wurde nichts.
       too_long:
         en: Opening “%{file}” takes unusually much memory or time, so FerrisPass does not check it here. Nothing has been changed.
-        de: „%{file}“ zu öffnen braucht ungewöhnlich viel Speicher oder Zeit. Deshalb sieht FerrisPass hier nicht nach. Geändert wurde nichts.
+        de: „%{file}“ zu öffnen braucht ungewöhnlich viel Arbeitsspeicher oder Zeit. Deshalb sieht FerrisPass hier nicht nach. Geändert wurde nichts.
       another_file:
         en: Choose another file
         de: Andere Datei wählen
@@ -460,7 +462,7 @@ connect:
       en: Next, FerrisPass checks whether it is the same vault as here. Nothing is changed by that.
       de: FerrisPass sieht als Nächstes nach, ob es derselbe Tresor ist wie hier. Geändert wird dabei nichts.
     none:
-      en: Microsoft sometimes needs a while to find new files. With a link to the file it works right away.
+      en: New files can take Microsoft a while to find. With a link to the file it works right away.
       de: Neue Dateien findet Microsoft manchmal erst nach einer Weile. Mit einem Link zur Datei geht es sofort.
   # While it is made. The two steps are read out one after the other.
   doing:
