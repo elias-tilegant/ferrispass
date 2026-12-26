@@ -15,7 +15,6 @@ use crate::platform::secure_input::{self, HoldError, SecureInputGuard};
 use crate::tr;
 use crate::ui::ds::components::start::show_vault;
 use crate::ui::widgets::secret_input::SecretInput;
-use crate::ui::windows::start::empty;
 
 pub(super) struct Fields {
     pub password: Entity<InputState>,
@@ -175,7 +174,7 @@ impl ConnectView {
 
     /// Nothing that was typed for the file is left.
     pub(super) fn forgets_the_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        empty(&self.fields.password, window, cx);
+        SecretInput::empty(&self.fields.password, window, cx);
         self.fields.guard = None;
         self.state.update(cx, |state, cx| {
             state.set_held(Held::ForTheFileThere, false, cx);

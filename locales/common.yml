@@ -14,6 +14,21 @@ common:
   done:
     en: Done
     de: Fertig
+  # Under a field for a secret that did not take what was pasted.
+  pasted:
+    lines:
+      en: That is more than one line. Copy only the password.
+      de: Das sind mehrere Zeilen. Kopier nur das Passwort.
+    # In a field somebody has made and hidden themselves, where all of the lines
+    # may belong. The notes could hold them, but the notes are never covered.
+    single_line:
+      en: This field holds a single line.
+      de: Dieses Feld fasst nur eine Zeile.
+    # With a tab in it, or in the field for a PIN, a security code or a key for
+    # one-time codes.
+    too_much:
+      en: That is more than fits in this field. Copy only what belongs in it.
+      de: Das ist mehr, als in dieses Feld passt. Kopier nur, was hineingehört.
   # The last of several names in a sentence.
   and:
     en: "%{others} and %{last}"

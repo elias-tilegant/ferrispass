@@ -19,7 +19,7 @@ use crate::ui::ds::components::start::{
 use crate::ui::ds::typography::u;
 use crate::ui::vm::connect::{self as vm, Act, Block, Main, Page, WayOut};
 use crate::ui::vm::join::{LinkSays, Row};
-use crate::ui::widgets::secret_input::SecretInput;
+use crate::ui::widgets::secret_input::{Secret, SecretInput};
 
 /// Between a line and what stands above it. Facts have room of their own below
 /// the last one.
@@ -161,6 +161,8 @@ impl ConnectView {
     ) -> StartPage {
         let label = tr!("connect.already.closed.label");
         let field = &self.fields.password;
+        let pasted = SecretInput::turned_away(field, Secret::Password, cx);
+        let pasted = pasted.map(|words| line(Hint::attention("connect-pasted", words)));
         let input = SecretInput::new(field, true, Some(InputContentType::Password))
             .name(label.clone())
             .framed_elsewhere_in(LargeField::TEXT);
@@ -177,6 +179,7 @@ impl ConnectView {
             .child(field)
             .maybe_below(BETWEEN, others_may_listen)
             .maybe_below(BETWEEN, says)
+            .maybe_below(BETWEEN, pasted)
             .went_wrong(wrong)
     }
 

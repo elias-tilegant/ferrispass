@@ -65,6 +65,50 @@ fn what_the_others_have_never_seen_is_asked_about(cx: &mut TestAppContext) {
     assert!(has_password(reader, "Entry 01", "mine", cx));
 }
 
+/// Somebody is asked about the very copy that was there before, and then the file here
+/// is as it was. The settings do not say any more that something is open.
+#[gpui::test]
+fn what_is_settled_without_an_answer_is_not_open(cx: &mut TestAppContext) {
+    at_home!("what_is_settled_without_an_answer_is_not_open");
+    let _clock = an_hour_ago();
+    let all = All::new(3, cx);
+    let reader = &all.reader;
+    reader.act(cx, |state, _| state.ask_in_the_window());
+    reader.lock(cx);
+    others_change_password(&all, "Entry 01");
+    fs::write(&reader.vault, &*all.onedrive.file.borrow()).unwrap();
+    reader.unlock(cx);
+    reader.edit("Entry 02", "mine", cx);
+    let before = settings(reader);
+    assert_eq!(before.uploaded_local_revision.as_deref(), Some(""));
+
+    // A program that keeps no earlier version.
+    reader.lock(cx);
+    let as_it_was = fs::read(&reader.vault).unwrap();
+    let mut here = Database::parse(&as_it_was, key()).unwrap();
+    let mut entry = here.entry_mut(entry_called(&here, "Entry 01")).unwrap();
+    entry.history = None;
+    entry.set_protected(fields::PASSWORD, "mine");
+    entry.times.last_modification = Some(keepass::db::Times::now());
+    fs::write(&reader.vault, bytes_of(&here)).unwrap();
+    reader.unlock(cx);
+    reader.sync_now(cx);
+    assert_eq!(in_the_window::open_questions(reader, cx), Some(1));
+    let asked = settings(reader);
+    assert_eq!(asked.last_etag, before.last_etag);
+    assert_eq!(asked.last_exchange.in_question.len(), 1);
+
+    reader.lock(cx);
+    fs::write(&reader.vault, as_it_was).unwrap();
+    reader.unlock(cx);
+    reader.sync_now(cx);
+    assert_eq!(in_the_window::open_questions(reader, cx), None);
+    assert!(reader.keeps_something(cx));
+    let settled = settings(reader);
+    assert_eq!(settled.last_etag, before.last_etag);
+    assert_eq!(settled.last_exchange, LastExchange::default());
+}
+
 /// The file here is another one with the same in it. Whoever has changed nothing since
 /// is asked nothing, and whoever has is.
 #[gpui::test]

@@ -2,9 +2,10 @@
 //! words or an own password, once from memory, and the emergency sheet.
 
 use gpui::{
-    Context, ElementInputHandler, ParentElement as _, PathPromptOptions, Styled as _, Window, div,
+    App, Context, ElementInputHandler, Entity, ParentElement as _, PathPromptOptions, Styled as _,
+    Window, div,
 };
-use gpui_component::input::InputContentType;
+use gpui_component::input::{InputContentType, InputState};
 use zeroize::Zeroizing;
 
 use super::{StartView, two_lines};
@@ -21,7 +22,7 @@ use crate::ui::ds::components::{FerrisMoment, TextField};
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::start::{self as vm, ChoiceOf, Verdict};
-use crate::ui::widgets::secret_input::SecretInput;
+use crate::ui::widgets::secret_input::{Secret, SecretInput};
 
 impl StartView {
     pub(super) fn welcome(&mut self, cx: &mut Context<Self>) -> StartFrame {
@@ -254,6 +255,7 @@ impl StartView {
             .child(self.password_field(&self.own, InputContentType::NewPassword, window, cx))
             .maybe_below(14., self.others_may_listen())
             .maybe_below(14., hint)
+            .maybe_below(14., pasted(&self.own, cx))
             .below(
                 14.,
                 Hint::plain("start-no-reset", tr!("start.password.nobody_resets")),
@@ -294,6 +296,7 @@ impl StartView {
         let sheet = sheet
             .maybe_below(14., self.others_may_listen())
             .maybe_below(14., hint)
+            .maybe_below(14., pasted(&self.again, cx))
             .went_wrong(page.wrong)
             .action(
                 self.main_action(page.button, window, cx)
@@ -473,6 +476,12 @@ impl StartView {
         })
         .detach();
     }
+}
+
+/// What a field for an own password says about a paste it did not take.
+fn pasted(field: &Entity<InputState>, cx: &App) -> Option<Hint> {
+    let words = SecretInput::turned_away(field, Secret::Password, cx)?;
+    Some(Hint::attention("start-pasted", words))
 }
 
 /// The words one by one, each in memory that is wiped.

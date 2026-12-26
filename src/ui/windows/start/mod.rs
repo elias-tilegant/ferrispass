@@ -46,6 +46,7 @@ use crate::app::{AppState, Held};
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::ds::a11y_prefs;
+use crate::ui::ds::components::forget_refused_paste;
 use crate::ui::ds::components::main_window::{EntryShape, MainAction, QuietVerb};
 use crate::ui::ds::components::start::{DropArea, StartFrame};
 use crate::ui::ds::{ActiveTokens as _, DsTokens};
@@ -319,7 +320,7 @@ impl StartView {
         self.keys = SecretKeys::default();
         let fields = [&self.own, &self.again, &self.lock.password];
         for field in fields.map(Clone::clone) {
-            empty(&field, window, cx);
+            SecretInput::empty(&field, window, cx);
         }
         match self.page {
             Page::Step(Step::Place) => {
@@ -374,6 +375,7 @@ impl StartView {
         if &*field.read(cx).value() != text {
             field.update(cx, |field, cx| field.set_value(text.to_owned(), window, cx));
         }
+        forget_refused_paste(field, cx);
     }
 
     fn focus_field(&self, field: &Entity<InputState>, window: &mut Window, cx: &mut Context<Self>) {
@@ -576,7 +578,7 @@ impl StartView {
         let (own, was_wrong) = (flow.takes_own(), flow.recall().own_was_wrong());
         if flow.is_making() {
             // It was right, and nobody needs it any more.
-            empty(&self.again.clone(), window, cx);
+            SecretInput::empty(&self.again, window, cx);
         } else if own && was_wrong {
             // Gone, as on the lock screen.
             self.fill(&self.again.clone(), "", window, cx);
@@ -755,14 +757,6 @@ fn file_name(file: &std::path::Path) -> &str {
 
 fn two_lines(first: SharedString, second: SharedString) -> SharedString {
     format!("{first}\n{second}").into()
-}
-
-/// Nothing is left of what was typed, and the next password is covered.
-pub(super) fn empty(field: &Entity<InputState>, window: &mut Window, cx: &mut App) {
-    field.update(cx, |field, cx| {
-        field.set_masked(true, window, cx);
-        field.set_value("", window, cx);
-    });
 }
 
 /// Whether VoiceOver runs, as macOS says.
