@@ -142,16 +142,12 @@ impl AppState {
         if self.overlay == overlay {
             return;
         }
-        // Switching directly between overlays (e.g. ⌘O while Connect is
-        // mid-`SigningIn`) has to run the same teardown as
-        // `close_overlay` - otherwise the device-code polling loop would
-        // outlive the overlay and keep mutating `connect_flow` /
-        // `sync_status` behind a screen the user has already moved on
-        // from.
+        // Whoever goes on to something else does not wait for the vault any
+        // more, just as with `close_overlay`.
         let leaving_connect = matches!(self.overlay, Overlay::Connect);
         self.overlay = overlay;
         if leaving_connect {
-            self.unwind_connect_flow(cx);
+            self.give_up_connection();
         }
         cx.notify();
     }
@@ -163,24 +159,10 @@ impl AppState {
         let leaving_connect = matches!(self.overlay, Overlay::Connect);
         self.overlay = Overlay::None;
         if leaving_connect {
-            self.unwind_connect_flow(cx);
+            self.give_up_connection();
         }
         cx.notify();
         true
-    }
-
-    /// Drop any in-flight Connect state when the Connect overlay is left,
-    /// regardless of whether we're closing to None or jumping to a
-    /// different overlay. The device-code polling loop watches
-    /// `connect_flow` and exits when it observes `None`. Without this the next
-    /// "Connect SharePoint" click would also re-open into whichever sub-step
-    /// the user left it on (e.g. a stale "Failed" message), and a reconnect
-    /// that was abandoned would leave its target armed: the next plain
-    /// Connect's token would rebind that vault instead of opening the picker. A
-    /// first copy the overlay is about is cancelled.
-    pub(super) fn unwind_connect_flow(&mut self, cx: &mut Context<Self>) {
-        self.cancel_the_copy_in_the_dialog(cx);
-        self.give_up_connection();
     }
 
     pub fn request_password(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -204,10 +186,7 @@ impl AppState {
     /// on a share that no longer answers, and the frame that takes its
     /// contents off the screen must not wait for that.
     pub(crate) fn ask_again_after_lock(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        debug_assert!(matches!(
-            self.vault,
-            VaultStatus::Empty | VaultStatus::Error { .. }
-        ));
+        debug_assert!(matches!(self.vault, VaultStatus::Empty));
         self.wait_for_password(path, None, cx);
         // Before anything reads the new request.
         self.require_biometric_confirmation();
@@ -220,7 +199,6 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.rotate_auto_type_context();
-        self.vault_selection_error = None;
         self.vault_is_shown(&path);
         self.clear_pending_sync_unless(&path);
         // Already looking at an unlocked vault? Park it so the user can
@@ -253,7 +231,6 @@ impl AppState {
     /// the caller hasn't told us they wanted to do anything, so we don't
     /// disturb selection / search state.
     pub fn switch_to_unlocked(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
-        self.vault_selection_error = None;
         if let VaultStatus::Open { path: active, .. } = &self.vault
             && active.as_path() == path
         {
@@ -316,8 +293,8 @@ impl AppState {
     }
 
     /// Whether a lock would take anything away: a vault that is open, parked,
-    /// being opened or waiting for its password or its save, a sign-in to
-    /// SharePoint under way, or a secret outside the state.
+    /// being opened, on its way to this Mac or waiting for its password or its
+    /// save, or a secret outside the state.
     pub(crate) fn has_anything_to_lock(&self) -> bool {
         !matches!(self.vault, VaultStatus::Empty)
             || !self.parked.is_empty()

@@ -57,7 +57,6 @@ impl AppState {
             save_status: SaveStatus::default(),
             sync: None,
             sync_status: SyncStatus::default(),
-            sync_history: Vec::new(),
         };
         self.parked.insert(path.clone(), session);
         // Escape on a lock screen goes to the vault somebody was in last, and

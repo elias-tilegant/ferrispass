@@ -664,8 +664,7 @@ fn what_is_turned_on_again_meanwhile_stays_on(cx: &mut TestAppContext) {
                 });
                 state.sync_status = SyncStatus::Idle;
             } else {
-                let operation = state.connect_operations.advance();
-                state.connecting = Some((one.clone(), operation));
+                state.a_copy_begins(&one);
             }
         });
         // The deletion has run, and the state has not heard of it yet.
@@ -680,47 +679,10 @@ fn what_is_turned_on_again_meanwhile_stays_on(cx: &mut TestAppContext) {
         app.state.update(cx, |state, _| {
             assert_eq!(state.take_pending_notice(), None);
             assert_eq!(state.has_sync_binding_for(&one), is_written);
-            assert!(state.is_being_connected(&one) != is_written);
+            assert!(state.is_being_copied(&one) != is_written);
             assert!(state.stored_for(&one).touch_id);
-            state.connecting = None;
         });
     }
-}
-
-/// The button of the window from before asks the same question.
-#[gpui::test]
-fn the_vault_in_front_is_no_exception(cx: &mut TestAppContext) {
-    if !run_in_own_home(module_path!(), "the_vault_in_front_is_no_exception") {
-        return;
-    }
-    let app = bench(&["one", "two"], cx);
-    app.store_everything("one", cx);
-    app.open("one", cx);
-    let one = app.path("one");
-    let disconnect = |cx: &mut TestAppContext| {
-        let ended = app.state.update(cx, |state, cx| state.disconnect_sync(cx));
-        cx.run_until_parked();
-        ended
-    };
-    let operation = app.state.update(cx, |state, _| {
-        state.sync = Some(SyncBinding {
-            config: icloud(&one),
-            access_token: AccessToken::provider_placeholder(),
-        });
-        state.connect_flow = Some(ConnectFlow::Downloading);
-        state.connect_operations.advance()
-    });
-    assert_eq!(disconnect(cx), Err(AnotherConnects));
-    app.state.update(cx, |state, cx| {
-        assert!(state.connect_operations.is_current(operation));
-        assert!(state.has_sync_binding_for(&one));
-        let notice = state.take_pending_notice().expect("it says why");
-        assert!(notice.contains("being connected"), "{notice}");
-        state.unwind_connect_flow(cx);
-    });
-    assert_eq!(app.stored("one", cx), EVERYTHING);
-    assert_eq!(disconnect(cx), Ok(()));
-    assert!(!app.stored("one", cx).sync);
 }
 
 /// Only that one. The others stay as they are, and the last one leaves a
@@ -845,9 +807,9 @@ fn a_removal_holds_up_no_later_connection(cx: &mut TestAppContext) {
     assert_eq!(app.listed(cx), ["three"]);
 }
 
-/// Ending a sync ends every connection on its way. So it is refused while
-/// another vault is being connected, whether that still has a screen or not,
-/// and nothing has changed then.
+/// Ending a sync ends a vault that is on its way here. So it is refused as long
+/// as somebody waits for one or reads that it could not come, and nothing has
+/// changed then.
 #[gpui::test]
 fn nothing_ends_while_another_vault_is_being_connected(cx: &mut TestAppContext) {
     if !run_in_own_home(
@@ -857,46 +819,27 @@ fn nothing_ends_while_another_vault_is_being_connected(cx: &mut TestAppContext) 
         return;
     }
     let _keychain = crate::sync::tokens::fake::empty();
-    let app = bench(&["one", "two", "three", "four"], cx);
+    let app = bench(&["one", "two", "three"], cx);
     app.store_everything("one", cx);
+    app.open("three", cx);
     app.open("two", cx);
-    app.open("four", cx);
-    let four = app.path("four");
-    let signs_in = Some(sharepoint(&four, "me@example.invalid"));
-    let message = String::new();
-    // The step, the vault that signs in again, and whether there is a screen.
-    let on_their_way = [
-        (Some(ConnectFlow::PickProvider), None, true),
-        (Some(ConnectFlow::Failed("no network".into())), None, true),
-        (Some(ConnectFlow::Downloading), None, false),
-        (
-            Some(ConnectFlow::ICloudTransferring {
-                message,
-                publishes: Some(CopyNumber::next()),
-            }),
-            None,
-            false,
-        ),
-        (Some(ConnectFlow::Authorizing), signs_in, true),
-        // Its screen has closed, and the new sign-in is being written.
-        (None, None, false),
-    ];
-    for (step, signs_in, has_screen) in on_their_way {
-        let belongs_to_four = signs_in.is_some() || step.is_none();
-        let rebinds = step.is_none();
+    // The step, and whether a page waits for it.
+    for (step, has_a_page) in [
+        (ConnectFlow::Downloading, false),
+        (ConnectFlow::FromICloudDrive, false),
+        (ConnectFlow::FromICloudDrive, true),
+        (ConnectFlow::Failed, true),
+    ] {
         let said = format!("{step:?}");
         let operation = app.state.update(cx, |state, _| {
-            let operation = state.connect_operations.advance();
-            state.connecting = rebinds.then(|| (four.clone(), operation));
-            state.connect_flow = step;
-            state.reconnect_target = signs_in;
-            state.overlay = if has_screen {
-                Overlay::Connect
-            } else {
-                Overlay::None
+            state.connect_flow = Some(step);
+            state.overlay = match has_a_page {
+                true => Overlay::Connect,
+                false => Overlay::None,
             };
-            operation
+            state.connect_operations.advance()
         });
+        // Locked, in front and behind another one.
         for name in ["one", "two", "three"] {
             let refused = app.remove(name, cx);
             assert_eq!(refused, Err(RemovalRefused::AnotherConnects), "{said}");
@@ -907,105 +850,27 @@ fn nothing_ends_while_another_vault_is_being_connected(cx: &mut TestAppContext) 
         }
         app.state.read_with(cx, |state, _| {
             assert!(state.connect_operations.is_current(operation), "{said}");
-            assert_eq!(format!("{:?}", state.connect_flow), said);
-            assert_eq!(matches!(state.overlay, Overlay::Connect), has_screen);
+            assert_eq!(state.connect_flow, Some(step));
+            assert_eq!(state.overlay == Overlay::Connect, has_a_page, "{said}");
         });
         assert_eq!(app.stored("one", cx), EVERYTHING);
         assert!(app.unlocked("two", cx));
-
-        // Its own vault may go, and its screen goes with it.
-        let own = app
-            .state
-            .update(cx, |state, cx| state.disconnect_sync_for(&four, cx));
-        assert_eq!(own.is_ok(), belongs_to_four, "{said}");
-        app.state.update(cx, |state, cx| {
-            if belongs_to_four {
-                assert!(!state.connect_operations.is_current(operation));
-                assert!(state.connect_flow.is_none() && state.reconnect_target.is_none());
-                assert!(matches!(state.overlay, Overlay::None));
-            } else {
-                state.overlay = Overlay::Connect;
-                state.close_overlay(cx);
-            }
-        });
-        cx.run_until_parked();
     }
-    // One that ends without a word is over as well, and an earlier one ends
-    // no later one.
-    app.state.update(cx, |state, _| {
-        let earlier = state.connect_operations.advance();
-        let operation = state.connect_operations.advance();
-        state.connecting = Some((four.clone(), operation));
-        state.connection_ended(earlier);
-        assert!(state.connects_another(&app.path("one")));
-        state.connection_ended(operation);
-        assert!(state.connect_operations.is_current(operation));
-        assert!(!state.connects_another(&app.path("one")));
-    });
+    app.state.update(cx, |state, cx| state.close_overlay(cx));
     // Nothing stands in the way any more.
     for name in ["one", "two", "three"] {
         assert_eq!(app.remove(name, cx), Ok(()));
     }
-    assert_eq!(app.listed(cx), ["four"]);
+    assert!(app.listed(cx).is_empty());
 }
 
-/// Its dialog goes along, whichever page it shows, and does not lie over the
-/// vault that comes to the front.
-#[gpui::test]
-fn a_dialog_goes_with_the_vault_it_is_about(cx: &mut TestAppContext) {
-    if !run_in_own_home(module_path!(), "a_dialog_goes_with_the_vault_it_is_about") {
-        return;
-    }
-    let _keychain = crate::sync::tokens::fake::empty();
-    let steps = [
-        (Some(ConnectFlow::Authorizing), true),
-        (Some(ConnectFlow::Failed("expired".into())), true),
-        // The dialog of a first copy.
-        (None, false),
-    ];
-    for (step, signs_in) in steps {
-        for in_front in [true, false] {
-            let said = format!("{step:?}, in front: {in_front}");
-            let app = bench(&["one", "two"], cx);
-            for name in if in_front {
-                ["two", "one"]
-            } else {
-                ["one", "two"]
-            } {
-                app.open(name, cx);
-            }
-            let one = app.path("one");
-            app.state.update(cx, |state, _| {
-                state.overlay = Overlay::Connect;
-                state.connect_flow = step.clone();
-                if signs_in {
-                    state.reconnect_target = Some(sharepoint(&one, "me@example.invalid"));
-                } else {
-                    let (copy, _) = state.a_copy_begins(&one);
-                    state.connect_flow = Some(ConnectFlow::ICloudTransferring {
-                        message: String::new(),
-                        publishes: Some(copy),
-                    });
-                }
-            });
-            assert_eq!(app.remove("one", cx), Ok(()), "{said}");
-            assert_eq!(app.in_front(cx), Some(app.path("two")), "{said}");
-            app.state.read_with(cx, |state, _| {
-                assert_eq!(state.overlay, Overlay::None, "{said}");
-                assert!(state.connect_flow.is_none(), "{said}");
-                assert!(state.connects_for().is_none(), "{said}");
-            });
-        }
-    }
-}
-
-/// A connection that wrote its settings just before the vault went leaves
+/// A first copy that wrote its settings just before the vault went leaves
 /// none behind, also when the vault was locked over it.
 #[gpui::test]
-fn a_connection_on_its_way_ends_with_its_vault(cx: &mut TestAppContext) {
+fn a_first_copy_on_its_way_ends_with_its_vault(cx: &mut TestAppContext) {
     if !run_in_own_home(
         module_path!(),
-        "a_connection_on_its_way_ends_with_its_vault",
+        "a_first_copy_on_its_way_ends_with_its_vault",
     ) {
         return;
     }
@@ -1014,9 +879,7 @@ fn a_connection_on_its_way_ends_with_its_vault(cx: &mut TestAppContext) {
         app.open("one", cx);
         let one = app.path("one");
         let connection = app.state.update(cx, |state, cx| {
-            state.sync_status = SyncStatus::Connecting;
-            let connection = state.connect_operations.advance();
-            state.connecting = Some((one.clone(), connection));
+            let connection = state.a_copy_begins(&one).1;
             if locked {
                 assert!(state.lock_vault(cx));
             }
@@ -1025,7 +888,7 @@ fn a_connection_on_its_way_ends_with_its_vault(cx: &mut TestAppContext) {
         app.open("two", cx);
         app.state.update(cx, |state, cx| {
             state.remove_vault(&one, cx).expect("it goes");
-            assert!(!state.connect_operations.is_current(connection));
+            assert!(!connection.load(Ordering::Acquire), "it does not begin now");
         });
         // What it wrote after the look at what there is.
         crate::sync::config::save(&icloud(&one)).expect("it is written");

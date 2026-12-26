@@ -1,49 +1,8 @@
-//! Sync history, save and sync status, the connect flow, group expansion,
-//! and favicon downloads.
+//! Save and sync status, group expansion, and favicon downloads.
 
 use super::*;
 
 impl AppState {
-    pub fn sync_history(&self) -> &[SyncHistoryEntry] {
-        &self.sync_history
-    }
-
-    /// Remove one row from the active vault's session-scoped sync activity
-    /// log. This never mutates the KeePass database or its entry history.
-    pub fn remove_sync_history_entry(
-        &mut self,
-        entry: &SyncHistoryEntry,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let removed = sync_history::remove_one(&mut self.sync_history, entry);
-        if removed {
-            cx.notify();
-        }
-        removed
-    }
-
-    /// Append already-computed history entries to whichever slot
-    /// (active vault or parked session) currently owns `target`. Mirrors
-    /// the routing done by `apply_sync_status` / `with_sync_binding_mut_for`
-    /// so a sync that completes after the user switched away still logs
-    /// against the vault it actually changed. Vaults that were locked
-    /// between dispatch and callback are dropped silently - there's no
-    /// active session to surface the history against.
-    pub(super) fn append_sync_history_for(
-        &mut self,
-        target: &Path,
-        entries: Vec<SyncHistoryEntry>,
-    ) {
-        if entries.is_empty() {
-            return;
-        }
-        if self.is_active_vault(target) {
-            sync_history::append_capped(&mut self.sync_history, entries);
-        } else if let Some(parked) = self.parked.get_mut(target) {
-            sync_history::append_capped(&mut parked.sync_history, entries);
-        }
-    }
-
     pub fn save_status(&self) -> &SaveStatus {
         &self.save_status
     }
@@ -63,21 +22,9 @@ impl AppState {
         self.sync.as_ref()
     }
 
-    pub fn connect_flow(&self) -> Option<&ConnectFlow> {
-        self.connect_flow.as_ref()
-    }
-
-    /// Reset the Connect overlay to its initial step, for a new vault.
-    pub fn begin_connect_flow(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.vault, VaultStatus::LockedPendingSave) {
-            return;
-        }
-        // Normal (first-time) Connect: no stale reconnect target survives from
-        // an abandoned reconnect, or the token poll would rebind instead of
-        // showing the file picker.
-        self.begin_another_connection();
-        self.connect_flow = Some(ConnectFlow::PickProvider);
-        cx.notify();
+    #[cfg(test)]
+    pub(crate) fn connect_flow(&self) -> Option<ConnectFlow> {
+        self.connect_flow
     }
 
     /// Flip the expanded/collapsed state of a sidebar group. Reads the

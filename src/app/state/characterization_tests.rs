@@ -119,7 +119,7 @@ fn results_land_in_the_session_that_dispatched_them() {
     assert!(!state.route_sync_status_for_session(
         &parked,
         parked_sync,
-        SyncStatus::Failed("offline".into()),
+        SyncStatus::Failed(SyncFailure::Offline),
     ));
 
     let slot = state.parked.get(&parked).expect("still parked");
@@ -157,9 +157,7 @@ fn stale_session_results_change_nothing() {
     state.park_active();
     state.open_for_test(active.clone(), document());
     // A healthy status would clear this, so it shows whether one got in.
-    state
-        .sync_failures
-        .insert(parked.clone(), SyncFailure::Offline);
+    state.record_sync_throttle(&parked, None);
 
     for target in [&parked, &active] {
         assert!(!state.set_save_status_for_session(
@@ -183,7 +181,7 @@ fn stale_session_results_change_nothing() {
     assert!(matches!(slot.sync_status, SyncStatus::Disconnected));
     assert_eq!(state.save_status, SaveStatus::Idle);
     assert!(matches!(state.sync_status, SyncStatus::Disconnected));
-    assert!(state.sync_failures.contains_key(&parked));
+    assert!(state.sync_is_backing_off(&parked));
 }
 
 /// The save coordinator is keyed by path, so a second decrypted session
