@@ -513,7 +513,6 @@ fn a_changed_password_is_not_there_to_copy_down(cx: &mut TestAppContext) {
 /// The words to copy down stay until somebody leaves them.
 #[gpui::test]
 fn a_removed_vault_ends_the_pages_about_it(cx: &mut TestAppContext) {
-    let state = with_all_windows(cx);
     let ways = [
         (Step::Ready, false),
         (Step::Reach, true),
@@ -522,7 +521,8 @@ fn a_removed_vault_ends_the_pages_about_it(cx: &mut TestAppContext) {
     ];
     for (n, (step, has_another)) in ways.into_iter().enumerate() {
         let what = format!("{step:?}, another vault: {has_another}");
-        let app = first_start(cx, state.clone());
+        let state = with_all_windows(cx);
+        let app = first_start(cx, state);
         let name = format!("Wieder weg {n}");
         app.with_a_vault(cx, &name);
         if step != Step::Sheet {
@@ -555,9 +555,6 @@ fn a_removed_vault_ends_the_pages_about_it(cx: &mut TestAppContext) {
         assert_eq!(begins_anew, !has_another, "{what}");
         assert!(cx.update(|cx| cx.windows().contains(&settings)), "{what}");
         assert!(file(&name).exists(), "{what}: the file stays");
-        app.state.update(cx, |state, cx| {
-            state.remove_recent(Path::new("/nonexistent/Another.kdbx"), cx);
-        });
         close_all(cx);
     }
 }

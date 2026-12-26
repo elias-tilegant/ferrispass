@@ -243,22 +243,36 @@ fn open_for(
     let locks = lock::locks(cx);
     in_turn(cx, async move |cx| {
         // A lock closes the window for one more vault, also one that was not
-        // there yet.
+        // there yet. The first start is for whoever has no vault, or has just
+        // opened one in it.
         let watched = state.clone();
-        let is_too_late = move |cx: &mut App| {
-            let waits = matches!(
-                watched.read(cx).vault_status(),
-                VaultStatus::LockedPendingSave
-            );
-            purpose.is_another() && (waits || lock::locks(cx) != locks)
+        let is_too_late = move |cx: &mut App| match purpose {
+            Purpose::First => {
+                let there = watched.read(cx);
+                !first_start::is_due(there) && !is_about_the_vault(there, cx)
+            }
+            Purpose::Another(_) => {
+                let status = watched.read(cx).vault_status();
+                matches!(status, VaultStatus::LockedPendingSave) || lock::locks(cx) != locks
+            }
         };
         if cx.update(&is_too_late) {
+            if purpose == Purpose::First {
+                cx.update(crate::app::show_main_window);
+            }
             return;
         }
         let is_new = come(state, purpose, file, last_page, true, cx).await;
         cx.update(|cx| {
             let Some(there) = handle(cx) else { return };
             let is_too_late = is_too_late(cx);
+            if is_too_late && purpose == Purpose::First {
+                // Closed by itself it would lock, and the vault would be gone.
+                first_start::end(cx);
+                open_the_main_window(cx);
+                goes(there, cx);
+                return;
+            }
             let _ = there.update(cx, |_, window, cx| {
                 if is_too_late {
                     closed(window, cx);
@@ -268,6 +282,15 @@ fn open_for(
             });
         });
     });
+}
+
+/// Whether the first start is about the vault that is asked for: it takes a
+/// file from the Finder as soon as it is there.
+fn is_about_the_vault(state: &AppState, cx: &App) -> bool {
+    first_start::running(cx).is_some_and(|start| {
+        let vault = start.read(cx).opened();
+        vault.is_some() && vault == state.current_vault_path().as_deref()
+    })
 }
 
 /// Comes in the place of `main`, which has no vault to show any more, or goes
@@ -501,10 +524,15 @@ pub(super) fn hand_over(window: &Window, cx: &mut Context<StartView>) {
                 open_the_main_window(cx);
             }
         }
-        cx.remove_global::<StartWindow>();
-        in_turn(cx, async move |cx| {
-            let _ = start.update(cx, |_, window, _| window.remove_window());
-        });
+        goes(start, cx);
+    });
+}
+
+/// The end of the window, after whatever has been asked for before.
+fn goes(start: AnyWindowHandle, cx: &mut App) {
+    cx.remove_global::<StartWindow>();
+    in_turn(cx, async move |cx| {
+        let _ = start.update(cx, |_, window, _| window.remove_window());
     });
 }
 

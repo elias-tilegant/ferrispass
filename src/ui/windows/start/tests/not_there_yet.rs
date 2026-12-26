@@ -13,6 +13,7 @@ use crate::app::start::purpose::Way;
 use crate::app::with_shared_shell;
 use crate::ui::vm::hud::{Said, Why};
 use crate::ui::vm::settings::Page as SettingsPage;
+use crate::ui::windows::in_turn::in_turn;
 use crate::ui::windows::settings::{self, tests as options};
 use crate::ui::windows::{about, connect, hud, panel};
 
@@ -317,6 +318,72 @@ fn the_first_start_looks_again_before_the_main_window_goes(cx: &mut TestAppConte
             close_all(cx);
         }
         assert!(in_between > 0, "{meanwhile:?}");
+    }
+}
+
+/// The very first start of all, and a vault comes before its window is there,
+/// or in the turn after that. A file from the Finder goes to the first start.
+/// For any other vault the main window comes instead, also if somebody clicks
+/// in the Dock meanwhile.
+#[gpui::test]
+fn a_vault_that_is_faster_than_the_first_start_has_a_window(cx: &mut TestAppContext) {
+    let vault = file("Gleich beim Start");
+    fs::create_dir_all(vault.parent().expect("a folder")).unwrap();
+    for (is_a_file, in_the_dock) in [(true, false), (true, true), (false, false), (false, true)] {
+        let mut in_between = 0;
+        for turns in 0.. {
+            let state = with_all_windows(cx);
+            fs::write(&vault, "a vault").unwrap();
+            let is_over = Rc::new(Cell::new(false));
+            let over = is_over.clone();
+            cx.update(|cx| {
+                crate::app::open_main_window_for_test(cx, state.clone());
+                in_turn(cx, async move |_| over.set(true));
+            });
+            for _ in 0..turns {
+                cx.executor().tick();
+            }
+            let is_over = is_over.get();
+            in_between += usize::from(!is_over && !cx.update(|cx| cx.windows().is_empty()));
+            cx.update(|cx| {
+                if is_a_file {
+                    incoming::open(vault.clone(), cx);
+                } else {
+                    state.update(cx, |state, cx| state.request_password(vault.clone(), cx));
+                }
+                if in_the_dock {
+                    crate::app::show_main_window(cx);
+                }
+            });
+            let mut comes_up = false;
+            while cx.executor().tick() {
+                let start = cx.update(|cx| handle(cx));
+                comes_up |= start.is_some_and(|start| cx.windows().contains(&start));
+            }
+
+            let case = format!("file {is_a_file}, Dock {in_the_dock}, {turns} turns later");
+            let windows = cx.update(|cx| cx.windows());
+            assert_eq!(windows.len(), 1, "{case}");
+            let main = cx.update(|cx| actions::main_window(cx));
+            assert_eq!(main, windows.first().copied(), "{case}");
+            let asks = state.read_with(cx, |state, _| state.pending_unlock_path());
+            assert_eq!(asks, Some(vault.clone()), "{case}");
+            let step = cx.update(|cx| {
+                first_start::running(cx).map(|running| running.read(cx).flow().step())
+            });
+            if is_a_file {
+                assert_eq!(step, Some(Step::Unlock), "{case}");
+            } else if !is_over {
+                assert_eq!(step, None, "{case}");
+                assert!(turns > 0 || !comes_up, "it was clear from the start");
+                assert!(cx.update(|cx| with_shared_shell(cx, |_, _| ())).is_some());
+            }
+            close_all(cx);
+            if is_over {
+                break;
+            }
+        }
+        assert!(in_between > 0);
     }
 }
 
