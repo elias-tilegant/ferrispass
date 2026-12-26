@@ -2,6 +2,7 @@
 
 use gpui_component::input;
 
+use super::folders::with_folders;
 use super::menu::MenuKind;
 use super::*;
 use crate::app::actions::{
@@ -229,6 +230,51 @@ fn the_menu_says_that_there_is_no_trash(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(app.shown(cx).as_ref(), Some(&key));
     assert!(!app.asks_for_good(cx, &key));
+}
+
+/// What is restored leaves the list, which goes on to its neighbor. The head
+/// says where it is now, until somebody does the next thing. "Undo" shows the
+/// entry itself, and its page has the folder.
+#[gpui::test]
+fn what_is_restored_says_where_it_is(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    for (title, says) in [
+        ("Bank", "Back in Private: Bank"),
+        ("Portal", "Back in Family: Portal"),
+        ("Mailbox", "Back, but not in a folder: Mailbox"),
+    ] {
+        let key = app.pick(cx, title);
+        app.keys(cx, "cmd-backspace cmd-z");
+        assert_eq!(app.in_trash(cx, &key), Some(false));
+        assert_eq!(app.news(cx), None, "{title}");
+        let key = app.show_in_trash(cx, title);
+        app.wait(cx, Duration::from_secs(1));
+        app.click_on(cx, "fp-main-action");
+        assert_eq!(app.in_trash(cx, &key), Some(false));
+        assert_eq!(app.news(cx).as_deref(), Some(says));
+        app.with(cx, |view, window, cx| {
+            view.go_to(Place::AllItems, window, cx)
+        });
+        assert_eq!(app.news(cx), None, "{title}");
+    }
+    for (name, says) in [
+        ("Family", "Back in Private: Family"),
+        ("Private", "Back in the sidebar: Private"),
+    ] {
+        let id = app.folder_id(cx, name);
+        let key = app.with(cx, |view, _, _| view.vm.folder_key(&id));
+        let key = key.expect("a folder");
+        app.state.update(cx, |state, cx| {
+            state.delete_group(&id, cx).expect("it goes to the trash");
+        });
+        cx.run_until_parked();
+        app.with(cx, |view, window, cx| {
+            view.go_to(Place::Trash, window, cx);
+            view.run(&key, crate::ui::vm::main::Does::Restore, window, cx);
+        });
+        assert!(app.folder(cx, name).is_some(), "{name} is back");
+        assert_eq!(app.news(cx).as_deref(), Some(says));
+    }
 }
 
 /// Taking back does not work: the head says so, and offers it again.

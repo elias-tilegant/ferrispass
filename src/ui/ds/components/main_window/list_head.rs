@@ -406,7 +406,8 @@ pub enum Voice {
     /// What happened, with what to do about it: "3 new since 9:10" and
     /// "Show". VoiceOver reads it out when it comes up and when it changes.
     News(SharedString, Option<Box<QuietVerb>>),
-    /// Why nothing happened. Nothing else says it, so all of `words` shows, in
+    /// Why nothing happened, or where something went that is not on the screen
+    /// any more. Nothing else says it, so all of `words` shows, in
     /// as many lines as [`ListHead::lines_of`] counts. VoiceOver reads out
     /// `says`, where a long name is not cut.
     Refusal {

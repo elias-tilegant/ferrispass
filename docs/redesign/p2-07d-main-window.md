@@ -88,7 +88,7 @@ The plus beside "Folders" and ⇧⌘N make a folder at the top of the vault. One
 
 The head over the folders says "Folders". A folder at the top that holds only other folders, such as "Customers", takes its place with its own name. It is a head without a row then, so its commands are in the menu of the head.
 
-Deleting a folder moves it to the trash with everything in it, and ⌘Z or "Undo" brings it back to where it was. In the trash it is one row, not a list of its entries, with a page that says what is in it and offers to restore it or to delete it for good. Where the trash is switched off, the page asks first and says how many entries would go.
+Deleting a folder moves it to the trash with everything in it, and ⌘Z or "Undo" brings it back to where it was. In the trash it is one row, not a list of its entries, with a page that says what is in it and offers to restore it or to delete it for good. What is restored leaves the list, so the head of the list says where it is now: "Back in Private: Bank". Where the trash is switched off, the page asks first and says how many entries would go.
 
 `VaultDocument::create_group` and `AppState::add_folder` are the one way to make a folder. They refuse a parent in the trash, for the command line too.
 

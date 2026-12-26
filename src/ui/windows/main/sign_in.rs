@@ -142,6 +142,9 @@ impl MainView {
             Does::Restore => {
                 if self.restore(key, window, cx) {
                     self.leave_the_page(window, cx);
+                    if let Some(words) = self.vm.restored_words(key) {
+                        self.say(words, cx);
+                    }
                 }
             }
             Does::DeleteForever => self.ask_to_delete(key, window, cx),

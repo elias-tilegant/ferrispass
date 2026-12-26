@@ -985,6 +985,36 @@ impl MainWindowVm {
         })
     }
 
+    /// Where the entry or the folder is that somebody has just taken out of the
+    /// trash. The list shows the trash, so nothing else says it.
+    pub fn restored_words(&self, key: &EntryKey) -> Option<SharedString> {
+        let index = self.index.as_ref()?;
+        if let Some(folder) = index.folder(key.as_str()) {
+            let above = &index.folders[folder.parent?];
+            let name = folder.name();
+            return Some(if above.depth == 0 {
+                tr!("main.restored.folder", folder = name)
+            } else {
+                tr!(
+                    "main.restored.in_folder",
+                    folder = above.name(),
+                    entry = name
+                )
+            });
+        }
+        let entry = index.get(key).filter(|entry| !entry.in_trash)?;
+        let folder = &index.folders[entry.folder];
+        Some(if folder.depth == 0 {
+            tr!("main.restored.loose", entry = entry.title())
+        } else {
+            tr!(
+                "main.restored.in_folder",
+                folder = folder.name(),
+                entry = entry.title()
+            )
+        })
+    }
+
     /// The folder a live entry is in, by its id.
     pub fn folder_of(&self, key: &EntryKey) -> Option<SharedString> {
         let index = self.index.as_ref()?;

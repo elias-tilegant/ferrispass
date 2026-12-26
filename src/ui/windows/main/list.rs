@@ -50,7 +50,8 @@ use crate::{tp, tr};
 
 /// What the second line of the head says, at most one thing at a time.
 pub(super) enum Says<'a> {
-    /// What could not be done, as it is drawn and as VoiceOver reads it out.
+    /// What could not be done, or where something is now, as it is drawn and as
+    /// VoiceOver reads it out.
     News(&'a SharedString, &'a SharedString),
     /// An entry or a folder went somewhere, and ⌘Z still takes it back.
     TakesBack(SharedString),
