@@ -29,9 +29,9 @@ enum Equal {
 const USUAL: u64 = 160;
 /// How often each comes up in the usual run, and in the first 14,000 stories.
 const EQUAL: [(Equal, usize, usize); 3] = [
-    (Equal::TookEachOther, 4, 590),
-    (Equal::IsKept, 1, 108),
-    (Equal::IsInTheTrash, 7, 278),
+    (Equal::TookEachOther, 10, 668),
+    (Equal::IsKept, 2, 113),
+    (Equal::IsInTheTrash, 1, 353),
 ];
 static CASES: [Mutex<BTreeSet<u64>>; 3] = [const { Mutex::new(BTreeSet::new()) }; 3];
 /// How many answers have waited, how often one was looked at, and how often
@@ -45,6 +45,8 @@ struct Said {
     fields: BTreeMap<&'static str, (Side, String)>,
     place: Option<Side>,
     stays: Option<bool>,
+    /// When it was deleted, if that was the question.
+    deleted: Option<NaiveDateTime>,
 }
 
 /// Two copies, and what one Mac knows and has said about them.
@@ -131,10 +133,21 @@ impl Page<'_> {
             let entries = holder.iter_all_entries();
             let entries = entries.filter(|it| within(it.parent().id()));
             every.extend(entries.map(|it| Thing::Entry(it.id().uuid())));
-            every.retain(|it| !is_there(other, it));
         }
+        // What nobody has deleted is not what somebody was asked about.
+        every.retain(|it| {
+            let (Thing::Entry(id) | Thing::Folder(id)) = it else {
+                return false;
+            };
+            !is_there(other, it) && other.deleted_objects.contains_key(id)
+        });
         for thing in every {
-            said.entry(thing).or_default().stays = Some(deletion.on != side);
+            let (Thing::Entry(id) | Thing::Folder(id)) = thing else {
+                continue;
+            };
+            let own = said.entry(thing).or_default();
+            own.stays = Some(deletion.on != side);
+            own.deleted = other.deleted_objects.get(&id).copied().flatten();
         }
     }
 
@@ -155,20 +168,40 @@ impl Page<'_> {
         });
     }
 
-    /// Whether somebody is asked where one of these is, or whether it goes.
-    fn asks_about_one_of(&self, way: &[Thing]) -> bool {
-        way.iter().any(|thing| {
-            let question = self.question(thing);
-            question.is_some_and(|it| it.place.is_some() || it.deleted.is_some())
+    fn asks_whether_it_goes(&self, thing: &Thing) -> bool {
+        self.question(thing).is_some_and(|it| it.deleted.is_some())
+    }
+
+    fn asks_where_it_is(&self, thing: &Thing) -> bool {
+        self.question(thing).is_some_and(|it| it.place.is_some())
+    }
+
+    /// Whether somebody has seen that it gets into the trash: they have said of
+    /// it, or of a folder they saw it in, that it is where the trash is.
+    fn is_thrown_away_by(
+        &self,
+        merged: &Database,
+        thing: &Thing,
+        said: impl Fn(&Thing) -> Option<Side>,
+    ) -> bool {
+        way_up(merged, thing).iter().any(|it| {
+            let Some(taken) = said(it).map(|side| self.sides[at(side)]) else {
+                return false;
+            };
+            let was_seen_in = |db: &&Database| way_up(db, thing).contains(it);
+            above(merged, it) == above(taken, it)
+                && !is_live(taken, it)
+                && self.sides.iter().any(was_seen_in)
         })
     }
 
     /// Whether nobody is asked about it and it does not come out as it was
     /// said. Nothing, if it does not matter any more: both hold the same.
-    /// `merged` is what comes out, `all` is everything that was said.
+    /// `merged` is what comes out if every question is answered with one
+    /// `side`, `all` is everything that was said.
     fn broken(
         &self,
-        merged: &Database,
+        (merged, side): (&Database, Side),
         thing: &Thing,
         said: &Said,
         all: &BTreeMap<Thing, Said>,
@@ -180,11 +213,10 @@ impl Page<'_> {
         let is_there = self.sides.map(|db| is_there(db, thing));
         let is_live = self.sides.map(|db| is_live(db, thing));
         let places = self.sides.map(|db| above(db, thing));
-        let mut ways: Vec<Thing> = Vec::new();
-        for db in [self.sides[0], self.sides[1], merged] {
-            ways.extend(way_up(db, thing));
-        }
-        let is_asked_above = self.asks_about_one_of(&ways);
+        // Somebody is asked whether it goes, or a folder it is in.
+        let holders = self.sides.iter().filter(|db| self::is_there(db, thing));
+        let mut ways = holders.flat_map(|db| way_up(db, thing));
+        let is_asked = ways.any(|it| self.asks_whether_it_goes(&it));
         if let (Thing::Entry(id), [true, true]) = (thing, is_there) {
             for (field, (side, refused)) in &said.fields {
                 let values = self.sides.map(|db| value(db, *id, field));
@@ -207,24 +239,22 @@ impl Page<'_> {
             .place
             .filter(|_| is_there == [true; 2] && places[0] != places[1])
         {
-            let is_asked = self.asks_about_one_of(std::slice::from_ref(thing));
             let now = above(merged, thing);
-            if !is_asked && now != places[at(side)] {
+            if !self.asks_where_it_is(thing) && now != places[at(side)] {
                 return Some(format!("it is in {now:?}, of {places:?}"));
             }
         }
         let is_in_the_trash = !self::is_live(merged, thing);
         let is_gone = above(merged, thing).is_none();
         match (is_there, said.stays) {
-            _ if is_asked_above => None,
+            _ if is_asked => None,
             ([false, false], _) => None,
             ([true, true], Some(true)) if is_live != [false; 2] && is_in_the_trash => {
-                // Unless somebody has said that of a folder above.
-                let is_said = way_up(merged, thing).iter().any(|it| {
-                    let side = all.get(it).and_then(|said| said.place);
-                    side.is_some_and(|side| above(merged, it) == above(self.sides[at(side)], it))
-                });
-                (!is_said).then(|| "it was to stay".into())
+                let asked = |it: &Thing| self.asks_where_it_is(it).then_some(side);
+                let said = |it: &Thing| all.get(it).and_then(|said| said.place);
+                let is_seen = self.is_thrown_away_by(merged, thing, asked)
+                    || self.is_thrown_away_by(merged, thing, said);
+                (!is_seen).then(|| "it was to stay".into())
             }
             ([true, true], Some(false)) if places[0] == places[1] => {
                 if is_live == [true; 2] {
@@ -232,7 +262,9 @@ impl Page<'_> {
                 }
                 None
             }
-            ([true, true], Some(false)) if !is_in_the_trash => Some("it was to go".into()),
+            ([true, true], Some(false)) if !is_in_the_trash => {
+                (!self.asks_where_it_is(thing)).then(|| "it was to go".into())
+            }
             ([true, true], _) => None,
             ([here, _], stays) => {
                 let holder = usize::from(!here);
@@ -256,7 +288,7 @@ impl Page<'_> {
 }
 
 impl Page<'_> {
-    fn check(&self, merged: &Database, said: &BTreeMap<Thing, Said>, world: &World) {
+    fn check(&self, merged: (&Database, Side), said: &BTreeMap<Thing, Said>, world: &World) {
         for (thing, one) in said {
             let broken = self.broken(merged, thing, one, said);
             assert!(
@@ -270,14 +302,15 @@ impl Page<'_> {
 }
 
 /// What comes out if everything that is asked is answered with one side.
-fn both_ways(sides: [&Database; 2], report: &ConflictReport) -> Vec<Database> {
+fn both_ways(sides: [&Database; 2], report: &ConflictReport) -> Vec<(Database, Side)> {
     let sides_taken = [Side::Local, Side::Remote].into_iter();
     let merged = sides_taken.map(|side| {
         let mut answers = Answers::default();
         for question in report.questions() {
             answers.give(question.thing.clone(), side);
         }
-        apply(sides[0], sides[1], &answers, report).expect("the merge")
+        let merged = apply(sides[0], sides[1], &answers, report);
+        (merged.expect("the merge"), side)
     });
     merged.collect()
 }
@@ -311,6 +344,161 @@ impl World {
     }
 }
 
+impl World {
+    /// What the other stories never do with a folder: a new name, another
+    /// folder it is in, and that on two devices in one second.
+    fn folder_life(&mut self) {
+        let mac = self.dice.roll(self.setup.macs);
+        let live = self.folders(mac, false);
+        let Some(id) = self.dice.one_of(&live) else {
+            return;
+        };
+        match self.dice.roll(6) {
+            0 | 1 => self.rename(mac, id),
+            2 | 3 => self.move_folder(mac, id),
+            4 => {
+                for mac in 0..self.setup.macs {
+                    if self.folders(mac, false).contains(&id) {
+                        self.move_folder(mac, id);
+                    }
+                }
+            }
+            _ => {
+                let entries = self.entries(mac, false);
+                if let Some(entry) = self.dice.one_of(&entries) {
+                    self.log.push(format!("{mac} puts {entry:?} into {id:?}"));
+                    self.relocate(mac, entry, id, None);
+                }
+            }
+        }
+        let passes = [0, 1, 40, 900];
+        let seconds = passes[self.dice.roll(passes.len())];
+        self.pass(seconds);
+    }
+
+    /// Only into one that comes before it, so that no two devices put two
+    /// folders into each other: such copies cannot be put together.
+    fn move_folder(&mut self, mac: usize, id: GroupId) {
+        let mut places = self.folders(mac, false);
+        places.retain(|to| to.uuid() < id.uuid());
+        places.push(self.copies[mac].db.root().id());
+        if let Some(to) = self.dice.one_of(&places) {
+            self.relocate_folder(mac, id, to, None);
+            self.log
+                .push(format!("{mac} puts folder {id:?} into {to:?}"));
+        }
+    }
+
+    /// Something happens to what somebody has said something about, on a device
+    /// that has it. That is where an answer that waits can be overruled.
+    fn meddle(&mut self, said: &BTreeMap<Thing, Said>) {
+        let every: Vec<&Thing> = said.keys().collect();
+        let mac = self.dice.roll(self.setup.macs);
+        let Some(thing) = self.dice.one_of(&every) else {
+            return;
+        };
+        let db = &self.copies[mac].db;
+        let bin = db.recycle_bin().expect("a trash").id();
+        let live = self.folders(mac, false);
+        let (entry, folder) = match thing {
+            Thing::Entry(id) => {
+                let entry = db.entry(EntryId::from_uuid(*id));
+                let above = entry.map(|entry| entry.parent().id());
+                (above.map(|_| EntryId::from_uuid(*id)), above)
+            }
+            Thing::Folder(id) => (None, folder(db, *id).map(|folder| folder.id())),
+            Thing::Setting(_) => (None, None),
+        };
+        let what = self.dice.roll(8);
+        self.log
+            .push(format!("{mac} meddles with {thing:?}, {what}"));
+        match (entry, folder) {
+            (Some(entry), _) if what < 4 => {
+                let to = self.dice.one_of(&live).unwrap_or(bin);
+                self.relocate(mac, entry, if what == 0 { bin } else { to }, None);
+            }
+            (_, Some(folder)) if self.folders(mac, true).contains(&folder) => {
+                if what.is_multiple_of(2) {
+                    self.delete_folder_for_good(mac, folder, false);
+                } else {
+                    let root = self.copies[mac].db.root().id();
+                    self.relocate_folder(mac, folder, root, None);
+                }
+            }
+            (_, Some(folder)) if live.contains(&folder) => match what {
+                0 | 1 => self.rename(mac, folder),
+                2 | 3 => self.move_folder(mac, folder),
+                4 | 5 => {
+                    for mac in 0..self.setup.macs {
+                        if self.folders(mac, false).contains(&folder) {
+                            self.move_folder(mac, folder);
+                        }
+                    }
+                }
+                _ => self.relocate_folder(mac, folder, bin, None),
+            },
+            _ => {}
+        }
+        let passes = [0, 1, 40, 900];
+        let seconds = passes[self.dice.roll(passes.len())];
+        self.pass(seconds);
+    }
+
+    fn rename(&mut self, mac: usize, id: GroupId) {
+        let folder = self.copies[mac].db.group(id).expect("the folder");
+        let now = self.stamp(mac, [folder.times.last_modification, None]);
+        let name = format!("folder {}", self.number());
+        self.log
+            .push(format!("{mac} calls folder {id:?} {name} at {now}"));
+        let mut folder = self.copies[mac].db.group_mut(id).expect("the folder");
+        folder.name = name;
+        folder.times.last_modification = Some(now);
+    }
+
+    fn goes_on(&mut self) {
+        if self.dice.roll(4) == 0 {
+            self.folder_life();
+        } else {
+            self.step();
+        }
+    }
+
+    /// The vault has all answers. Another Mac that still has the deletion does
+    /// not delete for good what was to stay, also if it is in the trash.
+    fn nobody_deletes_what_was_to_stay(&self, vault: &Database, said: &BTreeMap<Thing, Said>) {
+        for copy in &self.copies {
+            let Ok(()) = super::super::can_be_merged(vault, &copy.db) else {
+                continue;
+            };
+            let report = compare(vault, &copy.db, &Known::default());
+            let page = Page {
+                seed: self.seed,
+                sides: [vault, &copy.db],
+                report: &report,
+            };
+            for (merged, _) in both_ways(page.sides, &report) {
+                for (thing, one) in said {
+                    let (Thing::Entry(id) | Thing::Folder(id)) = thing else {
+                        continue;
+                    };
+                    let deleted = copy.db.deleted_objects.get(id).copied().flatten();
+                    let is_the_same = deleted.is_some() && deleted == one.deleted;
+                    if one.stays != Some(true) || !is_the_same || !is_there(vault, thing) {
+                        continue;
+                    }
+                    let mut way = way_up(vault, thing).into_iter();
+                    let is_asked = way.any(|it| page.asks_whether_it_goes(&it));
+                    assert!(
+                        is_asked || is_there(&merged, thing),
+                        "{thing:?}, {one:?}: another Mac deletes it\n{}",
+                        self.story()
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// The first Mac is the one whose answers wait.
 const HERE: usize = 0;
 
@@ -323,7 +511,7 @@ fn tell(seed: u64, is_told: bool) {
     world.again = Some(Told::default());
     world.log.push(format!("seed {seed}, {setup:?}"));
     for _ in 0..world.dice.roll(12) {
-        world.step();
+        world.goes_on();
     }
     world.waits = Some(HERE);
     let cloud = world.copies.len() - 1;
@@ -333,7 +521,7 @@ fn tell(seed: u64, is_told: bool) {
     let many = 2 + world.dice.roll(3);
     for _ in 0..20 {
         for _ in 0..4 {
-            world.step();
+            world.goes_on();
         }
         CLOCK.set(Some(world.now + world.copies[HERE].ahead));
         let sides = [HERE, cloud].map(|at| &world.copies[at].db);
@@ -372,8 +560,8 @@ fn tell(seed: u64, is_told: bool) {
             sides,
             report: &report,
         };
-        for merged in both_ways(sides, &report) {
-            page.check(&merged, &said, &world);
+        for (merged, side) in both_ways(sides, &report) {
+            page.check((&merged, side), &said, &world);
         }
         WAITED[1].fetch_add(said.len() as u64, Relaxed);
         let without = compare(&local, &remote, &plain);
@@ -384,7 +572,8 @@ fn tell(seed: u64, is_told: bool) {
         let merged = both_ways(sides, without.report);
         let would_be = said.iter().filter(|(thing, one)| {
             let broken = |merged| without.broken(merged, thing, one, &said);
-            merged.iter().any(|merged| broken(merged).is_some())
+            let mut merged = merged.iter();
+            merged.any(|(merged, side)| broken((merged, *side)).is_some())
         });
         WAITED[2].fetch_add(would_be.count() as u64, Relaxed);
         page.forget_what_is_the_same(&mut said);
@@ -409,14 +598,20 @@ fn tell(seed: u64, is_told: bool) {
                 report: &nobody_asked,
                 ..page
             };
-            answered.check(&merged, &said, &world);
+            // Nobody is asked any more, so the side says nothing.
+            answered.check((&merged, Side::Local), &said, &world);
+            world.nobody_deletes_what_was_to_stay(&merged, &said);
             return;
         }
         WAITED[0].fetch_add(answers.count() as u64, Relaxed);
         known.keep(&report, &answers);
         if world.dice.roll(3) > 0 {
             for _ in 0..1 + world.dice.roll(6) {
-                world.step();
+                if world.dice.roll(2) == 0 {
+                    world.meddle(&said);
+                } else {
+                    world.goes_on();
+                }
             }
         }
     }
