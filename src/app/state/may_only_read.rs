@@ -56,8 +56,12 @@ impl AppState {
     }
 
     /// Whether what a look in the background has found still counts. Not after
-    /// somebody has started a sync.
+    /// somebody has started a sync, nor if that has ended with Microsoft asking to
+    /// wait.
     pub(super) fn takes_a_look(&self, target: &Path, session: SyncSession) -> bool {
+        if self.sync_is_backing_off(target) {
+            return false;
+        }
         match self.sync_activity_for(target) {
             Some(SyncActivity::Resting) => true,
             Some(SyncActivity::Failed | SyncActivity::Waiting) => {
@@ -106,6 +110,9 @@ impl AppState {
             }
             _ => false,
         };
+        if let Some(wait) = error.throttle_retry_after() {
+            self.record_sync_throttle(target, wait);
+        }
         if stays && self.takes_a_look(target, session) {
             // A question that waits comes back with the file.
             self.deferred_conflicts.remove(target);

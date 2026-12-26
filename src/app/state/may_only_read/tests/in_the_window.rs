@@ -398,3 +398,77 @@ fn answers_nobody_can_take_are_not_a_missing_permission(cx: &mut TestAppContext)
     assert_eq!(asked.stage(cx), SyncStage::Failed(SyncFailure::Other));
     end(reader);
 }
+
+/// Microsoft has asked to wait. Until then no interval sends anything, also while a
+/// question waits, and the row stays as it is. "Sync now" is somebody who wants it.
+#[gpui::test]
+fn nothing_is_sent_while_microsoft_wants_us_to_wait(cx: &mut TestAppContext) {
+    at_home!("nothing_is_sent_while_microsoft_wants_us_to_wait");
+    for has_a_question in [true, false] {
+        for by_hand in [true, false] {
+            let case = format!("{has_a_question} {by_hand}");
+            let titles: &[&str] = if has_a_question { &["Entry 01"] } else { &[] };
+            let asked = Asked::about(titles, true, cx);
+            let (reader, onedrive) = (&asked.all.reader, &asked.all.onedrive);
+            onedrive.done();
+            onedrive.is_busy.set(true);
+            match by_hand {
+                true => reader.sync_now(cx),
+                false => reader.interval(cx),
+            }
+            assert_eq!(onedrive.done(), [Done::PutOff], "{case}");
+            onedrive.is_busy.set(false);
+            let stage = asked.stage(cx);
+            for _ in 0..3 {
+                reader.interval(cx);
+                assert_eq!(onedrive.done(), [], "{case}");
+                assert_eq!(asked.stage(cx), stage, "{case}");
+                assert_eq!(open_questions(reader, cx).is_some(), has_a_question);
+            }
+            // The time is over.
+            let mut backoff = None;
+            reader.act(cx, |state, _| {
+                backoff = state.sync_backoff.get(&reader.vault).copied();
+                let wait = state.sync_backoff.get_mut(&reader.vault).expect("a wait");
+                wait.until = std::time::SystemTime::now();
+            });
+            reader.interval(cx);
+            assert_eq!(onedrive.done(), [Done::Looked], "{case}");
+            let expected = match has_a_question {
+                true => SyncStage::Conflict,
+                false => SyncStage::UpToDate,
+            };
+            assert_eq!(asked.stage(cx), expected, "{case}");
+            // And within it somebody can still ask for it.
+            reader.act(cx, |state, _| {
+                (state.sync_backoff).insert(reader.vault.clone(), backoff.expect("a wait"));
+            });
+            reader.sync_now(cx);
+            assert!(!onedrive.done().is_empty(), "{case}");
+            end(reader);
+        }
+    }
+}
+
+/// A look is on its way when somebody syncs, and Microsoft wants them to wait. What
+/// the look finds changes nothing about that.
+#[gpui::test]
+fn a_look_from_before_does_not_end_the_wait(cx: &mut TestAppContext) {
+    at_home!("a_look_from_before_does_not_end_the_wait");
+    let asked = Asked::new(true, cx);
+    let (reader, onedrive) = (&asked.all.reader, &asked.all.onedrive);
+    reader.act(cx, |state, cx| {
+        state.auto_sync_all(cx);
+        let session = state.sync_session_for(&reader.vault).unwrap();
+        let throttled = GraphError::Throttled { retry_after: None };
+        let status = state.note_sync_failure(&reader.vault, ServiceError::Graph(throttled));
+        state.apply_sync_status_for_session(&reader.vault, session, status, cx);
+    });
+    let failed = SyncStage::Failed(SyncFailure::Other);
+    assert_eq!(asked.stage(cx), failed);
+    onedrive.done();
+    reader.interval(cx);
+    assert_eq!(onedrive.done(), []);
+    assert_eq!(asked.stage(cx), failed);
+    end(reader);
+}

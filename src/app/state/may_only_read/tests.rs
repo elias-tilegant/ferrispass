@@ -47,6 +47,8 @@ enum Done {
     Refused,
     /// The look.
     ShutOut,
+    /// Asked to wait.
+    PutOff,
 }
 
 struct OneDrive {
@@ -58,6 +60,8 @@ struct OneDrive {
     is_about_to_shut: Cell<bool>,
     is_there: Cell<bool>,
     is_offline: Cell<bool>,
+    /// It asks everybody to wait.
+    is_busy: Cell<bool>,
     /// Whether it says who may write before it says which file is there.
     asks_who_first: Cell<bool>,
     done: RefCell<Vec<Done>>,
@@ -126,6 +130,10 @@ impl OneDrive {
             return self.list.borrow().clone();
         }
         let is_upload = asked.method == "PUT";
+        if self.is_busy.get() {
+            note(Done::PutOff);
+            return (429, String::new());
+        }
         let denied = r#"{"error": {"code": "accessDenied"}}"#;
         if is_reader && !self.may_read.get() {
             note(if is_upload {
@@ -427,6 +435,7 @@ impl All {
             is_about_to_shut: Cell::new(false),
             is_there: Cell::new(true),
             is_offline: Cell::new(false),
+            is_busy: Cell::new(false),
             asks_who_first: Cell::new(true),
             done: RefCell::default(),
             whose: Cell::new(OTHER),
