@@ -97,6 +97,7 @@ impl Example {
             .gap(u(5.))
             .text_style(TextStyle::Callout)
             .text_color(ink)
+            .ends_at_edge()
             .when(self.is_expired, |state| {
                 state.child(glyph(FpIcon::Clock, IconSize::Standard16).text_color(ink))
             })

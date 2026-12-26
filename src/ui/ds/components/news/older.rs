@@ -138,6 +138,7 @@ impl OlderVersion {
                     .line_height(u(TEXT))
                     .font_features(tabular_figures())
                     .text_color(quiet)
+                    .ends_at_edge()
                     .child(date)
             }))
             .child(

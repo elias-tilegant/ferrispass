@@ -57,6 +57,8 @@ pub mod button;
 pub mod chip;
 pub mod copy_thread;
 mod custom_icon;
+#[cfg(test)]
+mod edge_tests;
 pub mod ferris;
 pub mod field_card;
 pub(crate) mod fitted_text;
@@ -465,6 +467,19 @@ pub(crate) mod probe {
                     )
                 })
                 .filter(|(_, _, widths)| widths.any(|width| *width > Pixels::ZERO))
+                .collect()
+        })
+    }
+
+    /// The letters of each underlined text the window painted, from the first
+    /// to the last, with their color. The box of a text is wider.
+    pub fn painted_lines(cx: &mut VisualTestContext) -> Vec<(Bounds<Pixels>, Hsla)> {
+        cx.update(|window, _| {
+            let scale = window.scale_factor();
+            window
+                .painted_underlines()
+                .into_iter()
+                .map(|line| (line.bounds.map(|value| px(value.0 / scale)), line.color))
                 .collect()
         })
     }

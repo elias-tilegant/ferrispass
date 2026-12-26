@@ -612,18 +612,6 @@ mod tests {
         })
     }
 
-    /// Each line of text the window painted, with its color.
-    fn painted_lines(cx: &mut VisualTestContext) -> Vec<(Bounds<Pixels>, Hsla)> {
-        cx.update(|window, _| {
-            let scale = window.scale_factor();
-            window
-                .painted_underlines()
-                .into_iter()
-                .map(|line| (line.bounds.map(|value| px(value.0 / scale)), line.color))
-                .collect()
-        })
-    }
-
     /// How wide `text` is when set in `style` in this window.
     fn text_width(cx: &mut VisualTestContext, text: &'static str, style: TextStyle) -> Pixels {
         cx.update(|window, _| {
@@ -686,7 +674,7 @@ mod tests {
         let input = plain
             .debug_bounds("fp-text-field-input")
             .expect("the input");
-        let lines = painted_lines(plain);
+        let lines = probe::painted_lines(plain);
         assert!(
             lines.iter().any(|(line, _)| line.bottom() <= input.top()),
             "the label is painted above the input: {lines:?}"
@@ -700,7 +688,7 @@ mod tests {
         let input = wrong
             .debug_bounds("fp-text-field-input")
             .expect("the input");
-        let lines = painted_lines(wrong);
+        let lines = probe::painted_lines(wrong);
         let below: Vec<_> = lines
             .iter()
             .filter(|(line, _)| line.top() >= input.bottom())
@@ -780,7 +768,7 @@ mod tests {
                     .debug_bounds("fp-text-field-error-glyph")
                     .expect("the glyph");
                 let after = cx.debug_bounds("after").expect("what follows");
-                let below: Vec<_> = painted_lines(cx)
+                let below: Vec<_> = probe::painted_lines(cx)
                     .into_iter()
                     .map(|(line, _)| line)
                     .filter(|line| line.top() >= input.bottom())

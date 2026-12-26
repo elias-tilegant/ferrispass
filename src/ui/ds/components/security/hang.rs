@@ -51,7 +51,7 @@ pub(in crate::ui::ds::components) fn hang(
         let hair = if lined { 1. } else { 0. };
         return line(
             shape,
-            mark.map(|mark| div().child(mark)),
+            mark.map(|mark| div().ends_at_edge().child(mark)),
             room.over + room.mark + hair,
             words.pt(u(room.over)).pb(u(room.under)),
             hairline,
@@ -146,7 +146,15 @@ pub(super) fn words(
 ) -> Div {
     let narrow = shape.narrow();
     let verbs = (!verbs.is_empty()).then(|| {
-        let verbs = verbs.into_iter().map(|verb| verb.in_shape(shape));
+        let last = verbs.len() - 1;
+        let verbs = verbs.into_iter().enumerate().map(|(at, verb)| {
+            let verb = verb.in_shape(shape);
+            if at == last && !narrow {
+                verb.ends_at_edge()
+            } else {
+                verb
+            }
+        });
         // They are higher than a line of text, and the line does not get
         // higher for them: only their words have to have room.
         let over = (TITLE - dimension::HEIGHT_CONTROL) / 2.;

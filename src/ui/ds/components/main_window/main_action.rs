@@ -244,6 +244,7 @@ fn question(
     let word = wrapped(word)
         .debug_selector(|| "fp-question-word".into())
         .flex_none()
+        .when(!shape.stacked(), |this| this.ends_at_edge())
         .text_color(colors.status_attention_text.hsla);
     let about = div()
         .debug_selector(|| "fp-question-about".into())
@@ -284,7 +285,10 @@ fn question(
                     .children(no.map(|no| {
                         // Its box is higher than the line, and its word ends
                         // where the column does.
-                        div().flex_none().mr(u(-dimension::SPACE_8)).child(no)
+                        div()
+                            .flex_none()
+                            .mr(u(-dimension::SPACE_8))
+                            .child(no.ends_at_edge())
                     })),
             )
     } else {

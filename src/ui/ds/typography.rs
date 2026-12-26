@@ -223,6 +223,14 @@ pub trait TextStyled: Styled {
             styled
         }
     }
+
+    /// For words that end at an edge, such as the last ones of a row. GPUI
+    /// makes the box of a text a whole number of points wide and begins the
+    /// text at its left, so that the last letter ends up to a point before
+    /// the box does. This leaves that room before the first letter instead.
+    fn ends_at_edge(self) -> Self {
+        self.text_right()
+    }
 }
 
 impl<E: Styled> TextStyled for E {}

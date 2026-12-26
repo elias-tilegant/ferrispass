@@ -84,6 +84,7 @@ impl RenderOnce for ListEnd {
             Some(verb) => div()
                 .flex_none()
                 .text_color(colors.text_primary.hsla)
+                .ends_at_edge()
                 .child(verb),
             None => div().flex_none().child(
                 glyph(FpIcon::ChevronRight, IconSize::Chip12).text_color(colors.text_tertiary.hsla),

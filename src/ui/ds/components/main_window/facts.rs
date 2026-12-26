@@ -280,7 +280,7 @@ fn valued(at: usize, shape: EntryShape, fact: Fact, cx: &App) -> Div {
                 .ml_auto()
                 .mr(u(-dimension::SPACE_8))
                 .children(done)
-                .child(verb.in_shape(shape))
+                .child(verb.in_shape(shape).ends_at_edge())
         }));
     div().child(row).children(
         fact.under

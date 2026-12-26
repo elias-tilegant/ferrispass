@@ -285,7 +285,12 @@ impl AxisLine {
                 .child(div().min_w(px(0.)).truncate().child(text.into()))
                 .children(
                     // The word of a verb ends at the edge, not its box.
-                    verb.map(|verb| div().flex_none().mr(u(-dimension::SPACE_8)).child(verb)),
+                    verb.map(|verb| {
+                        div()
+                            .flex_none()
+                            .mr(u(-dimension::SPACE_8))
+                            .child(verb.ends_at_edge())
+                    }),
                 ),
         );
         self
@@ -308,7 +313,14 @@ impl RenderOnce for AxisLine {
         };
         line(
             self.shape,
-            self.label.map(|label| div().child(label)),
+            self.label.map(|label| {
+                let label = div().child(label);
+                if self.shape.stacked() {
+                    label
+                } else {
+                    label.ends_at_edge()
+                }
+            }),
             // The hairline is over the value and not over the label.
             self.top + if self.lined { 1. } else { 0. },
             self.value,

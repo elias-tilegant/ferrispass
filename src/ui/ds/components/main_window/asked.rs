@@ -75,18 +75,14 @@ impl WhyAsked {
 fn beside(verb: QuietVerb, shape: EntryShape, line: f32) -> gpui::Div {
     let hangs = u(-(dimension::HEIGHT_CONTROL - line) / 2.);
     let side = u(-QuietVerb::PADDING);
-    div()
-        .flex()
-        .min_w(px(0.))
-        .max_w_full()
-        .map(|this| {
-            if shape.narrow() {
-                this.ml(side).mb(hangs)
-            } else {
-                this.mr(side).my(hangs)
-            }
-        })
-        .child(verb.in_shape(shape))
+    let verb = verb.in_shape(shape);
+    div().flex().min_w(px(0.)).max_w_full().map(|this| {
+        if shape.narrow() {
+            this.ml(side).mb(hangs).child(verb)
+        } else {
+            this.mr(side).my(hangs).child(verb.ends_at_edge())
+        }
+    })
 }
 
 impl RenderOnce for WhyAsked {

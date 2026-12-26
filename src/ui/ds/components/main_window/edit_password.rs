@@ -1025,7 +1025,7 @@ impl RenderOnce for OtherVersion {
                 }
                 // The verb ends with the field: its surface reaches further.
                 this.when(!shape.narrow(), |this| this.mr(u(-dimension::SPACE_2)))
-                    .child(row.child(take))
+                    .child(row.child(take.ends_at_edge()))
             })
     }
 }

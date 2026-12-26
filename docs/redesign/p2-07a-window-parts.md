@@ -294,4 +294,5 @@ Each of these was made to fail once by taking its rule out:
 
 - The vault keeps a website icon with at most 64 pixels to a side. That fills the tile of a row, but not the large tile on a Retina display, which has 120. There the icon stands in the middle of the tile with round corners of its own. No icon is drawn larger than it is, as `SECURITY.md` says. With 128 pixels in the vault the large tile would be filled without a change here.
 - GPUI breaks a line of text by the widths of single letters, so now and then one word earlier than a browser. The Kit's input for several lines keeps room for the caret at the right edge and breaks earlier still.
+- GPUI makes the box of a text a whole number of points wide and begins the text at its left. Words that end at an edge take `ends_at_edge`, and so does a `QuietVerb` that ends a line; without it the last letter ends up to a point before the edge.
 - The rows of the list are plain children. A list that draws only the rows it shows is up to the window; `EntryList::more` and `EntryList::sticky` are there for it.

@@ -1082,6 +1082,7 @@ fn menu_row(
                 .flex_none()
                 .text_style(TextStyle::Caption)
                 .text_color(colors.text_tertiary.hsla)
+                .ends_at_edge()
                 .child(keys)
         }))
         .children(row.count.map(|count| {
@@ -1089,6 +1090,7 @@ fn menu_row(
                 .flex_none()
                 .font_features(tabular_figures())
                 .text_color(colors.text_secondary.hsla)
+                .ends_at_edge()
                 .child(count.to_string())
         }));
     div()

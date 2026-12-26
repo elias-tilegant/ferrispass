@@ -173,7 +173,7 @@ impl RenderOnce for VersionRows {
         };
         let heads = line(
             shape,
-            (!stacked).then(|| head(when)),
+            (!stacked).then(|| head(when).ends_at_edge()),
             0.,
             div()
                 .flex()
@@ -341,7 +341,7 @@ impl RenderOnce for VersionRows {
                         .items_center()
                         .h(u(TEXT))
                         .mr(u(-dimension::SPACE_8))
-                        .child(verb),
+                        .child(verb.ends_at_edge()),
                 );
             in_line(None, div().child(row), cx)
         });
