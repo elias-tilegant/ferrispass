@@ -122,7 +122,8 @@ fn expected(stage: SyncStage) -> ([&'static str; 2], Act) {
 }
 
 /// The tie stays, whatever has stopped the first sync. Another try is offered where
-/// nobody has to do anything first.
+/// nobody has to do anything first. What somebody changes is in the file on this Mac
+/// only as long as no save has to wait for an answer.
 #[test]
 fn each_reason_says_what_helps() {
     let both = Both::new();
@@ -133,6 +134,10 @@ fn each_reason_says_what_helps() {
             Act::Done => vec![Act::Done],
             helps => vec![helps, Act::Done],
         };
+        let is_in_the_file = !matches!(
+            stage,
+            SyncStage::Waiting | SyncStage::Conflict | SyncStage::SignInNeeded
+        );
         for (n, says) in says.into_iter().enumerate() {
             let page = || both.pages(&facts, true)[n].clone();
             whole(&[], || texts(&page()));
@@ -140,6 +145,8 @@ fn each_reason_says_what_helps() {
             assert_eq!(page().acts(), acts, "{stage:?} on {n}");
             let lead = german(|| page().lead).expect("a sentence");
             assert!(lead.starts_with(says), "{stage:?} on {n}: {lead}");
+            let is_said = german(|| texts(&page())).has("steht in der Datei auf diesem Mac");
+            assert_eq!(is_said, is_in_the_file, "{stage:?} on {n}");
         }
     }
 }
