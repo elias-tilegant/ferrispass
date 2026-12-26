@@ -33,9 +33,9 @@ impl MadeUp {
 const LATER: u64 = u64::MAX;
 
 impl AppState {
-    /// Whether anything is still known of a question that a merge settles.
-    pub(crate) fn is_a_question_settling(&self) -> bool {
-        !self.decisions.settling.is_empty()
+    /// Whether anything is known of a question that nothing shows now.
+    pub(crate) fn is_a_question_still_known(&self) -> bool {
+        !self.decisions.still_known.is_empty()
     }
 
     /// This is what there is to decide about `vault` now, with a stamp of its

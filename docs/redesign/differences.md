@@ -83,7 +83,7 @@ What the page works with, all on the state of the app:
 
 An answer to several leaves out what one of the two answers would take away for good, such as a folder's name or a deletion. Those are asked about one by one.
 
-While a question about the cloud is open, saves go on, and each one compares again. An answer stays if neither side has anything else in what it decides, and nobody has decided it there since. The timer sends nothing, and looks only at a copy that is another one than before. A question about the file comes first: a vault that cannot be saved has nothing to send. An answer about the file says nothing about the cloud, and the other way round.
+While a question about the cloud is open, saves go on, and each one compares again. An answer stays if neither side has anything else in what it decides, and nobody has decided it there since. The timer sends nothing, and looks only at a copy that is another one than before. A question about the file comes first: a vault that cannot be saved has nothing to send. If one about the cloud was open by then, it comes back after that with the answers that waited. An answer about the file says nothing about the cloud, and the other way round.
 
 If another copy takes the place of the one in question and cannot be opened or merged, the questions go, and the save or the sync says why. The same happens if the merge fails after the last answer. The next try compares again.
 
