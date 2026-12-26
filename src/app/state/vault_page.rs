@@ -19,6 +19,8 @@ pub struct UnlockedVault {
     /// `None` when FerrisPass does not sync it.
     pub sync: Option<VaultSync>,
     pub icons: VaultIcons,
+    /// The last save did not get into its file.
+    pub save_failed: bool,
 }
 
 /// The website icons of one vault.
@@ -39,6 +41,8 @@ pub struct VaultSync {
     /// settings of the sync cannot be read.
     pub place: Option<(SyncProvider, String)>,
     pub stage: SyncStage,
+    /// The error itself, where [`SyncFailure`] has no name for it.
+    pub exactly: Option<String>,
     /// The last time both had the same, since FerrisPass was started.
     pub last: Option<DateTime<Local>>,
     /// Something in the vault's file has not reached the copy.
@@ -72,6 +76,8 @@ pub enum SyncStage {
 pub enum SyncFailure {
     /// The other side was not reached.
     Offline,
+    /// Whoever keeps the copy wants to be left alone for a while.
+    Paused,
     /// The copy is not there any more.
     FileGone,
     /// The account does not get to the copy.
@@ -80,6 +86,12 @@ pub enum SyncFailure {
     MayNotChange,
     /// The storage with the copy is full.
     NoRoom,
+    /// The copy is damaged, or it has more in it than FerrisPass reads.
+    CopyUnreadable,
+    /// The copy opens, and nothing makes one vault out of the two. Most of the
+    /// time another vault lies there now.
+    CannotMerge,
+    /// Anything that has no name of its own, see [`NotSynced::exactly`].
     Other,
 }
 
@@ -90,12 +102,17 @@ impl SyncFailure {
             Some(NetworkErrorKind::Connect | NetworkErrorKind::Timeout) => return Self::Offline,
             Some(NetworkErrorKind::Other) | None => {}
         }
+        if error.throttle_retry_after().is_some() {
+            return Self::Paused;
+        }
         match error {
             ServiceError::ICloud(ICloudError::Missing)
             | ServiceError::Graph(GraphError::Status { status: 404, .. }) => Self::FileGone,
             ServiceError::MayNotChange(_) => Self::MayNotChange,
             ServiceError::Graph(error) if error.is_no_permission() => Self::NoAccess,
             ServiceError::Graph(error) if error.is_no_room() => Self::NoRoom,
+            // It is about the copy: a file of that size is not saved here.
+            ServiceError::Graph(GraphError::VaultTooLarge) => Self::CopyUnreadable,
             _ => Self::Other,
         }
     }
@@ -113,6 +130,7 @@ impl AppState {
             key_file: document.keyfile_path().map(Path::to_path_buf),
             sync: self.vault_sync(target, document),
             icons: self.vault_icons(session, document),
+            save_failed: self.save_has_failed_before(session),
         })
     }
 
@@ -149,7 +167,8 @@ impl AppState {
                 Err(_) => None,
             },
         };
-        let stage = match self.sync_status_for(target)? {
+        let status = self.sync_status_for(target)?;
+        let stage = match status {
             status if self.sync_waits_for_answers(target, status) => SyncStage::Conflict,
             SyncStatus::Connecting | SyncStatus::Restoring => SyncStage::Connecting,
             SyncStatus::Syncing => SyncStage::Running,
@@ -158,10 +177,15 @@ impl AppState {
             SyncStatus::Question { about, .. } => SyncStage::Question(*about),
             SyncStatus::Waiting => SyncStage::Waiting,
             SyncStatus::Reconnect => SyncStage::SignInNeeded,
-            SyncStatus::Failed(why) => SyncStage::Failed(*why),
+            SyncStatus::Failed(failed) => SyncStage::Failed(failed.why),
+        };
+        let exactly = match status {
+            SyncStatus::Failed(failed) => failed.exactly().map(str::to_owned),
+            _ => None,
         };
         Some(VaultSync {
             stage,
+            exactly,
             last: self.last_synced.get(target).copied(),
             // Settings from before that was noted don't say what was sent,
             // and then nobody claims anything.

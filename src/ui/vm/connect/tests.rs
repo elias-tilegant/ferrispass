@@ -53,6 +53,7 @@ fn syncs(provider: SyncProvider, address: &str, stage: SyncStage) -> Facts {
         sync: Some(VaultSync {
             place: Some((provider, settings.account_email.clone())),
             stage,
+            exactly: None,
             last: Some(now()),
             ahead: false,
             old_password: false,
@@ -209,7 +210,7 @@ fn every_page_of_signing_in_again_is_whole() {
     assert_eq!(seen.len(), 11, "a page that no test sees");
 }
 
-const STAGES: [SyncStage; 14] = [
+const STAGES: [SyncStage; 17] = [
     SyncStage::UpToDate,
     SyncStage::Ready,
     SyncStage::Connecting,
@@ -223,6 +224,9 @@ const STAGES: [SyncStage; 14] = [
     SyncStage::Failed(SyncFailure::NoAccess),
     SyncStage::Failed(SyncFailure::MayNotChange),
     SyncStage::Failed(SyncFailure::NoRoom),
+    SyncStage::Failed(SyncFailure::Paused),
+    SyncStage::Failed(SyncFailure::CopyUnreadable),
+    SyncStage::Failed(SyncFailure::CannotMerge),
     SyncStage::Failed(SyncFailure::Other),
 ];
 
@@ -412,6 +416,8 @@ fn up_to_date_is_said_only_when_it_is() {
             SyncStage::Failed(SyncFailure::NoAccess),
             SyncStage::Failed(SyncFailure::MayNotChange),
             SyncStage::Failed(SyncFailure::NoRoom),
+            SyncStage::Failed(SyncFailure::CopyUnreadable),
+            SyncStage::Failed(SyncFailure::CannotMerge),
         ];
         if never.contains(&stage) {
             assert_eq!(acts, [Act::Settings, Act::Done], "{stage:?}");
@@ -429,6 +435,34 @@ fn up_to_date_is_said_only_when_it_is() {
     let page = of_again(done, &locked);
     assert!(matches!(page.stage, Stage::Asleep));
     assert_eq!(page.acts(), [Act::Unlock, Act::Done]);
+}
+
+/// Another try would come too early. Whether FerrisPass goes on by itself is a
+/// setting, and nothing has gone wrong.
+#[test]
+fn a_pause_after_signing_in_says_who_goes_on() {
+    let again = again_steps::every_page("n.weiss@nordhafen.example");
+    let done = again.iter().find(|it| it.page() == AgainPage::Done);
+    let done = done.expect("the last page");
+    let paused = SyncStage::Failed(SyncFailure::Paused);
+    let facts = syncs(SyncProvider::SharePoint, LIBRARY, paused);
+    for (by_itself, then) in [
+        (true, "FerrisPass versucht es von selbst wieder."),
+        (false, "Gleiche später noch einmal ab."),
+    ] {
+        let shown = again::Shown {
+            by_itself,
+            ..Default::default()
+        };
+        let page = || again::page(done, &facts, shown, SystemTime::now());
+        let says = german(page).lead.expect("a sentence");
+        assert_eq!(says, format!("SharePoint bittet um eine Pause. {then}"));
+        assert_eq!(page().acts(), [Act::Done]);
+        let Stage::Route(route) = page().stage else {
+            panic!("no way to the copy");
+        };
+        assert_eq!(route.first, Leg::Plain);
+    }
 }
 
 /// Nobody can read the settings any more, or not yet. Then the pages have what

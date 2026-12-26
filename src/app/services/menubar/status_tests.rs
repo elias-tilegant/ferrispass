@@ -881,7 +881,7 @@ fn no_name_from_a_vault_reaches_the_item_or_its_menu(cx: &mut TestAppContext) {
             menus.push(menu_now(cx));
             choose(cx, CommandId::APP_SYNC_NOW);
             bench.state.update(cx, |state, cx| {
-                let status = SyncStatus::Failed(SyncFailure::Other);
+                let status = SyncStatus::Failed(SyncFailure::Other.into());
                 state.sync_for_test(&vault("SENTINEL-OTHER-7Qx"), status, cx);
             });
             cx.run_until_parked();

@@ -119,7 +119,7 @@ fn results_land_in_the_session_that_dispatched_them() {
     assert!(!state.route_sync_status_for_session(
         &parked,
         parked_sync,
-        SyncStatus::Failed(SyncFailure::Offline),
+        SyncStatus::Failed(SyncFailure::Offline.into()),
     ));
 
     let slot = state.parked.get(&parked).expect("still parked");

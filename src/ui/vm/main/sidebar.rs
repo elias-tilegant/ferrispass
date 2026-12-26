@@ -215,7 +215,7 @@ pub enum SyncState {
     /// There is no network, or nobody answers. The sync goes on with the next
     /// save or when somebody asks for it, and nothing is wrong.
     Offline,
-    Failed,
+    Failed(SyncFailure),
     /// The last save failed. It comes before everything the sync has to say:
     /// the change is in memory only.
     NotSaved,
@@ -232,8 +232,8 @@ impl SyncState {
             SyncStatus::Connecting | SyncStatus::Restoring | SyncStatus::Syncing => Self::Running,
             SyncStatus::Synced { at, .. } => Self::UpToDate(*at),
             SyncStatus::Question { about, .. } => Self::Asks(*about),
-            SyncStatus::Failed(SyncFailure::Offline) => Self::Offline,
-            SyncStatus::Failed(_) => Self::Failed,
+            SyncStatus::Failed(failed) if failed.why == SyncFailure::Offline => Self::Offline,
+            SyncStatus::Failed(failed) => Self::Failed(failed.why),
             SyncStatus::Reconnect => Self::SignInNeeded,
         }
     }
@@ -243,8 +243,9 @@ impl SyncState {
         match self {
             Self::Silent | Self::UpToDate(_) | Self::Running | Self::Saving => false,
             Self::Waiting | Self::Undecided | Self::Offline => false,
+            Self::Failed(SyncFailure::Paused) => false,
             Self::SignInNeeded | Self::Asks(_) => true,
-            Self::Failed | Self::NotSaved => true,
+            Self::Failed(_) | Self::NotSaved => true,
         }
     }
 
@@ -260,7 +261,7 @@ impl SyncState {
             }
             // Nobody can choose anything here: the copy has a password this
             // vault does not know.
-            Self::Failed | Self::Asks(SyncQuestion::OtherPassword) => tr!("main.sync.failed"),
+            Self::Failed(_) | Self::Asks(SyncQuestion::OtherPassword) => tr!("main.sync.failed"),
             Self::Waiting => tr!("main.sync.waiting"),
             Self::Undecided => tr!("main.sync.undecided"),
             Self::Offline => tr!("main.sync.offline"),
@@ -274,7 +275,7 @@ impl SyncState {
         Some(match self {
             Self::UpToDate(_) => tr!("main.sync.short.up_to_date"),
             Self::Asks(SyncQuestion::Cost { .. }) => tr!("main.sync.short.decision"),
-            Self::Failed | Self::Asks(SyncQuestion::OtherPassword) => {
+            Self::Failed(_) | Self::Asks(SyncQuestion::OtherPassword) => {
                 tr!("main.sync.short.failed")
             }
             Self::Waiting => tr!("main.sync.undecided"),

@@ -30,6 +30,7 @@ mod last_exchange;
 mod only_mine;
 mod story;
 mod what_was_sent;
+mod why_not_synced;
 
 impl AppState {
     /// An upload of the vault at `path` was refused, because the account may only
@@ -72,6 +73,8 @@ struct OneDrive {
     is_offline: Cell<bool>,
     /// It asks everybody to wait.
     is_busy: Cell<bool>,
+    /// It has trouble of its own, and says no more than this number.
+    trouble: Cell<Option<u16>>,
     /// Whether it says who may write before it says which file is there.
     asks_who_first: Cell<bool>,
     done: RefCell<Vec<Done>>,
@@ -143,6 +146,9 @@ impl OneDrive {
         if self.is_busy.get() {
             note(Done::PutOff);
             return (429, String::new());
+        }
+        if let Some(status) = self.trouble.get() {
+            return (status, String::new());
         }
         let denied = r#"{"error": {"code": "accessDenied"}}"#;
         if is_reader && !self.may_read.get() {
@@ -442,6 +448,7 @@ impl All {
             is_there: Cell::new(true),
             is_offline: Cell::new(false),
             is_busy: Cell::new(false),
+            trouble: Cell::new(None),
             asks_who_first: Cell::new(true),
             done: RefCell::default(),
             whose: Cell::new(OTHER),
@@ -901,7 +908,7 @@ fn a_look_that_is_refused_is_shown_until_one_works(cx: &mut TestAppContext) {
     onedrive.may_read.set(true);
     onedrive.put(b"no vault".to_vec());
     reader.interval(cx);
-    let another = SyncStage::Failed(SyncFailure::Other);
+    let another = SyncStage::Failed(SyncFailure::CopyUnreadable);
     assert_eq!(reader.page(cx).stage, another);
     onedrive.put(whole);
     reader.interval(cx);
@@ -1021,7 +1028,7 @@ fn a_damaged_file_is_not_a_missing_permission(cx: &mut TestAppContext) {
     onedrive.put(b"no vault".to_vec());
     for _ in 0..2 {
         reader.interval(cx);
-        let another = SyncStage::Failed(SyncFailure::Other);
+        let another = SyncStage::Failed(SyncFailure::CopyUnreadable);
         assert_eq!(reader.page(cx).stage, another);
     }
     onedrive.put(whole);
