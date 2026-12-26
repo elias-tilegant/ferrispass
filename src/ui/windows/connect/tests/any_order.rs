@@ -39,7 +39,7 @@ fn windows(cx: &mut TestAppContext) -> usize {
 fn tap(cx: &mut TestAppContext, key: &str) {
     press(cx, key);
     if handle(cx).is_some() {
-        let keystroke = Keystroke::parse(key).unwrap();
+        let keystroke = Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).unwrap();
         see(cx).simulate_event(KeyUpEvent { keystroke });
         cx.run_until_parked();
     }

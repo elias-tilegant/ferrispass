@@ -845,7 +845,7 @@ fn the_middle_of_a_page_scrolls(cx: &mut TestAppContext) {
 
     // Whoever scrolls away stays there.
     let scrolled = last.top();
-    cx.simulate_event(gpui::ScrollWheelEvent {
+    cx.simulate_event(gpui::ScrollEvent {
         position: middle.center(),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(500.))),
         ..Default::default()
@@ -943,7 +943,7 @@ fn what_went_wrong_comes_into_view(cx: &mut TestAppContext) {
         let middle = cx.debug_bounds("fp-start-middle").expect("the middle");
         let end = cx.debug_bounds("ends").expect("the end").bottom();
         if scrolls_up {
-            cx.simulate_event(gpui::ScrollWheelEvent {
+            cx.simulate_event(gpui::ScrollEvent {
                 position: middle.center(),
                 delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(500.))),
                 ..Default::default()

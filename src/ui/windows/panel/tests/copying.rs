@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use gpui::{Modifiers, ScrollDelta, ScrollWheelEvent, TouchPhase, VisualTestContext, point, px};
+use gpui::{Modifiers, ScrollDelta, ScrollEvent, TouchPhase, VisualTestContext, point, px};
 
 use super::apps::{
     OTP, SENTINEL, bounds, click, click_at_once, drawn, error_of, run_command, run_command_at_once,
@@ -953,11 +953,12 @@ fn scroll(cx: &mut TestAppContext, panel: AnyWindowHandle, points: f32) {
     let last = bounds(cx, panel, "fp-row");
     let over = last.center() - point(px(0.), last.size.height * 2.);
     let mut window = VisualTestContext::from_window(panel, cx);
-    window.simulate_event(ScrollWheelEvent {
+    window.simulate_event(ScrollEvent {
         position: over,
         delta: ScrollDelta::Pixels(point(px(0.), px(points))),
         modifiers: Modifiers::none(),
         touch_phase: TouchPhase::Moved,
+        ..ScrollEvent::default()
     });
     cx.run_until_parked();
 }

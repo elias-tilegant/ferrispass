@@ -42,6 +42,7 @@ use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
 use crate::ui::ds::typography::u;
 use crate::ui::ds::{ActiveTokens as _, DsTokens};
 use crate::ui::vm::about::{self as vm, Leads, Page};
+use crate::ui::windows::in_turn::in_turn;
 use crate::ui::windows::main::moves_the_window;
 use crate::ui::windows::name::WindowName;
 use crate::ui::windows::{input, start};
@@ -97,24 +98,11 @@ impl Global for AboutWindow {}
 /// Opens the window or brings it to the front. It happens a moment later: this
 /// is asked for in the menu, while a window is busy with that.
 pub(crate) fn open(cx: &mut App) {
-    cx.defer(|cx| {
-        if let Some(there) = cx.try_global::<AboutWindow>().map(|open| open.0) {
-            let came = there.update(cx, |_, window, _| window.activate_window());
-            if came.is_ok() {
-                cx.activate(true);
-                return;
-            }
+    in_turn(cx, async |cx| {
+        if cx.update(comes_to_the_front) {
+            return;
         }
-        let room = cx.primary_display();
-        let room = room.map(|display| display.visible_bounds().size);
-        let text_size = cx.ds().text_size;
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(size_for(text_size, room), cx)),
-            titlebar: Some(start::titlebar(title(), text_size)),
-            is_resizable: false,
-            is_minimizable: false,
-            ..WindowOptions::default()
-        };
+        let options = cx.update(|cx| options(cx));
         let opened = cx.open_window(options, |window, cx| {
             // The red button. ⌘W comes through `close_in_front`.
             window.on_window_should_close(cx, |_, cx| {
@@ -126,11 +114,35 @@ pub(crate) fn open(cx: &mut App) {
             let view = cx.new(|cx| AboutView::new(window, cx));
             cx.new(|cx| Root::new(view, window, cx).bg(ground))
         });
-        if let Ok(opened) = opened {
-            let _ = opened.update(cx, |_, window, _| window.activate_window());
-            cx.activate(true);
+        if opened.await.is_ok() {
+            cx.update(comes_to_the_front);
         }
     });
+}
+
+fn comes_to_the_front(cx: &mut App) -> bool {
+    let there = cx.try_global::<AboutWindow>().map(|open| open.0);
+    let came = there.is_some_and(|there| {
+        let came = there.update(cx, |_, window, _| window.activate_window());
+        came.is_ok()
+    });
+    if came {
+        cx.activate(true);
+    }
+    came
+}
+
+fn options(cx: &App) -> WindowOptions {
+    let room = cx.primary_display();
+    let room = room.map(|display| display.visible_bounds().size);
+    let text_size = cx.ds().text_size;
+    WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size_for(text_size, room), cx)),
+        titlebar: Some(start::titlebar(title(), text_size)),
+        is_resizable: false,
+        is_minimizable: false,
+        ..WindowOptions::default()
+    }
 }
 
 /// What the window is called, which macOS shows in the menu "Window".

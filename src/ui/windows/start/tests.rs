@@ -365,7 +365,7 @@ fn one_press_is_one_page(cx: &mut TestAppContext) {
     app.up_to_the_words(cx, "Zurueck");
     let held = |cx: &mut TestAppContext, key: &str| {
         app.see(cx).simulate_event(KeyDownEvent {
-            keystroke: Keystroke::parse(key).unwrap(),
+            keystroke: Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).unwrap(),
             is_held: true,
             prefer_character_input: false,
         });

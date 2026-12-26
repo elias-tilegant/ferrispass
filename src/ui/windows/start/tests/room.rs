@@ -13,7 +13,7 @@
 
 use std::cell::RefCell;
 
-use gpui::{ScrollDelta, ScrollWheelEvent};
+use gpui::{ScrollDelta, ScrollEvent};
 
 use super::*;
 use crate::app::settings::{TextSize, ThemeChoice};
@@ -188,7 +188,7 @@ fn what_went_wrong_with_the_sheet_is_clear_of_the_fades(cx: &mut TestAppContext)
                 let mut window = app.see(cx);
                 let middle = window.debug_bounds("fp-start-middle").expect("the middle");
                 for by in [900., -wheel] {
-                    window.simulate_event(ScrollWheelEvent {
+                    window.simulate_event(ScrollEvent {
                         position: middle.center(),
                         delta: ScrollDelta::Pixels(point(px(0.), px(by))),
                         ..Default::default()

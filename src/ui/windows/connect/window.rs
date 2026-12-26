@@ -13,6 +13,7 @@ use crate::app::services::lock;
 use crate::app::{AppState, VaultStatus, with_shared_state};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::windows::in_turn::in_turn;
 use crate::ui::windows::start;
 
 /// The window while it is open.
@@ -57,48 +58,68 @@ pub(super) fn title(about: About, vault: &Path, state: &AppState) -> SharedStrin
 /// a window. One that is there already comes to the front.
 pub(crate) fn open(about: About, vault: PathBuf, cx: &mut App) {
     let locks = lock::locks(cx);
-    cx.defer(move |cx| open_now(about, vault, locks, cx));
+    in_turn(cx, async move |cx| {
+        // Only signing in again goes on without the vault being open.
+        let is_too_late = move |cx: &mut App| {
+            about != About::SignInAgain && (lock::locks(cx) != locks || is_locking(cx))
+        };
+        if cx.update(is_too_late) || cx.update(|cx| comes_to_the_front(about, &vault, cx)) {
+            return;
+        }
+        let Some(state) = cx.update(|cx| with_shared_state(cx, |_, cx| cx.entity())) else {
+            return;
+        };
+        let options = cx.update(|cx| {
+            let title = title(about, &vault, state.read(cx));
+            start::options_over_the_window_in_front(title, cx)
+        });
+        let opened = cx.open_window(options, move |window, cx| {
+            // The red button. ⌘W comes through `close_in_front`.
+            window.on_window_should_close(cx, |_, cx| {
+                let_go(cx);
+                true
+            });
+            let view = cx.new(|cx| ConnectView::new(state, about, vault, window, cx));
+            cx.set_global(ConnectWindow {
+                handle: window.window_handle(),
+                view: view.downgrade(),
+            });
+            let ground = cx.ds().colors.ground_bg.hsla;
+            cx.new(|cx| Root::new(view, window, cx).bg(ground))
+        });
+        let Ok(opened) = opened.await else {
+            return;
+        };
+        cx.update(|cx| {
+            let too_late = is_too_late(cx);
+            let _ = opened.update(cx, |_, window, cx| {
+                if too_late {
+                    let_go(cx);
+                    window.remove_window();
+                } else {
+                    window.activate_window();
+                }
+            });
+            if !too_late {
+                cx.activate(true);
+            }
+        });
+    });
 }
 
-fn open_now(about: About, vault: PathBuf, locks: u64, cx: &mut App) {
-    // Only signing in again goes on without the vault being open.
-    if about != About::SignInAgain && (lock::locks(cx) != locks || is_locking(cx)) {
-        return;
-    }
+fn comes_to_the_front(about: About, vault: &Path, cx: &mut App) -> bool {
     if let Some(open) = cx.try_global::<ConnectWindow>() {
         let (handle, view) = (open.handle, open.view.clone());
         let came = handle.update(cx, |_, window, cx| {
-            let _ = view.update(cx, |view, cx| view.is_asked_for(about, &vault, window, cx));
+            let _ = view.update(cx, |view, cx| view.is_asked_for(about, vault, window, cx));
             window.activate_window();
         });
         if came.is_ok() {
             cx.activate(true);
-            return;
+            return true;
         }
     }
-    let Some(state) = with_shared_state(cx, |_, cx| cx.entity()) else {
-        return;
-    };
-    let title = title(about, &vault, state.read(cx));
-    let options = start::options_over_the_window_in_front(title, cx);
-    let opened = cx.open_window(options, |window, cx| {
-        // The red button. ⌘W comes through `close_in_front`.
-        window.on_window_should_close(cx, |_, cx| {
-            let_go(cx);
-            true
-        });
-        let view = cx.new(|cx| ConnectView::new(state, about, vault, window, cx));
-        cx.set_global(ConnectWindow {
-            handle: window.window_handle(),
-            view: view.downgrade(),
-        });
-        let ground = cx.ds().colors.ground_bg.hsla;
-        cx.new(|cx| Root::new(view, window, cx).bg(ground))
-    });
-    if let Ok(opened) = opened {
-        let _ = opened.update(cx, |_, window, _| window.activate_window());
-        cx.activate(true);
-    }
+    false
 }
 
 /// Whether a vault is about to be locked and waits for its save.

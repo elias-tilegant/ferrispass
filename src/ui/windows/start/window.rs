@@ -14,11 +14,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Global, Pixels, SharedString,
-    Size, Styled as _, TitlebarOptions, Window, WindowBounds, WindowOptions, point, px, size,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, Global, Pixels,
+    SharedString, Size, Styled as _, TitlebarOptions, Window, WindowBounds, WindowOptions, point,
+    px, size,
 };
 use gpui_component::Root;
 
+use super::super::in_turn::in_turn;
 use super::StartView;
 use crate::app::services::first_start::{self, FirstStartService, LastPage};
 use crate::app::services::lock::{self, LockReason};
@@ -111,7 +113,7 @@ fn options(over: Option<Bounds<Pixels>>, cx: &App) -> WindowOptions {
     // Never higher than the room on the display.
     let bounds = match over {
         Some(bounds) => WindowBounds::Windowed(bounds),
-        None => WindowBounds::centered(points_of_the_window(cx), cx),
+        None => WindowBounds::centered(None, points_of_the_window(cx), cx),
     };
     WindowOptions {
         window_bounds: Some(bounds),
@@ -223,21 +225,29 @@ fn open_for(
     cx: &mut App,
 ) {
     let locks = lock::locks(cx);
-    cx.spawn(async move |cx| {
+    in_turn(cx, async move |cx| {
         // A lock closes the window for one more vault, also one that was not
         // there yet.
-        let too_late = cx.update(|cx| {
+        let watched = state.clone();
+        let is_too_late = move |cx: &mut App| {
             let waits = matches!(
-                state.read(cx).vault_status(),
+                watched.read(cx).vault_status(),
                 VaultStatus::LockedPendingSave
             );
             purpose.is_another() && (waits || lock::locks(cx) != locks)
-        });
-        if !too_late {
-            cx.update(|cx| come(state, purpose, file, last_page, true, cx));
+        };
+        if cx.update(&is_too_late) {
+            return;
         }
-    })
-    .detach();
+        come(state, purpose, file, last_page, true, cx).await;
+        cx.update(|cx| {
+            if is_too_late(cx)
+                && let Some(there) = handle(cx)
+            {
+                let _ = there.update(cx, |_, window, cx| closed(window, cx));
+            }
+        });
+    });
 }
 
 /// Comes in the place of `main`, which has no vault to show any more, or goes
@@ -249,30 +259,23 @@ pub(crate) fn takes_the_place_of(main: AnyWindowHandle, state: &Entity<AppState>
         return;
     }
     let state = state.clone();
-    cx.spawn(async move |cx| {
+    in_turn(cx, async move |cx| {
+        // It is asked for with every change of the state, and by now there can
+        // be a vault.
+        if !cx.update(|cx| cx.windows().contains(&main) && is_wanted(&state, cx)) {
+            return;
+        }
+        let keyboard = main.update(cx, |_, window, _| window.is_window_active());
+        let last_page = super::last_page::from_the_settings();
+        let keyboard = keyboard.unwrap_or(false);
+        come(state, Purpose::First, None, last_page, keyboard, cx).await;
         cx.update(|cx| {
-            // It is asked for with every change of the state, and by now there
-            // can be a vault.
-            if !cx.windows().contains(&main) || !is_wanted(&state, cx) {
-                return;
-            }
-            let keyboard = main.update(cx, |_, window, _| window.is_window_active());
-            let last_page = super::last_page::from_the_settings();
-            come(
-                state,
-                Purpose::First,
-                None,
-                last_page,
-                keyboard.unwrap_or(false),
-                cx,
-            );
             if let Some(start) = handle(cx) {
                 cx.set_global(actions::MainWindow(start));
             }
             let _ = main.update(cx, |_, window, _| window.remove_window());
         });
-    })
-    .detach();
+    });
 }
 
 /// The pages are busy with something else, and stay where they are. Somebody
@@ -283,14 +286,46 @@ fn file_did_not_come(file: &Path, cx: &mut App) {
 }
 
 /// Opens the window or brings it to the front, with the keyboard or without.
-fn come(
+async fn come(
     state: Entity<AppState>,
     purpose: Purpose,
     file: Option<PathBuf>,
     last_page: Rc<dyn LastPage>,
     keyboard: bool,
-    cx: &mut App,
+    cx: &mut AsyncApp,
 ) {
+    if cx.update(|cx| is_there(&state, purpose, file, &last_page, keyboard, cx)) {
+        return;
+    }
+    let options = cx.update(|cx| {
+        let over = over_the_main_window(points_of_the_window(cx), cx);
+        WindowOptions {
+            focus: keyboard,
+            ..options(over, cx)
+        }
+    });
+    let opened = cx.open_window(options, move |window, cx| {
+        window.on_window_should_close(cx, actions::request_window_close);
+        cx.set_global(StartWindow(window.window_handle()));
+        if purpose == Purpose::First {
+            cx.set_global(actions::MainWindow(window.window_handle()));
+        }
+        let view = cx.new(|cx| StartView::new(state, purpose, last_page, window, cx));
+        let ground = cx.ds().colors.ground_bg.hsla;
+        cx.new(|cx| Root::new(view, window, cx).bg(ground))
+    });
+    (opened.await).expect("failed to open the window of the first start");
+}
+
+/// Whether nothing has to open: the window is there, or `file` did not come.
+fn is_there(
+    state: &Entity<AppState>,
+    purpose: Purpose,
+    file: Option<PathBuf>,
+    last_page: &Rc<dyn LastPage>,
+    keyboard: bool,
+    cx: &mut App,
+) -> bool {
     // Somebody may ask twice before the window is there.
     let there = handle(cx).filter(|window| cx.windows().contains(window));
     if there.is_some()
@@ -303,9 +338,10 @@ fn come(
     }
     if let Some(file) = file {
         // The first picture of the window has the right page already.
-        let pages = first_start::begin(&state, purpose, last_page.clone(), cx);
+        let pages = first_start::begin(state, purpose, last_page.clone(), cx);
         if !pages.update(cx, |pages, cx| pages.fetch(file.clone(), cx)) {
-            return file_did_not_come(&file, cx);
+            file_did_not_come(&file, cx);
+            return true;
         }
     }
     if let Some(there) = there {
@@ -319,24 +355,9 @@ fn come(
                 window.activate_window();
             }
         });
-        return;
+        return true;
     }
-    let over = over_the_main_window(points_of_the_window(cx), cx);
-    let options = WindowOptions {
-        focus: keyboard,
-        ..options(over, cx)
-    };
-    cx.open_window(options, |window, cx| {
-        window.on_window_should_close(cx, actions::request_window_close);
-        cx.set_global(StartWindow(window.window_handle()));
-        if purpose == Purpose::First {
-            cx.set_global(actions::MainWindow(window.window_handle()));
-        }
-        let view = cx.new(|cx| StartView::new(state, purpose, last_page, window, cx));
-        let ground = cx.ds().colors.ground_bg.hsla;
-        cx.new(|cx| Root::new(view, window, cx).bg(ground))
-    })
-    .expect("failed to open the window of the first start");
+    false
 }
 
 /// The red button, Cmd+W, and Close in the menu. The window goes, and with it
@@ -445,10 +466,9 @@ pub(super) fn hand_over(window: &Window, cx: &mut Context<StartView>) {
             }
         }
         cx.remove_global::<StartWindow>();
-        cx.spawn(async move |cx| {
+        in_turn(cx, async move |cx| {
             let _ = start.update(cx, |_, window, _| window.remove_window());
-        })
-        .detach();
+        });
     });
 }
 
@@ -464,13 +484,12 @@ pub(crate) fn open_the_main_window(cx: &mut App) {
 /// and that is over by the next turn.
 pub(crate) fn with_the_main_window(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
     open_the_main_window(cx);
-    cx.spawn(async move |cx| {
+    in_turn(cx, async move |cx| {
         cx.update(|cx| {
             if let Some(main) = actions::main_window(cx) {
                 let _ = main.update(cx, |_, window, _| window.activate_window());
             }
             then(cx);
         });
-    })
-    .detach();
+    });
 }

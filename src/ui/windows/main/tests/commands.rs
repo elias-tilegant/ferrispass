@@ -447,7 +447,7 @@ fn return_signs_in_and_never_past_a_focused_button(cx: &mut TestAppContext) {
 /// key comes up.
 fn press_key(app: &App, cx: &mut TestAppContext, key: &str) {
     app.keys(cx, key);
-    let keystroke = gpui::Keystroke::parse(key).expect("a key");
+    let keystroke = gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key");
     app.see(cx).simulate_event(gpui::KeyUpEvent { keystroke });
     cx.run_until_parked();
 }

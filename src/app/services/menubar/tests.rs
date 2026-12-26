@@ -423,6 +423,7 @@ fn menu_new_panel_clears_the_previous_close_time(cx: &mut TestAppContext) {
     assert!(!opened(cx));
     assert!(cx.update(|cx| panel::closed_itself_just_now(cx)));
     cx.update(panel::toggle);
+    cx.run_until_parked();
     assert!(opened(cx));
     cx.update(panel::toggle);
     assert!(!opened(cx));

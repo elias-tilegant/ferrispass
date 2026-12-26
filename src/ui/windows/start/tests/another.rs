@@ -968,7 +968,10 @@ fn the_keyboard_is_never_nowhere(cx: &mut TestAppContext) {
         });
         assert_eq!(now, (opens, !opens, true), "{name}");
         let heard = app.start.window.update(cx, |_, window, cx| {
-            window.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx)
+            window.dispatch_keystroke(
+                Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).unwrap(),
+                cx,
+            )
         });
         assert!(heard.unwrap(), "{name}");
         cx.run_until_parked();

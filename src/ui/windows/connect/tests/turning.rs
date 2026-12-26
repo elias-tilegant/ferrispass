@@ -61,7 +61,7 @@ fn a_second_return_does_not_reach_the_next_page(cx: &mut TestAppContext) {
     press(cx, "down");
     press(cx, "enter");
     // A button that has the focus waits until the key is up.
-    let keystroke = Keystroke::parse("enter").unwrap();
+    let keystroke = Keystroke::parse_with_os("enter", gpui::OperatingSystem::Mac).unwrap();
     see(cx).simulate_event(KeyUpEvent { keystroke });
     cx.run_until_parked();
     assert_eq!(at(cx), At::Copy(CopyPage::Plan));

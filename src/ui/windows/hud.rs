@@ -49,6 +49,7 @@ use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
 use crate::ui::vm::hud::{Help, Said};
 use crate::ui::vm::question::Question;
 use crate::ui::vm::settings::Page;
+use crate::ui::windows::in_turn::in_turn;
 use crate::ui::windows::input;
 use crate::ui::windows::panel;
 use crate::ui::windows::press::Presses;
@@ -82,6 +83,8 @@ struct Display {
     /// When that one ends, or has ended.
     counts_until: Option<Instant>,
     shown: Option<Shown>,
+    /// Counts the displays that were taken away, there or still to come.
+    away: usize,
 }
 
 struct Shown {
@@ -224,7 +227,9 @@ pub fn counts_down(cx: &App) -> bool {
 /// Takes the display away. What it was about goes on, and can still be told
 /// how it ended.
 pub(crate) fn put_away(cx: &mut App) {
-    if let Some(shown) = cx.default_global::<Display>().shown.take() {
+    let display = cx.default_global::<Display>();
+    display.away += 1;
+    if let Some(shown) = display.shown.take() {
         remove(shown.window, cx);
     }
 }
@@ -272,26 +277,39 @@ pub fn window_options(cx: &App) -> WindowOptions {
 
 fn show(run: Run, said: Said, cx: &mut App) {
     put_away(cx);
-    let title = tr!("hud.window");
-    let mut made = None;
-    let opened = cx.open_window(window_options(cx), |window, cx| {
-        floating::name(window, &title);
-        // The first picture is the one that is measured.
-        window.set_rem_size(px(cx.ds().text_size));
-        let view = cx.new(|_| HudView::new(run, said));
-        made = Some(view.downgrade());
-        cx.new(|cx| Root::new(view, window, cx))
-    });
-    let (Ok(window), Some(view)) = (opened, made) else {
-        return;
-    };
-    let window = AnyWindowHandle::from(window);
-    cx.global_mut::<Display>().shown = Some(Shown {
-        window,
-        view: view.clone(),
-    });
-    // AppKit is asked while the app is free, right after this.
-    cx.spawn(async move |cx| {
+    let away = cx.global::<Display>().away;
+    let is_wanted = move |cx: &mut App| cx.global::<Display>().away == away;
+    in_turn(cx, async move |cx| {
+        if !cx.update(is_wanted) {
+            return;
+        }
+        let title = tr!("hud.window");
+        let named = title.clone();
+        let made = std::rc::Rc::new(std::cell::OnceCell::new());
+        let put = made.clone();
+        let options = cx.update(|cx| window_options(cx));
+        let opened = cx.open_window(options, move |window, cx| {
+            floating::name(window, &named);
+            // The first picture is the one that is measured.
+            window.set_rem_size(px(cx.ds().text_size));
+            let view = cx.new(|_| HudView::new(run, said));
+            let _ = put.set(view.downgrade());
+            cx.new(|cx| Root::new(view, window, cx))
+        });
+        let (Ok(window), Some(view)) = (opened.await, made.get().cloned()) else {
+            return;
+        };
+        let window = AnyWindowHandle::from(window);
+        if !cx.update(is_wanted) {
+            return cx.update(|cx| remove(window, cx));
+        }
+        cx.update(|cx| {
+            cx.global_mut::<Display>().shown = Some(Shown {
+                window,
+                view: view.clone(),
+            });
+        });
+        // AppKit is asked while the app is free.
         let takes = cx.update(|cx| {
             let shown = cx.global::<Display>().shown.as_ref();
             let there = shown.is_some_and(|shown| shown.window == window);
@@ -315,8 +333,7 @@ fn show(run: Run, said: Said, cx: &mut App) {
                 remove(window, cx);
             }
         });
-    })
-    .detach();
+    });
 }
 
 /// Carries out a click on a button about `run`.

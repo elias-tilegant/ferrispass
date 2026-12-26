@@ -14,7 +14,7 @@ fn id(spec: &CommandSpec) -> &'static str {
 }
 
 fn parsed(spec: &CommandSpec, key: &str) -> Keystroke {
-    Keystroke::parse(key)
+    Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac)
         .unwrap_or_else(|err| panic!("{}: `{key}` does not parse: {err:?}", id(spec)))
 }
 
@@ -127,7 +127,7 @@ fn every_keystroke_parses() {
             // key the one way GPUI writes it back keeps the table greppable
             // and the same as the keymap snapshot.
             assert_eq!(
-                keystroke.unparse(),
+                keystroke.unparse(gpui::OperatingSystem::Mac),
                 *key,
                 "{}: write `{key}` the way GPUI does",
                 id(spec)
@@ -809,7 +809,8 @@ fn only_the_main_action_takes_return() {
     // production systems knows as Return. Any other command on plain Return
     // would take its own way. In the trash the main action is to restore,
     // which signs in to nothing.
-    let enter = Keystroke::parse("enter").expect("enter parses");
+    let enter =
+        Keystroke::parse_with_os("enter", gpui::OperatingSystem::Mac).expect("enter parses");
     for spec in commands() {
         for key in spec.keys {
             if parsed(spec, key) == enter {

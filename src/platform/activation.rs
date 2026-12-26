@@ -53,7 +53,7 @@ mod system {
     pub(super) fn show_panel(window: &mut Window) {
         if let Some(mtm) = MainThreadMarker::new() {
             for window in NSApplication::sharedApplication(mtm).windows().iter() {
-                // gpui-pre-macos 0.3.8 registers GPUIWindow and GPUIPanel
+                // gpui_platform_macos 0.3.0 registers GPUIWindow and GPUIPanel
                 // separately. A GPUIPanel is the quick access panel or the
                 // display after typing, which cannot hide either. Recheck
                 // this when updating GPUI.

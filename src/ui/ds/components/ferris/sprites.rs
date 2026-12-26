@@ -260,7 +260,6 @@ pub(super) fn paint(
     let left = (f32::from(bounds.left()) * scale - view.left * unit).round();
     let top = (f32::from(bounds.top()) * scale).round();
     // An arm that is raised and a lid that is up reach beyond the frame.
-    let reach = bounds.dilate(bounds.size.width / 2.0);
     for &(sprite, place) in picture {
         if place.opacity <= 0.0 {
             continue;
@@ -294,7 +293,7 @@ pub(super) fn paint(
         // GPUI puts what does not overlap on one level, where the order is
         // that of the atlas, and it does not look at the transformation. A
         // layer for each sprite keeps the order of the picture.
-        window.paint_layer(reach, |window| {
+        window.paint_layer(|window| {
             let drawn = window.paint_svg(square, sprite.asset(), None, transformation, color, cx);
             debug_assert!(drawn.is_ok(), "{sprite:?}: {drawn:?}");
         });

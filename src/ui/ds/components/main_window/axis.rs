@@ -317,7 +317,7 @@ impl RenderOnce for EntryColumn {
                     .w_full()
                     .min_h_full()
                     .when_some(holds, |this, room| {
-                        this.on_scroll_wheel(move |_, _, cx| {
+                        this.on_scroll(move |_, _, cx| {
                             if room.is_open() {
                                 cx.stop_propagation();
                             }
@@ -685,7 +685,7 @@ mod tests {
                     window.draw(cx).clear(cx);
                 });
             }
-            cx.simulate_event(gpui::ScrollWheelEvent {
+            cx.simulate_event(gpui::ScrollEvent {
                 position: gpui::point(px(300.), px(300.)),
                 delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-50.))),
                 ..Default::default()

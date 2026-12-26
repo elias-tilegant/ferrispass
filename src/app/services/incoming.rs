@@ -15,6 +15,7 @@ use super::first_start;
 use crate::app::actions::main_window;
 use crate::app::start::flow::is_keepass;
 use crate::app::with_shared_shell;
+use crate::ui::windows::in_turn::in_turn;
 
 /// The files macOS has handed over so far and will hand over.
 pub fn listen(application: &Application) -> Receiver<PathBuf> {
@@ -66,7 +67,7 @@ pub fn open(file: PathBuf, cx: &mut App) {
     crate::ui::windows::start::open_the_main_window(cx);
     // The window may still be opening. It is there by the next turn, and if
     // FerrisPass knows no vault it is the one of the first start.
-    cx.spawn(async move |cx| {
+    in_turn(cx, async move |cx| {
         cx.update(|cx| {
             if is_for_the_first_start(&file, cx) {
                 return;
@@ -78,8 +79,7 @@ pub fn open(file: PathBuf, cx: &mut App) {
                 })
             });
         });
-    })
-    .detach();
+    });
 }
 
 fn is_for_the_first_start(file: &Path, cx: &mut App) -> bool {

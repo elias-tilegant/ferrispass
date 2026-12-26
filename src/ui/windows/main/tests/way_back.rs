@@ -38,7 +38,7 @@ impl App {
 
     fn rows_go_down(&self, cx: &mut TestAppContext, by: f32) {
         let list = self.at(cx, "fp-entry-list").expect("the list").center();
-        self.see(cx).simulate_event(gpui::ScrollWheelEvent {
+        self.see(cx).simulate_event(gpui::ScrollEvent {
             position: list,
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-by))),
             ..Default::default()

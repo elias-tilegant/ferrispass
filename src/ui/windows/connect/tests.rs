@@ -246,7 +246,7 @@ fn the_digits_and_the_arrows_choose(cx: &mut TestAppContext) {
     }
     press(cx, "down");
     press(cx, "enter");
-    let keystroke = Keystroke::parse("enter").unwrap();
+    let keystroke = Keystroke::parse_with_os("enter", gpui::OperatingSystem::Mac).unwrap();
     see(cx).simulate_event(KeyUpEvent { keystroke });
     cx.run_until_parked();
     assert_eq!(at(cx), At::Copy(CopyPage::SignIn), "the one with the ring");
@@ -283,7 +283,7 @@ fn a_return_counts_a_moment_after_the_page_has_come(cx: &mut TestAppContext) {
     assert_eq!(at(cx), At::Copy(CopyPage::SignIn), "too soon");
     read(cx);
     let held = KeyDownEvent {
-        keystroke: Keystroke::parse("enter").unwrap(),
+        keystroke: Keystroke::parse_with_os("enter", gpui::OperatingSystem::Mac).unwrap(),
         is_held: true,
         prefer_character_input: false,
     };

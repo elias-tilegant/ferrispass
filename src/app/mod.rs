@@ -36,6 +36,7 @@ pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 
 use crate::ui::AppShell;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::windows::in_turn::in_turn;
 use crate::ui::windows::{main, start as start_window};
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, Entity, QuitMode, Styled as _, TitlebarOptions,
@@ -227,9 +228,9 @@ fn open_main_window(
                 size: size(px(bounds.width), px(bounds.height)),
             })
         })
-        .unwrap_or_else(|| WindowBounds::centered(size(px(1180.), px(760.)), cx));
+        .unwrap_or_else(|| WindowBounds::centered(None, size(px(1180.), px(760.)), cx));
 
-    cx.spawn(async move |cx| {
+    in_turn(cx, async move |cx| {
         // Somebody may ask twice before the window is there. A second one would
         // have a second lock screen, and nothing would lead to the first.
         if let Some(there) = cx.update(|cx| open_window(cx)) {
@@ -239,7 +240,7 @@ fn open_main_window(
             return;
         }
         let options = main_window_options(window_bounds, least, titlebar, on_screen);
-        cx.open_window(options, |window, cx| {
+        cx.open_window(options, move |window, cx| {
             window.on_window_should_close(cx, actions::request_window_close);
             // The app-level handlers act on this window, not on whichever
             // window is key, which can be the quick access panel.
@@ -248,9 +249,9 @@ fn open_main_window(
             let shell = cx.new(|cx| AppShell::new(app_state, window, cx));
             cx.new(|cx: &mut Context<Root>| Root::new(shell, window, cx).bg(cx.theme().background))
         })
+        .await
         .expect("failed to open FerrisPass window");
-    })
-    .detach();
+    });
 }
 
 fn main_window_options(

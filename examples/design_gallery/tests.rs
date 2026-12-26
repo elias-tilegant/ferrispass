@@ -577,7 +577,8 @@ fn the_keys_stay_off_while_a_text_field_has_focus(cx: &mut TestAppContext) {
         let keymap = cx.key_bindings();
         let keymap = keymap.borrow();
         for keys in ["up", "down", "1", "2", "3", "4", "+", "=", "-", "l"] {
-            let keystroke = Keystroke::parse(keys).expect("a keystroke");
+            let keystroke =
+                Keystroke::parse_with_os(keys, gpui::OperatingSystem::Mac).expect("a keystroke");
             let (bindings, _) =
                 keymap.bindings_for_input(std::slice::from_ref(&keystroke), &gallery);
             assert_eq!(bindings.len(), 1, "{keys} in the gallery");

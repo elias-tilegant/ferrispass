@@ -1314,7 +1314,7 @@ fn input_activity(view: WeakEntity<PanelView>) -> impl IntoElement {
                     let _ = pressed.update(cx, |view, cx| view.on_mouse_down(event, cx));
                 }
             });
-            window.on_mouse_event(|_: &gpui::ScrollWheelEvent, phase, _, _| {
+            window.on_mouse_event(|_: &gpui::ScrollEvent, phase, _, _| {
                 if phase == gpui::DispatchPhase::Capture {
                     activity::touch(ActivitySource::Panel);
                 }

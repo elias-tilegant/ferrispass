@@ -19,7 +19,8 @@ fn a_new_vault_has_one_button_and_return_presses_it(cx: &mut TestAppContext) {
     let focused = app.with(cx, |view, window, _| view.start_focus.is_focused(window));
     assert!(focused, "the button has the keyboard");
     app.keys(cx, "enter");
-    let keystroke = gpui::Keystroke::parse("enter").expect("a key");
+    let keystroke =
+        gpui::Keystroke::parse_with_os("enter", gpui::OperatingSystem::Mac).expect("a key");
     app.see(cx).simulate_event(gpui::KeyUpEvent { keystroke });
     cx.run_until_parked();
     assert!(app.is_editing(cx));

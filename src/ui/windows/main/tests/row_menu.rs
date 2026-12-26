@@ -283,7 +283,8 @@ fn the_keys_in_the_menus_are_the_keys_of_the_window(cx: &mut TestAppContext) {
         let name = spec.id.as_str();
         let action = expected.iter().find(|(id, _)| *id == spec.id);
         let (_, action) = action.unwrap_or_else(|| panic!("{name} is not in the list"));
-        let keys = gpui::Keystroke::parse(spec.keys[0]).expect(name);
+        let keys =
+            gpui::Keystroke::parse_with_os(spec.keys[0], gpui::OperatingSystem::Mac).expect(name);
         let runs = app.see(cx).update(|window, cx| {
             let context = window.context_stack();
             let keymap = cx.key_bindings();

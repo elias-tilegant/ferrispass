@@ -95,10 +95,10 @@ use crate::ui::vm::panel::{BarModel, Hint};
 const FERRIS_WIDTH: f32 = 104.0;
 
 /// The caret of the field, which draws its own: as wide and as high as the
-/// one the Kit draws in the open panel's search field, which is 1.5 pixels
-/// and 0.85 of the line (`gpui-base` 0.7.1, `src/input/base`, `CURSOR_WIDTH`
+/// one the Kit draws in the open panel's search field, which is 1 pixel
+/// and 0.85 of the line (`gpui-base` 1.1.0, `src/input/base`, `CURSOR_WIDTH`
 /// in `blink_cursor.rs` and `cursor_height` in `element.rs`).
-const CARET: (f32, f32) = (1.5, 0.85 * TextStyle::Search.line_height());
+const CARET: (f32, f32) = (1.0, 0.85 * TextStyle::Search.line_height());
 
 /// How often the locked panel looks at the clock.
 pub const TICK: Duration = Duration::from_secs(1);

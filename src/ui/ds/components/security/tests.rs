@@ -368,7 +368,6 @@ fn what_ends_a_list_is_a_button_as_wide_as_a_row(cx: &mut TestAppContext) {
     assert_eq!(line.right(), first.right() - px(8.));
     // The ring is inside: the list cuts off what stands over the edge.
     cx.simulate_keystrokes("tab");
-    cx.update(|window, cx| window.focus_next(cx));
     cx.update(|window, cx| window.draw(cx).clear(cx));
     let ring = of(cx, "fp-focus-ring-inside");
     assert!(ring.top() > line.bottom() && ring.bottom() <= of(cx, "first").bottom());

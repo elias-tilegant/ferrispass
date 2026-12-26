@@ -213,7 +213,10 @@ impl Locked {
 /// Return, as the keyboard sends it, without running what it starts: the
 /// prompt is up until the test lets the executor run.
 fn press_return(cx: &mut TestAppContext, window: AnyWindowHandle) {
-    cx.dispatch_keystroke(window, Keystroke::parse("enter").expect("a keystroke"));
+    cx.dispatch_keystroke(
+        window,
+        Keystroke::parse_with_os("enter", gpui::OperatingSystem::Mac).expect("a keystroke"),
+    );
 }
 
 fn is_key(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
@@ -1048,7 +1051,7 @@ fn a_key_after_30_seconds_says_that_the_text_is_gone(cx: &mut TestAppContext) {
     let panel = app.open_panel(cx);
     activate(cx, panel);
     type_into(cx, panel, "nhq");
-    let s = Keystroke::parse("s").expect("a key");
+    let s = Keystroke::parse_with_os("s", gpui::OperatingSystem::Mac).expect("a key");
     panel
         .update(cx, |_, window, cx| {
             move_wall_clock(Duration::from_secs(31));
@@ -1641,7 +1644,10 @@ fn secure_input_is_released_while_the_dialog_is_key_and_taken_again_after(cx: &m
     assert_eq!(app.disables(), 1, "secure input stayed on under the dialog");
     assert!(!app.secure.held());
     assert!(panel_is_open(cx), "the dialog closed the panel");
-    cx.dispatch_keystroke(panel, Keystroke::parse("x").expect("a key"));
+    cx.dispatch_keystroke(
+        panel,
+        Keystroke::parse_with_os("x", gpui::OperatingSystem::Mac).expect("a key"),
+    );
     assert_eq!(dots(cx), 3, "a key went in without secure input");
     move_wall_clock(Duration::from_secs(20));
     cx.run_until_parked();
@@ -1928,14 +1934,20 @@ fn the_panel_key_again_during_the_prompt_takes_secure_input_back(cx: &mut TestAp
         .expect("the panel");
     assert!(app.secure.held(), "the key panel holds no secure input");
     assert_eq!(app.enables(), 2);
-    cx.dispatch_keystroke(panel, Keystroke::parse("x").expect("a key"));
+    cx.dispatch_keystroke(
+        panel,
+        Keystroke::parse_with_os("x", gpui::OperatingSystem::Mac).expect("a key"),
+    );
     assert_eq!(
         dots(cx),
         3,
         "a key meant for the dialog went into the search"
     );
     for _ in 0..2 {
-        cx.dispatch_keystroke(panel, Keystroke::parse("escape").expect("a key"));
+        cx.dispatch_keystroke(
+            panel,
+            Keystroke::parse_with_os("escape", gpui::OperatingSystem::Mac).expect("a key"),
+        );
     }
     assert!(
         panel_is_open(cx),

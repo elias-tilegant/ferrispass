@@ -82,7 +82,7 @@ fn press(cx: &mut VisualTestContext, key: &str) {
 /// The repeats that macOS sends while `key` is held down.
 fn hold(cx: &mut VisualTestContext, key: &str) {
     let event = KeyDownEvent {
-        keystroke: Keystroke::parse(key).expect("a key"),
+        keystroke: Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key"),
         is_held: true,
         prefer_character_input: false,
     };
@@ -94,7 +94,7 @@ fn hold(cx: &mut VisualTestContext, key: &str) {
 
 /// `key` comes up again.
 fn let_go(cx: &mut VisualTestContext, key: &str) {
-    let keystroke = Keystroke::parse(key).expect("a key");
+    let keystroke = Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key");
     cx.simulate_event(KeyUpEvent { keystroke });
     draw(cx);
 }

@@ -727,7 +727,8 @@ mod tests {
     fn typing_in_says_what_to_do_in_a_browser(cx: &mut TestAppContext) {
         keyboard::reset();
         crate::ui::windows::panel::tests::open_app_without_a_window(cx, &[]);
-        let keys = gpui::Keystroke::parse("shift-cmd-t").expect("a keystroke");
+        let keys = gpui::Keystroke::parse_with_os("shift-cmd-t", gpui::OperatingSystem::Mac)
+            .expect("a keystroke");
         let does = cx.update(|cx| {
             cx.all_bindings_for_input(&[keys])
                 .iter()

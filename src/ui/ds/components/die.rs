@@ -457,7 +457,11 @@ mod tests {
                     cx.update(|window, cx| window.focus_next(cx));
                     cx.simulate_keystrokes("space");
                     cx.simulate_event(gpui::KeyUpEvent {
-                        keystroke: gpui::Keystroke::parse("space").unwrap(),
+                        keystroke: gpui::Keystroke::parse_with_os(
+                            "space",
+                            gpui::OperatingSystem::Mac,
+                        )
+                        .unwrap(),
                     });
                 }
                 "production" => click(cx),

@@ -39,24 +39,21 @@ async-channel = "2"
 # Re-evaluate the pin if those land upstream; bump it deliberately and re-run
 # the interop round trip against KeePassXC first.
 keepass = { git = "https://github.com/elias-tilegant/keepass-rs", rev = "eff485a", features = ["save_kdbx4", "totp", "_merge"] }
-# GPUI ships as the crates.io snapshot family `gpui-pre` (0.3.8 = zed@279fe07).
-# gpui-component requires exactly this snapshot (=0.3.8); these pins must match it,
-# or resolution fails loudly instead of drifting. On every bump: diff the snapshot
-# against its Zed commit (scripts/verify-gpui-pre.sh), read the GPUI Kit release
-# notes, and keep CI on --locked.
-# Held by Cargo.lock alone, not by these pins: gpui-component-macros at 0.7.1
-# (gpui-component asks only for ^0.7.1; set with
-# `cargo update -p <crate> --precise 0.7.1`), and the Zed exact pins gpui-pre
-# relaxed to `^` (objc2-*, cocoa, taffy). A bare `cargo update` lifts them all.
-gpui = { package = "gpui-pre", version = "=0.3.8" }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.8", features = ["font-kit"] }
-gpui-component = "=0.7.1"
+# GPUI and GPUI Kit as their makers publish them. The Kit asks for exactly this
+# GPUI, and the crates of GPUI for exactly each other, so these pins have to
+# match or nothing resolves. gpui-component-macros is held by Cargo.lock alone,
+# and a bare `cargo update` would lift it. gpui-fast, another GPUI the Kit can
+# be built on, only stands in the lock. On every bump: run
+# scripts/verify-gpui.py, which compares each archive with the commit it comes
+# from, read the notes of both releases, and keep CI on --locked.
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+gpui-component = "=1.1.0"
 # The unstyled controls under gpui-component. The design system's button draws
 # its own look on `gpui_base::Button`, which gpui-component does not re-export.
-# Same version as the one gpui-component already pulls in; 0.7.2 would also
-# bring gpui-fast into the lock.
-gpui-base = "=0.7.1"
-gpui-kit-assets = "=0.7.1"
+# Same version as the one gpui-component already pulls in.
+gpui-base = "=1.1.0"
+gpui-kit-assets = "=1.1.0"
 # Text keys (src/i18n/, locales/). GPUI Kit already uses rust-i18n for its own
 # texts and asks for ^4.2.0. The app compiles its catalogues with the same
 # crate, so one `set_locale` switches both, and `extend!` hands the Kit the
@@ -191,7 +188,7 @@ block2 = "0.6"
 [dev-dependencies]
 tempfile = "3"
 # Property tests (T0.4 in the redesign plan, approved 14.10.2026): a failing
-# case is shrunk to a small one before it is reported. gpui-pre's test-support
+# case is shrunk to a small one before it is reported. GPUI's test-support
 # pulls in the same version, so the lock gains no package.
 proptest = "1"
 # Headless UI tests (`#[gpui::test]`, `TestAppContext`). These are the features
@@ -199,8 +196,8 @@ proptest = "1"
 # gpui-pre-macros rewrites every generated `gpui::` path to `gpui_kit::` as soon
 # as the manifest names gpui-kit, dev-dependencies included, and the non-test
 # library build then fails to resolve `gpui_kit`.
-gpui = { package = "gpui-pre", version = "=0.3.8", features = ["test-support"] }
-gpui-component = { version = "=0.7.1", features = ["test-support"] }
+gpui = { version = "=0.3.0", features = ["test-support"] }
+gpui-component = { version = "=1.1.0", features = ["test-support"] }
 # To make vault files that are damaged but have the right checksums. The keepass
 # dependency has the same version.
 chacha20 = "0.10"

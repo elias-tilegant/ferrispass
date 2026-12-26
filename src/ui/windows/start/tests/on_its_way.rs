@@ -32,7 +32,7 @@ fn is_on_its_way(cx: &mut TestAppContext, app: &Start) -> bool {
 /// Presses keys in the window, with nothing running in the background.
 fn press(cx: &mut TestAppContext, window: AnyWindowHandle, keys: &str) {
     for key in keys.split(' ') {
-        let key = Keystroke::parse(key).expect("a key");
+        let key = Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key");
         window
             .update(cx, |_, window, cx| window.dispatch_keystroke(key, cx))
             .expect("the window");

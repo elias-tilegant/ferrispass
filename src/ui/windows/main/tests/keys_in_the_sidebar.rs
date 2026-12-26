@@ -570,10 +570,10 @@ fn the_menu_opens_for_a_row_out_of_sight(cx: &mut TestAppContext) {
     app.lock_screen_is_gone(cx);
     app.keys(cx, "end");
     let list = app.at(cx, "fp-entry-list").expect("the list");
-    app.see(cx).simulate_event(ScrollWheelEvent {
+    app.see(cx).simulate_event(ScrollEvent {
         position: list.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(9000.))),
-        ..ScrollWheelEvent::default()
+        ..ScrollEvent::default()
     });
     cx.run_until_parked();
     app.keys(cx, "ctrl-enter");

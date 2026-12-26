@@ -66,7 +66,7 @@ impl App {
     /// Whether the window uses the key up. macOS offers one that it does not to
     /// the menu bar.
     fn uses_up(&self, cx: &mut TestAppContext, key: &str) -> bool {
-        let key = Keystroke::parse(key).expect("a key");
+        let key = Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key");
         let used = (self.window).update(cx, |_, window, cx| window.dispatch_keystroke(key, cx));
         cx.run_until_parked();
         used.expect("the window")
@@ -327,7 +327,7 @@ fn what_is_left_out_is_what_says_it(cx: &mut TestAppContext) {
                 };
                 let key = key.inner();
                 if is_a_key_of(&left_out.for_want_of_an_entry, key, window, cx) {
-                    says.insert(key.unparse());
+                    says.insert(key.unparse(gpui::OperatingSystem::Mac));
                 }
                 let action = binding.action();
                 // The Kit listens for ⌘C in every window, for selected text.
@@ -337,7 +337,7 @@ fn what_is_left_out_is_what_says_it(cx: &mut TestAppContext) {
                 }
                 let is_of_it = is_a_key_of(&[action.as_any().type_id()], key, window, cx);
                 if is_of_it && window.is_action_available(action, cx) {
-                    offered.insert(key.unparse());
+                    offered.insert(key.unparse(gpui::OperatingSystem::Mac));
                 }
             }
             (says, offered, left_out.has::<DeleteEntry>())
@@ -347,7 +347,11 @@ fn what_is_left_out_is_what_says_it(cx: &mut TestAppContext) {
     };
     let expected: BTreeSet<_> = KEYS
         .iter()
-        .map(|(_, key)| Keystroke::parse(key).expect("a key").unparse())
+        .map(|(_, key)| {
+            Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac)
+                .expect("a key")
+                .unparse(gpui::OperatingSystem::Mac)
+        })
         .collect();
 
     let (says, offered, deletes) = of_the_window(cx);
@@ -360,7 +364,11 @@ fn what_is_left_out_is_what_says_it(cx: &mut TestAppContext) {
     // In the sidebar two of them are about no entry in any case.
     app.keys_on(cx, Zone::Top, "Favorites");
     let (says, ..) = of_the_window(cx);
-    let silent = ["cmd-d", "cmd-e"].map(|key| Keystroke::parse(key).expect("a key").unparse());
+    let silent = ["cmd-d", "cmd-e"].map(|key| {
+        Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac)
+            .expect("a key")
+            .unparse(gpui::OperatingSystem::Mac)
+    });
     let left = expected.iter().filter(|key| !silent.contains(key));
     let left: BTreeSet<_> = left.cloned().collect();
     assert_eq!(says, left);

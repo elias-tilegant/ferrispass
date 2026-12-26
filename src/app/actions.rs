@@ -672,6 +672,12 @@ fn bind_switcher_keys(cx: &mut App) {
     ]);
 }
 
+/// Cmd+1 to Cmd+9. GPUI takes the keys of a binding made in the code as a
+/// fixed text.
+const NUMBER_KEYS: [&str; 9] = [
+    "cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6", "cmd-7", "cmd-8", "cmd-9",
+];
+
 /// The quick access panel's keys. They come after the GPUI Kit's, which
 /// `gpui_component::init` registers first, and after the app-wide ones, so
 /// that where two bindings rank the same the panel's wins.
@@ -717,12 +723,8 @@ fn bind_panel_keys(cx: &mut App) {
         // then the panel hands the key back and the field copies that text.
         KeyBinding::new("cmd-c", PanelCopyUsername, Some(PANEL_FIELD_CONTEXT)),
     ]);
-    cx.bind_keys((1..=9u8).map(|number| {
-        KeyBinding::new(
-            &format!("cmd-{number}"),
-            PanelSelect { number },
-            Some(PANEL_FIELD_CONTEXT),
-        )
+    cx.bind_keys((1..=9u8).zip(NUMBER_KEYS).map(|(number, keys)| {
+        KeyBinding::new(keys, PanelSelect { number }, Some(PANEL_FIELD_CONTEXT))
     }));
     cx.bind_keys([
         KeyBinding::new("cmd-n", PanelNewEntry, Some(PANEL_CONTEXT)),
@@ -731,13 +733,11 @@ fn bind_panel_keys(cx: &mut App) {
         KeyBinding::new("down", PanelMoveDown, Some(PANEL_CONTEXT)),
         KeyBinding::new("cmd-c", PanelCopyUsername, Some(PANEL_CONTEXT)),
     ]);
-    cx.bind_keys((1..=9u8).map(|number| {
-        KeyBinding::new(
-            &format!("cmd-{number}"),
-            PanelSelect { number },
-            Some(PANEL_CONTEXT),
-        )
-    }));
+    cx.bind_keys(
+        (1..=9u8).zip(NUMBER_KEYS).map(|(number, keys)| {
+            KeyBinding::new(keys, PanelSelect { number }, Some(PANEL_CONTEXT))
+        }),
+    );
 }
 
 /// The keys of the main window while a vault shows in it.
@@ -787,9 +787,8 @@ fn bind_settings_keys(cx: &mut App) {
         KeyBinding::new("cmd-,", OpenSettings, Some(START_CONTEXT)),
         KeyBinding::new("cmd-l", LockVault, Some(START_CONTEXT)),
     ]);
-    cx.bind_keys((1..=9).map(|number| {
-        let keys = format!("cmd-{number}");
-        KeyBinding::new(&keys, SettingsSelect { number }, Some(SETTINGS_CONTEXT))
+    cx.bind_keys((1..=9).zip(NUMBER_KEYS).map(|(number, keys)| {
+        KeyBinding::new(keys, SettingsSelect { number }, Some(SETTINGS_CONTEXT))
     }));
 }
 

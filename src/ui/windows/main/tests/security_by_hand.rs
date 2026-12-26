@@ -696,10 +696,10 @@ fn a_row_that_comes_later_is_brought_into_view(cx: &mut TestAppContext) {
     app.keys(cx, "tab");
     let list = app.at(cx, "fp-entry-list").expect("the list");
     assert!(ring(cx).bottom() <= list.bottom());
-    app.see(cx).simulate_event(ScrollWheelEvent {
+    app.see(cx).simulate_event(ScrollEvent {
         position: list.center(),
         delta: ScrollDelta::Pixels(point(px(0.), px(100_000.))),
-        ..ScrollWheelEvent::default()
+        ..ScrollEvent::default()
     });
     cx.run_until_parked();
     assert!(ring(cx).top() > list.bottom());
@@ -727,10 +727,10 @@ fn a_row_at_the_lower_edge_can_be_clicked(cx: &mut TestAppContext) {
     app.go_to_security(cx);
     let list = app.at(cx, "fp-entry-list").expect("the list");
     let row = app.at(cx, "fp-list-end").expect("the row").center();
-    app.see(cx).simulate_event(ScrollWheelEvent {
+    app.see(cx).simulate_event(ScrollEvent {
         position: list.center(),
         delta: ScrollDelta::Pixels(point(px(0.), list.bottom() - px(8.) - row.y)),
-        ..ScrollWheelEvent::default()
+        ..ScrollEvent::default()
     });
     cx.run_until_parked();
     let row = app.at(cx, "fp-list-end").expect("the row");

@@ -184,7 +184,10 @@ fn a_key_that_no_shortcut_can_have_is_refused_too(cx: &mut TestAppContext) {
         repeats: false,
     });
     cx.update(|window, cx| {
-        window.dispatch_keystroke(Keystroke::parse("ctrl-alt-cmd-<").unwrap(), cx)
+        window.dispatch_keystroke(
+            Keystroke::parse_with_os("ctrl-alt-cmd-<", gpui::OperatingSystem::Mac).unwrap(),
+            cx,
+        )
     });
     assert_eq!(
         shows(QUICK, cx),

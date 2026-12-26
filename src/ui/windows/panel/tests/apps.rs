@@ -199,15 +199,14 @@ fn a_panel_that_never_gets_the_keyboard_closes(cx: &mut TestAppContext) {
 fn a_late_close_of_an_old_panel_leaves_the_new_one_open(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
     let old = app.open_panel(cx);
-    let new = old
-        .update(cx, |_, window, cx| {
-            forget_window(cx);
-            open(cx);
-            close_from(window, cx);
-            cx.global::<PanelWindow>().handle
-        })
-        .unwrap();
+    old.update(cx, |_, window, cx| {
+        forget_window(cx);
+        open(cx);
+        close_from(window, cx);
+    })
+    .unwrap();
     cx.run_until_parked();
+    let new = cx.update(|cx| cx.global::<PanelWindow>().handle);
     assert!(new.is_some() && new != Some(old));
     assert_eq!(cx.update(|cx| cx.global::<PanelWindow>().handle), new);
     assert!(!cx.update(|cx| closed_itself_just_now(cx)));
@@ -647,7 +646,7 @@ fn a_page_without_room_scrolls_and_loses_nothing(cx: &mut TestAppContext) {
         assert!(title.top() >= page.top(), "{what}: the title is cut");
         let low = height < 100.;
         if low {
-            cx.simulate_event(gpui::ScrollWheelEvent {
+            cx.simulate_event(gpui::ScrollEvent {
                 position: page.center(),
                 delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-2000.))),
                 ..Default::default()
