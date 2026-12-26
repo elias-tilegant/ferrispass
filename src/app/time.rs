@@ -1,7 +1,4 @@
-//! The clock that goes on while the Mac sleeps, and small time helpers
-//! shared across UI surfaces (sync status pill, recents list). Pulled out
-//! of `state.rs` so the welcome screen can render relative timestamps
-//! without leaking into AppState's API.
+//! The clock that goes on while the Mac sleeps, and how long ago a sync was.
 
 use std::time::SystemTime;
 

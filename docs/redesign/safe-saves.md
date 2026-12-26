@@ -72,7 +72,7 @@ A try is an ordinary save. There is one writer for each file, and a vault with a
 
 ## A file that another program changed
 
-KeePassXC, a cloud folder or a second Mac can write the file while its vault is open here. The next save finds other bytes than the ones it knows, and brings both sides together instead of stopping there. `src/app/state/changed_file.rs` does it with the merge engine and the conflict screen of the sync. `src/app/state/merge_save.rs` is the half that both share: what becomes of the vault once the save of merged content has ended.
+KeePassXC, a cloud folder or a second Mac can write the file while its vault is open here. The next save finds other bytes than the ones it knows, and brings both sides together instead of stopping there. `src/app/state/changed_file.rs` does it with the merge engine of the sync, and what it has to ask waits on the page "Differences". `src/app/state/merge_save.rs` is the half that both share: what becomes of the vault once the save of merged content has ended.
 
 1. The save stays the one writer of the file and reads what is there now, with the key of the vault (`VaultDocument::changed_file_reader`).
 2. That is merged with the vault as it is by then. The result is written over exactly the bytes that were read, and over nothing else. A discard stops it at any point before that.

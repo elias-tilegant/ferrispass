@@ -42,7 +42,7 @@ pub struct AppSettings {
     pub mac_idle_lock_secs: Option<u64>,
     pub clipboard_clear_secs: Option<u64>,
     /// When `true`, FerrisPass quietly checks GitHub Releases on app start
-    /// (rate-limited to ~1×/24h) and surfaces a banner if a newer build
+    /// (rate-limited to ~1×/24h) and says so in the sidebar if a newer build
     /// is available. Off-by-default would be more privacy-conservative,
     /// but the security upside of fast patch propagation in a password
     /// manager is significant - net better default is on.

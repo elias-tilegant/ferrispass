@@ -13,8 +13,7 @@ impl AppState {
         cx.notify();
     }
 
-    /// Read-only access to the auto-update flow state. Drives the welcome
-    /// banner + Settings → Updates row.
+    /// How far an update is.
     pub fn update_status(&self) -> &UpdateStatus {
         &self.update_status
     }

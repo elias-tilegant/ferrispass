@@ -427,7 +427,7 @@ pub struct AppState {
     favicon_session: Option<VaultSessionId>,
     /// Auto-update flow state. Idle by default; transitions through
     /// Checking → Available → Downloading → ReadyToRestart on the happy path.
-    /// Drives the welcome banner + the Settings → Updates row.
+    /// The sidebar, the page about the version and the settings show it.
     update_status: UpdateStatus,
     /// The last look for updates that got an answer.
     last_update_look: Option<LastLook>,
