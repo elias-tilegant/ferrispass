@@ -7,3 +7,7 @@ bundle:
   face_id_usage:
     en: Use Touch ID to unlock your KeePass vaults without typing the master password.
     de: Mit Touch ID entsperrst du deine KeePass-Tresore, ohne das Master-Passwort einzutippen.
+  # What Finder calls a .kdbx file.
+  vault_file:
+    en: KeePass vault
+    de: KeePass-Tresor

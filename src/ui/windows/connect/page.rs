@@ -40,7 +40,7 @@ impl ConnectView {
                 let stage = if has_foot { Stage::Way } else { Stage::Rest };
                 StartFrame::new(stage, sheet).scene(way(route))
             }
-            vm::Stage::Code(letters) => StartFrame::new(Stage::High, sheet)
+            vm::Stage::Code(letters) => StartFrame::new(Stage::Code, sheet)
                 .scene(CodeKeys::new(tr!("join.code.name"), letters)),
             vm::Stage::Asleep => StartFrame::new(Stage::Asleep, sheet)
                 .scene(Ferris::asleep().on_the_ground().width(ASLEEP)),
@@ -86,19 +86,19 @@ impl ConnectView {
         };
         let mut above = BETWEEN;
         let below = page.main.as_ref().map_or(0., |_| BELOW_A_LINE);
-        let line = |hint: Hint, above: f32| {
+        let line = |hint: Hint| {
             let hint = div()
                 .debug_selector(|| "fp-connect-line".into())
                 .child(hint);
-            div().flex_none().pt(u(above)).pb(u(below)).child(hint)
+            div().pb(u(below)).child(hint)
         };
         for (n, block) in page.blocks.into_iter().enumerate() {
             let is_facts = matches!(block, Block::Facts(_));
             sheet = match block {
                 Block::Heading(words) => sheet.child(Heading::new(words)),
                 Block::Ways(ways) => sheet.child(self.choices(ways, cx)),
-                Block::Facts(all) => sheet.child(facts(all)),
-                Block::Steps(steps) => sheet.child(self.steps(steps, cx)),
+                Block::Facts(all) => sheet.facts(facts(all)),
+                Block::Steps(steps) => sheet.steps(self.steps(steps, cx)),
                 Block::Doing(steps, done) => sheet.child(Doing::new(steps, done)),
                 Block::Waiting(waits, left) => sheet.child(WaitingLine::new(waits, left)),
                 Block::Letter(letter) => sheet.child(Letter::new(
@@ -107,11 +107,11 @@ impl ConnectView {
                     letter.facts,
                 )),
                 Block::Small(words) => {
-                    sheet.child(line(Hint::plain(("connect-small", n), words), above))
+                    sheet.below(above, line(Hint::plain(("connect-small", n), words)))
                 }
                 Block::Attention(words) => {
                     let hint = Hint::attention(("connect-attention", n), words);
-                    sheet.child(line(hint, above))
+                    sheet.below(above, line(hint))
                 }
             };
             above = if is_facts { BELOW_FACTS } else { BETWEEN };

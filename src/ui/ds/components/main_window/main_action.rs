@@ -29,6 +29,7 @@ use super::axis::{Hairline, line, thirds};
 use super::control::{Press, QuietVerb, outside_ring};
 use super::name::{CutValue, Fitting, tip, wrapped};
 use super::nodes::{announced, spoken};
+use super::prose::prose;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
@@ -212,7 +213,7 @@ impl RenderOnce for StateLine {
                 div()
                     .min_w(px(0.))
                     .when(!bare, |this| this.flex_1())
-                    .child(self.words),
+                    .child(prose(self.words)),
             )
             .children(self.seen.map(watch));
         match self.kind {

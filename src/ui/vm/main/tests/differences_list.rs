@@ -56,11 +56,13 @@ impl Window {
     pub(super) fn answers(&mut self, side: Side) {
         let all = self.vm.answering_all();
         let is_for_all = all.is_some();
-        let Some(asked) = all.or_else(|| self.vm.answering(side)) else {
+        let all = all.map(|all| (all.vault, all.about, all.stamp));
+        let one = self.vm.answering(side);
+        let one = one.map(|one| (one.vault, vec![one.about], one.stamp));
+        let Some((vault, things, stamp)) = all.or(one) else {
             return;
         };
-        self.state
-            .answer_for_test(asked.vault, &asked.things, side, asked.stamp);
+        self.state.answer_for_test(vault, &things, side, stamp);
         if is_for_all {
             self.vm.all_are_answered();
         }

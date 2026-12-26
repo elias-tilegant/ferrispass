@@ -2,6 +2,8 @@
 //! itself: the window says that nothing is saved, and every place that says so
 //! leads to "Differences".
 
+use uuid::Uuid;
+
 use super::asked::both_changed;
 use super::decide::A_MOMENT;
 use super::list::Says;
@@ -11,7 +13,7 @@ use crate::app::differences::Other;
 use crate::app::differences::made_up::MadeUp;
 use crate::app::{SaveStatus, SyncStatus};
 use crate::keepass::SaveTrouble;
-use crate::keepass::merge::question::Question;
+use crate::keepass::merge::question::{Question, Thing};
 use crate::ui::vm::main::Apart;
 use crate::ui::vm::main::tests::differences as asked_about;
 
@@ -45,6 +47,12 @@ impl App {
         assert!(self.list_says_not_saved(cx));
         let line = self.at(cx, "fp-list-voice").expect("the line");
         self.click(cx, point(line.right() - px(16.), line.center().y));
+    }
+
+    /// The verb of the notice at the top of the page.
+    fn press_the_notice(&self, cx: &mut TestAppContext) {
+        let notice = self.at(cx, "fp-notice").expect("it says what is wrong");
+        self.click(cx, point(notice.right() - px(8.), notice.top() + px(14.)));
     }
 
     /// The save has met a question that comes from no file.
@@ -96,7 +104,8 @@ fn the_foot_leads_to_the_questions(cx: &mut TestAppContext) {
     assert!(app.at(cx, "fp-answers").is_some(), "the news are gone");
 }
 
-/// The same line while the sync waits for the answers.
+/// The same line while the sync waits for the answers. From an entry that is
+/// asked about itself it leads to that question, and not to the first one.
 #[gpui::test]
 fn a_sync_that_waits_for_the_answers_leads_there(cx: &mut TestAppContext) {
     let (vault, questions) = asked_about::one_of_each();
@@ -108,9 +117,22 @@ fn a_sync_that_waits_for_the_answers_leads_there(cx: &mut TestAppContext) {
         cx.notify();
     });
     cx.run_until_parked();
+    let asks_about = |cx: &mut TestAppContext| {
+        app.view.read_with(cx, |view, _| {
+            view.vm.difference().expect("a question").name.clone()
+        })
+    };
     app.wait(cx, A_MOMENT);
     app.click_on(cx, "fp-sync-line");
     assert!(app.is_at_the_questions(cx));
+    assert_ne!(asks_about(cx), "Mail", "the first one");
+
+    app.keys(cx, "escape");
+    app.pick(cx, "Mail");
+    app.wait(cx, A_MOMENT);
+    app.click_on(cx, "fp-sync-line");
+    assert!(app.is_at_the_questions(cx));
+    assert_eq!(asks_about(cx), "Mail");
 }
 
 /// An entry nobody asks about says as well that nothing is saved. Its button
@@ -124,9 +146,36 @@ fn the_page_of_another_entry_leads_to_the_questions(cx: &mut TestAppContext) {
     app.pick(cx, "Mail");
     app.wait(cx, A_MOMENT);
     assert!(!app.list_says_not_saved(cx), "the page says it");
-    let notice = app.at(cx, "fp-notice").expect("it says what is wrong");
-    app.click(cx, point(notice.right() - px(8.), notice.top() + px(14.)));
+    app.press_the_notice(cx);
     assert!(app.is_at_the_questions(cx));
+}
+
+/// That notice comes up by itself. A click that was on its way is not for it,
+/// and the second half of a double click presses nothing on the page behind it.
+#[gpui::test]
+fn a_notice_that_comes_takes_no_press(cx: &mut TestAppContext) {
+    let (vault, questions) = asked_about::one_of_each();
+    let app = open(cx, vault);
+    app.lock_screen_is_gone(cx);
+    let mail = Uuid::parse_str(app.id(cx, "Mail").as_str()).expect("an id");
+    let mut questions = questions.into_iter();
+    let about_mail = questions.find(|question| question.thing == Thing::Entry(mail));
+    let shop = app.pick(cx, "Buchladen");
+    app.wait(cx, A_MOMENT);
+    app.has_to_decide_about_the_file(cx, about_mail.expect("a question"));
+    app.press_the_notice(cx);
+    assert_eq!(app.apart(cx), None);
+    app.wait(cx, A_MOMENT);
+    app.press_the_notice(cx);
+    assert!(app.is_at_the_questions(cx));
+
+    let later = app.at(cx, "fp-quiet-verb").expect("“Later”").center();
+    app.wait(cx, Duration::from_millis(200));
+    app.click(cx, later);
+    assert!(app.is_at_the_questions(cx));
+    app.wait(cx, A_MOMENT);
+    app.click(cx, later);
+    assert_eq!((app.apart(cx), app.shown(cx)), (None, Some(shop)));
 }
 
 /// Another window leads there with the vault in front.
@@ -146,7 +195,19 @@ fn another_window_leads_to_the_questions(cx: &mut TestAppContext) {
     assert_eq!(app.vault_shown(cx), Some(work.clone()));
     assert!(app.is_at_the_questions(cx));
 
-    // Not under what lies over the window, and not without a word over a form.
+    // Under a dialog it waits until that is closed.
+    app.wait(cx, A_MOMENT);
+    app.keys(cx, "escape");
+    app.open_dialog(cx);
+    app.state.update(cx, |state, cx| {
+        assert!(state.show_differences(&work, cx));
+    });
+    cx.run_until_parked();
+    assert!(!app.is_at_the_questions(cx));
+    app.close_dialog(cx);
+    assert!(app.is_at_the_questions(cx));
+
+    // It does not come over a form without a word.
     app.wait(cx, A_MOMENT);
     app.keys(cx, "escape");
     app.keys(cx, "cmd-n");

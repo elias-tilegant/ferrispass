@@ -35,8 +35,8 @@ pub use at_the_entry::Undecided;
 pub(super) use at_the_entry::{
     are_being_saved, mark_of_the_questions, open_differences, undecided,
 };
-pub use decided::AllDecided;
 pub(super) use decided::Decided;
+pub use decided::{AllDecided, Behind};
 pub use list::{DifferenceRow, DifferencesVm, Picture};
 pub use shown::{Answering, TheQuestion};
 pub(super) use shown::{OnThePage, ShownSide};
@@ -257,7 +257,7 @@ fn opposite(side: Side) -> Side {
 fn side(other: Other, side: Side) -> SharedString {
     match (other, side) {
         (Other::Cloud(_), Side::Local) => tr!("differences.side.mac"),
-        (Other::Cloud(place), Side::Remote) => place.display_name().into(),
+        (Other::Cloud(place), Side::Remote) => place.name().into(),
         (Other::File, Side::Local) => tr!("differences.side.app"),
         (Other::File, Side::Remote) => tr!("differences.side.file"),
     }
@@ -268,7 +268,7 @@ fn from(other: Other, side: Side) -> SharedString {
     match (other, side) {
         (Other::Cloud(_), Side::Local) => tr!("differences.from.mac"),
         (Other::Cloud(place), Side::Remote) => {
-            tr!("differences.from.cloud", place = place.display_name())
+            tr!("differences.from.cloud", place = place.name())
         }
         (Other::File, Side::Local) => tr!("differences.from.app"),
         (Other::File, Side::Remote) => tr!("differences.from.file"),
@@ -280,7 +280,7 @@ fn on(other: Other, side: Side) -> SharedString {
     match (other, side) {
         (Other::Cloud(_), Side::Local) => tr!("differences.on.mac"),
         (Other::Cloud(place), Side::Remote) => {
-            tr!("differences.on.cloud", place = place.display_name())
+            tr!("differences.on.cloud", place = place.name())
         }
         (Other::File, Side::Local) => tr!("differences.on.app"),
         (Other::File, Side::Remote) => tr!("differences.on.file"),
@@ -300,7 +300,7 @@ fn on_first(other: Other, side: Side) -> SharedString {
     match (other, side) {
         (Other::Cloud(_), Side::Local) => tr!("differences.on_first.mac"),
         (Other::Cloud(place), Side::Remote) => {
-            tr!("differences.on_first.cloud", place = place.display_name())
+            tr!("differences.on_first.cloud", place = place.name())
         }
         (Other::File, Side::Local) => tr!("differences.on_first.app"),
         (Other::File, Side::Remote) => tr!("differences.on_first.file"),
@@ -366,7 +366,7 @@ fn in_words(day: NaiveDate, today: NaiveDate) -> String {
 /// The line under the head of the list.
 pub fn between(other: Other) -> SharedString {
     match other {
-        Other::Cloud(place) => tr!("differences.between.cloud", place = place.display_name()),
+        Other::Cloud(place) => tr!("differences.between.cloud", place = place.name()),
         Other::File => tr!("differences.between.file"),
     }
 }
@@ -723,10 +723,7 @@ fn in_letters(count: usize) -> SharedString {
 /// how much one answer decides.
 fn why(question: &Question, around: &Around) -> Vec<SharedString> {
     let mut says = Vec::new();
-    says.extend(around.then.map(|then| match then {
-        Then::Edit => tr!("differences.why.edit_first"),
-        Then::ChangePassword => tr!("differences.why.password_first"),
-    }));
+    says.extend(what_comes_after(around));
     let changed = SIDES.into_iter().find(|side| *around.again.on(*side));
     says.extend(changed.map(|side| {
         let on_first = on_first(around.other, side);
@@ -755,6 +752,22 @@ fn why(question: &Question, around: &Around) -> Vec<SharedString> {
         )),
     }
     says
+}
+
+/// What somebody wanted to do goes on once every question has an answer. If the
+/// answers did not get into the file, nothing is left to decide first.
+fn what_comes_after(around: &Around) -> Option<SharedString> {
+    let then = around.then?;
+    if matches!(around.outcome, Some(Outcome::NotSaved { .. })) {
+        return None;
+    }
+    let is_the_last = around.open <= usize::from(around.answer.is_none());
+    Some(match (then, is_the_last) {
+        (Then::Edit, true) => tr!("differences.why.edit_first"),
+        (Then::Edit, false) => tr!("differences.why.edit_after_all"),
+        (Then::ChangePassword, true) => tr!("differences.why.password_first"),
+        (Then::ChangePassword, false) => tr!("differences.why.password_after_all"),
+    })
 }
 
 fn deleted(deletion: &Deletion, around: &Around) -> SharedString {
@@ -992,7 +1005,7 @@ fn answers(question: &Question, around: &Around) -> [AnswerVm; 2] {
         let label = match (other, side) {
             (Other::Cloud(_), Side::Local) => tr!("differences.answer.mac"),
             (Other::Cloud(place), Side::Remote) => {
-                tr!("differences.answer.cloud", place = place.display_name())
+                tr!("differences.answer.cloud", place = place.name())
             }
             (Other::File, Side::Local) => tr!("differences.answer.app"),
             (Other::File, Side::Remote) => tr!("differences.answer.file"),

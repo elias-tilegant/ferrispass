@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use super::super::main_window::nodes::spoken;
+use super::super::main_window::prose::prose;
 use super::page::text;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -91,7 +92,7 @@ impl RenderOnce for DropArea {
             Look::Held => colors.text_primary.hsla,
             Look::Rests | Look::Refuses => colors.text_secondary.hsla,
         };
-        let title = div().mt(u(dimension::SPACE_12)).child(self.title);
+        let title = div().mt(u(dimension::SPACE_12)).child(prose(self.title));
         area.child(glyph(FpIcon::File, IconSize::Drop32).text_color(ink))
             .child(match self.look {
                 Look::Rests | Look::Held => title.text_style(TextStyle::Headline),

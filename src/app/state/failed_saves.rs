@@ -243,6 +243,16 @@ impl AppState {
             .map(|failed| failed.trouble)
     }
 
+    /// The same, as far as there is something to say about it. That both sides
+    /// have changed is over once nothing is left to choose. A save that fails
+    /// after that has a reason of its own. The vault is not saved before it is
+    /// through, so quitting and the lock ask [`Self::trouble_of`].
+    pub(super) fn trouble_to_say(&self, session_id: VaultSessionId) -> Option<SaveTrouble> {
+        let trouble = self.trouble_of(session_id)?;
+        let is_over = trouble == SaveTrouble::BothChanged && self.nothing_to_choose(session_id);
+        (!is_over).then_some(trouble)
+    }
+
     pub(super) fn save_has_failed_before(&self, session_id: VaultSessionId) -> bool {
         self.failed_saves.contains_key(&session_id)
     }
@@ -291,16 +301,29 @@ impl AppState {
     /// vault, or one the lock waits for. `None` while nothing has failed.
     /// The reason stays while a repeat runs, so that nothing in the window
     /// jumps with every try. [`Self::save_status`] says whether one does.
+    /// Whatever says something about it asks [`Self::save_trouble_to_say`].
     pub fn save_trouble(&self) -> Option<SaveTrouble> {
-        let session = match &self.vault {
+        let session = self.session_the_window_shows_as_failed()?;
+        Some(self.trouble_of(session).unwrap_or_default())
+    }
+
+    /// What there is to say about that save, see [`Self::trouble_to_say`].
+    pub fn save_trouble_to_say(&self) -> Option<SaveTrouble> {
+        let session = self.session_the_window_shows_as_failed()?;
+        match self.trouble_of(session) {
+            Some(_) => self.trouble_to_say(session),
+            None => Some(SaveTrouble::default()),
+        }
+    }
+
+    fn session_the_window_shows_as_failed(&self) -> Option<VaultSessionId> {
+        match &self.vault {
             VaultStatus::LockedPendingSave => self.failed_session_behind_the_lock(),
             VaultStatus::Open { .. } => self
                 .active_vault_session_id
                 .filter(|session| self.save_is_stalled(*session)),
             _ => None,
-        }?;
-        let failed = self.failed_saves.get(&session);
-        Some(failed.map(|failed| failed.trouble).unwrap_or_default())
+        }
     }
 
     /// Why the last save of the vault in front failed, and the error in its

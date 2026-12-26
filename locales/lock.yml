@@ -111,6 +111,11 @@ lock:
     forget:
       en: Forget Touch ID
       de: Touch ID vergessen
+    # macOS puts this into a sentence of its own: "FerrisPass is trying to
+    # unlock “Personal”." So it has no capital and no full stop.
+    reason:
+      en: unlock “%{vault}”
+      de: „%{vault}“ entsperren
     # Said over the vault, which is unlocked by then.
     enable_failed:
       en: Touch ID couldn’t be enabled. Try again the next time you unlock this vault.

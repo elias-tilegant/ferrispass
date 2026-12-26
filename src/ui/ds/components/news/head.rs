@@ -9,33 +9,15 @@ use gpui::{
 use super::super::main_window::EntryShape;
 use super::super::main_window::axis::{Hairline, line};
 use super::super::main_window::control::outside_ring;
-use super::super::main_window::name::wrapped;
-use super::super::main_window::nodes::spoken;
+use super::super::main_window::{prose, spoken};
 use super::path::WithPath;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 
-/// Two words that are this long together may stand on two lines after all, in
-/// letters: in a narrow column with large text they need one each.
-const LONGEST_PAIR: usize = 24;
-
-/// `text` with its last two words kept together, so that none of them stands
-/// alone on the last line.
-pub(in crate::ui::ds::components) fn in_company(text: &SharedString) -> SharedString {
-    let Some((before, last)) = text.rsplit_once(' ') else {
-        return text.clone();
-    };
-    let next = before.rsplit(' ').next().unwrap_or_default();
-    if next.chars().count() + last.chars().count() > LONGEST_PAIR {
-        return text.clone();
-    }
-    format!("{before}\u{a0}{last}").into()
-}
-
 /// A sentence VoiceOver reads as it is.
 pub(super) fn sentence(id: impl Into<ElementId>, text: SharedString) -> Div {
-    let words = wrapped(in_company(&text));
+    let words = prose(text.clone());
     div().child(spoken(div().id(id).role(Role::Label).aria_value(text)).child(words))
 }
 
@@ -119,7 +101,7 @@ impl RenderOnce for NewsHead {
         .relative()
         .max_w_full()
         .text_style(TextStyle::Display)
-        .child(wrapped(in_company(&self.title)))
+        .child(prose(self.title.clone()))
         .children(ringed.then(|| outside_ring(colors.focus_ring.hsla, Some(dimension::RADIUS_XS))));
         let under = self.sentence.map(|text| {
             let id = ElementId::from((self.id.clone(), "sentence"));

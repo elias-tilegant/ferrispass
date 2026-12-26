@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use gpui::TestAppContext;
 use keepass::db::fields;
 
+use super::super::park_tests::fake_binding_for;
 use super::*;
 use crate::domain::VaultGroup;
 use crate::keepass::KeePassRepository;
@@ -58,7 +59,7 @@ fn asked_about_this(
     let theirs = Theirs::Cloud {
         database: Box::new(Database::new()),
         revision: "1".to_string(),
-        provider: SyncProvider::SharePoint,
+        place: CloudPlace::SharePoint,
         session: SyncSession { vault, binding: 0 },
     };
     let asked = Asked::new(report, Known::default(), generation);
@@ -179,6 +180,39 @@ fn what_is_held_goes_with_its_vault(cx: &mut TestAppContext) {
             assert!(state.decisions.held.is_empty() && state.decisions.wanted.is_none());
         }
     });
+}
+
+/// The page calls the place what people call it, and it does not have to read
+/// how the vault syncs for that.
+#[gpui::test]
+fn the_other_copy_is_where_its_address_says(cx: &mut TestAppContext) {
+    let state = cx.new(|_| AppState::default());
+    for (address, place) in [
+        (
+            "https://example-my.sharepoint.com/personal/anna/Documents/Privat.kdbx",
+            CloudPlace::OneDrive,
+        ),
+        (
+            "https://example.sharepoint.com/sites/Familie/Dokumente/Haushalt.kdbx",
+            CloudPlace::SharePoint,
+        ),
+    ] {
+        state.update(cx, |state, cx| {
+            let path = PathBuf::from("/nowhere/work.kdbx");
+            let theirs = Database::new();
+            let snapshot = VaultSnapshot::new(VaultGroup::default());
+            let ours = VaultDocument::new(theirs.clone(), snapshot, "pw".to_string(), None);
+            state.open_for_test(path.clone(), ours);
+            let mut binding = fake_binding_for("anna@example.invalid", path.clone(), "item");
+            binding.config.remote_url = address.to_string();
+            state.sync = Some(binding);
+            let session = state.sync_session_for(&path).expect("it syncs");
+            let theirs = (theirs, "2".to_string());
+            state.ask_about_the_cloud(&path, session, theirs, questions(1), Known::default(), cx);
+            let asked = state.differences(OpenVaultId(session.vault));
+            assert_eq!(asked.expect("a question").other(), Other::Cloud(place));
+        });
+    }
 }
 
 /// A vault behind the one that is shown says that somebody has to decide, and

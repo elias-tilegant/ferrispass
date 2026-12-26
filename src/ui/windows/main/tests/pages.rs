@@ -365,9 +365,9 @@ fn tab_rings_the_first_row_and_not_the_list(cx: &mut TestAppContext) {
     assert_eq!(ring(cx), None, "a vault that opens is calm");
 }
 
-/// The page says why the last save failed and has the button for another try.
-/// The keyboard is back in the list after a click on it, and what stands
-/// under the notice stays where it is.
+/// The page says why the last save failed and has the button for another try,
+/// once that has stood there for a moment. The keyboard is back in the list
+/// after a click on it, and what stands under the notice stays where it is.
 #[gpui::test]
 fn a_failed_save_is_tried_again_from_the_page(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
@@ -386,6 +386,9 @@ fn a_failed_save_is_tried_again_from_the_page(cx: &mut TestAppContext) {
     let [notice, action] = places(cx);
     // The button stands beside the first line of the notice.
     let verb = point(notice.right() - px(16.), notice.top() + px(14.));
+    app.click(cx, verb);
+    assert!(failure(cx).is_the_same_failure(&first), "it came just now");
+    app.wait(cx, QUESTION_RESTS);
     app.click(cx, verb);
     assert!(
         !failure(cx).is_the_same_failure(&first),

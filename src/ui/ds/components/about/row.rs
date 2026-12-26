@@ -12,7 +12,7 @@ use gpui::{
 use super::super::button::{ClickHandler, voiceover_press};
 use super::super::main_window::control::{Press, inside_ring};
 use super::super::main_window::nodes::spoken;
-use super::super::news::in_company;
+use super::super::main_window::prose::in_company;
 use super::BLEED;
 use super::list::Listed;
 use crate::ui::ds::ActiveTokens as _;

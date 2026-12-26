@@ -80,6 +80,8 @@ pub(super) struct PagePane {
     /// The same for its two answers, which always have to stand there for a
     /// moment.
     pub shown_answers: Drawn<TheAnswers>,
+    /// There was no entry, and a key about one says so.
+    pub shown_no_entry: Drawn<()>,
     #[cfg(test)]
     pub drawn: usize,
     /// The entry of the last frame.
@@ -107,6 +109,7 @@ impl PagePane {
             shown_versions: Drawn::default(),
             shown_question: Drawn::default(),
             shown_answers: Drawn::default(),
+            shown_no_entry: Drawn::default(),
             #[cfg(test)]
             drawn: 0,
             #[cfg(test)]
@@ -130,6 +133,7 @@ impl PagePane {
         self.shown_versions.waits_again(now);
         self.shown_question.waits_again(now);
         self.shown_answers.waits_again(now);
+        self.shown_no_entry.waits_again(now);
     }
 
     pub(super) fn scroll_handle(&self) -> &ScrollHandle {
@@ -181,6 +185,7 @@ impl PagePane {
         self.shown_question = Drawn::default();
         self.shown_answers = Drawn::default();
         self.decides = Decides::default();
+        self.shown_no_entry = Drawn::default();
         self.goes_to_the_question = false;
         self.begin_again();
     }
@@ -347,12 +352,14 @@ impl On<'_> {
         let verb = QuietVerb::new("main-notice-verb", verb);
         line.verb(match notice {
             Notice::NotSaved(unsaved) => match InTheBar::of(unsaved.trouble) {
-                InTheBar::Choose => verb.on_click(on(self.this, |main, _, window, cx| {
-                    main.about_the_failed_save(window, cx);
+                InTheBar::Choose => verb.on_click(on(self.this, |main, click, window, cx| {
+                    main.verb_above_the_buttons(click, window, cx, MainView::about_the_failed_save);
                 })),
                 InTheBar::WhatToDo => verb.on_click(on(self.this, |main, click, window, cx| {
-                    window.dispatch_action(Box::new(SaveVault), cx);
-                    main.back_to_the_list(click, window, cx);
+                    main.verb_above_the_buttons(click, window, cx, |main, window, cx| {
+                        window.dispatch_action(Box::new(SaveVault), cx);
+                        main.back_to_the_list(click, window, cx);
+                    });
                 })),
             }
             .busy(unsaved.trying),
@@ -972,6 +979,8 @@ impl Render for PagePane {
                 .shows(view.the_versions(), rests.versions, now);
             self.shown_question
                 .shows(view.the_question(), rests.question, now);
+            let no_entry = view.wants_an_entry().then_some(());
+            self.shown_no_entry.shows(no_entry, QUESTION_RESTS, now);
         }
         let page = if form.is_some() {
             self.stop_ticking();

@@ -216,8 +216,7 @@ impl MainView {
     }
 
     fn in_the_versions(&self, window: &Window) -> bool {
-        let around = window.context_stack();
-        around.iter().any(|context| context.contains(VERSIONS))
+        self.keys_were_in(VERSIONS, window)
     }
 
     /// The page is another one, and nobody here led to it: a sync changed the

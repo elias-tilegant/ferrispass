@@ -9,7 +9,7 @@ use crate::app::differences::{Answered, Other, Phase, Then};
 use crate::app::{EntryInVault, OpenVaultId, PasswordChange};
 use crate::keepass::merge::question::{Both, Setting, Thing};
 use crate::keepass::merge::{Answers, Known, apply, compare};
-use crate::sync::config::SyncProvider;
+use crate::sync::config::CloudPlace;
 
 pub(super) fn about(entry: EntryId) -> Thing {
     Thing::Entry(entry.uuid())
@@ -111,6 +111,15 @@ impl Bench {
                 .change_entry(&entry.to_string(), |draft| draft.username = username.into())
                 .expect("the entry is there");
             let entry = document.database().entry(entry).expect("the entry");
+            entry.times.last_modification.expect("a time")
+        })
+    }
+
+    /// When the open vault says that this entry was changed last.
+    fn time_of(&self, entry: EntryId, cx: &mut TestAppContext) -> NaiveDateTime {
+        self.state.update(cx, |state, _| {
+            let database = state.document_for_test().database();
+            let entry = database.entry(entry).expect("the entry");
             entry.times.last_modification.expect("a time")
         })
     }
@@ -601,11 +610,7 @@ fn a_wish_stays_when_another_mac_decides_the_same(cx: &mut TestAppContext) {
         .update(cx, |state, cx| state.decide_first(&entry, Then::Edit, cx));
     assert!(waits);
     app.decide(&mail, Side::Local, cx);
-    let at = app.state.update(cx, |state, _| {
-        let ours = state.document_for_test().database();
-        let mail = ours.entry(file.mail).expect("the entry");
-        mail.times.last_modification.expect("a time")
-    });
+    let at = app.time_of(file.mail, cx);
     file.change(|theirs| rename_user(theirs, file.mail, "ours", at));
     app.save(cx);
     assert_eq!(app.page(cx).expect("the other question").answers, [None]);
@@ -845,11 +850,31 @@ fn an_answer_goes_into_the_vault_also_if_nothing_is_asked_any_more(cx: &mut Test
         entry.move_to(bin).expect("the trash");
         entry.times.location_changed = entry.times.last_modification;
     });
+    let vault = app.vault(cx);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let _watch = cx.update(|cx| {
+        let seen = Rc::clone(&seen);
+        cx.observe(&app.state, move |state, cx| {
+            let state = state.read(cx);
+            let is_asking = state.differences(vault).is_some();
+            let is_saving = state.saves_the_answers(vault);
+            seen.borrow_mut()
+                .push((is_asking, is_saving, state.save_trouble()));
+        })
+    });
     folder(0o500);
     app.save(cx);
     cx.run_until_parked();
     assert!(app.trouble(cx).is_some());
     assert_eq!(app.page(cx), None);
+    // On the way there, the save that met the question still counts as failed.
+    let on_the_way = |is_saving| (false, is_saving, Some(SaveTrouble::BothChanged));
+    assert!(seen.borrow().contains(&on_the_way(true)), "{seen:?}");
+    assert!(!seen.borrow().contains(&on_the_way(false)), "{seen:?}");
+    assert!(
+        !app.state
+            .update(cx, |state, _| state.saves_the_answers(vault))
+    );
     let here = app.state.update(cx, |state, _| {
         username(state.document_for_test().database(), file.bank)
     });
@@ -875,12 +900,7 @@ fn a_wish_stays_when_its_entry_is_decided(cx: &mut TestAppContext) {
     let vault = app.vault(cx);
     let mut other = file.saved();
     app.change_two(&file, &file, cx);
-    let at = app.state.update(cx, |state, _| {
-        let ours = state.document_for_test().database();
-        let bank = ours.entry(file.bank).expect("the entry");
-        bank.times.last_modification.expect("a time")
-    });
-    rename_user(&mut other, file.bank, "ours", at);
+    rename_user(&mut other, file.bank, "ours", app.time_of(file.bank, cx));
     app.save(cx);
     let [bank, mail] = [file.bank, file.mail].map(about);
     let entry = EntryInVault {
@@ -894,6 +914,13 @@ fn a_wish_stays_when_its_entry_is_decided(cx: &mut TestAppContext) {
     app.decide(&mail, Side::Local, cx);
     assert_eq!(app.decide(&bank, Side::Local, cx), Answered::Saves);
     file.write(&file.answered(&other, Side::Local));
+    // Both answers are from the same second, whatever the clock says by now.
+    // The later one would count without a question.
+    let at = app.time_of(file.bank, cx);
+    file.change(|theirs| {
+        let mut bank = theirs.entry_mut(file.bank).expect("the entry");
+        bank.times.last_modification = Some(at);
+    });
     cx.run_until_parked();
 
     assert_eq!(app.page(cx).expect("the question again").answers, [None]);
@@ -1247,7 +1274,7 @@ fn a_question_about_the_cloud_waits_and_its_answer_syncs(cx: &mut TestAppContext
     let [bank, mail] = [file.bank, file.mail].map(about);
     let page = app.page(cx).expect("questions");
     assert_eq!(page.open, 2);
-    assert_eq!(page.other, Other::Cloud(SyncProvider::ICloudDrive));
+    assert_eq!(page.other, Other::Cloud(CloudPlace::ICloudDrive));
     assert!(matches!(app.sync_status(cx), SyncStatus::Waiting));
     app.is_saved(&file, cx);
     assert_eq!(
@@ -1318,7 +1345,7 @@ fn the_file_is_asked_about_before_the_cloud(cx: &mut TestAppContext) {
     cloud.change(|theirs| rename_user(theirs, file.mail, "another Mac", here));
     app.save(cx);
     let other = |cx: &mut TestAppContext| app.page(cx).map(|page| page.other);
-    let in_the_cloud = Some(Other::Cloud(SyncProvider::ICloudDrive));
+    let in_the_cloud = Some(Other::Cloud(CloudPlace::ICloudDrive));
     assert_eq!(other(cx), in_the_cloud);
 
     app.change_the_same_thing(&file, cx);
@@ -1773,7 +1800,7 @@ fn a_wish_goes_when_another_copy_has_a_question(cx: &mut TestAppContext) {
     app.decide(&about(file.bank), Side::Local, cx);
     cx.run_until_parked();
     let page = app.page(cx).expect("the first question again");
-    assert_eq!(page.other, Other::Cloud(SyncProvider::ICloudDrive));
+    assert_eq!(page.other, Other::Cloud(CloudPlace::ICloudDrive));
     assert_eq!(ready(cx), None);
     app.state.read_with(cx, |state, _| {
         let asked = state.differences(vault).expect("a question");

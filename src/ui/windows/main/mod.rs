@@ -80,6 +80,7 @@ pub(crate) use on_screen::Drawn;
 pub use switch::new_main_window;
 pub use title::{LEAST_SIZE, STRIP, buttons_at, moves_the_window, titlebar};
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -237,6 +238,8 @@ pub struct MainView {
     naming: Option<folders::NameField>,
     /// While somebody drags an entry to another place.
     carrying: Option<drag::Carrying>,
+    /// Whether this view was in a frame of the window yet.
+    was_painted: Rc<Cell<bool>>,
     mouse_is_down: bool,
     /// Where its left button went down last.
     pressed_at: Option<Point<Pixels>>,
@@ -431,6 +434,7 @@ impl MainView {
             deleting: None,
             naming: None,
             carrying: None,
+            was_painted: Rc::default(),
             mouse_is_down: false,
             pressed_at: None,
             news: None,
@@ -598,6 +602,7 @@ impl MainView {
             deleting,
             naming,
             carrying: _,
+            was_painted: _,
             mouse_is_down,
             pressed_at,
             news,
@@ -1221,8 +1226,16 @@ impl MainView {
     /// Whether the keyboard is in the sidebar: on a row, in a head or on one
     /// of the buttons.
     fn in_the_sidebar(&self, window: &Window) -> bool {
-        let around = window.context_stack();
-        around.iter().any(|context| context.contains(SIDEBAR))
+        self.keys_were_in(SIDEBAR, window)
+    }
+
+    /// Whether the last frame has the keyboard in the part of the view with
+    /// this key context. A window over a vault that is open already makes this
+    /// view and draws it before it has any frame, and gpui panics when it is
+    /// asked about one then. So whoever wants to know asks here.
+    fn keys_were_in(&self, part: &str, window: &Window) -> bool {
+        self.was_painted.get()
+            && (window.context_stack().iter()).any(|context| context.contains(part))
     }
 
     /// Where the keyboard goes back to after a menu or a name: the stop it is
@@ -1294,10 +1307,13 @@ fn pane<V: Render>(pane: &Entity<V>, place: StyleRefinement, window: &Window) ->
 /// the same one and closes. The listeners are the window's, as in quick
 /// access: an element hears nothing under an open menu, and nothing of a
 /// button that is let go outside the window.
-fn hears_the_mouse(view: WeakEntity<MainView>) -> impl IntoElement {
+///
+/// It is painted with every frame that has the view, so it notes that too.
+fn hears_the_mouse(view: WeakEntity<MainView>, was_painted: Rc<Cell<bool>>) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |_, _, window, _| {
+            was_painted.set(true);
             let pressed = view.clone();
             window.on_mouse_event(move |press: &MouseDownEvent, phase, _, cx| {
                 if phase == DispatchPhase::Capture {
@@ -1381,7 +1397,7 @@ impl Render for MainView {
             .debug_selector(|| "fp-main-window".into())
             .relative()
             .size_full()
-            .child(hears_the_mouse(cx.weak_entity()))
+            .child(hears_the_mouse(cx.weak_entity(), self.was_painted.clone()))
             .child(
                 title::moves_the_window("main-strip", window, cx)
                     .absolute()

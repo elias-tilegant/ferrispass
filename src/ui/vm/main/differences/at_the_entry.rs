@@ -11,7 +11,7 @@ use crate::app::read::SnapshotId;
 use crate::app::{AppState, OpenVaultId};
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, Thing, What};
-use crate::sync::config::SyncProvider;
+use crate::sync::config::CloudPlace;
 use crate::tr;
 
 /// The entry on the page is one somebody is asked about.
@@ -47,8 +47,8 @@ impl Undecided {
 }
 
 /// What is different there, and whose values the page shows.
-fn in_the_cloud(question: &Question, place: SyncProvider) -> (SharedString, Vec<SharedString>) {
-    let (other, there) = (Other::Cloud(place), place.display_name());
+fn in_the_cloud(question: &Question, place: CloudPlace) -> (SharedString, Vec<SharedString>) {
+    let (other, there) = (Other::Cloud(place), place.name());
     let here = from(other, Side::Local);
     if question.deleted.is_some() {
         return (heading(question, other), vec![whether()]);
@@ -108,8 +108,7 @@ fn about_the_vault(state: &AppState, shown: SnapshotId) -> Option<Differences<'_
 /// Whether the vault that is shown has its answers and the file does not. A
 /// save that failed before for the questions has not failed any more.
 pub(in super::super) fn are_being_saved(state: &AppState, shown: SnapshotId) -> bool {
-    let all = OpenVaultId::of(shown.session()).and_then(|vault| state.differences(vault));
-    all.is_some_and(|all| all.phase() == Phase::Saving)
+    OpenVaultId::of(shown.session()).is_some_and(|vault| state.saves_the_answers(vault))
 }
 
 /// How many of its questions nobody has answered. `None` without any question.

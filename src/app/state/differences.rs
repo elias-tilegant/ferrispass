@@ -36,7 +36,7 @@ use super::*;
 use crate::keepass::merge::question::{Both, Question, Thing};
 use crate::keepass::merge::{Answers, ApplyError, Known, apply, can_be_merged, compare};
 use crate::keepass::{ChangedFile, SaveTrouble};
-use crate::sync::config::SyncProvider;
+use crate::sync::config::CloudPlace;
 use uuid::Uuid;
 
 /// Where the other copy is.
@@ -44,7 +44,7 @@ use uuid::Uuid;
 pub enum Other {
     /// In the file of the vault. Another program has written it.
     File,
-    Cloud(SyncProvider),
+    Cloud(CloudPlace),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +87,7 @@ enum Theirs {
     Cloud {
         database: Box<Database>,
         revision: String,
-        provider: SyncProvider,
+        place: CloudPlace,
         session: SyncSession,
     },
 }
@@ -356,7 +356,7 @@ impl<'a> Differences<'a> {
     pub fn other(&self) -> Other {
         match &*self.held.theirs {
             Theirs::File(_) => Other::File,
-            Theirs::Cloud { provider, .. } => Other::Cloud(*provider),
+            Theirs::Cloud { place, .. } => Other::Cloud(*place),
         }
     }
 
@@ -423,18 +423,38 @@ impl AppState {
     /// What is to be decided about this vault, until all of it is in the file.
     pub fn differences(&self, vault: OpenVaultId) -> Option<Differences<'_>> {
         let held = self.decisions.held.get(&vault.0)?;
-        if held.asks_nothing() {
-            return None;
-        }
-        let phase = match held.way {
+        let phase = self.phase_of(vault.0, held);
+        (!held.asks_nothing()).then_some(Differences { held, phase })
+    }
+
+    fn phase_of(&self, vault: VaultSessionId, held: &Held) -> Phase {
+        match held.way {
             Way::Asking => Phase::Asking,
-            Way::InTheVault(_) => match self.trouble_of(vault.0) {
-                // That was the save which met the question.
-                None | Some(SaveTrouble::BothChanged) => Phase::Saving,
+            Way::InTheVault(_) => match self.trouble_to_say(vault) {
+                None => Phase::Saving,
                 Some(trouble) => Phase::Failed(trouble),
             },
-        };
-        Some(Differences { held, phase })
+        }
+    }
+
+    /// Whether what kept this vault out of its file is settled: it has its
+    /// answers, or nobody is asked any more and a save puts both together. The
+    /// old window asks in its own way, and always has something to choose.
+    pub(super) fn nothing_to_choose(&self, vault: VaultSessionId) -> bool {
+        match self.decisions.held.get(&vault) {
+            Some(held) => held.way != Way::Asking,
+            None => self.asks_in_the_window() && self.save_queue_contains_session(vault),
+        }
+    }
+
+    /// Whether what both sides have changed is settled and on its way into the
+    /// file: with answers, also one that waited while no question is left, or
+    /// because nothing has to be asked any more.
+    pub fn saves_the_answers(&self, vault: OpenVaultId) -> bool {
+        match self.decisions.held.get(&vault.0) {
+            Some(held) => self.phase_of(vault.0, held) == Phase::Saving,
+            None => self.trouble_of(vault.0).is_some() && self.trouble_to_say(vault.0).is_none(),
+        }
     }
 
     /// Whether somebody is asked about this entry, answered or not.
@@ -809,7 +829,7 @@ impl AppState {
         let theirs = Theirs::Cloud {
             database: Box::new(theirs),
             revision,
-            provider: binding.config.provider,
+            place: binding.config.place(),
             session,
         };
         self.apply_sync_status_for_session(target, session, SyncStatus::Waiting, cx);

@@ -22,7 +22,7 @@ impl MadeUp {
             questions,
             answers: HashMap::new(),
             again: HashMap::new(),
-            other: Other::Cloud(SyncProvider::ICloudDrive),
+            other: Other::Cloud(CloudPlace::ICloudDrive),
             then: None,
             phase: Phase::Asking,
         }
@@ -47,10 +47,10 @@ impl AppState {
         let generation = document.expect("its document").generation();
         let theirs = match all.other {
             Other::File => Theirs::File(Box::new(ChangedFile::made_up())),
-            Other::Cloud(provider) => Theirs::Cloud {
+            Other::Cloud(place) => Theirs::Cloud {
                 database: Box::new(Database::new()),
                 revision: "1".to_string(),
-                provider,
+                place,
                 session: SyncSession {
                     vault: vault.0,
                     binding: 0,
@@ -120,6 +120,15 @@ impl AppState {
         if held.asked.open() == 0 {
             held.way = Way::InTheVault(LATER);
         }
+    }
+
+    /// The last question has gone by itself. An answer that waited is all there
+    /// is, and it is on its way into the file.
+    pub(crate) fn only_an_answer_is_saved(&mut self, vault: OpenVaultId) {
+        let held = self.decisions.held.get_mut(&vault.0).expect("a question");
+        let generation = held.asked.generation;
+        held.asked = Asked::new(ConflictReport::default(), Known::default(), generation);
+        held.way = Way::InTheVault(LATER);
     }
 
     /// The file has all answers now.

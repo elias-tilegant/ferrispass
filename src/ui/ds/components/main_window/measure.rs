@@ -5,8 +5,9 @@
 //! every border. The parts of the entry take an [`EntryShape`] and read their
 //! own measures off it; none of them looks at a width itself.
 
-use gpui::{Pixels, SharedString, Window, px};
+use gpui::{FontFeatures, Pixels, SharedString, Window, px};
 
+use super::prose::in_company;
 use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
 use crate::ui::ds::typography::{TextStyle, u};
 
@@ -297,25 +298,33 @@ impl EntryShape {
     }
 }
 
-/// How many lines `words` take in a text that is `room` pixels wide.
+/// How many lines a sentence takes that is `room` pixels wide and set by
+/// [`prose`](super::prose::prose).
 pub(super) fn lines_in(
     words: &SharedString,
     style: TextStyle,
     room: Pixels,
     window: &Window,
 ) -> usize {
+    let words = in_company(words);
     let run = window.text_style().to_run(words.len());
     let size = u(style.size()).to_pixels(window.rem_size());
     let text = window.text_system();
-    let lines = text.shape_text(words.clone(), size, &[run], Some(room), None);
+    let lines = text.shape_text(words, size, &[run], Some(room), None);
     lines.map_or(1, |lines| {
         lines.iter().map(|it| it.wrap_boundaries().len() + 1).sum()
     })
 }
 
-/// How wide `words` are on one line.
-pub(super) fn width_in(words: &SharedString, style: TextStyle, window: &Window) -> Pixels {
-    let run = window.text_style().to_run(words.len());
+/// How wide `words` are on one line, with the `figures` they are drawn with.
+pub(super) fn width_in(
+    words: &SharedString,
+    style: TextStyle,
+    figures: FontFeatures,
+    window: &Window,
+) -> Pixels {
+    let mut run = window.text_style().to_run(words.len());
+    run.font.features = figures;
     let size = u(style.size()).to_pixels(window.rem_size());
     let text = window.text_system();
     text.shape_line(words.clone(), size, &[run], None).width

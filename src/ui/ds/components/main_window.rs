@@ -50,6 +50,7 @@ pub(super) mod mark;
 mod measure;
 pub(super) mod name;
 pub(super) mod nodes;
+pub(super) mod prose;
 mod sheet;
 mod sidebar;
 mod slip;
@@ -60,6 +61,7 @@ mod version_rows;
 // What the parts of the settings window share with these.
 #[cfg(test)]
 pub(crate) use nodes::heard;
+pub(crate) use prose::prose;
 pub(super) use {
     control::{Press, inside_ring, keep_press, outside_ring, ring_instead_of_edge},
     drop_list::{DropList, DropRow, Hands, Sign, Speaks, Typed, cover},
@@ -89,7 +91,7 @@ pub use entry_list::EntryList;
 pub use entry_row::{ENTRY_ROW, ENTRY_ROW_GAP, EntryRow, RowName, RowWord};
 pub use facts::{Fact, Facts, NoteText};
 pub use field_line::{FieldLine, differ_at};
-pub use fold::{FOLD, fold, more_below};
+pub use fold::{FOLD, GONE, GONE_ROWS, fold, fold_above, gone_above, more_below};
 pub use held::{Edge, HeldBlock, MoreBelow};
 pub use in_view::{DRAWN_WHOLE, brought_into_view, rows_to_draw};
 pub use list_foot::ListFoot;

@@ -17,9 +17,9 @@ use crate::keepass::merge::question::{
     Both, Difference, Known, Question, Reason, Setting, Shown, Thing, What, Which, Why,
 };
 use crate::keepass::merge::{Side, compare};
-use crate::sync::config::SyncProvider;
+use crate::sync::config::CloudPlace;
 
-const ICLOUD: Other = Other::Cloud(SyncProvider::ICloudDrive);
+const ICLOUD: Other = Other::Cloud(CloudPlace::ICloudDrive);
 
 /// Everything secret in these vaults has this in it.
 pub(crate) const SECRET: &str = "s3cret";
@@ -510,6 +510,41 @@ fn a_file_is_called_a_file() {
     );
 }
 
+/// Whoever let FerrisPass put the vault into their own OneDrive may never have
+/// heard of SharePoint. One in a library is there.
+#[test]
+fn the_other_side_has_the_name_somebody_knows() {
+    let (_, each) = one_of_each();
+    let mut copies = copies();
+    copies.passwords(today());
+    let two_passwords = copies.asked();
+    let [here, there] = today().map(|at| fmt::time(&at));
+    for (place, name, never) in [
+        (CloudPlace::OneDrive, "OneDrive", "SharePoint"),
+        (CloudPlace::SharePoint, "SharePoint", "OneDrive"),
+    ] {
+        let around = Around {
+            other: Other::Cloud(place),
+            ..around()
+        };
+        assert_eq!(
+            between(around.other),
+            format!("Between this Mac and {name}")
+        );
+        let asks = page(&two_passwords, &around);
+        assert_eq!(asks.fields[0].sides[1].label, name);
+        let says = format!("Changed today: here at {here}, in {name} at {there}.");
+        assert_eq!(all(&asks.why[..1]), says);
+        assert_eq!(asks.answers[1].label, format!("From {name}"));
+        for question in &each {
+            let asks = || everything_said(&page(question, &around));
+            for says in asks().into_iter().chain(in_german(asks)) {
+                assert!(!says.contains(never), "{never}");
+            }
+        }
+    }
+}
+
 fn because(reason: Reason, here: Option<DateTime<Local>>, there: Option<DateTime<Local>>) -> Why {
     Why {
         reason,
@@ -679,6 +714,66 @@ fn a_new_change_and_the_way_on_come_first() {
     around.then = Some(Then::ChangePassword);
     let first = "Decide this first. Then you can change the password.";
     assert_eq!(page(&question, &around).why[0], first);
+}
+
+/// What somebody wanted to do goes on after the last answer, and not after this
+/// one while others are open. If the answers can't be saved, nothing is left to
+/// decide first.
+#[test]
+fn the_way_on_is_promised_as_it_comes() {
+    let mut copies = copies();
+    copies.passwords(today());
+    let question = copies.asked();
+    let not_saved = || Outcome::NotSaved {
+        says: "Not saved.".into(),
+        again: None,
+        trying: false,
+    };
+    let [at_once, after_all] = [
+        [
+            "Decide this first. Editing opens right after.",
+            "Decide this first. Then you can change the password.",
+        ],
+        [
+            "Decide this first. Editing opens once everything is decided.",
+            "Decide this first. You can change the password once everything is decided.",
+        ],
+    ];
+    let (open, answered) = (None, Some(Side::Local));
+    let cases = [
+        ("the only one", open, 1, None, Some(at_once)),
+        ("with another one", open, 2, None, Some(after_all)),
+        (
+            "answered with another one",
+            answered,
+            1,
+            None,
+            Some(after_all),
+        ),
+        (
+            "while it is saved",
+            answered,
+            0,
+            Some(Outcome::Saving),
+            Some(at_once),
+        ),
+        ("not saved", answered, 0, Some(not_saved()), None),
+    ];
+    for (name, answer, open, outcome, expected) in cases {
+        for (at, then) in [Then::Edit, Then::ChangePassword].into_iter().enumerate() {
+            let around = Around {
+                then: Some(then),
+                answer,
+                open,
+                outcome: outcome.clone(),
+                ..around()
+            };
+            let why = page(&question, &around).why;
+            let first = why.first().filter(|why| why.starts_with("Decide"));
+            let expected = expected.map(|sentences| sentences[at]);
+            assert_eq!(first.map(|why| why.as_ref()), expected, "{name}");
+        }
+    }
 }
 
 /// The one for the side a change is made on.

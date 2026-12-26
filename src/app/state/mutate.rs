@@ -72,7 +72,9 @@ impl AppState {
                 return Err(MutationError::EntryNotFound);
             };
 
-            let new_id = document.duplicate_entry(entry_id, DUPLICATE_TITLE_SUFFIX)?;
+            // Told apart from the other one in the list.
+            let ending = format!(" {}", crate::tr!("main.entry.copy"));
+            let new_id = document.duplicate_entry(entry_id, &ending)?;
 
             let mut entries =
                 entries_for_selection(document.snapshot(), selection, search_query, last_used);

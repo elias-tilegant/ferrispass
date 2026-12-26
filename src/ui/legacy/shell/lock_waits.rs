@@ -44,8 +44,9 @@ impl AppShell {
         }
         let vaults = state.vaults_behind_the_lock();
         let facts = Facts {
-            trouble: state.save_trouble(),
+            trouble: state.save_trouble_to_say(),
             saving: !matches!(state.save_status(), SaveStatus::Failed(_)),
+            is_slow: state.deferred_save_is_stuck(),
             may_discard: state.deferred_discard_is_offered(),
             discards: state.discard_deferred_armed(),
             publishing: state.deferred_save_is_publishing(),

@@ -1,151 +1,101 @@
-# Getting Started: SharePoint Sync
+# A vault in SharePoint or OneDrive
 
-Keep your KeePass vault on a SharePoint document library and let FerrisPass handle the upload-on-save, conflict detection, and re-download across devices. Your `.kdbx` is encrypted on this device before it ever leaves; SharePoint only ever sees ciphertext.
+A vault is one encrypted file with all your passwords in it. This page shows how to use one that is kept in SharePoint or in somebody's OneDrive, so that several people or several Macs have the same passwords.
 
-This walkthrough covers the first-time connect flow on macOS. If you already have a vault unlocked, just go to **Settings → Sync → Connect** instead.
+FerrisPass keeps a copy of the file on your Mac and syncs it with the one in the cloud. Both are encrypted, and only the master password of the vault opens them. Microsoft cannot read what is in it, and neither can whoever looks after the storage. If the network is down, you go on with the copy on your Mac.
 
-## Prerequisites
+You need a Mac with Apple Silicon and macOS 26 or later, and a Microsoft account that can open the file. An account from work or school is as good as one of your own.
 
-- A Microsoft 365 account with permission to read/write a SharePoint document library (or a personal OneDrive)
-- An existing `.kdbx` file uploaded to that library - FerrisPass doesn't create the cloud-side file for you in v0.2, you bring your own
-- macOS 26 or later, Apple Silicon
+- [Somebody shares a vault with you](#somebody-shares-a-vault-with-you)
+- [Your own vault on another Mac](#your-own-vault-on-another-mac)
+- [Share a vault with others](#share-a-vault-with-others)
+- [From then on](#from-then-on)
+- [If something does not work](#if-something-does-not-work)
+- [End the sync](#end-the-sync)
 
-If your tenant has tightened admin policies, the OAuth grant for `Files.ReadWrite.All` may need a one-time admin approval. Ask your IT admin to consent if you hit "needs admin approval" during sign-in.
+## Somebody shares a vault with you
 
----
+Ask that person for two things: the link to the file, and the master password of the vault. The master password is not the one of your Microsoft account. A few vaults need a key file as well. Then ask for that too, and have it sent another way than the link.
 
-## 1. Open FerrisPass and start the connect flow
+**1. Open FerrisPass and choose "Join a shared vault".** If you already have a vault, press ⌘O and choose "Join a shared vault…" there.
 
-![FerrisPass welcome screen with the Connect Cloud Vault option](./img/sharepoint/01-welcome.jpeg)
+**2. Paste the link.** The link that "Copy link" gives you in SharePoint or OneDrive works, and so does the address of the file in your browser.
 
-On the Welcome screen, click **Connect Cloud Vault**.
+<img src="./img/getting-started/pasted.png" width="345" alt="The page Join a shared vault with a link in its field">
 
-> **Heads up:** The screenshots below are from v0.2.0 and some labels have
-> changed. The Welcome screen entry is now "Connect Cloud Vault", and the
-> provider picker offers SharePoint and iCloud Drive. One SharePoint sign-in
-> covers SharePoint document libraries and your OneDrive for Business files;
-> only OneDrive for personal Microsoft accounts is still missing.
+**3. Sign in to Microsoft.** Press "Sign in with the browser". FerrisPass shows a code and opens the page where you type it. "Copy code" puts it on the clipboard. After the code, Microsoft asks for your account. You type your Microsoft password only there, never in FerrisPass.
 
-If you already have a vault open, the same flow lives at **Settings → Sync → Connect** (⌘⇧, jumps straight there).
+<img src="./img/getting-started/code.png" width="345" alt="The page Enter this code with a code of eight letters and digits">
 
-## 2. Pick the provider
+**4. Look whether it is the right vault.** Come back to FerrisPass. It says what the vault is called and where it is kept. If that is what you expect, press "Use this one".
 
-![Provider picker showing SharePoint, OneDrive and iCloud Drive](./img/sharepoint/02-choose-provider.jpeg)
+<img src="./img/getting-started/found.png" width="345" alt="The page Is this the right one with the name of the vault, its place and the account">
 
-Click **SharePoint**. The other two options are wired in as placeholders so the visual roadmap is visible - only SharePoint is functional in v0.2.
+**5. Type the master password of the vault.** If there is a key file, choose it with "Choose key file…". That is all. The next time you need only that password, or Touch ID if you turn it on.
 
-## 3. Authorize via Microsoft device code
+If you have no link, press "I don't have a link" in step 2. After the sign-in FerrisPass lists the vaults your account has access to.
 
-![Device-code sign-in screen with verification URL and one-time code](./img/sharepoint/03-authorize.jpeg)
+## Your own vault on another Mac
 
-FerrisPass shows you two things:
+Your vault is on one Mac so far, and you want it on a second one as well. FerrisPass puts an encrypted copy in your OneDrive, and the other Mac gets it from there. The same works with [iCloud Drive](./getting-started-icloud.md), without a Microsoft account.
 
-1. A **verification URL** - `https://login.microsoft.com/device`
-2. A **one-time code** - a short alphanumeric string (e.g. `DD5-XXXX-X`)
+**1. Open the settings with ⌘, and choose your vault under "Vaults".** Next to "Sync" press "Set up…".
 
-Click **Open in browser** and **Copy code**. In the browser tab that opens:
+<img src="./img/getting-started/vault.png" width="600" alt="The page of a vault in the settings with the button Set up in the row Sync">
 
-1. Sign in to your Microsoft account
-2. Paste the one-time code when prompted
-3. Approve the FerrisPass sign-in request
+**2. Choose "OneDrive" and sign in** with the code, as in step 3 above.
 
-Back in FerrisPass - the screen advances automatically as soon as Microsoft confirms the sign-in. You don't need to click anything to come back. Polling is happening in the background.
+**3. Press "Create the copy".** Before that, the page says where the copy will be: in the folder "FerrisPass" of your OneDrive. Your file stays where it is.
 
-> **Why device code, not browser PKCE?** No local web server, works behind NATs and corporate firewalls, no platform plumbing. The two-step UX is the trade-off - acceptable for a desktop password manager that signs in once per device.
+<img src="./img/getting-started/onedrive-plan.png" width="345" alt="The page A copy in your OneDrive, which says what stays here and what will be there">
 
-## 4. Pick a vault file
+**4. Go on at the other Mac.** The last page has the steps for it and the link to the file. Send the link to yourself, choose "Join a shared vault" there and paste it. This is also right for a vault that is only yours.
 
-![File picker with search "status-c" filtered to share.kdbx](./img/sharepoint/04-pick-file.jpeg)
+<img src="./img/getting-started/onedrive-done.png" width="345" alt="The page Up to date with the steps for the other Mac">
 
-FerrisPass searches across every SharePoint site and OneDrive folder your account has access to for `.kdbx` files. The list shows up to 50 results.
+You can come back to these steps at any time: in the settings of the vault, "Open it on another Mac".
 
-- Type to filter live - substring match against the file name
-- Click a row to download
+## Share a vault with others
 
-The search uses Microsoft Graph's `/search/query` endpoint with the KQL filter `filetype:kdbx`, so it covers the same scope as the SharePoint web search.
+Everybody who shares a vault has the same master password and sees all of it. So keep your own passwords in another vault.
 
-## 5. Choose where to save the local copy
+1. Put the file of the vault where the others can get to it. If it is in your OneDrive already, share the file there. For a library in SharePoint, upload it in the browser. "Show in Finder" in the settings of the vault leads to the file. It ends in `.kdbx`.
+2. Share it like any other file, and let the others edit it. Somebody who may only view it gets your changes but cannot send any.
+3. Send them the link. Tell them the master password another way, for example on the phone.
+4. If you have uploaded the file yourself, join it too, with the same link. Then remove the one you had before from the list: "Stop showing this vault" in its settings. Its file stays, but nothing you change in it would reach the others.
 
-![macOS save dialog asking where to save local-keepassfile in Documents](./img/sharepoint/05-save-locally.jpeg)
+When somebody leaves, take away their access to the file, change the master password and tell the others the new one. They may still have a copy that opens with the old one, so the passwords in it have to be changed as well. "When someone leaves" on the page "Security" lists them, in the order that matters.
 
-macOS asks where to put the local working copy. `~/Documents/` is fine; pick whatever fits your file organization.
+## From then on
 
-> **Why a local copy?** FerrisPass works on a local file (KDBX 4 with full Argon2id KDF) and uploads back to SharePoint after each save. The local copy is your low-latency working state; the SharePoint copy is the durable cross-device source of truth. They're kept in sync automatically.
+- What you save goes to SharePoint or OneDrive right away. If there is no network, it goes there later by itself.
+- FerrisPass looks for the changes of others every 15 minutes, or as often as you choose in the settings of the vault. "Sync now" (⌘R) does it at once.
+- If two people change different things at the same time, both changes are kept. If both have changed the same password, FerrisPass asks which one counts. It also asks about anything else that only you can decide. Otherwise the newer change counts. Either way, the other one stays among the earlier versions of the entry.
 
-The cloud-side file is **not** moved or renamed by this step. Only a local working copy is created.
+<!-- Differences: once the page "Differences" is in, say here how it asks, with a picture of it. -->
 
-## 6. Unlock with your master password
+- Microsoft asks you to sign in again now and then. "Sign-in needed" then stands at the foot of the sidebar. Press it and use the same account as before. Until then what you change is only on your Mac, and nothing is lost.
 
-![Unlock screen showing local-keepassfile.kdbx, SharePoint just now, master password input](./img/sharepoint/06-unlock.jpeg)
+## If something does not work
 
-You're back in FerrisPass, on the Unlock screen. Notice the file metadata:
+| What you see | What helps |
+|---|---|
+| "FerrisPass cannot use this link." | The link has to lead to the file of the vault, not to a folder. Use "Copy link" at the file in SharePoint or OneDrive. |
+| "You have no access here" | You have signed in with another account than the one the vault was shared with, or it was not shared with you yet. "Use a different account" lets you sign in again. |
+| "Code expired" | A code is good for about 15 minutes. Press "Get a new code". |
+| "Need admin approval" on the page of Microsoft, or it refuses the sign-in without a reason | Your organization has to allow FerrisPass first. Press "Get help with signing in" under the code. There is a text for your IT that you can copy, with the ID of the app and the permissions it needs. |
+| The vault is not in the list | Microsoft sometimes needs a while to find a file that was just shared. A link works at once. |
+| "This account isn't allowed to search" | Some accounts have no search. Use a link. |
+| The master password is wrong | It is the one of the vault, not the one of your Microsoft account. Ask the person who shares the vault. Nobody else has it, and nobody can reset it. |
+| "Sign-in needed" | Press it and sign in with the same account as before. |
+| Anything else about the sync | The row "Sync" in the settings of the vault says what is wrong and what helps. |
 
-- **`local-keepassfile.kdbx`** - the file name you picked in step 5
-- **`SharePoint · just now`** - confirms this vault is bound to a cloud source and was synced moments ago
+## End the sync
 
-Enter your KeePass master password and click **Unlock**.
+"Disconnect…" in the settings of the vault ends it. Both files stay, the one on your Mac and the one in the cloud, but they no longer get each other's changes. The sign-in to Microsoft is deleted on this Mac, unless another vault still needs it.
 
-### Optional: Touch ID / Keychain remember
+## For whoever manages the accounts
 
-The "Remember in keychain for 8 hours" checkbox stores the master password in the macOS Keychain for that window of time. Subsequent unlocks within 8 hours can use Touch ID (or your account password) instead of re-typing. Wipes when:
+FerrisPass signs in with a [device code](https://learn.microsoft.com/entra/identity-platform/v2-oauth2-device-code). It asks for the delegated permissions `Files.ReadWrite.All` and `offline_access`, so it can only do what the person who has signed in can do. The narrower `Files.ReadWrite` does not cover SharePoint. An organization may have to consent once, and a rule for conditional access can block device codes. The ID of the app is on the page "Get help with signing in" and in [`src/sync/auth.rs`](../src/sync/auth.rs).
 
-- The 8-hour timer expires
-- You hit ⌘L (lock vault) explicitly
-- You quit FerrisPass
-
-The checkbox is per-vault - you can enable it on your daily vault and leave it off on a high-sensitivity one.
-
----
-
-## After connect: the steady-state experience
-
-Once the first connect is done, here's what happens day-to-day:
-
-- **Edits save back automatically.** Add an entry, change a password, hit ⌘S - FerrisPass writes the local copy and queues an upload to SharePoint. The cloud copy updates within seconds.
-- **Token refresh is invisible.** OAuth access tokens expire after ~1 hour. FerrisPass refreshes them silently in the background using a long-lived refresh token stored in the macOS Keychain (service `ferrispass-sync`).
-- **Auto-resume on launch.** Next time you open FerrisPass, the most-recently-used vault opens directly to the unlock screen. No need to re-pick the cloud file.
-- **Cross-device.** Repeat this same flow on a second Mac - connect to SharePoint, pick the same `share.kdbx`, save it locally as something different (`work-mac.kdbx`), unlock. Both Macs now sync to the same cloud vault.
-
-## What if two devices edit at once?
-
-FerrisPass uses HTTP ETags for optimistic-concurrency. If a save would overwrite a newer cloud version, the upload is rejected (HTTP 412 Precondition Failed) and FerrisPass:
-
-1. Downloads the remote version
-2. Decrypts it with your master password
-3. Merges the two files - you see a Conflict overlay for everything it cannot settle by itself
-4. You pick the winner for each one
-5. The merged file is re-uploaded with the fresh ETag
-
-FerrisPass looks for the last version of an entry that both copies had, among
-its earlier versions. What only one side has changed since then is kept, so a
-new password from one Mac and a new note from the other end up in one entry. If
-both sides have changed the password or another secret, you are asked. Anything
-else that both have changed goes by the modification time. Where that cannot
-rank the two, because they agree to the second or one of them claims a time
-nobody could have written yet, you are asked rather than one side being picked
-for you. An entry that was changed on one side and deleted for good on the
-other is kept.
-
-No data is silently lost. If the conflict resolver scares you, the safer path is to lock the vault on machine A before editing on machine B.
-
-## Troubleshooting
-
-**"Sign-in failed" or "needs admin approval"** - your tenant requires an admin to grant `Files.ReadWrite.All` once for the FerrisPass app registration. Forward the device-code link to a tenant admin who has consent rights, or run [`scripts/setup-minisign.sh` style fork instructions](../README.md#auto-updates) to register your own Azure AD app and override `FERRISPASS_CLIENT_ID` at build time.
-
-**File doesn't appear in the picker** - the file must be a `.kdbx`, must live somewhere your account can search, and the search may take a few seconds to index a freshly-uploaded file. Try the SharePoint web search with the same file name to confirm it's reachable.
-
-**"Code expired"** - you took longer than 15 minutes between getting the device code and completing the browser sign-in. Click **Cancel** and start over from step 3.
-
-**"Sync failed: invalid_grant"** - your refresh token is no longer valid (typically because you signed out elsewhere, the tenant rotated credentials, or 90+ days passed without use). Settings → Sync → Disconnect, then start over from step 1.
-
-## Disconnecting / removing sync
-
-**Settings → Sync → Disconnect** removes the OAuth refresh token from Keychain, if no other vault uses the same account, and the per-vault `SyncConfig` JSON from disk. Your local `.kdbx` stays untouched. The cloud-side file also stays - disconnect just severs the binding, it doesn't delete anything.
-
-To reconnect later, run through this same Getting Started flow.
-
-## See also
-
-- [`SECURITY.md`](../SECURITY.md) - what FerrisPass protects, what it doesn't, and how to report issues
-- [`docs/architecture.md`](./architecture.md#trust-boundaries) - Trust-boundary diagram showing where the master password lives vs. what gets uploaded
-- [`README.md` § Security notes](../README.md#security-notes) - short summary of token storage + recents-file contents
+[SECURITY.md](../SECURITY.md) says where the sign-in is kept, what leaves the Mac and what FerrisPass does not protect against.

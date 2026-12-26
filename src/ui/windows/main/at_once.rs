@@ -107,15 +107,13 @@ impl MainView {
             return;
         };
         let taken = self.state.update(cx, |state, cx| {
-            state.answer_differences(asked.vault, &asked.things, side, asked.stamp, cx)
+            state.answer_differences(asked.vault, &asked.about, side, asked.stamp, cx)
         });
         if taken > 0 {
             self.vm.all_are_answered();
         }
         self.acted(window, cx);
         self.bring_the_row_into_view(window, cx);
-        if matches!(click, ClickEvent::Mouse(_)) {
-            self.noticed.rests.for_another_page();
-        }
+        self.another_page_came(click);
     }
 }

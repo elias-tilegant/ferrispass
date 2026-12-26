@@ -10,14 +10,14 @@ use std::time::{Duration, SystemTime};
 use chrono::Local;
 use gpui::{App, Context, ParentElement as _, SharedString, Styled as _, Window, div};
 
-use super::{StartView, below, two_lines};
+use super::{StartView, two_lines};
 use crate::app::start::join::{Ask, Join, Page as JoinPage};
 use crate::sync::shared_vault::Stop;
 use crate::tr;
 use crate::ui::ds::components::main_window::SearchCapsule;
 use crate::ui::ds::components::start::{
     CodeKeys, Hint, LargeField, Letter, Stage, StartFacts, StartFrame, StartPage, VaultRow,
-    VaultRows, WaitingLine,
+    VaultRows, WaitingLine, show_vault,
 };
 use crate::ui::ds::typography::u;
 use crate::ui::vm::join::{self as vm, CodeIs, LinkSays, WayOn};
@@ -138,7 +138,7 @@ impl StartView {
             join.choose(n);
             None
         });
-        self.vaults.scroll_to_item(n);
+        show_vault(&self.vaults, n);
     }
 
     pub(super) fn joining(
@@ -215,7 +215,7 @@ impl StartView {
                 LargeField::plain(tr!("join.link.label"), &self.link)
                     .focused(Self::is_focused(&self.link, window, cx)),
             )
-            .children(hint.map(|hint| below(14., hint)))
+            .maybe_below(14., hint)
             .action(self.asks(tr!("start.go_on"), window, cx).why_not(why_not))
             .other(none);
         StartFrame::new(Stage::Low, page)
@@ -239,8 +239,8 @@ impl StartView {
         let trouble = self.trouble(cx);
         let page = StartPage::new(tr!("join.sign_in.title"))
             .lead(text)
-            .child(facts)
-            .children(trouble.clone().map(|trouble| below(14., error(trouble))))
+            .facts(facts)
+            .maybe_below(14., trouble.clone().map(error))
             .went_wrong(trouble)
             .action(self.asks(tr!("join.sign_in.button"), window, cx));
         StartFrame::new(Stage::Low, page)
@@ -290,7 +290,7 @@ impl StartView {
             .action(action)
             .others(again)
             .other(no);
-        StartFrame::new(Stage::High, page).scene(CodeKeys::new(tr!("join.code.name"), letters))
+        StartFrame::new(Stage::Code, page).scene(CodeKeys::new(tr!("join.code.name"), letters))
     }
 
     /// Between the browser and the vault. If Microsoft does not answer, this
@@ -347,8 +347,8 @@ impl StartView {
         };
         let page = StartPage::new(tr!("join.found.title"))
             .lead(tr!("join.found.text"))
-            .child(facts)
-            .child(below(6., hint))
+            .facts(facts)
+            .below(6., hint)
             .went_wrong(trouble)
             .action(take)
             .other(self.other_link("join.found.not_this", cx));
@@ -400,10 +400,10 @@ impl StartView {
             )))
             .child(div().flex_none().h(u(8.)));
         let page = if is_empty {
-            page.child(below(
+            page.below(
                 12.,
                 Hint::plain("start-nothing-fits", tr!("join.which.nothing_fits")),
-            ))
+            )
         } else {
             page.child(
                 VaultRows::new(
@@ -428,7 +428,7 @@ impl StartView {
             (!is_empty).then(|| Hint::plain("start-below", tr!("join.which.copy_kept")))
         });
         let page = page
-            .children(hint.map(|hint| below(12., hint)))
+            .maybe_below(12., hint)
             .went_wrong(trouble)
             .action(take)
             .others(is_old.then(|| self.search_again(cx)))
@@ -474,7 +474,7 @@ impl StartView {
             );
         let page = StartPage::new(tr!("join.which.none.title"))
             .lead(text)
-            .child(facts)
+            .facts(facts)
             .action(self.main_action(tr!("join.which.paste_link"), window, cx))
             .other(self.search_again(cx))
             .other(self.account_verb(tr!("join.no_access.use_another"), cx));
@@ -495,11 +495,9 @@ impl StartView {
                     tr!("join.blocked.letter.copy")
                 };
                 let title = tr!("join.blocked.letter.title");
-                page.child(Letter::new(title, letter.text, letter.facts))
-                    .child(below(
-                        14.,
-                        Hint::plain("start-then", tr!("join.blocked.then")),
-                    ))
+                page.keeps_its_title()
+                    .child(Letter::new(title, letter.text, letter.facts))
+                    .below(14., Hint::plain("start-then", tr!("join.blocked.then")))
                     .action(self.main_action(label, window, cx))
                     .other(self.account_verb(anew, cx))
             }
@@ -507,7 +505,7 @@ impl StartView {
                 let facts = (rows.into_iter()).fold(StartFacts::new(), |facts, (title, text)| {
                     facts.fact(title, text)
                 });
-                page.child(facts).action(self.main_action(anew, window, cx))
+                page.facts(facts).action(self.main_action(anew, window, cx))
             }
         };
         StartFrame::new(Stage::Low, page)
@@ -530,7 +528,7 @@ impl StartView {
         };
         let page = StartPage::new(refused.title)
             .lead(refused.text)
-            .child(facts)
+            .facts(facts)
             .action(self.main_action(on, window, cx))
             .other(self.account_verb(tr!("join.no_access.use_another"), cx));
         StartFrame::new(Stage::Low, page)

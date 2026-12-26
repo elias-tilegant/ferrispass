@@ -24,6 +24,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use super::link::{FileLink, Keeper};
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SyncConfig {
     /// Version of the persisted binding. Missing values are legacy
@@ -197,6 +199,35 @@ impl SyncProvider {
     }
 }
 
+/// Where the other copy of a vault is, by the name people know. Whoever has it
+/// in their OneDrive may never have heard of SharePoint, although both sync the
+/// same way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloudPlace {
+    SharePoint,
+    OneDrive,
+    ICloudDrive,
+}
+
+impl CloudPlace {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::SharePoint => "SharePoint",
+            Self::OneDrive => "OneDrive",
+            Self::ICloudDrive => "iCloud Drive",
+        }
+    }
+}
+
+impl From<Keeper> for CloudPlace {
+    fn from(keeper: Keeper) -> Self {
+        match keeper {
+            Keeper::SharePoint => Self::SharePoint,
+            Keeper::OneDrive => Self::OneDrive,
+        }
+    }
+}
+
 const CURRENT_SCHEMA_VERSION: u8 = 2;
 
 const fn legacy_schema_version() -> u8 {
@@ -234,6 +265,15 @@ impl SyncConfig {
 
     pub fn mark_current_schema(&mut self) {
         self.schema_version = CURRENT_SCHEMA_VERSION;
+    }
+
+    /// As the address of the file tells.
+    pub fn place(&self) -> CloudPlace {
+        match self.provider {
+            SyncProvider::ICloudDrive => CloudPlace::ICloudDrive,
+            SyncProvider::SharePoint => FileLink::from_pasted(&self.remote_url)
+                .map_or(CloudPlace::SharePoint, |link| link.keeper().into()),
+        }
     }
 
     pub fn provider_name(&self) -> &'static str {

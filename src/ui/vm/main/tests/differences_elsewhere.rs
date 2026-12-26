@@ -11,7 +11,7 @@ use crate::app::differences::Phase;
 use crate::app::read::VaultStanding;
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, Thing, What};
-use crate::sync::config::SyncProvider;
+use crate::sync::config::CloudPlace;
 
 /// The rows at the foot of the sidebar.
 fn foot(window: &Window) -> Vec<String> {
@@ -64,6 +64,33 @@ fn the_sidebar_counts_what_is_open() {
     assert_eq!(foot(&window), before);
 }
 
+/// The save that met the questions counts as failed until the next one has
+/// ended. If nothing is asked any more by then, there is nothing to choose, and
+/// nothing is wrong unless that save fails too.
+#[test]
+fn an_answer_that_waited_is_saved_without_a_question() {
+    let mut window = asked();
+    window.go_to_differences();
+    window.state.fail_save_for_test(SaveTrouble::BothChanged);
+    window.refresh();
+    let sync = |window: &Window| window.vm.sidebar().expect("a sidebar").sync;
+    assert_eq!(sync(&window), SyncState::NotSaved);
+
+    let vault = window.shown_vault();
+    window.state.only_an_answer_is_saved(vault);
+    window.refresh();
+    assert!(window.vm.apart().is_none() && window.vm.all_decided().is_none());
+    assert_eq!(sync(&window), SyncState::Saving);
+    assert!(window.vm.unsaved().is_none());
+    assert!(!window.refresh().any());
+
+    window.state.fail_save_for_test(SaveTrouble::NoRoom);
+    window.refresh();
+    assert_eq!(sync(&window), SyncState::NotSaved);
+    let why = window.vm.unsaved().map(|unsaved| unsaved.trouble);
+    assert_eq!(why, Some(SaveTrouble::NoRoom));
+}
+
 /// The same question about this entry.
 pub(super) fn about(question: &Question, entry: &EntryKey) -> Question {
     let mut question = question.clone();
@@ -92,7 +119,7 @@ fn says_of(question: &Question, other: Other, is_answered: bool) -> [String; 2] 
 /// something else, and never that this one is right.
 #[test]
 fn the_entry_says_whose_values_it_shows() {
-    let cloud = Other::Cloud(SyncProvider::ICloudDrive);
+    let cloud = Other::Cloud(CloudPlace::ICloudDrive);
     let (_, each) = one_of_each();
     let mut moved = two_passwords();
     moved.differences[0].what = What::Folder;
@@ -208,7 +235,7 @@ fn another_vault_says_that_somebody_has_to_decide() {
 /// page goes on showing this side, whichever was taken.
 #[test]
 fn an_answered_entry_says_that_nothing_has_changed_yet() {
-    let cloud = Other::Cloud(SyncProvider::ICloudDrive);
+    let cloud = Other::Cloud(CloudPlace::ICloudDrive);
     for (other, here) in [(cloud, "from this Mac"), (Other::File, "from FerrisPass")] {
         let until_then =
             format!("It is saved after the last answer. Until then you see the entry {here} here.");

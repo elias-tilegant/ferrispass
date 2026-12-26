@@ -688,6 +688,12 @@ impl WakeUp {
         text.opacity(self.left(self.elapsed(cx)).text)
     }
 
+    /// The color of the ground, for what is painted with it over the scene. It
+    /// goes when the ground does.
+    pub fn ground(&self, ground: Hsla, cx: &App) -> Hsla {
+        ground.opacity(self.left(self.elapsed(cx)).ground)
+    }
+
     /// What is left of the lock screen after `elapsed`.
     fn left(&self, elapsed: Duration) -> Left {
         let at = elapsed.as_secs_f32();

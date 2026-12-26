@@ -123,9 +123,10 @@ impl AppState {
             && self.is_active_vault(&local_path);
         if crate::sync::icloud::is_icloud_item(&local_path) {
             let vault = self.name_in_the_list(&local_path);
-            self.cannot_connect(
-                crate::tr!("vault_settings.connect.already_there", vault = vault).into(),
-            );
+            self.cannot_connect(crate::tr!(
+                "vault_settings.connect.already_there",
+                vault = vault
+            ));
             cx.notify();
             return;
         }
@@ -578,7 +579,7 @@ impl AppState {
                 why = why
             );
             match is_shown {
-                true => self.connecting_failed(says.into()),
+                true => self.connecting_failed(says),
                 false => self.leave_pending_notice(says),
             }
             return;

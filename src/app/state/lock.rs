@@ -290,10 +290,13 @@ impl AppState {
         // FerrisPass tries again by itself, and that must not take the way
         // out away again.
         let failed_before = self.only_repeats_run();
-        let stuck = self
-            .deferred_lock_since
-            .is_some_and(|since| since.elapsed() >= DEFERRED_LOCK_STUCK_AFTER);
-        failed_and_settled || failed_before || stuck
+        failed_and_settled || failed_before || self.deferred_save_is_stuck()
+    }
+
+    /// The lock waits longer than any save should take.
+    pub fn deferred_save_is_stuck(&self) -> bool {
+        self.deferred_lock_since
+            .is_some_and(|since| since.elapsed() >= DEFERRED_LOCK_STUCK_AFTER)
     }
 
     /// A writer has crossed the last abortable point and may already have

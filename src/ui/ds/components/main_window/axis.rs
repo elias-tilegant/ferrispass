@@ -18,7 +18,7 @@ use gpui::{
 use super::super::in_view::{follow_the_ring, only_from_here, whole_line};
 use super::EntryShape;
 use super::drop_list::HangRoom;
-use super::fold::{fold_under, more_below};
+use super::fold::{GONE, fold_above, fold_under, gone_above, more_below};
 use super::held::Edge;
 use super::label::{LINES, LabelLines};
 use super::list_head::ZONE;
@@ -338,6 +338,7 @@ impl RenderOnce for EntryColumn {
                             .children(last),
                     ),
             );
+        let above = scroll.clone();
         spoken(
             div()
                 .id(self.id)
@@ -358,6 +359,9 @@ impl RenderOnce for EntryColumn {
                 .min_h(px(0.))
                 .when(edits, |this| this.mt(u(-dimension::SPACE_8)))
                 .child(body)
+                .child(fold_above(colors.bg_entry.hsla, GONE, move || {
+                    gone_above(&above)
+                }))
                 .child(fold_under(colors.bg_entry.hsla, move || {
                     let Some(edge) = &edge else {
                         return more_below(&scroll).then_some(Pixels::MIN);

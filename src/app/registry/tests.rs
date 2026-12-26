@@ -318,6 +318,7 @@ fn every_command_has_its_keys() {
         ("vault.unlock", &[]),
         ("vault.sign_in_vault", &[]),
         ("vault.sync_vault", &["cmd-r"]),
+        ("vault.vault_settings", &[]),
         ("vault.new_vault", &[]),
         ("vault.open_vault_file", &[]),
         ("vault.add_sharepoint", &[]),

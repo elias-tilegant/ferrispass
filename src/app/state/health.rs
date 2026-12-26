@@ -687,7 +687,7 @@ impl AppState {
         if !self.unpersisted_vault_sessions.contains(&vault.0) {
             return Some(FileState::Written);
         }
-        let trouble = self.trouble_of(vault.0);
+        let trouble = self.trouble_to_say(vault.0);
         if trouble.is_none() && self.save_queue_contains_session(vault.0) {
             return Some(FileState::Writing);
         }

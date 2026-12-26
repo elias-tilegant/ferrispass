@@ -12,11 +12,11 @@ use gpui::{
 use super::super::button::ClickHandler;
 use super::super::main_window::axis::{Hairline, label, line};
 use super::super::main_window::control::{Press, outside_ring};
-use super::super::main_window::name::wrapped;
 use super::super::main_window::nodes::spoken;
+use super::super::main_window::prose;
 use super::super::main_window::{EntryShape, QuietVerb};
 use super::super::settings::{InView, Unfolds};
-use super::head::{in_company, sentence};
+use super::head::sentence;
 use super::row::TEXT;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -125,7 +125,7 @@ impl OlderVersion {
                     .child(self.number),
             )
             .child(
-                wrapped(in_company(&self.headline))
+                prose(self.headline.clone())
                     .debug_selector(|| "fp-older-headline".into())
                     .flex_1()
                     .min_w(px(0.)),
