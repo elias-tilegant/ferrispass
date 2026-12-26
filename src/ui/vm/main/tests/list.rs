@@ -154,6 +154,32 @@ fn a_row_says_its_folder_wherever_no_head_does() {
     );
 }
 
+/// A folder is often called what the systems in it are, or like the user. The
+/// word stands there once, also where the head above the row has it.
+#[test]
+fn a_row_says_no_word_twice() {
+    let mut window = open(vault(|root| {
+        folder(root, "Nordhafen AG", |customer| {
+            folder(customer, "Ewm", |systems| {
+                new("NHW 100").login("N.WEISS").line("EWM").add(systems);
+                new("NHP 100").login("N.WEISS").line("ERP").add(systems);
+            });
+            folder(customer, "n.weiss", |own| {
+                new("NHQ 100").login("N.WEISS").line("ERP").add(own);
+            });
+        });
+        folder(root, "CRM", |systems| {
+            new("NHC 100").login("N.WEISS").line("CRM").add(systems);
+        });
+    }));
+    window.go_to(Place::AllItems);
+    let says = |title: &str| window.first_row(title).second_line.clone();
+    assert_eq!(says("NHW 100").as_deref(), Some("Ewm · N.WEISS"));
+    assert_eq!(says("NHP 100").as_deref(), Some("Ewm · ERP · N.WEISS"));
+    assert_eq!(says("NHQ 100").as_deref(), Some("n.weiss · ERP"));
+    assert_eq!(says("NHC 100").as_deref(), Some("N.WEISS"));
+}
+
 #[test]
 fn a_folder_inside_a_folder_is_a_group_of_its_own() {
     in_german(|| {

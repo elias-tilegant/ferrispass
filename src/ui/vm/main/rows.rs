@@ -45,6 +45,7 @@ use crate::tr;
 use crate::ui::ds::components::RowParts;
 use crate::ui::ds::components::main_window::TileLetter;
 use crate::ui::shown::MOST_ROWS;
+use crate::ui::vm::readable::looks_like;
 
 /// How many days before its date an entry says that it expires. Two weeks
 /// leave time to ask somebody for a new password.
@@ -662,15 +663,28 @@ fn row(paths: &mut Paths<'_>, entry: &Indexed, said: Said, now: &DateTime<Local>
     // A search has room for the folder, the client and the user; what the
     // line is can be read in the entry.
     let what = what.filter(|_| said != Said::Nothing || folder.is_none());
-    let parts: Vec<SharedString> = [
+    // A folder is often called what the systems in it are. The row has that
+    // word already then, or the head above it.
+    let is_said = |what: &SharedString| {
+        let mut folders = folder.iter().flat_map(|names| names.split(", "));
+        folders.any(|name| looks_like(name) == looks_like(what))
+    };
+    let what = what.filter(|what| !is_said(what));
+    let mut parts: Vec<SharedString> = Vec::new();
+    let all = [
         folder_unsaid,
         what,
         unsaid_client(entry),
         entry.user.clone(),
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    ];
+    for part in all.into_iter().flatten() {
+        if !parts
+            .iter()
+            .any(|said| looks_like(said) == looks_like(&part))
+        {
+            parts.push(part);
+        }
+    }
     EntryRow {
         key: entry.key.clone(),
         kind: entry.kind,
