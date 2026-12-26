@@ -108,11 +108,14 @@ impl AppState {
         matches!(self.overlay, Overlay::Connect) || self.is_fetching()
     }
 
-    /// Nobody waits any more for the vault that is on its way here. A first copy
-    /// goes on.
+    /// Nobody waits any more for the vault that is on its way here, and no page
+    /// does. A first copy goes on.
     pub(super) fn give_up_connection(&mut self) {
         self.connect_operations.advance();
         self.connect_flow = None;
+        if self.overlay == Overlay::Connect {
+            self.overlay = Overlay::None;
+        }
     }
 
     /// Ends the sync of the vault at `target` in memory at once and on disk in
@@ -207,6 +210,7 @@ impl AppState {
         local_path: PathBuf,
         cx: &mut Context<Self>,
     ) -> Task<Fetched> {
+        self.give_up_connection();
         let generation = self.connect_operations.advance();
         self.connect_flow = Some(ConnectFlow::Downloading);
         cx.notify();
@@ -285,9 +289,6 @@ impl AppState {
     ) -> bool {
         self.give_up_connection();
         cx.notify();
-        if self.overlay == Overlay::Connect {
-            self.overlay = Overlay::None;
-        }
         if self.has_open_editor(cx) {
             self.push_recent(path, cx);
             return false;

@@ -176,7 +176,7 @@ impl AppState {
         copies: &Path,
         cx: &mut Context<Self>,
     ) -> PathBuf {
-        self.stop_waiting_for_a_vault();
+        self.stop_waiting_for_a_vault(cx);
         let before = match self.way_into(&file) {
             WayInto::Through(vault) => {
                 self.request_password(vault.clone(), cx);
@@ -198,19 +198,17 @@ impl AppState {
 
     /// Nobody waits any more for the vault that is on its way here. It would take
     /// the place of what is on screen by then.
-    fn stop_waiting_for_a_vault(&mut self) {
+    fn stop_waiting_for_a_vault(&mut self, cx: &mut Context<Self>) {
         if self.connect_flow.is_some() {
             self.give_up_connection();
+            cx.notify();
         }
     }
 
     /// Somebody went back from the lock screen of a file they had chosen. What
     /// was unlocked before is on screen again.
     pub(crate) fn leave_lock_screen(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.overlay, Overlay::Connect) {
-            self.close_overlay(cx);
-        }
-        self.stop_waiting_for_a_vault();
+        self.stop_waiting_for_a_vault(cx);
         if matches!(
             self.vault,
             VaultStatus::AwaitingPassword { .. } | VaultStatus::Opening { .. }

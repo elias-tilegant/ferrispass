@@ -76,37 +76,82 @@ const DISCONNECTED: &str = "Disconnected";
 const FAILED: &str = "Failed(Offline)";
 
 /// Whoever goes on to something else does not wait for the vault any more that
-/// is on its way here. A first copy is not a part of that.
+/// is on its way here, and no page does. A first copy is not a part of that.
 #[gpui::test]
 fn whoever_goes_on_waits_for_no_vault(cx: &mut TestAppContext) {
     type Goes = fn(&mut AppState, &mut Context<AppState>);
-    let ways: [Goes; 2] = [
+    fn opens(name: &str, state: &mut AppState, cx: &mut Context<AppState>) {
+        state.open_vault_file(path(name), Path::new("/nonexistent/copies"), cx);
+    }
+    let ways: [Goes; 6] = [
         |state, cx| assert!(state.close_overlay(cx)),
         |state, cx| state.open_overlay(Overlay::VaultSwitcher, cx),
+        |state, cx| state.leave_lock_screen(cx),
+        |state, cx| opens("Locked", state, cx),
+        // These two are unlocked, behind the other one and in front.
+        |state, cx| opens("Mine", state, cx),
+        |state, cx| opens("Other", state, cx),
     ];
     let steps = [
         ConnectFlow::Downloading,
         ConnectFlow::FromICloudDrive,
         ConnectFlow::Failed,
     ];
-    for goes in ways {
+    for (way, goes) in ways.into_iter().enumerate() {
         for step in steps {
-            mine_behind_another(cx).update(cx, |state, cx| {
+            let state = mine_behind_another(cx);
+            let heard = Rc::new(Cell::new(false));
+            let hears = heard.clone();
+            cx.update(|cx| cx.observe(&state, move |_, _| hears.set(true)).detach());
+            state.update(cx, |state, cx| {
                 publish(state, path("Mine"));
                 state.overlay = Overlay::Connect;
                 state.connect_flow = Some(step);
                 let operation = state.connect_operations.advance();
                 assert!(state.connects_another());
                 goes(state, cx);
-                assert!(!state.connects_another());
+                assert!(!state.connects_another(), "{way} {step:?}");
+                assert_ne!(state.overlay, Overlay::Connect);
                 assert_eq!(state.connect_flow, None);
                 assert!(!state.connect_operations.is_current(operation));
                 assert_eq!(status(state, "Mine"), CONNECTING);
                 assert_eq!(status(state, "Other"), FAILED);
                 assert_eq!(notice(state), "", "whoever cancels knows it");
             });
+            cx.run_until_parked();
+            assert!(
+                heard.get(),
+                "the page that waits hears of it: {way} {step:?}"
+            );
         }
     }
+}
+
+/// A shared vault can be fetched and given up in a window of its own. No page
+/// goes on waiting for a file from iCloud Drive then.
+#[gpui::test]
+fn a_shared_vault_ends_the_wait_for_another_one(cx: &mut TestAppContext) {
+    let state = mine_behind_another(cx);
+    state.update(cx, |state, cx| {
+        state.overlay = Overlay::Connect;
+        state.connect_flow = Some(ConnectFlow::FromICloudDrive);
+        let token = AccessToken::provider_placeholder();
+        let file = DriveItemHit {
+            item_id: "item".into(),
+            site_id: "site".into(),
+            drive_id: "drive".into(),
+            name: "New.kdbx".into(),
+            web_url: "https://example.sharepoint.com/New.kdbx".into(),
+            path: "/drives/drive/root:".into(),
+            last_modified: "2026-01-02T03:04:05Z".into(),
+        };
+        let fetched = state.fetch_shared_vault(file, token, None, path("New"), cx);
+        assert_eq!(state.connect_flow, Some(ConnectFlow::Downloading));
+        assert_eq!(state.overlay, Overlay::None);
+        state.stop_fetching(cx);
+        assert!(!state.connects_another());
+        drop(fetched);
+    });
 }
 
 /// Another vault comes to the front while the first copy is made. What comes of
