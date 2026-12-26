@@ -1,9 +1,11 @@
 //! Syncing: manual and automatic runs, remote conflicts, and committing a
 //! merge.
 
+use super::may_only_read::Look;
 use super::merge_save::{MergeSave, MergeSaved, save_merge};
 use super::*;
 use crate::keepass::merge::{Answers, ApplyError, apply};
+use crate::sync::service::RefreshCheck;
 
 /// What the log and the old window say about two copies that cannot be put
 /// together.
@@ -107,8 +109,10 @@ impl AppState {
             },
         };
         let local_path = target.to_path_buf();
+        self.looks_at_the_copy(target, session.vault);
         self.syncs_in_flight
             .insert(local_path.clone(), QueuedSync::new(session));
+        self.may_only_read.remove(target);
 
         self.apply_sync_status_for_session(target, session, SyncStatus::Syncing, cx);
 
@@ -122,8 +126,14 @@ impl AppState {
                 })?,
             };
             let token = crate::sync::service::ensure_provider_ready(&task_config, token)?;
-            let outcome = crate::sync::service::upload_after_save(&task_config, &token, &bytes)?;
             let uploaded = crate::sync::config::local_revision(&bytes);
+            let outcome = match task_config.uploaded_local_revision.as_deref() {
+                // The file there has all of it.
+                Some(sent) if sent == uploaded => {
+                    crate::sync::service::only_fetch(&task_config, &token)?
+                }
+                _ => crate::sync::service::upload_after_save(&task_config, &token, &bytes)?,
+            };
             Ok::<_, crate::sync::service::ServiceError>((outcome, token, uploaded, key))
         });
 
@@ -186,6 +196,9 @@ impl AppState {
                     Err(e) if state.was_refused_before(&e, sign_ins) => {
                         state.sync_now_for_path_inner(&callback_path, session, None, cx);
                     }
+                    Err(ServiceError::MayNotChange(why)) => {
+                        state.is_refused(&callback_path, session, why, cx);
+                    }
                     Err(e) => {
                         // Queued follow-up dropped on purpose: it would hit
                         // the same broken network/grant immediately. The
@@ -202,7 +215,7 @@ impl AppState {
     }
 
     /// The vault and the cloud have the same.
-    fn is_synced(
+    pub(super) fn is_synced(
         &mut self,
         target: &Path,
         session: SyncSession,
@@ -214,7 +227,11 @@ impl AppState {
         }
         let at = chrono::Local::now();
         self.nobody_asks(session.vault, true, cx);
+        // Also if the cloud has got back the very copy from before: then the
+        // settings do not say that this was another exchange.
+        self.note_what_is_open(target, session);
         self.apply_sync_status(target, SyncStatus::Synced { at, auto_merged }, cx);
+        self.ask_who_gets_to_it(target, cx);
     }
 
     /// Ends the push that `session` had on its way for `target`, and gives
@@ -297,15 +314,20 @@ impl AppState {
     /// `Reconnect` (with the Azure reason) so the user discovers an expired
     /// sign-in while the app is open - early enough to fix it before it
     /// blocks a real save.
-    fn auto_sync_for_path(&mut self, target: &Path, cx: &mut Context<Self>) {
+    pub(super) fn auto_sync_for_path(&mut self, target: &Path, cx: &mut Context<Self>) {
         let Some(session) = self.sync_session_for(target) else {
             return;
         };
-        // Skip vaults mid-operation, and don't fire while the first start waits
-        // for a file from iCloud Drive.
+        // Skip vaults mid-operation. Connecting is no reason: it is about another
+        // vault, or this one is busy or signed out meanwhile, and it can take
+        // minutes in a window of its own.
         let activity = self.sync_activity_for(target);
         let busy = activity == Some(SyncActivity::Busy);
-        if busy || self.decides_before_the_cloud(session.vault) || self.overlay == Overlay::Connect
+        // Nor before the provider wants to hear of it again. Sending a whole file at
+        // every tick is what provokes the limit, and also a look counts.
+        // While somebody is asked about the file, what the cloud has would be
+        // fetched and decrypted only to wait for the answer.
+        if busy || self.sync_is_backing_off(target) || self.decides_before_the_cloud(session.vault)
         {
             return;
         }
@@ -326,19 +348,15 @@ impl AppState {
         // moved.
         // A question is no failure. Until somebody has answered nothing is
         // sent, and only another copy than the one it is about is worth a look.
-        let questioned = self.questioned_revision(target).map(ToOwned::to_owned);
-        if activity == Some(SyncActivity::Failed) && questioned.is_none() {
-            // A throttled vault waits. Retrying a full upload every tick is
-            // what provoked the limit, and the recovery push is the most
-            // expensive request this app makes.
-            if self.sync_is_backing_off(target) {
-                return;
-            }
+        // Nor does it help to send the file again to somebody who does not take
+        // it.
+        let is_questioned = self.questioned_revision(target).is_some();
+        let only_looks = self.only_looks(target, session);
+        if activity == Some(SyncActivity::Failed) && !is_questioned && !only_looks {
             self.sync_now_for_path_inner(target, session, None, cx);
             return;
         }
-        let Some((config, token)) = self.snapshot_sync_inputs_for_session(target, session.vault)
-        else {
+        let Some((config, _)) = self.snapshot_sync_inputs_for_session(target, session.vault) else {
             return;
         };
 
@@ -347,11 +365,31 @@ impl AppState {
         // the pull check below would call that Synced. It happens whenever a
         // push was dropped: a lock during a save, a quit, a crash, a binding
         // that had not been restored yet. Push instead of checking.
-        if questioned.is_none() && Self::local_is_ahead_of_the_cloud(target, &config) {
+        if !is_questioned && !only_looks && self.is_ahead(target, &config) == Some(true) {
             self.sync_now_for_path_inner(target, session, None, cx);
             return;
         }
+        self.look_there(target, session, Look::IfItChanged, cx);
+    }
 
+    /// Looks whether the copy has changed, and merges it then. Sends nothing
+    /// for it.
+    pub(super) fn look_there(
+        &mut self,
+        target: &Path,
+        session: SyncSession,
+        look: Look,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((config, token)) = self.snapshot_sync_inputs_for_session(target, session.vault)
+        else {
+            return;
+        };
+        if self.auto_sync_in_flight.contains(target) {
+            return;
+        }
+        let questioned = self.questioned_revision(target).map(ToOwned::to_owned);
+        self.looks_at_the_copy(target, session.vault);
         self.auto_sync_in_flight.insert(target.to_path_buf());
         let task_config = config;
         let sign_ins = self.sign_ins;
@@ -360,18 +398,25 @@ impl AppState {
         // fetching the whole file again on every interval until they answer.
         let task = cx.background_spawn(async move {
             let token = crate::sync::service::ensure_provider_ready(&task_config, token)?;
-            let pulled = match crate::sync::service::refresh_check(&task_config, &token)? {
-                crate::sync::service::RefreshCheck::Same => None,
-                crate::sync::service::RefreshCheck::RemoteAhead { remote_etag, .. }
+            if look == Look::AtAllOfIt {
+                let there = crate::sync::service::download_remote(&task_config, &token)?;
+                return Ok((token, None, Some(there)));
+            }
+            let check = crate::sync::service::refresh_check(&task_config, &token)?;
+            let (RefreshCheck::Same { is_shared } | RefreshCheck::RemoteAhead { is_shared, .. }) =
+                check;
+            let pulled = match check {
+                RefreshCheck::Same { .. } => None,
+                RefreshCheck::RemoteAhead { remote_etag, .. }
                     if questioned.as_deref() == Some(remote_etag.as_str()) =>
                 {
                     None
                 }
-                crate::sync::service::RefreshCheck::RemoteAhead { .. } => {
+                RefreshCheck::RemoteAhead { .. } => {
                     Some(crate::sync::service::download_remote(&task_config, &token)?)
                 }
             };
-            Ok::<_, crate::sync::service::ServiceError>((token, pulled))
+            Ok::<_, crate::sync::service::ServiceError>((token, Some(is_shared), pulled))
         });
 
         let callback_path = target.to_path_buf();
@@ -391,13 +436,17 @@ impl AppState {
                 }
 
                 match result {
-                    Ok((fresh_token, pulled)) => {
+                    Ok((fresh_token, is_shared, pulled)) => {
                         // Keep-alive: persist the (possibly refreshed) token
                         // so the next tick rides on it and the inactivity
                         // window stays reset.
                         state.with_sync_binding_mut_for_session(&callback_path, session, |b| {
                             b.access_token = fresh_token
                         });
+                        if let Some(is_shared) = is_shared {
+                            state.sees_who_gets_to_it(&callback_path, session, is_shared, cx);
+                        }
+                        let counts = state.a_look_worked(&callback_path, session);
                         // Only act on the pull result from a healthy resting
                         // state. If a manual sync moved us to Syncing, or a
                         // reconnect arrived, this background result is stale -
@@ -406,31 +455,17 @@ impl AppState {
                         //
                         // A vault waiting for the user is the exception:
                         // there may be more to decide by now.
-                        let waiting_for_the_user =
-                            state.questioned_revision(&callback_path).is_some();
-                        if !waiting_for_the_user
-                            && state.sync_activity_for(&callback_path)
-                                != Some(SyncActivity::Resting)
-                        {
+                        if !counts {
                             return;
                         }
+                        let waiting_for_the_user = state.waits_for_somebody(&callback_path);
                         match pulled {
                             // Nothing new, and a question is still waiting: it
                             // is not synced, whatever the keep-alive says.
-                            None if waiting_for_the_user => {}
-                            None => {
-                                // Up to date - stamp "synced just now" so the
-                                // UI shows the keep-alive ran.
-                                state.apply_sync_status_for_session(
-                                    &callback_path,
-                                    session,
-                                    SyncStatus::Synced {
-                                        at: chrono::Local::now(),
-                                        auto_merged: 0,
-                                    },
-                                    cx,
-                                );
+                            None if waiting_for_the_user => {
+                                state.waits_for_answers(&callback_path, session, cx);
                             }
+                            None => state.nothing_new_there(&callback_path, session, cx),
                             Some((remote_bytes, remote_etag)) => {
                                 state.handle_remote_conflict_for(
                                     &callback_path,
@@ -453,10 +488,7 @@ impl AppState {
                             cx,
                         );
                     }
-                    Err(_) => {
-                        // Transient - stay quiet; the next tick (or the next
-                        // manual save / sync) retries.
-                    }
+                    Err(error) => state.a_look_failed(&callback_path, session, error, cx),
                 }
             });
         })
@@ -489,6 +521,9 @@ impl AppState {
             return;
         };
         self.their_change_comes(target, cx);
+        if let Some(document) = self.document_mut_for_session(target, session.vault) {
+            document.has_the_copy(&remote_etag);
+        }
 
         let Some(keys) = self.keys_of_the_cloud_copy(target, session.vault) else {
             // Vault was locked between issuing the upload and the 412
@@ -571,7 +606,7 @@ impl AppState {
                 // It opened with a key this vault has given up. It has to get
                 // the new one, also if nothing else in it is missing.
                 let has_an_old_key = key > 0;
-                let known = self.known_about_the_cloud(session.vault);
+                let known = self.known_about_the_cloud(target, session.vault);
                 let report = crate::keepass::merge::compare(&local_db, &remote_db, &known);
                 if report.needs_the_window() {
                     let theirs = (remote_db, remote_etag);
@@ -588,7 +623,8 @@ impl AppState {
                 // redundant SharePoint version for someone else's change.
                 // We must push only when the local side contributes:
                 // entries only we have, or a divergence our side won.
-                let needs_upload = report.has_local_contribution() || has_an_old_key;
+                // Whether it does is certain only once both are merged.
+                let may_need_upload = report.has_local_contribution();
                 // Snapshot the change list now, but defer the actual append until the
                 // local save phase inside commit_merged_for has
                 // succeeded. That way a save/reload failure doesn't
@@ -603,16 +639,29 @@ impl AppState {
                     Ok(merged) => merged,
                     Err(error) => {
                         self.nobody_asks(session.vault, true, cx);
-                        self.apply_sync_status_for_session(
-                            target,
-                            session,
-                            SyncStatus::Failed(merge_blocked(&error)),
-                            cx,
-                        );
+                        self.fails_with(target, session, merge_blocked(&error), cx);
                         return;
                     }
                 };
-                self.nobody_asks(session.vault, true, cx);
+                self.a_merge_settles_it(session.vault, true, cx);
+                // The report knows nothing of a change here that lost. It is an
+                // earlier version now, and nobody else has that. But if nothing
+                // was changed here, it is one that the others have dropped.
+                let has_changed = self.sent_but_for_folders(target).is_none();
+                let is_ahead = (may_need_upload || has_changed)
+                    && crate::keepass::merge::has_something_new_for(&merged, &remote_db);
+                let needs_upload = is_ahead || has_an_old_key;
+                // What the file does not have yet is not here after a lock.
+                if self.may_only_read(target, session)
+                    && merged == local_db
+                    && let Some(file) = self.revision_of_the_file(target, session.vault)
+                {
+                    // Nothing has to be saved for this merge.
+                    self.the_merge_is_in_the_vault(session.vault, true);
+                    let same = (!needs_upload).then_some(file);
+                    self.has_all_that_is_there(target, session, remote_etag, same, cx);
+                    return;
+                }
                 self.commit_merged_for(
                     target,
                     session,
@@ -642,12 +691,7 @@ impl AppState {
                 // people looking for a password that does not exist.
                 let error = crate::keepass::repository::open_error_text(&error);
                 let message = format!("Cannot read the remote vault: {error}");
-                self.apply_sync_status_for_session(
-                    target,
-                    session,
-                    SyncStatus::Failed(message),
-                    cx,
-                );
+                self.fails_with(target, session, message, cx);
             }
         }
     }
@@ -713,6 +757,7 @@ impl AppState {
         let merge = MergeSave {
             target: local_path.clone(),
             vault: session.vault,
+            with_the_cloud: true,
             base_generation,
             sync_after: true,
             // Nothing else brings the other side back before the next sync.
@@ -839,6 +884,9 @@ impl AppState {
                         }
                         MergeSaved::InTheFile { receipt, installed } => {
                             if installed {
+                                // Not only once the cloud has it, which can
+                                // take until FerrisPass runs again.
+                                state.note_what_is_open(&callback_path, session);
                                 state.append_sync_history_for(&callback_path, history_entries);
                             }
                             (installed, Some(receipt))
@@ -929,6 +977,11 @@ impl AppState {
                 if !state.sync_session_is_current(&callback_path, session) {
                     return None;
                 }
+                if state.may_only_read(&callback_path, session) {
+                    let there = if_match.clone();
+                    state.has_all_that_is_there(&callback_path, session, there, None, cx);
+                    return None;
+                }
                 if state.syncs_in_flight.contains_key(&callback_path) {
                     let merged = PublishedBytes {
                         bytes: published_bytes,
@@ -939,6 +992,7 @@ impl AppState {
                     return None;
                 }
                 let inputs = state.snapshot_sync_inputs(&callback_path)?;
+                state.looks_at_the_copy(&callback_path, session.vault);
                 state
                     .syncs_in_flight
                     .insert(callback_path.clone(), QueuedSync::new(session));
@@ -1016,6 +1070,9 @@ impl AppState {
                     }
                     Err(e) if state.was_refused_before(&e, sign_ins) => {
                         state.sync_now_for_path_inner(&callback_path, session, None, cx);
+                    }
+                    Err(ServiceError::MayNotChange(why)) => {
+                        state.is_refused(&callback_path, session, why, cx);
                     }
                     Err(e) => {
                         // A refresh token that died mid-merge must surface as

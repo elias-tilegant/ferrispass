@@ -649,19 +649,11 @@ impl Facts {
             .map(|at| tr!("vault_settings.sync.last", when = self.when(&at)));
         // While it runs, that is just about to change.
         let is_moving = matches!(sync.stage, SyncStage::Connecting | SyncStage::Running);
-        let ahead = (sync.ahead && self.file_is_there && !is_moving)
+        // Who may only read hears that among what helps.
+        let may_only_read = sync.stage == SyncStage::Failed(SyncFailure::MayNotChange);
+        let ahead = (sync.ahead && self.file_is_there && !is_moving && !may_only_read)
             .then(|| tr!("vault_settings.sync.ahead"));
         let not_synced = || tr!("vault_settings.sync.failed");
-        // Somebody else can change that, and then another try works at once.
-        let refused = |what, ask| {
-            let then = tr!("vault_settings.sync.then_again");
-            (
-                not_synced(),
-                Sign::Attention,
-                vec![Some(what), Some(ask), Some(then)],
-                Some(Act::SyncNow),
-            )
-        };
         let decision = || tr!("vault_settings.sync.decision");
         let (name, sign, about, act) = match sync.stage {
             // What FerrisPass has sent waits in iCloud Drive on this Mac. The
@@ -752,7 +744,15 @@ impl Facts {
                     account = account,
                     place = place
                 );
-                refused(what, tr!("connect.no_access.ask"))
+                // Somebody else can change that, and then another try works at once.
+                let ask = tr!("connect.no_access.ask");
+                let then = tr!("vault_settings.sync.then_again");
+                (
+                    not_synced(),
+                    Sign::Attention,
+                    vec![Some(what), Some(ask), Some(then)],
+                    Some(Act::SyncNow),
+                )
             }
             SyncStage::Failed(SyncFailure::MayNotChange) => {
                 let account = display_untrusted(account);
@@ -761,7 +761,12 @@ impl Facts {
                     account = account,
                     place = place
                 );
-                refused(what, tr!("vault_settings.sync.ask_to_edit"))
+                (
+                    not_synced(),
+                    Sign::Attention,
+                    vec![Some(what), Some(tr!("vault_settings.sync.only_here"))],
+                    Some(Act::SyncNow),
+                )
             }
             SyncStage::Failed(SyncFailure::NoRoom) => (
                 not_synced(),
@@ -849,10 +854,7 @@ impl Facts {
                 | SyncStage::Question(_)
                 | SyncStage::Waiting
                 | SyncStage::Failed(
-                    SyncFailure::FileGone
-                        | SyncFailure::NoAccess
-                        | SyncFailure::MayNotChange
-                        | SyncFailure::NoRoom
+                    SyncFailure::FileGone | SyncFailure::NoAccess | SyncFailure::NoRoom
                 )
         );
         let what_follows = match self.often {

@@ -684,6 +684,20 @@ impl AppState {
         merged: DecodedDatabase,
         cx: &mut Context<Self>,
     ) -> bool {
+        // Before it, for a mark that comes back, and after it, for one that goes.
+        self.forget_lost_marks(target, session_id);
+        let is_in_place = self.put_in_place(target, session_id, merged, cx);
+        self.forget_lost_marks(target, session_id);
+        is_in_place
+    }
+
+    fn put_in_place(
+        &mut self,
+        target: &Path,
+        session_id: VaultSessionId,
+        merged: DecodedDatabase,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.active_vault_session_id == Some(session_id) && self.is_active_vault(target) {
             if let VaultStatus::Open { document, .. } = &mut self.vault {
                 document.replace_database(merged);

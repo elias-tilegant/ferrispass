@@ -297,8 +297,8 @@ fn why_it_failed_lasts_as_long_as_the_failure(cx: &mut TestAppContext) {
 }
 
 /// A sync that waits goes on by itself with the next save. One that waits for
-/// an answer in the main window does not, and the page has to say so, also
-/// after another try that failed.
+/// an answer in the main window does not, and the page has to say so. But a try
+/// that failed says why: that is what somebody has to do something about.
 #[gpui::test]
 fn a_sync_that_waits_for_an_answer_is_a_decision(cx: &mut TestAppContext) {
     if !run_in_own_home(
@@ -315,15 +315,12 @@ fn a_sync_that_waits_for_an_answer_is_a_decision(cx: &mut TestAppContext) {
             let open = state.unlocked_vault(&path).expect("unlocked");
             open.sync.expect("it syncs").stage
         };
-        let failed = || SyncStatus::Failed("no network".into());
-        state.apply_sync_status(&path, failed(), cx);
-        assert_eq!(stage(state), SyncStage::Failed(SyncFailure::Other));
         state.apply_sync_status(&path, SyncStatus::Waiting, cx);
         assert_eq!(stage(state), SyncStage::Waiting);
         let vault = OpenVaultId(state.active_vault_session_id.expect("an open vault"));
         state.make_up(vault, MadeUp::new(vec![two_passwords()]));
         assert_eq!(stage(state), SyncStage::Conflict);
-        state.apply_sync_status(&path, failed(), cx);
-        assert_eq!(stage(state), SyncStage::Conflict);
+        state.apply_sync_status(&path, SyncStatus::Failed("no network".into()), cx);
+        assert_eq!(stage(state), SyncStage::Failed(SyncFailure::Other));
     });
 }

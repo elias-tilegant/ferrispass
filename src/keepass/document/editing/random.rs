@@ -25,6 +25,7 @@ use super::*;
 use crate::domain::{CustomField, VaultGroup, VaultSnapshot};
 use crate::keepass::document::clock::{self, stopped::Clock};
 use crate::keepass::document::{DecodedDatabase, EntryField, find_group_id, history_cap};
+use crate::keepass::merge::question::Thing;
 use crate::keepass::merge::{self, Side};
 use crate::keepass::{BroughtBack, history};
 
@@ -618,8 +619,8 @@ pub(super) fn assert_same(one: &Held, other: &Held, what: &str) {
 }
 
 /// A merge of a vault without an edit. What nobody was asked goes to the other
-/// side, and an answer only counts for the entry as it was `asked` about.
-/// `None` if no merge takes the two.
+/// side and does not count as an answer, and one only counts for the entry as
+/// it was `asked` about. `None` if no merge takes the two.
 fn merged_without_a_question(
     vault: &VaultDocument,
     theirs: &Database,
@@ -627,16 +628,17 @@ fn merged_without_a_question(
     asked: &BTreeMap<String, Held>,
 ) -> Option<DecodedDatabase> {
     let report = merge::diff(&vault.database, theirs);
-    let mut picks = picks.clone();
+    let mut answers = picks.answers(&report);
     for conflict in &report.conflicts {
-        let id = conflict.id.clone();
-        let is = vault.held(&id).expect("the entry");
-        if asked.get(&id).is_none_or(|asked| !is.is_same_as(asked)) {
-            picks.entries.remove(&id);
+        let id = &conflict.id;
+        let is = vault.held(id).expect("the entry");
+        let was_asked = asked.get(id).is_some_and(|asked| is.is_same_as(asked));
+        if !was_asked || !picks.entries.contains_key(id) {
+            let id = vault.entry_id(id).expect("the entry");
+            answers.settle(Thing::Entry(id.uuid()), Side::Remote);
         }
-        picks.entries.entry(id).or_insert(Side::Remote);
     }
-    let merged = merge::apply_picks(&vault.database, theirs, &picks, &report);
+    let merged = merge::apply(&vault.database, theirs, &answers, &report);
     let merged = merged.ok()?;
     Some(DecodedDatabase::new(merged, vault.known_icons()))
 }

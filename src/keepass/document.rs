@@ -36,10 +36,13 @@ mod health;
 mod live;
 mod master_key;
 mod open_steps;
+mod own_files;
 mod previous;
 mod versions;
 
 pub(crate) use changed_file::{ChangedFile, Unmergeable};
+#[cfg(test)]
+pub(crate) use clock::stopped::Clock as StoppedClock;
 use editing::Unsaved;
 pub use editing::{Editing, GivenUp};
 pub use entry_edit::{
@@ -55,6 +58,7 @@ pub use health::{
 use live::LiveDatabase;
 pub(crate) use master_key::{KeyNumber, NewKey, is_wrong_key, open_with_one_of};
 use open_steps::OpenSince;
+use own_files::OwnFiles;
 pub use versions::{
     BroughtBack, Costs, Difference, EntryVersion, EntryVersions, FileNames, HistorySeen,
     VersionPart, WholeVersion,
@@ -177,6 +181,9 @@ pub struct VaultDocument {
     /// last saved. Shared with background save payloads so a completed save
     /// advances the baseline before a queued save snapshots again.
     storage: Arc<Mutex<Option<StorageState>>>,
+    /// Shared in the same way.
+    own_files: OwnFiles,
+    look: own_files::Look,
 }
 
 /// When an entry was last changed, when it expires, and how many earlier
@@ -334,6 +341,8 @@ impl VaultDocument {
             open_steps: HashMap::new(),
             unsaved: HashMap::new(),
             storage: Arc::new(Mutex::new(None)),
+            own_files: OwnFiles::default(),
+            look: own_files::Look::default(),
         }
     }
 
@@ -370,6 +379,8 @@ impl VaultDocument {
             in_file: 0,
             open_steps: HashMap::new(),
             unsaved: HashMap::new(),
+            own_files: OwnFiles::opened(&revision),
+            look: own_files::Look::default(),
             storage: Arc::new(Mutex::new(Some(StorageState {
                 path: storage_path,
                 own_revision: revision.clone(),
@@ -564,6 +575,8 @@ impl VaultDocument {
             database_key: self.database_key.clone(),
             key_number: self.key_number,
             must_open: false,
+            as_of: self.own_files.goes_on(),
+            own_files: self.own_files.clone(),
             storage: Arc::clone(&self.storage),
             expected_storage,
             over: None,
@@ -583,6 +596,8 @@ impl VaultDocument {
             database_key: self.database_key.clone(),
             key_number: self.key_number,
             must_open: false,
+            as_of: self.own_files.goes_on(),
+            own_files: self.own_files.clone(),
             storage: Arc::clone(&self.storage),
             expected_storage,
             over: None,
@@ -1289,6 +1304,7 @@ impl VaultDocument {
         }
         self.follow_the_entries();
         self.database.is_seen();
+        self.own_files.goes_on();
         self.generation = self.next_generation();
         self.last_generation = self.generation;
         self.snapshot = Arc::new(snapshot_with_icons(&self.database, &mut self.icons));
@@ -1805,6 +1821,9 @@ pub struct SavePayload {
     key_number: KeyNumber,
     /// Whether the written file is opened once before it takes its place.
     must_open: bool,
+    /// When the vault was as `database` has it.
+    as_of: own_files::AsOf,
+    own_files: OwnFiles,
     storage: Arc<Mutex<Option<StorageState>>>,
     expected_storage: Option<StorageState>,
     /// The bytes of another program that `database` was merged with. They are
@@ -2036,6 +2055,8 @@ impl SavePayload {
         // return a receipt that distinguishes full durability from a failed
         // directory fsync.
         abort.mark_published();
+        self.own_files
+            .add(&new_revision, self.as_of, self.over.is_some());
         *storage = Some(StorageState {
             path: write_path.clone(),
             own_revision: new_revision.clone(),

@@ -89,6 +89,10 @@ impl AppState {
     /// silently if the group has vanished mid-flight (rare race when
     /// the user clicks while a sync overwrites the tree).
     pub fn toggle_group_expanded(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        let VaultStatus::Open { path, .. } = &self.vault else {
+            return;
+        };
+        let sent = self.sent_but_for_folders(path);
         let VaultStatus::Open { document, .. } = &mut self.vault else {
             return;
         };
@@ -97,8 +101,62 @@ impl AppState {
         };
         let new_value = !group.is_expanded;
         if document.set_group_expanded(group_id, new_value).is_ok() {
+            if let Some(sent) = sent
+                && let Some(vault) = self.active_vault_session_id
+            {
+                let moved = (document.generation(), sent);
+                self.only_folders_moved.insert(vault, moved);
+            }
             cx.notify();
             self.save_async_local_only(cx);
+        }
+    }
+
+    /// The revision that was sent last, if nothing has changed in the vault since
+    /// but which folders are open. A revision names what is in a file, so it does not
+    /// matter which place has it.
+    pub(super) fn sent_but_for_folders(&self, target: &Path) -> Option<String> {
+        let vault = self.vault_session_id_for(target)?;
+        let document = self.document_for_session(target, vault)?;
+        let config = match self.snapshot_sync_inputs(target) {
+            Some((config, _)) => config,
+            // The sign-in is still being restored.
+            None => crate::sync::config::load_unlocked(target).ok()??,
+        };
+        let now = (document.generation(), config.uploaded_local_revision?);
+        let is_sent = self.only_folders_moved.get(&vault) == Some(&now)
+            || (document.is_in_file() && document.is_the_file(&now.1));
+        is_sent.then_some(now.1)
+    }
+
+    /// The file of the vault counts as sent if it is what was sent last but for the
+    /// folders. Otherwise the next interval would send the whole file for that. Asked
+    /// after a save, and once the sync is there, which can be later.
+    pub(super) fn note_moved_folders(&mut self, target: &Path, vault: VaultSessionId) {
+        let Some(document) = self.document_for_session(target, vault) else {
+            return;
+        };
+        let now = document.generation();
+        let moved = self.only_folders_moved.get(&vault).cloned();
+        let moved = moved.filter(|(moved, _)| *moved == now);
+        let here = self.revision_of_the_vault(target, vault);
+        let Some(((_, sent), here)) = moved.zip(here) else {
+            return;
+        };
+        let Some(session) = self.sync_session_for(target) else {
+            return;
+        };
+        let mut updated = None;
+        self.with_sync_binding_mut_for_session(target, session, |binding| {
+            let now = &mut binding.config.uploaded_local_revision;
+            if now.as_ref() == Some(&sent) {
+                *now = Some(here);
+                updated = Some(binding.config.clone());
+            }
+        });
+        if let Some(config) = updated {
+            // Best effort: otherwise it goes up once.
+            let _ = crate::sync::config::save(&config);
         }
     }
 

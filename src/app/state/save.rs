@@ -156,7 +156,8 @@ impl AppState {
     }
 
     /// Saves a vault that has taken in what another program wrote to its
-    /// file, and replaces exactly that.
+    /// file, and replaces exactly that. The copy in the cloud has never heard of
+    /// it.
     pub(super) fn request_save_over(
         &mut self,
         target: PathBuf,
@@ -165,6 +166,9 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         forget_the_warning_before_quitting();
+        if let Some(document) = self.document_for_session(&target, session_id) {
+            document.has_something_from_elsewhere();
+        }
         self.start_writing(target, session_id, true, Some(file), cx);
     }
 
@@ -301,6 +305,7 @@ impl AppState {
                     );
                 } else if durable {
                     state.note_saved_state(session_id, generation);
+                    state.note_moved_folders(&target, session_id);
                     if state.save_worked(session_id) {
                         // Also for a vault nobody looks at.
                         cx.notify();

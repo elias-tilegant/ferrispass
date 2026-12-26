@@ -338,12 +338,24 @@ pub(crate) mod fake {
         pub url: String,
         pub headers: reqwest::header::HeaderMap,
         pub body: String,
+        /// The same for a file, which is no text.
+        pub bytes: Vec<u8>,
     }
 
     type Server = Box<dyn FnMut(&Asked) -> (u16, String)>;
 
     thread_local! {
         static SERVER: RefCell<Option<Server>> = const { RefCell::new(None) };
+        static FILE: RefCell<Option<(Vec<u8>, String)>> = const { RefCell::new(None) };
+    }
+
+    /// The server answers the download it is asked for with this file and its eTag.
+    pub fn send_file(bytes: Vec<u8>, etag: &str) {
+        FILE.set(Some((bytes, etag.to_owned())));
+    }
+
+    pub fn take_file() -> Option<(Vec<u8>, String)> {
+        FILE.take()
     }
 
     /// The server answers as long as its test keeps this. A thread runs one
@@ -387,6 +399,7 @@ pub(crate) mod fake {
             url: request.url().to_string(),
             headers: request.headers().clone(),
             body: String::from_utf8_lossy(body.unwrap_or_default()).into_owned(),
+            bytes: body.unwrap_or_default().to_vec(),
         };
         let (status, body) = SERVER.with_borrow_mut(|server| {
             let server = server.as_mut().expect("a test must not reach the network");

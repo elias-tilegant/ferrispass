@@ -174,10 +174,10 @@ impl Visitor {
                     vault,
                     id: id.into(),
                 };
-                known.push(Known {
-                    key,
-                    invented: invented.clone(),
-                });
+                let mut invented = invented.clone();
+                // Among others a mark in the vault hides nothing.
+                invented.hidden &= !shared;
+                known.push(Known { key, invented });
             }
             paths.push(path);
         }

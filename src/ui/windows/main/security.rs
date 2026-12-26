@@ -472,7 +472,7 @@ impl MainView {
         match action {
             LeavingAction::ChangeTeamPassword => settings::open(Some(Place::Vault(path)), cx),
             // Not offered while the address of the file is not known.
-            LeavingAction::OpenInSharePoint => {}
+            LeavingAction::OpenInBrowser => {}
         }
     }
 }

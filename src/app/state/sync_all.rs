@@ -133,15 +133,12 @@ impl AppState {
     /// Whether the sync of the vault at `path`, which stands at `status`, goes
     /// on only once somebody has answered, be it about the cloud copy or about
     /// the file. A save asks about the file, and the last sync can have worked
-    /// before that. A try that failed, as one without a network does, takes no
-    /// question away.
+    /// before that. One that failed is not held: it is tried again, and until
+    /// then it says why it failed.
     pub(super) fn sync_waits_for_answers(&self, path: &Path, status: &SyncStatus) -> bool {
         let is_over = matches!(
             status,
-            SyncStatus::Idle
-                | SyncStatus::Synced { .. }
-                | SyncStatus::Waiting
-                | SyncStatus::Failed(_)
+            SyncStatus::Idle | SyncStatus::Synced { .. } | SyncStatus::Waiting
         );
         is_over && self.has_to_decide(path)
     }
@@ -534,25 +531,40 @@ mod tests {
         state.wait_for_answers_for_test(path, cx);
     }
 
-    fn asks_and_then_fails(state: &mut AppState, path: &Path, cx: &mut Context<AppState>) {
-        asks_about_a_password(state, path, cx);
-        state.apply_sync_status(path, SyncStatus::Failed("no network".into()), cx);
-    }
-
     /// Without the answers a push would only meet the same questions again, and
     /// without a network a vault that waits would be one that failed.
     #[gpui::test]
     fn a_vault_in_view_that_asks_something_is_not_pushed(cx: &mut TestAppContext) {
-        let asks: [Ask; 2] = [asks_about_a_password, asks_and_then_fails];
-        for ask in asks {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            open(state, "one");
+            state.sync_for_test(&path("one"), SyncStatus::Idle, cx);
+            asks_about_a_password(state, &path("one"), cx);
+            assert_eq!(state.sync_overview().trouble, Some(SyncTrouble::Waits));
+            assert_eq!(state.sync_every_vault_now(cx), SyncNeeds::Window);
+            assert!(matches!(status_of(state, "one"), SyncStatus::Waiting));
+            assert!(state.has_to_decide(&path("one")));
+        });
+    }
+
+    /// A sync that failed is tried again, in view or not. The row says why it
+    /// failed, and what helps, and an open question does not change that.
+    #[gpui::test]
+    fn a_failed_sync_is_tried_again_beside_a_question(cx: &mut TestAppContext) {
+        for is_in_view in [true, false] {
             let state = cx.new(|_| AppState::default());
             state.update(cx, |state, cx| {
                 open(state, "one");
                 state.sync_for_test(&path("one"), SyncStatus::Idle, cx);
-                ask(state, &path("one"), cx);
-                assert_eq!(state.sync_overview().trouble, Some(SyncTrouble::Waits));
-                assert_eq!(state.sync_every_vault_now(cx), SyncNeeds::Window);
-                assert!(!matches!(status_of(state, "one"), SyncStatus::Syncing));
+                asks_about_a_password(state, &path("one"), cx);
+                let failed = SyncStatus::Failed("no network".into());
+                state.apply_sync_status(&path("one"), failed, cx);
+                if !is_in_view {
+                    state.park_active();
+                }
+                assert_eq!(state.sync_overview().trouble, Some(SyncTrouble::Failed));
+                assert_eq!(state.sync_every_vault_now(cx), SyncNeeds::Nothing);
+                assert!(matches!(status_of(state, "one"), SyncStatus::Syncing));
                 assert!(state.has_to_decide(&path("one")));
             });
         }
@@ -562,11 +574,7 @@ mod tests {
     /// would only meet the same question again.
     #[gpui::test]
     fn a_parked_vault_with_a_question_waits_and_is_not_pushed(cx: &mut TestAppContext) {
-        let questions: [Ask; 3] = [
-            asks_about_a_password,
-            AppState::ask_about_cost_for_test,
-            asks_and_then_fails,
-        ];
+        let questions: [Ask; 2] = [asks_about_a_password, AppState::ask_about_cost_for_test];
         let waits = |state: &AppState| !matches!(status_of(state, "one"), SyncStatus::Syncing);
         for ask in questions {
             let state = cx.new(|_| AppState::default());

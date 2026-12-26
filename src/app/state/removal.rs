@@ -303,6 +303,7 @@ impl AppState {
         let was_in_front = self.is_active_vault(target);
         if let Some(session) = self.vault_session_id_for(target) {
             self.decisions.forget_vault(session);
+            self.only_folders_moved.remove(&session);
             let session = read::VaultSession(Some(session));
             self.confirmed.forget_vault(session);
         }
@@ -311,6 +312,9 @@ impl AppState {
         }
         self.parked_order.retain(|path| path != target);
         self.merged_files.retain(|path| path != target);
+        self.may_only_read.remove(target);
+        self.who_gets_to_it.remove(target);
+        self.gone_once.remove(target);
         if self.parked.remove(target).is_some() {
             self.rotate_auto_type_context();
         }

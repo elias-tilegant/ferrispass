@@ -173,7 +173,7 @@ impl AppState {
         let answers = Answers::default();
         match apply(document.database(), file.database(), &answers, &report) {
             Ok(merged) => {
-                self.nobody_asks(merge.vault, false, cx);
+                self.a_merge_settles_it(merge.vault, false, cx);
                 self.write_over_the_file(merge, &file, merged, base_generation, cx);
             }
             Err(error) => self.merge_is_blocked(merge, &error, cx),
@@ -314,6 +314,7 @@ impl AppState {
         let save = MergeSave {
             target: merge.target.clone(),
             vault: merge.vault,
+            with_the_cloud: false,
             base_generation,
             sync_after: merge.sync_after,
             // It is merged again with the next try.

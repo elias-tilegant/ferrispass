@@ -46,6 +46,17 @@ A sentence that is not true is not there. `Facts` has only what is so: whether t
 
 Every vault counts as somebody's own. The name and color of a vault, and one that is shared, have no place in the model yet.
 
+## An account that may only read
+
+Somebody can share a vault for reading only. After an upload that was refused for the permission, FerrisPass goes on fetching: every interval asks whether the file has changed, and what others changed is merged in. What was changed here stays on this Mac, and the row says so. Whoever changes nothing never sends the file, so they never hear of the permission.
+
+- The file goes up again only when somebody causes it: a save, "Sync now", a new sign-in, or the first sync after an unlock. Once the permission is there, that upload takes everything along.
+- Whether there is something to send is held in one place, as for every other vault: `local_is_ahead_of_the_cloud` compares the file with the one that was sent last. `src/app/state/may_only_read.rs` only remembers that an upload was refused, until somebody causes the next one or the vault is locked.
+- After a merge the question is whether the merged vault has anything the file there does not (`has_something_new_for`). If somebody puts an older copy there, this Mac can be the last one with the newer entries, and keeps them. This is the same for every account.
+- Which folders are open is no change. It stays in the file, but sends nothing by itself.
+- One known case says too much. Another program that keeps no earlier versions changes an entry, and the disk of this Mac is full when that comes in. The next try takes the version from before, which is still in the vault here, for something of this Mac. With an account that may write this costs one upload. With one that may only read, the row says that changes stay on this Mac, although nobody has made any.
+- A look in the background that is refused is shown like a sync somebody asked for, and goes away with the next look that works. A file that is not there is shown at the second look in a row, because OneDrive says that for a moment while somebody replaces it.
+
 ## What the design has and this has not
 
 - "Choose again" for a copy that is gone: there is no single step for it. The row says to disconnect and set up again, and has the button for the first.
@@ -67,4 +78,6 @@ Every vault counts as somebody's own. The name and color of a vault, and one tha
 10. Sync a vault with an account that may only read its file: the row says that the account isn’t allowed to change it. Microsoft documents the codes of its errors, but not which one an upload gets.
 11. The same with a full OneDrive, and with a full site in SharePoint: the row says that it is full.
 12. Save a vault in iCloud Drive while the storage of the account is full: some time later the row says that there is no space left. With more space it goes back to normal by itself. The page opens as fast as with any other vault.
-13. Open a vault from the folder of Dropbox, of Google Drive and of the OneDrive app: the row names the program and offers no sync.
+13. The same account as in 10, with a second Mac that may write: a change there arrives here at the next interval, and one made here stays. Then allow the account to edit the file and choose "Sync now": the change arrives there.
+14. Take the account the access to the file and wait one interval: the row says that it cannot get to the file. Give it back: the row is up to date again after the next one.
+15. Open a vault from the folder of Dropbox, of Google Drive and of the OneDrive app: the row names the program and offers no sync.

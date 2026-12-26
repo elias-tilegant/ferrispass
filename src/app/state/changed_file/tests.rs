@@ -24,11 +24,14 @@ use crate::keepass::{EntryField, KeePassRepository};
 use crate::ui::windows::panel::tests::run_in_own_home;
 
 mod answer;
+mod given_up;
 mod icons;
 mod in_the_window;
 #[cfg(target_os = "macos")]
 mod interrupted;
 mod new_password;
+#[cfg(target_os = "macos")]
+mod since_the_last_sync;
 mod while_it_settles;
 
 const PASSWORD: &str = "pw";

@@ -56,6 +56,11 @@ impl AppState {
         sync_config::save_unlocked(&config(path, SyncProvider::SharePoint)).expect("saved");
     }
 
+    /// The same for one that somebody has in their OneDrive.
+    pub(crate) fn share_in_onedrive_for_test(path: &Path) {
+        sync_config::save_unlocked(&in_onedrive(path)).expect("saved");
+    }
+
     /// The vault at `path` does not come from SharePoint any more.
     pub(crate) fn share_no_more_for_test(path: &Path) {
         sync_config::delete(path).expect("deleted");
@@ -135,6 +140,16 @@ fn config(path: &Path, provider: SyncProvider) -> SyncConfig {
         authenticated_at: None,
         remote_bookmark: None,
         uploaded_local_revision: None,
+        last_exchange: Default::default(),
+        only_mine: false,
+    }
+}
+
+fn in_onedrive(path: &Path) -> SyncConfig {
+    let address = "https://nordhafen-my.sharepoint.com/personal/n_weiss/Documents/Team.kdbx";
+    SyncConfig {
+        remote_url: address.into(),
+        ..config(path, SyncProvider::SharePoint)
     }
 }
 
@@ -518,6 +533,30 @@ fn the_settings_on_disk_say_whether_a_vault_is_shared() {
     assert!(!opened().is_shared(&path));
 }
 
+/// Whoever shares a file out of their OneDrive may never have heard of SharePoint.
+#[test]
+fn it_is_known_where_others_get_to_the_file() {
+    let path = vault("shared-where");
+    let mut state = AppState::default();
+    open(&mut state, &path, &[]);
+    assert_eq!(state.shared_in(&path), None);
+    AppState::share_for_test(&path);
+    assert_eq!(state.shared_in(&path), Some(CloudPlace::SharePoint));
+    let before = state.health_stamp();
+    AppState::share_in_onedrive_for_test(&path);
+    assert_eq!(state.shared_in(&path), Some(CloudPlace::OneDrive));
+    assert!(state.health_stamp() != before, "the page says it");
+    // With the connection there, and of a vault nobody else gets to.
+    connect(&mut state, &path, SyncProvider::SharePoint);
+    assert_eq!(state.shared_in(&path), Some(CloudPlace::SharePoint));
+    let binding = state.sync.as_mut().expect("connected");
+    binding.config = in_onedrive(&path);
+    assert_eq!(state.shared_in(&path), Some(CloudPlace::OneDrive));
+    let binding = state.sync.as_mut().expect("connected");
+    binding.config.only_mine = true;
+    assert_eq!(state.shared_in(&path), None);
+}
+
 /// The window asks for the stamp with every change of the state. What it needs
 /// from the disk is read once, and again when this app has written it.
 #[test]
@@ -639,10 +678,10 @@ fn a_notice_is_hidden_in_the_vault_or_on_this_mac(cx: &mut TestAppContext) {
     }
 }
 
-/// Somebody else has hidden it in the shared vault. Showing it here changes
-/// nothing for them.
+/// Somebody has marked it in the shared vault, or before it was shared. That
+/// decides nothing for the others.
 #[gpui::test]
-fn what_others_hid_in_a_shared_vault_can_be_shown_here(cx: &mut TestAppContext) {
+fn what_others_hid_in_a_shared_vault_is_shown_here(cx: &mut TestAppContext) {
     let path = vault("hidden-by-others");
     let state = cx.new(|_| {
         let mut state = AppState::default();
@@ -654,12 +693,15 @@ fn what_others_hid_in_a_shared_vault_can_be_shown_here(cx: &mut TestAppContext) 
         let one = key(state, "One");
         let document = state.document_for_test();
         document.set_left_out(&one.id, true).expect("left out");
+        assert_eq!(titles(state, |entry| entry.hidden), [""; 0]);
+        state.hide_notice(&one, true, cx).expect("hidden here");
         assert_eq!(titles(state, |entry| entry.hidden), ["One"]);
         state.hide_notice(&one, false, cx).expect("shown");
         assert_eq!(titles(state, |entry| entry.hidden), [""; 0]);
         assert_eq!(titles(state, |entry| entry.held.left_out()), ["One"]);
-        state.hide_notice(&one, true, cx).expect("hidden again");
-        assert_eq!(notes::load(&path).expect("notes"), VaultNotes::default());
+        // Also if nobody else gets to the vault one day, and the mark counts.
+        let kept = notes::load(&path).expect("notes");
+        assert_eq!(kept.hidden.get(&*one.id), Some(&false));
         // Not for an entry or a vault that is gone.
         let gone = EntryInVault {
             id: "gone".into(),

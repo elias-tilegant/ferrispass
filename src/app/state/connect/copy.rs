@@ -258,7 +258,8 @@ impl AppState {
         let is_wanted = matches!(copy.step, Step::Making);
         cx.notify();
         match made {
-            Ok(Some((binding, key))) if is_wanted => {
+            Ok(Some((mut binding, key))) if is_wanted => {
+                self.note_the_first_exchange(&vault, session, &mut binding);
                 self.tie_to_the_copy(number, &vault, binding, cx);
                 self.the_cloud_has(&vault, session, key);
                 match self.is_tied_to_the_new(number) {
@@ -296,6 +297,26 @@ impl AppState {
                     false => Copied::Nothing,
                 }
             }
+        }
+    }
+
+    /// The copy was made of a file of this vault, and only the vault knows what
+    /// it was like then.
+    fn note_the_first_exchange(
+        &self,
+        vault: &Path,
+        session: VaultSessionId,
+        binding: &mut SyncBinding,
+    ) {
+        let document = self.document_for_session(vault, session);
+        let file = binding.config.uploaded_local_revision.as_deref();
+        let at = document
+            .zip(file)
+            .and_then(|(document, file)| document.time_of_file(file));
+        if at.is_some() {
+            binding.config.last_exchange = LastExchange::at(at);
+            // Best effort: without it more is asked.
+            let _ = crate::sync::config::save(&binding.config);
         }
     }
 

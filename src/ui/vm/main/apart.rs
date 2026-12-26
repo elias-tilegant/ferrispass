@@ -49,7 +49,7 @@ use crate::ui::vm::security::{
 /// know where the file is in the browser. A new password for the vault is on
 /// its page in the settings.
 const ABILITIES: Abilities = Abilities {
-    open_in_sharepoint: false,
+    open_in_browser: false,
     change_team_password: true,
 };
 
