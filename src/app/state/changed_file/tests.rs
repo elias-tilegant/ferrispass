@@ -30,6 +30,7 @@ mod in_the_window;
 #[cfg(target_os = "macos")]
 mod interrupted;
 mod new_password;
+mod while_it_settles;
 
 const PASSWORD: &str = "pw";
 

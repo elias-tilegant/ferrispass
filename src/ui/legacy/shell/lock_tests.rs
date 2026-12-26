@@ -9,10 +9,11 @@ use crate::app::services::{activity, menubar};
 use crate::app::{SaveStatus, VaultStatus};
 use crate::clipboard::fake::FakePasteboard;
 use crate::domain::{VaultGroup, VaultSnapshot};
-use crate::keepass::VaultDocument;
+use crate::keepass::{SaveTrouble, VaultDocument};
 use crate::launch::{LaunchHandle, TempLaunchFile};
 use crate::platform::key_repeat;
 use crate::platform::secure_input::fake::{Fake, FakeApi};
+use crate::ui::vm::lock_waits::{Stage, Way};
 use crate::ui::vm::switcher::Stop;
 use crate::ui::windows::panel::{
     self,
@@ -793,6 +794,42 @@ fn a_waiting_lock_over_one_vault_says_its_name_once(cx: &mut TestAppContext) {
     let screen = screen.expect("the lock waits");
     assert_eq!(screen.names().expect("a vault").0, "Work");
     assert_eq!(screen.whose("No room.".into()), "No room.");
+}
+
+/// Both sides have changed the same thing, and a save looks at it once more.
+/// Perhaps nothing is left to choose, so the screen only says that it saves.
+/// What was changed can still be given up: this is no save that takes long.
+#[gpui::test]
+fn a_waiting_lock_speaks_of_two_versions_after_its_save(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    app.state.update(cx, |state, _| state.ask_in_the_window());
+    app.unlock(cx);
+    lock_over_a_save_that_fails(&app, cx);
+    let both_changed = SaveTrouble::BothChanged;
+    app.state.update(cx, |state, cx| {
+        state.pretend_the_reason_is(both_changed, cx)
+    });
+    let facts = |cx: &mut TestAppContext| {
+        let screen = shell(main, cx, |shell, _, cx| shell.waiting_lock(cx));
+        screen.expect("the lock waits").facts
+    };
+    let has_ended = facts(cx);
+    assert_eq!(has_ended.trouble, Some(both_changed));
+    assert!(matches!(
+        has_ended.stage(),
+        Stage::Failed {
+            way: Way::Unlock,
+            ..
+        }
+    ));
+
+    app.state.update(cx, |state, cx| state.save_on_request(cx));
+    let runs = facts(cx);
+    assert_eq!(runs.stage(), Stage::Saving { slow: None });
+    assert!(runs.offers_to_discard());
+    cx.run_until_parked();
+    assert!(matches!(facts(cx).stage(), Stage::Failed { .. }));
 }
 
 /// A Return that is still held from somewhere else presses no button of the

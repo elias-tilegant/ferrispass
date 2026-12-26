@@ -431,19 +431,31 @@ impl AppState {
     fn phase_of(&self, vault: VaultSessionId, held: &Held) -> Phase {
         match held.way {
             Way::Asking => Phase::Asking,
-            Way::InTheVault(_) => match self.trouble_of(vault) {
-                // That was the save which met the question.
-                None | Some(SaveTrouble::BothChanged) => Phase::Saving,
+            Way::InTheVault(_) => match self.trouble_to_say(vault) {
+                None => Phase::Saving,
                 Some(trouble) => Phase::Failed(trouble),
             },
         }
     }
 
-    /// Whether the vault has its answers and they are on their way into the
-    /// file. That can be an answer that waited, and no question is left.
+    /// Whether what kept this vault out of its file is settled: it has its
+    /// answers, or nobody is asked any more and a save puts both together. The
+    /// old window asks in its own way, and always has something to choose.
+    pub(super) fn nothing_to_choose(&self, vault: VaultSessionId) -> bool {
+        match self.decisions.held.get(&vault) {
+            Some(held) => held.way != Way::Asking,
+            None => self.asks_in_the_window() && self.save_queue_contains_session(vault),
+        }
+    }
+
+    /// Whether what both sides have changed is settled and on its way into the
+    /// file: with answers, also one that waited while no question is left, or
+    /// because nothing has to be asked any more.
     pub fn saves_the_answers(&self, vault: OpenVaultId) -> bool {
-        let held = self.decisions.held.get(&vault.0);
-        held.is_some_and(|held| self.phase_of(vault.0, held) == Phase::Saving)
+        match self.decisions.held.get(&vault.0) {
+            Some(held) => self.phase_of(vault.0, held) == Phase::Saving,
+            None => self.trouble_of(vault.0).is_some() && self.trouble_to_say(vault.0).is_none(),
+        }
     }
 
     /// Whether somebody is asked about this entry, answered or not.

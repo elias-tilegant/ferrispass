@@ -234,6 +234,12 @@ impl AppState {
         }
     }
 
+    /// Why an earlier save of this editor's vault failed, as far as that is
+    /// still worth a word while the next one runs.
+    pub fn trouble_for_editor(&self, editor: &EditSession) -> Option<SaveTrouble> {
+        self.trouble_to_say(editor.vault())
+    }
+
     /// Whether a save is running while the entry has an edit that the file
     /// lacks, whoever has made it. If something was saved on top of it now, or
     /// took it back, the file could get it all the same.

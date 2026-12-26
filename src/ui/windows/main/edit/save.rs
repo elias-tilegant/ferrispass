@@ -421,7 +421,11 @@ impl MainView {
             editor.touched = true;
         }
         match editor.state {
-            EditorState::OnItsWay => {}
+            // Nothing may be left to choose by now, and then the line over the
+            // fields does not ask for it.
+            EditorState::OnItsWay => {
+                editor.told = editor.told.and(state.trouble_for_editor(&editor.session));
+            }
             // The view hears of the lock as well and forgets everything. This
             // is for a vault that went without one.
             EditorState::Locked => self.close_editor(window, cx),
