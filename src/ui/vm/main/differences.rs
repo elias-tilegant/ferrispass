@@ -63,6 +63,8 @@ pub(super) struct Mark {
     phase: Phase,
     /// It has failed, and is tried once more.
     trying: bool,
+    /// Others see the vault too. Microsoft can answer that while the page is there.
+    is_shared: bool,
     /// The account may only read, so nobody else gets the answers.
     stays_here: bool,
 }
@@ -83,6 +85,7 @@ impl Mark {
             stamp: all.stamp(),
             phase,
             trying: is_saving && matches!(phase, Phase::Failed(_)),
+            is_shared: vault.is_some_and(|vault| state.is_shared(vault.path())),
             stays_here: vault.is_some_and(|vault| state.stays_on_this_mac(vault.path())),
         }
     }
