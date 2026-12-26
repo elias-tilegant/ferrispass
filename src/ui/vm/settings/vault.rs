@@ -276,6 +276,15 @@ pub struct Question {
     pub verb: SharedString,
 }
 
+/// When a sync goes on that somebody else has asked to wait. FerrisPass looks
+/// after every unlocked vault, unless that is off.
+pub fn after_a_pause(by_itself: bool) -> SharedString {
+    match by_itself {
+        true => tr!("connect.late.by_itself"),
+        false => tr!("vault_settings.sync.again_later"),
+    }
+}
+
 /// Whether to accept that the copy takes longer to unlock. The safe answer is
 /// the prominent one: `AppState::put_off_cost`, and the other one
 /// `AppState::accept_cost`.
@@ -443,12 +452,17 @@ impl Facts {
         place.map(|place| self.place_name(place))
     }
 
-    /// The copy, unless it has a password of its own. That one got it on
-    /// another device, and the next sync does not change it.
+    /// The copy, unless the next sync leaves it as it is: it got a password of
+    /// its own on another device, nobody can read it, or it is no copy of this
+    /// vault.
     fn copy_that_follows(&self) -> Option<&'static str> {
-        let own = SyncStage::Question(SyncQuestion::OtherPassword);
-        let has_its_own = self.sync().is_some_and(|sync| sync.stage == own);
-        self.copy().filter(|_| !has_its_own)
+        let stays = [
+            SyncStage::Question(SyncQuestion::OtherPassword),
+            SyncStage::Failed(SyncFailure::CopyUnreadable),
+            SyncStage::Failed(SyncFailure::CannotMerge),
+        ];
+        let stays = self.sync().is_some_and(|sync| stays.contains(&sync.stage));
+        self.copy().filter(|_| !stays)
     }
 
     /// What is left once FerrisPass lets go of the vault.
@@ -643,7 +657,8 @@ impl Facts {
                 account = display_untrusted(account),
             ),
         };
-        let place = self.place_name(*place);
+        let provider = *place;
+        let place = self.place_name(provider);
         let last = sync
             .last
             .map(|at| tr!("vault_settings.sync.last", when = self.when(&at)));
@@ -653,6 +668,9 @@ impl Facts {
         let may_only_read = sync.stage == SyncStage::Failed(SyncFailure::MayNotChange);
         let ahead = (sync.ahead && self.file_is_there && !is_moving && !may_only_read)
             .then(|| tr!("vault_settings.sync.ahead"));
+        let is_saved =
+            self.file_is_there && self.open.as_ref().is_some_and(|open| !open.save_failed);
+        let exactly = (sync.exactly.as_ref()).map(|error| tr!("save.exactly", error = error));
         let not_synced = || tr!("vault_settings.sync.failed");
         let decision = || tr!("vault_settings.sync.decision");
         let (name, sign, about, act) = match sync.stage {
@@ -777,6 +795,42 @@ impl Facts {
                 ],
                 Some(Act::SyncNow),
             ),
+            SyncStage::Failed(SyncFailure::Paused) => {
+                let by_itself = self.often.is_some();
+                (
+                    not_synced(),
+                    Sign::None,
+                    vec![
+                        Some(tr!("vault_settings.sync.paused", place = place)),
+                        is_saved.then(|| tr!("vault_settings.sync.saved_here")),
+                        Some(after_a_pause(by_itself)),
+                    ],
+                    (!by_itself).then_some(Act::SyncNow),
+                )
+            }
+            SyncStage::Failed(SyncFailure::CopyUnreadable) => (
+                not_synced(),
+                Sign::Attention,
+                vec![
+                    Some(tr!("vault_settings.sync.copy_unreadable", place = place)),
+                    is_saved.then(|| tr!("vault_settings.sync.not_affected")),
+                    self.instead_of_the_copy(provider),
+                ],
+                Some(Act::SyncNow),
+            ),
+            // An earlier version of the file is not the way on: whoever shares it
+            // can have put another vault there on purpose. Once they have put it
+            // right, somebody has to try again.
+            SyncStage::Failed(SyncFailure::CannotMerge) => (
+                not_synced(),
+                Sign::Attention,
+                vec![
+                    Some(tr!("vault_settings.sync.cannot_merge", place = place)),
+                    Some(tr!("vault_settings.sync.right_file")),
+                    Some(tr!("vault_settings.sync.or_disconnect")),
+                ],
+                Some(Act::SyncNow),
+            ),
             SyncStage::Failed(SyncFailure::Other) => (
                 not_synced(),
                 Sign::Attention,
@@ -787,7 +841,7 @@ impl Facts {
         let acts: Vec<Act> = [Act::Disconnect].into_iter().chain(act).collect();
         Row::new(name, &acts)
             .sign(sign)
-            .about(about.into_iter().chain([ahead]).flatten())
+            .about(about.into_iter().chain([ahead, exactly]).flatten())
     }
 
     /// Both had the same, the last time FerrisPass looked. How good that is
@@ -835,6 +889,23 @@ impl Facts {
         [copy].into_iter().chain(way_on).map(Some).collect()
     }
 
+    /// What helps when nobody can read the copy, and never something that puts
+    /// another file in its place unseen. OneDrive and SharePoint keep what the
+    /// file was before. iCloud Drive does not, but a second copy leaves this one
+    /// alone.
+    fn instead_of_the_copy(&self, place: SyncProvider) -> Option<SharedString> {
+        match place {
+            SyncProvider::SharePoint => {
+                let place = self.place_name(place);
+                Some(tr!("vault_settings.sync.earlier_version", place = place))
+            }
+            // Without the file on this Mac there is nothing to copy.
+            SyncProvider::ICloudDrive => {
+                (self.file_is_there).then(|| tr!("vault_settings.sync.second_copy"))
+            }
+        }
+    }
+
     fn often(&self, place: SyncProvider, stage: SyncStage) -> Often {
         let mut offered = OFTEN.to_vec();
         if !offered.contains(&self.often) {
@@ -854,7 +925,11 @@ impl Facts {
                 | SyncStage::Question(_)
                 | SyncStage::Waiting
                 | SyncStage::Failed(
-                    SyncFailure::FileGone | SyncFailure::NoAccess | SyncFailure::NoRoom
+                    SyncFailure::FileGone
+                        | SyncFailure::NoAccess
+                        | SyncFailure::NoRoom
+                        | SyncFailure::CopyUnreadable
+                        | SyncFailure::CannotMerge
                 )
         );
         let what_follows = match self.often {

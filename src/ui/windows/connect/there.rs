@@ -261,7 +261,7 @@ impl ConnectView {
     }
 
     /// What the page of the file there has to know beside its steps.
-    pub(super) fn about_the_file(&self, cx: &gpui::App) -> vm::there::Shown {
+    pub(super) fn about_the_file(&self, by_itself: bool, cx: &gpui::App) -> vm::there::Shown {
         let Steps::There {
             there,
             copy,
@@ -292,6 +292,7 @@ impl ConnectView {
             place,
             is_on_a_site,
             belongs_to,
+            by_itself,
         }
     }
 }

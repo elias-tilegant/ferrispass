@@ -111,7 +111,10 @@ const MANY: [(Rare, u64); 15] = [
     (Rare::WrongClock, 10),
     (Rare::AskedByWrongClock, 41),
     (Rare::LostInOneSecond, 7),
-    (Rare::GoneInOneSecond, 2),
+    // 2 as long as nobody looked at what lay in the trash when it went. In 12051
+    // it did: a tag on the Mac that deletes the entry, and a PIN in the other
+    // program in the same second.
+    (Rare::GoneInOneSecond, 3),
     (Rare::NewTime, 85),
     (Rare::BroughtBack, 14),
     (Rare::OneSecond, 31),
@@ -121,8 +124,11 @@ const MANY: [(Rare, u64); 15] = [
     (Rare::NeverAtRest, 8),
     // 938 while a deletion did not tell a move from a change of the same second.
     // In 4681 a password went without a word by that. Now somebody is asked, the
-    // entry stays, and later in the story a note of it goes by its time.
-    (Rare::NoteByTime, 939),
+    // entry stays, and later in the story a note of it goes by its time. 939
+    // while a deletion took a password along that it had never heard of. In 8697
+    // the entry stays for that, with the same end. In 11564 another one stays,
+    // and the story goes on in another way.
+    (Rare::NoteByTime, 941),
     (Rare::InTheTrash, 877),
     (Rare::PushedOut, 2),
     // Each of them loses a password, and the vault keeps two versions at most.

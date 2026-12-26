@@ -218,7 +218,3 @@ While no entry is shown, the menu bar offers none of this, and the keys do nothi
 - a search through all unlocked vaults at once
 - which vault belongs to a team: every vault has the ring of one's own
 - importing from another program
-
-German is off until everything is translated. What a person can still see in English:
-
-- what some actions say when they fail (`src/app/state/`, `src/biometric/`, `src/sync/http.rs`)

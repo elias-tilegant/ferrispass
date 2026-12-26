@@ -113,7 +113,7 @@ fn many_begin_with_how_many_they_are() {
     assert_eq!(
         german,
         [
-            "5.012 Einträge sind verschieden",
+            "5.012 Einträge unterscheiden sich",
             "Nur einen davon musst du dir ansehen.",
             "Passwort ansehen",
         ]
@@ -139,7 +139,7 @@ fn ninety_nine_begin_with_a_question() {
 #[test]
 fn a_few_secrets_come_first_and_many_do_not() {
     let all = "You can answer all of them at once.";
-    for (secrets, says, verb, leads_to) in [
+    for (to_look_at, says, verb, leads_to) in [
         (0, all, "All at once…", LeadsTo::AllAtOnce),
         (
             1,
@@ -156,22 +156,26 @@ fn a_few_secrets_come_first_and_many_do_not() {
         (FEW + 1, all, "All at once…", LeadsTo::AllAtOnce),
         (98, all, "All at once…", LeadsTo::AllAtOnce),
     ] {
-        let mut window = window_with(many(secrets, 100 - secrets));
-        assert_eq!(window.first_words()[1..], [says, verb], "{secrets}");
+        let mut window = window_with(many(to_look_at, 100 - to_look_at));
+        assert_eq!(window.first_words()[1..], [says, verb], "{to_look_at}");
         let page = window.overview().expect("the page");
-        assert_eq!(page.leads_to, leads_to, "{secrets}");
+        assert_eq!(page.leads_to, leads_to, "{to_look_at}");
         let is_offered = leads_to == LeadsTo::AllAtOnce;
-        assert_eq!(window.vm.offers_all_at_once(), is_offered, "{secrets}");
+        assert_eq!(window.vm.offers_all_at_once(), is_offered, "{to_look_at}");
         window.goes_on();
-        assert_eq!(window.vm.all_at_once().is_some(), is_offered, "{secrets}");
-        assert_eq!(window.vm.difference().is_none(), is_offered, "{secrets}");
+        assert_eq!(
+            window.vm.all_at_once().is_some(),
+            is_offered,
+            "{to_look_at}"
+        );
+        assert_eq!(window.vm.difference().is_none(), is_offered, "{to_look_at}");
         if is_offered {
             let page = window.vm.all_at_once().expect("the page");
             assert_eq!(page.title, "Answer all at once");
             let list = window.vm.differences().expect("the list");
             assert_eq!(list.at_once(), verb);
             let counted = page.kinds.iter().map(|kind| kind.number);
-            let expected = [secrets, 100 - secrets].into_iter();
+            let expected = [to_look_at, 100 - to_look_at].into_iter();
             assert!(counted.eq(expected.filter(|count| *count > 0)));
         }
     }
@@ -545,8 +549,8 @@ fn what_is_left_out_comes_before_the_rest() {
 /// is there from the start. What it leaves out leads back to it.
 #[test]
 fn what_is_left_out_leads_to_one_answer_for_all() {
-    for passwords in [0, FEW + 1] {
-        let mut questions = many(passwords, 100);
+    for to_look_at in [0, FEW + 1] {
+        let mut questions = many(to_look_at, 100);
         let lost = that_loses(details(&["user"]));
         questions.splice(5..5, some(2, &lost, "Weg"));
         let left_out = questions[5].thing.clone();
@@ -556,7 +560,7 @@ fn what_is_left_out_leads_to_one_answer_for_all() {
         window.refresh();
         let mut goes_on = String::new();
         for name in ["Weg 0000", "Weg 0001"] {
-            assert_eq!(window.asks().as_deref(), Some(name), "{passwords}");
+            assert_eq!(window.asks().as_deref(), Some(name), "{to_look_at}");
             window.takes(Side::Local);
             let page = window.vm.difference().expect("the question");
             goes_on = page
@@ -568,12 +572,12 @@ fn what_is_left_out_leads_to_one_answer_for_all() {
             window.goes_on();
         }
         // It is called the same over the list.
-        assert_eq!(goes_on, "All at once…", "{passwords}");
+        assert_eq!(goes_on, "All at once…", "{to_look_at}");
         let list = window.vm.differences().expect("the list");
-        assert_eq!(list.at_once(), goes_on, "{passwords}");
+        assert_eq!(list.at_once(), goes_on, "{to_look_at}");
         let page = window.vm.all_at_once().expect("the page");
-        assert_eq!(page.title, "Answer all at once", "{passwords}");
-        assert!(page.stays_open.is_none(), "{passwords}");
+        assert_eq!(page.title, "Answer all at once", "{to_look_at}");
+        assert!(page.stays_open.is_none(), "{to_look_at}");
     }
 }
 

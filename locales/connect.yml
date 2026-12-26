@@ -743,6 +743,12 @@ connect:
       no_room:
         en: The storage with the copy is full. The settings of the vault say what helps.
         de: Dort, wo die Kopie liegt, ist kein Platz mehr. Was hilft, steht in den Einstellungen des Tresors.
+      copy_unreadable:
+        en: The copy cannot be read. The settings of the vault say what helps.
+        de: Die Kopie ist nicht lesbar. Was hilft, steht in den Einstellungen des Tresors.
+      cannot_merge:
+        en: The copy and your vault cannot be combined. The settings of the vault say what helps.
+        de: Kopie und Tresor lassen sich nicht zusammenführen. Was hilft, steht in den Einstellungen des Tresors.
       # Here the title is about the lock.
       locked:
         en: "The sign-in worked.\nUnlock the vault to go on here."

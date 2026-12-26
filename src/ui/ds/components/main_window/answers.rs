@@ -26,8 +26,9 @@ use super::super::button::PRESSED_OPACITY;
 use super::EntryShape;
 use super::axis::{Hairline, line};
 use super::control::{Press, outside_ring};
-use super::name::{CutValue, wrapped};
+use super::name::CutValue;
 use super::nodes::spoken;
+use super::prose::prose;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -168,7 +169,7 @@ impl RenderOnce for Answers {
         let shape = self.shape;
         let small = shape.brief();
         let says = self.says();
-        let question = wrapped(self.question.clone())
+        let question = prose(self.question.clone())
             .debug_selector(|| "fp-question".into())
             .w_full()
             .pb(u(if small { dimension::SPACE_8 } else { 10. }))
@@ -196,7 +197,7 @@ impl RenderOnce for Answers {
         let lost = self.lost;
         let sentences = says.map(|says| {
             let sentences = self.fate.into_iter().enumerate().map(|(at, sentence)| {
-                wrapped(sentence)
+                prose(sentence)
                     .min_w(px(0.))
                     .max_w_full()
                     .when(lost && at == 0, |this| {
@@ -432,6 +433,7 @@ mod tests {
     use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext};
 
     use super::super::super::probe;
+    use super::super::measure::lines_in;
     use super::super::nodes::heard;
     use super::*;
 
@@ -540,6 +542,30 @@ mod tests {
         assert_eq!(one.size, other.size);
         assert_eq!((one.left(), one.right()), (column.left(), column.right()));
         assert_eq!(other.top() - one.bottom(), px(GAP.1));
+    }
+
+    /// The last word of the question and of what is under it is not alone on
+    /// its line, and a number stands with what it counts.
+    #[gpui::test]
+    fn the_sentences_are_set_as_prose(cx: &mut TestAppContext) {
+        const SAYS: &str = "Move 3 plants into their place";
+        for width in (140..280).step_by(10) {
+            let page = (width as f32, 760., 13.);
+            let (cx, _) = drawn(cx, page, ["Yes", "No"], |mut answers| {
+                answers.question = SAYS.into();
+                answers.fate([SAYS.into()])
+            });
+            for (part, style, below) in [
+                ("fp-question", TextStyle::Headline, dimension::SPACE_8),
+                ("fp-fate", TextStyle::Callout, 0.),
+            ] {
+                let size = cx.debug_bounds(part).expect("it is drawn").size;
+                let lines = (size.height - px(below)) / px(style.line_height());
+                let expected =
+                    cx.update(|window, _| lines_in(&SAYS.into(), style, size.width, window));
+                assert_eq!(lines.round() as usize, expected, "{part} in {width}");
+            }
+        }
     }
 
     /// VoiceOver reads the question as the name of the two, a whole sentence

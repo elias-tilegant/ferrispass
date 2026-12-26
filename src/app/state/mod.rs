@@ -63,6 +63,7 @@ mod may_only_read;
 mod merge_save;
 mod mutate;
 mod news;
+mod not_synced;
 mod notices;
 mod only_mine;
 mod open;
@@ -90,6 +91,7 @@ pub use health::{
     VaultToCheck,
 };
 pub use master_password::{PasswordChange, PasswordRefused, TouchIdAfterwards};
+pub use not_synced::NotSynced;
 pub use notices::{About, InTheWay, Notice};
 pub(crate) use notices::{about_the_copy, where_it_is};
 pub use removal::{AnotherConnects, RemovalRefused, SignInAfterwards, StoredForVault};
@@ -934,7 +936,7 @@ pub enum SyncStatus {
         revision: String,
     },
     /// Last operation failed. Caller (UI) decides whether to retry.
-    Failed(SyncFailure),
+    Failed(NotSynced),
     /// Nothing failed: the sync goes on with the next save of the vault. It
     /// found something new in the cloud while the person is asked about the
     /// vault's file, or something that was saved here can't be sent because

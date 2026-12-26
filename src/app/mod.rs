@@ -23,10 +23,10 @@ pub use state::read;
 pub use state::{
     About, AnotherConnects, AppState, BiometricAttempt, BiometricLaunch, ConnectFlow,
     EditorDiscard, EditorSave, EditorState, EntryInVault, FaviconDownloadStatus, FileState,
-    HealthStamp, HideError, InTheWay, LibrarySelection, NotWritten, Notice, OpenVaultId, Overlay,
-    PasswordChange, PasswordRefused, PreviousCopy, PutTogether, RemovalRefused, SaveStatus,
-    SignInAfterwards, StoredForVault, SyncActivity, SyncBinding, SyncFailure, SyncNeeds,
-    SyncOverview, SyncQuestion, SyncStage, SyncStatus, SyncTrouble, TouchIdAfterwards,
+    HealthStamp, HideError, InTheWay, LibrarySelection, NotSynced, NotWritten, Notice, OpenVaultId,
+    Overlay, PasswordChange, PasswordRefused, PreviousCopy, PutTogether, RemovalRefused,
+    SaveStatus, SignInAfterwards, StoredForVault, SyncActivity, SyncBinding, SyncFailure,
+    SyncNeeds, SyncOverview, SyncQuestion, SyncStage, SyncStatus, SyncTrouble, TouchIdAfterwards,
     TouchIdRefused, UnlockPrompt, UnlockedVault, VaultHealth, VaultIcons, VaultPasswords,
     VaultStatus, VaultSync, VaultToCheck, Version,
 };

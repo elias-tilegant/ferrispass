@@ -136,8 +136,8 @@ save:
     en: What to do
     de: Was tun?
   # In the sheet, only where the reason above says no more than that the file
-  # could not be written. The error is in English, so it stands in quotation
-  # marks.
+  # could not be written. In the settings, after a sync that failed for a reason
+  # without a name. The error is in English, so it stands in quotation marks.
   exactly:
     en: "The exact error: “%{error}”"
     de: "Die genaue Meldung: „%{error}“"

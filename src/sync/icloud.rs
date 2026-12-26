@@ -501,7 +501,14 @@ mod platform {
         if is_gone {
             return ICloudError::Missing;
         }
-        ICloudError::Bookmark(error.localizedDescription().to_string())
+        ICloudError::Bookmark(number_of(error))
+    }
+
+    /// What macOS calls an error. Its sentence has the name of the file in it,
+    /// or the one of a folder that somebody else shares, and a window can quote
+    /// this.
+    fn number_of(error: &NSError) -> String {
+        format!("{} {}", error.domain(), error.code())
     }
 
     pub(super) fn is_icloud_item(path: &Path) -> bool {
@@ -526,7 +533,7 @@ mod platform {
     pub(super) fn request_download(path: &Path) -> Result<(), ICloudError> {
         NSFileManager::defaultManager()
             .startDownloadingUbiquitousItemAtURL_error(&url(path))
-            .map_err(|error| ICloudError::Coordination(error.localizedDescription().to_string()))
+            .map_err(|error| ICloudError::Coordination(number_of(&error)))
     }
 
     pub(super) fn coordinated_read(path_value: &Path) -> Result<Vec<u8>, ICloudError> {
@@ -551,9 +558,7 @@ mod platform {
             &reader,
         );
         if let Some(error) = error {
-            return Err(ICloudError::Coordination(
-                error.localizedDescription().to_string(),
-            ));
+            return Err(ICloudError::Coordination(number_of(&error)));
         }
         result
             .lock()
@@ -646,9 +651,7 @@ mod platform {
             &writer,
         );
         if let Some(error) = error {
-            return Err(ICloudError::Coordination(
-                error.localizedDescription().to_string(),
-            ));
+            return Err(ICloudError::Coordination(number_of(&error)));
         }
         result
             .lock()
@@ -872,6 +875,19 @@ mod tests {
         assert!(matches!(gone, Err(ICloudError::Missing)));
         let damaged = resolve_bookmark("AAAA");
         assert!(matches!(damaged, Err(ICloudError::Bookmark(_))));
+    }
+
+    /// The sentence of macOS can have the name of the file in it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_error_of_macos_is_only_its_number() {
+        let folder = tempfile::tempdir().expect("a folder");
+        // One that is not there has a word of its own.
+        let gone = create_bookmark(&folder.path().join("Haus.kdbx"));
+        assert!(matches!(gone, Err(ICloudError::Missing)));
+        let damaged = resolve_bookmark("AAAA").expect_err("it is none");
+        let said = damaged.to_string();
+        assert!(said.ends_with("NSCocoaErrorDomain 259"), "{said}");
     }
 
     /// The replace and the read after it are two separate coordinations.

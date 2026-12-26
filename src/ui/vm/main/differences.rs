@@ -508,7 +508,7 @@ fn in_short(question: &Question, other: Other) -> SharedString {
         };
     }
     if matches!(question.thing, Thing::Setting(_)) {
-        return tr!("save.two_versions.settings");
+        return tr!("differences.row.setting");
     }
     let count = question.differences.len();
     let what = names_of(question, if count > 2 { 1 } else { 2 });

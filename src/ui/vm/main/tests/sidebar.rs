@@ -246,7 +246,7 @@ fn the_foot_says_how_the_sync_stands_and_a_failed_save_comes_first() {
     in_german(|| {
         let at = Local::now();
         let time = crate::i18n::fmt::time(&at);
-        let failed = || SyncStatus::Failed(SyncFailure::Other);
+        let failed = || SyncStatus::Failed(SyncFailure::Other.into());
         let asks = |about| SyncStatus::Question {
             about,
             revision: "geheim".into(),
@@ -290,7 +290,7 @@ fn the_foot_says_how_the_sync_stands_and_a_failed_save_comes_first() {
             (
                 SaveStatus::Idle,
                 failed(),
-                SyncState::Failed,
+                SyncState::Failed(SyncFailure::Other),
                 Some("Nicht abgeglichen".into()),
             ),
             (
@@ -346,8 +346,46 @@ fn the_foot_says_how_the_sync_stands_and_a_failed_save_comes_first() {
     });
 }
 
+/// With large text the foot of the smallest window has room for fifteen
+/// letters. A state that needs more has fewer words for it.
+#[test]
+fn every_state_of_the_sync_has_words_for_little_room() {
+    let cost = KdfCost {
+        variant: Argon2Variant::Argon2id,
+        memory: 256 * 1024 * 1024,
+        iterations: 160,
+        parallelism: 4,
+    };
+    for language in Language::ALL {
+        shown_in::with(language, || {
+            for state in [
+                SyncState::Silent,
+                SyncState::UpToDate(Local::now()),
+                SyncState::Running,
+                SyncState::Saving,
+                SyncState::SignInNeeded,
+                SyncState::Asks(SyncQuestion::OtherPassword),
+                SyncState::Asks(SyncQuestion::Cost {
+                    here: None,
+                    there: cost,
+                    put_off: false,
+                }),
+                SyncState::Failed(SyncFailure::Other),
+                SyncState::Waiting,
+                SyncState::Undecided,
+                SyncState::Offline,
+                SyncState::NotSaved,
+            ] {
+                let words = state.in_short().or(state.text()).unwrap_or_default();
+                let letters = words.chars().count();
+                assert!(letters <= 15, "{language:?}, {state:?}: {letters}");
+            }
+        });
+    }
+}
+
 /// On a train nothing is wrong with the vault, and nobody has to do anything.
-/// Any other reason is a failure.
+/// Nor while Microsoft wants a pause. Any other reason is a fault.
 #[test]
 fn a_sync_without_a_network_is_no_fault() {
     in_german(|| {
@@ -357,17 +395,20 @@ fn a_sync_without_a_network_is_no_fault() {
             SyncFailure::NoAccess,
             SyncFailure::MayNotChange,
             SyncFailure::NoRoom,
+            SyncFailure::Paused,
+            SyncFailure::CopyUnreadable,
+            SyncFailure::CannotMerge,
             SyncFailure::Other,
         ] {
-            let is_offline = why == SyncFailure::Offline;
-            let (state, text) = match is_offline {
-                true => (SyncState::Offline, "Offline"),
-                false => (SyncState::Failed, "Nicht abgeglichen"),
+            let is_no_fault = [SyncFailure::Offline, SyncFailure::Paused].contains(&why);
+            let (state, text) = match why {
+                SyncFailure::Offline => (SyncState::Offline, "Offline"),
+                why => (SyncState::Failed(why), "Nicht abgeglichen"),
             };
             let mut window = open(household());
             window
                 .state
-                .set_status_for_test(SaveStatus::Saved, SyncStatus::Failed(why));
+                .set_status_for_test(SaveStatus::Saved, SyncStatus::Failed(why.into()));
             window.refresh();
             let sidebar = window.vm.sidebar().expect("a sidebar");
             assert_eq!(
@@ -376,7 +417,7 @@ fn a_sync_without_a_network_is_no_fault() {
             );
             let vault = sidebar.rows.iter().find(|row| row.name == "Beratung");
             let sign = vault.expect("the vault").end;
-            assert_eq!(sign.is_none(), is_offline, "{why:?}");
+            assert_eq!(sign.is_none(), is_no_fault, "{why:?}");
             // What is saved here is not held back either.
             assert_eq!(state.needs_somebody(), sign.is_some());
         }

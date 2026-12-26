@@ -20,7 +20,7 @@ use crate::sync::config::CloudPlace;
 use crate::sync::shared_vault::Stop;
 use crate::ui::vm::join;
 use crate::ui::vm::panel::display_untrusted;
-use crate::ui::vm::settings::vault::when;
+use crate::ui::vm::settings::vault::{after_a_pause, when};
 use crate::{tp, tr};
 
 /// What the window knows beside the steps.
@@ -38,6 +38,8 @@ pub struct Shown {
     pub is_on_a_site: bool,
     /// What the vault is called that the file belongs to.
     pub belongs_to: Option<SharedString>,
+    /// FerrisPass syncs now and then without being asked.
+    pub by_itself: bool,
 }
 
 /// `synced_at` is when the first sync has worked.
@@ -509,14 +511,27 @@ fn late(there: &There, facts: &Facts, shown: &Shown) -> Page {
         Some(SyncStage::Failed(SyncFailure::NoAccess)) => {
             (tr!("connect.again.worked.no_access"), Act::Settings)
         }
+        Some(SyncStage::Failed(SyncFailure::CopyUnreadable)) => {
+            (tr!("connect.again.worked.copy_unreadable"), Act::Settings)
+        }
+        Some(SyncStage::Failed(SyncFailure::CannotMerge)) => {
+            (tr!("connect.again.worked.cannot_merge"), Act::Settings)
+        }
         Some(SyncStage::Question(SyncQuestion::OtherPassword)) => {
             (tr!("connect.again.worked.other_password"), Act::Settings)
         }
         Some(SyncStage::Question(_) | SyncStage::Conflict) => {
             (tr!("connect.again.worked.main_window"), Act::MainWindow)
         }
+        // Another try would come too early.
+        Some(SyncStage::Failed(SyncFailure::Paused)) => {
+            let place = place(there, shown);
+            let paused = tr!("vault_settings.sync.paused", place = place);
+            let then = format!("{paused} {}", after_a_pause(shown.by_itself));
+            (tr!("connect.late.text", then = then), Act::Done)
+        }
         _ => {
-            let then = tr!("connect.late.by_itself");
+            let then = after_a_pause(shown.by_itself);
             (tr!("connect.late.text", then = then), Act::TryAgain)
         }
     };
@@ -527,6 +542,7 @@ fn late(there: &There, facts: &Facts, shown: &Shown) -> Page {
     // A locked vault does not sync.
     let page = match helps {
         _ if !facts.is_open => return page.main(Act::Done, tr!("connect.done.close")),
+        Act::Done => return page.main(helps, tr!("connect.done.close")),
         Act::Settings => page.main(helps, tr!("connect.again.settings")),
         Act::MainWindow => page.main(helps, tr!("connect.again.main_window")),
         _ => try_again(page),

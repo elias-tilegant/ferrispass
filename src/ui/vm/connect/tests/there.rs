@@ -253,14 +253,48 @@ fn a_first_sync_that_has_stopped_says_what_helps() {
         let page = || of_the_file(late, &facts);
         whole(&[STRANGE_SHOWN], || texts(&page()));
         holds(&page(), true);
-        use SyncFailure::{FileGone, MayNotChange, NoAccess, NoRoom};
+        use SyncFailure::{
+            CannotMerge, CopyUnreadable, FileGone, MayNotChange, NoAccess, NoRoom, Paused,
+        };
         let helps = match stage {
-            SyncStage::Failed(FileGone | NoAccess | MayNotChange | NoRoom)
+            SyncStage::Failed(
+                FileGone | NoAccess | MayNotChange | NoRoom | CopyUnreadable | CannotMerge,
+            )
             | SyncStage::Question(SyncQuestion::OtherPassword) => Act::Settings,
             SyncStage::Conflict | SyncStage::Question(_) => Act::MainWindow,
+            // Another try would come too early.
+            SyncStage::Failed(Paused) => {
+                assert_eq!(page().acts(), [Act::Done]);
+                continue;
+            }
             _ => Act::TryAgain,
         };
         assert_eq!(page().acts(), [helps, Act::Done], "{stage:?}");
+    }
+}
+
+/// Whether FerrisPass goes on by itself is a setting.
+#[test]
+fn a_first_sync_that_has_stopped_says_who_goes_on() {
+    let last = there_steps::every_page(Cloud::OneDrive, true, "Haus");
+    let late = last.iter().find(|it| it.page() == TherePage::Late).unwrap();
+    for (why, pause) in [
+        (SyncFailure::Offline, ""),
+        (SyncFailure::Paused, "OneDrive bittet um eine Pause. "),
+    ] {
+        let facts = syncs(SyncProvider::SharePoint, ONE_DRIVE, SyncStage::Failed(why));
+        for (by_itself, then) in [
+            (true, "FerrisPass versucht es von selbst wieder."),
+            (false, "Gleiche später noch einmal ab."),
+        ] {
+            let shown = Shown {
+                by_itself,
+                ..shown(late)
+            };
+            let says = german(|| page_of(late, &facts, &shown).lead);
+            let expected = format!("Die Kopie ist da und der Abgleich eingerichtet. {pause}{then}");
+            assert_eq!(says.expect("a sentence"), expected);
+        }
     }
 }
 

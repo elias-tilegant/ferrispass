@@ -46,6 +46,7 @@ For scripts and local AI agents there is a command line tool, see the [FerrisPas
 **Looks**
 
 - Light, dark, or as macOS has it. Two text sizes, and a list with one line or two for each entry.
+- English and German. FerrisPass speaks the language of your Mac.
 - Every window can be used with the keyboard alone, and names its parts for VoiceOver.
 
 ## Installation

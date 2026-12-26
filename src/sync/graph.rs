@@ -669,8 +669,8 @@ fn parse_json<T: for<'de> Deserialize<'de>>(body: &str) -> Result<T, GraphError>
     serde_json::from_str(body).map_err(|error| GraphError::Parse(http::unreadable(&error)))
 }
 
-/// 429 is always a throttle. 503 is only one when the server says how long to
-/// wait; without that header it is an ordinary outage and belongs in `Status`.
+/// Too many requests, or a service that is overloaded or down for a moment. Both
+/// mean later, and without a `Retry-After` our own backoff says when.
 fn is_throttle_status(status: u16) -> bool {
     status == 429 || status == 503
 }

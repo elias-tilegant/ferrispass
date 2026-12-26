@@ -10,24 +10,26 @@
 //!
 //! One sentence decides: a deletion counts only for what it knew, the version
 //! and the place. What it did not know is asked about, or stays in the trash
-//! if it is in there already. Whoever is asked and keeps it leaves an answer
-//! with the entry, see [`super::answered`].
+//! if it is in there already, also for a password that is only in an earlier
+//! version (see [`super::unseen`]). Whoever is asked and keeps it leaves an
+//! answer with the entry, see [`super::answered`].
 
+use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use chrono::{DateTime, NaiveDateTime};
+use chrono::{DateTime, NaiveDateTime, TimeDelta};
 use keepass::db::{
     CustomDataItem, CustomDataValue, Database, EntryId, EntryRef, GroupId, GroupRef,
 };
 use uuid::Uuid;
 
 use super::answered::{Answer, Answered, Given, seconds};
-use super::common::told;
+use super::common::{line_of, told};
 use super::decide::who_has_the_place;
 use super::parts::parts;
 use super::question::{Known, Thing};
 use super::waiting::Waiting;
-use super::{Contents, MAX_CLOCK_SKEW, Side, is_future_dated};
+use super::{Contents, MAX_CLOCK_SKEW, Side, is_future_dated, now, unseen};
 use crate::keepass::document::group_is_within;
 use crate::keepass::history;
 
@@ -53,10 +55,17 @@ pub(in crate::keepass) struct Record {
     version: i64,
     /// When it was put where it was.
     moved: i64,
-    /// The times of its earlier versions.
+    /// The times of its earlier versions, and 0 if one of them has none.
     knew: BTreeSet<i64>,
     /// When those were put where they were.
     places: BTreeSet<i64>,
+    /// The seconds in which it was changed as well as moved, on two Macs. Without
+    /// them it would not know a version it had itself. They say something about
+    /// the versions named here and about no others. So where two Macs have
+    /// deleted an entry in one second, one of the two records stands as a whole,
+    /// with these or without: taken from one into the other, they would make a
+    /// change known that this one has never heard of.
+    both: BTreeSet<i64>,
     thrown: Option<Thrown>,
     /// The deletion this one is the answer to.
     answers: Option<i64>,
@@ -74,19 +83,37 @@ enum Thrown {
 impl Record {
     /// What this copy of the vault knows of an entry it deletes now.
     pub(in crate::keepass) fn of_entry(entry: &EntryRef<'_>, at: NaiveDateTime) -> Self {
-        let earlier = history::oldest_first(entry);
-        let latest = || earlier.iter().rev().take(VERSIONS);
-        let knew = latest().map(|version| seconds(version.times.last_modification));
-        let places = latest().map(|version| seconds(version.times.location_changed));
-        Self {
+        let [mut knew, mut places] = [BTreeSet::new(), BTreeSet::new()];
+        for version in history::oldest_first(entry).iter().rev() {
+            // Two of one second are named by one time.
+            if knew.len() == VERSIONS || places.len() == VERSIONS {
+                break;
+            }
+            let times = [
+                version.times.last_modification,
+                version.times.location_changed,
+            ];
+            let [made, placed] = times.map(seconds);
+            knew.insert(made);
+            places.extend((placed != 0).then_some(placed));
+        }
+        let mut record = Self {
             at: seconds(Some(at)),
             version: seconds(entry.times.last_modification),
             moved: seconds(entry.times.location_changed),
-            knew: knew.filter(|time| *time != 0).collect(),
-            places: places.filter(|time| *time != 0).collect(),
+            knew,
+            places,
+            both: BTreeSet::new(),
             thrown: thrown_away(entry.database(), entry.parent().id()),
             answers: None,
-        }
+        };
+        let changed = line_of(entry).into_iter().filter_map(|version| {
+            let times = &version.times;
+            let [made, placed] = [times.last_modification, times.location_changed].map(seconds);
+            (record.names(made) && !record.knew(made, placed)).then_some(made)
+        });
+        record.both = changed.collect();
+        record
     }
 
     /// The same for a folder. It has no earlier versions.
@@ -112,15 +139,45 @@ impl Record {
         self
     }
 
+    fn names(&self, version: i64) -> bool {
+        version != 0 && (self.version == version || self.knew.contains(&version))
+    }
+
     /// Whether it names this version. It does so by the time, and two Macs can
     /// make one each in a second. If the entry was moved in that second where
     /// it was deleted, the move made the version it names, and one that was put
-    /// where it is before that is another one. If it was put there later, it is
-    /// taken for the same: other programs move an entry and make no version.
+    /// where it is before that is another one, unless it was changed there in
+    /// that second as well. If it was put there later, it is taken for the same:
+    /// other programs move an entry and make no version.
     fn knew(&self, version: i64, moved: i64) -> bool {
-        let is_named = self.version == version || self.knew.contains(&version);
-        let is_by_a_move = self.moved == version || self.places.contains(&version);
-        version != 0 && is_named && (moved >= version || !is_by_a_move)
+        let was_moved = self.moved == version || self.places.contains(&version);
+        let is_by_a_move = was_moved && !self.both.contains(&version);
+        self.names(version) && (moved >= version || !is_by_a_move)
+    }
+
+    /// Where the versions it names begin in this list, from the oldest to the
+    /// latest one, each with when it was made and when it was put where it was.
+    /// It names only so many, and nothing says whether it knew what stands before
+    /// them. That goes by the order and not by the time: a clock can have been
+    /// wrong. Nothing stands before them if it names all there were, or if a
+    /// version or a place is missing here. Then this is not the list it was made
+    /// from. It is full with twenty of either, see [`Self::of_entry`], and a
+    /// place comes with its version.
+    fn begins_at(&self, versions: &[[i64; 2]]) -> usize {
+        if self.knew.len().max(self.places.len()) < VERSIONS {
+            return 0;
+        }
+        let latest = |is_it: &dyn Fn(&[i64; 2]) -> bool| versions.iter().rposition(is_it);
+        let made = self
+            .knew
+            .iter()
+            .map(|time| latest(&|[made, _]| made == time));
+        let placed = self
+            .places
+            .iter()
+            .map(|time| latest(&|[made, placed]| placed == time && self.knew.contains(made)));
+        let found: Option<Vec<usize>> = made.chain(placed).collect();
+        found.and_then(|found| found.into_iter().min()).unwrap_or(0)
     }
 
     /// A clock was ahead that has dated this. So something of an earlier time can
@@ -154,7 +211,10 @@ impl Record {
                 ("version", Ok(time)) => record.version = time,
                 ("moved", Ok(time)) => record.moved = time,
                 ("knew", Ok(time)) => drop(record.knew.insert(time)),
+                // None is written for a version without one.
+                ("places", Ok(0)) => {}
                 ("places", Ok(time)) => drop(record.places.insert(time)),
+                ("both", Ok(time)) => drop(record.both.insert(time)),
                 ("answers", Ok(time)) => record.answers = Some(time),
                 (_, Ok(_)) => {}
                 (_, Err(_)) => {
@@ -172,7 +232,12 @@ impl Record {
 
     fn write(&self) -> String {
         let mut words = vec![format!("version {} moved {}", self.version, self.moved)];
-        for (name, times) in [("knew", &self.knew), ("places", &self.places)] {
+        let lists = [
+            ("knew", &self.knew),
+            ("places", &self.places),
+            ("both", &self.both),
+        ];
+        for (name, times) in lists {
             if !times.is_empty() {
                 words.push(name.to_string());
                 words.extend(times.iter().rev().map(i64::to_string));
@@ -212,6 +277,7 @@ fn named_by(key: &str) -> Option<(Uuid, i64)> {
     Some((Uuid::parse_str(id).ok()?, at))
 }
 
+/// By what was deleted, the latest ones first.
 fn records(db: &Database) -> HashMap<Uuid, Vec<Record>> {
     let mut records: HashMap<Uuid, Vec<Record>> = HashMap::new();
     for (key, item) in &db.meta.custom_data {
@@ -220,6 +286,9 @@ fn records(db: &Database) -> HashMap<Uuid, Vec<Record>> {
         {
             records.entry(id).or_default().push(Record::read(at, text));
         }
+    }
+    for of_one in records.values_mut() {
+        of_one.sort_unstable_by_key(|record| Reverse(record.at));
     }
     records
 }
@@ -248,11 +317,16 @@ pub(in crate::keepass) fn note(db: &mut Database, known: impl IntoIterator<Item 
 }
 
 /// Only the latest records stay. The merge puts those of two vaults together.
+/// Those that are more than a day ahead go first. Many of them would push out
+/// every new one until their time has come. It is not less than a day, because
+/// for a clock that is behind the new ones of the others are ahead.
 pub(super) fn keep_the_latest(db: &mut Database) {
     let keys = db.meta.custom_data.keys();
-    let mut every: Vec<(Option<i64>, String)> = keys
+    let tomorrow = seconds(Some(now() + TimeDelta::days(1)));
+    let when = |key: &String| named_by(key).map(|(_, at)| (at <= tomorrow, at));
+    let mut every: Vec<(Option<(bool, i64)>, String)> = keys
         .filter(|key| key.starts_with(KEY))
-        .map(|key| (named_by(key).map(|(_, at)| at), key.clone()))
+        .map(|key| (when(key), key.clone()))
         .collect();
     every.sort_unstable_by(|one, other| other.cmp(one));
     for (_, key) in every.into_iter().skip(MOST) {
@@ -465,11 +539,13 @@ impl Search<'_> {
 
     /// What is known of the deletions nobody has decided against here, and the
     /// record of the last one. That is missing if another program has deleted
-    /// it.
+    /// it. Each version of an entry is looked up in all of them, so beside the
+    /// last one no more are taken than this app writes into a file.
     fn records<'r>(&'r self, id: Uuid, answered: &Answered, at: i64) -> Option<Records<'r>> {
         let every = self.deleted.get(&id)?.iter();
-        let every: Vec<&Record> = every.filter(|it| !answered.has_kept(it.at)).collect();
-        let last = every.iter().copied().find(|it| it.at == at)?;
+        let every = every.filter(|it| !answered.has_kept(it.at));
+        let last = every.clone().find(|it| it.at == at)?;
+        let every = every.take(MOST).chain([last]).collect();
         Some(Records { every, last })
     }
 
@@ -570,7 +646,9 @@ impl Search<'_> {
         if !is_live {
             // Nobody is asked about something in the trash. It was going to
             // stay there, and does.
-            if news.version || answered.has_stayed(deletion) {
+            let hides = |records| hides_a_secret(records, entry);
+            if news.version || answered.has_stayed(deletion) || records.as_ref().is_some_and(hides)
+            {
                 return Some(Fate::Stays);
             }
         } else {
@@ -618,10 +696,7 @@ impl Search<'_> {
             return true;
         }
         let earlier = history::oldest_first(entry);
-        let knew = |version: &EntryRef<'_>| {
-            let time = told(version.times.last_modification);
-            time.is_some_and(|time| records.knew(time, version.times.location_changed))
-        };
+        let knew = |version: &EntryRef<'_>| records.knew_version(version);
         let Some(last) = earlier.iter().rposition(knew) else {
             return false;
         };
@@ -676,7 +751,7 @@ impl Search<'_> {
         }
         let here = self.holder.group(folder);
         let moved = here.map_or(0, |here| seconds(told(here.times.location_changed)));
-        let mut records = records.into_iter().flatten();
+        let mut records = records.into_iter().flatten().take(MOST);
         records.any(|record| record.at >= at && record.knew_folder(moved))
             || thrown_away(self.other, folder).is_some() && !self.can_be_taken_out(folder)
     }
@@ -715,6 +790,11 @@ impl<'r> Records<'r> {
         self.every.iter().any(|record| record.knew(version, moved))
     }
 
+    fn knew_version(&self, version: &EntryRef<'_>) -> bool {
+        let time = told(version.times.last_modification);
+        time.is_some_and(|time| self.knew(time, version.times.location_changed))
+    }
+
     /// Somebody has kept it here in spite of a deletion, and somebody else has
     /// agreed to that one.
     fn are_against(&self, answered: &Answered) -> bool {
@@ -722,6 +802,31 @@ impl<'r> Records<'r> {
             .answers
             .is_some_and(|deletion| answered.has_kept(deletion))
     }
+}
+
+/// Whether there is a password below the version on top that the deletions have
+/// never heard of. An entry with more versions than one of them names would
+/// never go if the ones before those counted.
+fn hides_a_secret(records: &Records<'_>, entry: &EntryRef<'_>) -> bool {
+    let earlier = history::oldest_first(entry);
+    let times: Vec<[i64; 2]> = earlier
+        .iter()
+        .map(|version| {
+            let times = &version.times;
+            [times.last_modification, times.location_changed].map(seconds)
+        })
+        .collect();
+    let every = records.every.iter();
+    let begin = every.map(|record| record.begins_at(&times)).max();
+    let (_, counted) = earlier.split_at(begin.unwrap_or(0));
+    // No time names a version that has none. But if the deletion had one as well,
+    // it is that one, or the entry would never go.
+    let knew_one_without = records.every.iter().any(|record| record.knew.contains(&0));
+    let (named, others): (Vec<_>, Vec<_>) = counted.iter().partition(|version| {
+        let has_a_time = told(version.times.last_modification).is_some();
+        records.knew_version(version) || !has_a_time && knew_one_without
+    });
+    unseen::has_a_secret(entry, &earlier, &named, &others)
 }
 
 /// Let the merge delete what was known when it was deleted. The library goes by

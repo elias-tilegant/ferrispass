@@ -1,5 +1,8 @@
 //! A page that comes by itself, and a press that was meant for the one before.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::MouseButton;
 
 use super::*;
@@ -123,7 +126,7 @@ fn a_digit_waits_only_for_what_came_by_itself(cx: &mut TestAppContext) {
 fn another_main_button_is_another_page(cx: &mut TestAppContext) {
     let app = haus("turning-button", cx);
     ask_for(About::SignInAgain, app.vault(), cx);
-    ends_with(SyncStatus::Failed(SyncFailure::Offline), &app, cx);
+    ends_with(SyncStatus::Failed(SyncFailure::Offline.into()), &app, cx);
     shows_again(AgainPage::Done, cx);
     let does = |cx: &mut TestAppContext| page(cx).main.and_then(|main| main.act);
     assert_eq!(does(cx), Some(Act::TryAgain));
@@ -276,6 +279,22 @@ pub(super) fn shows_again(page: AgainPage, cx: &mut TestAppContext) {
         let again = again.expect("the page");
         service.update(cx, |service, cx| service.show_for_test(again, cx));
     });
+}
+
+/// The page after a pause says whether FerrisPass goes on by itself. Another window
+/// can change that while this one is open.
+#[gpui::test]
+fn it_follows_a_change_in_the_settings(cx: &mut TestAppContext) {
+    cx.update(crate::app::services::settings::keep_in_memory);
+    let app = haus("turning-settings", cx);
+    let (_, view) = cx.update(|cx| window::view(cx)).expect("the window");
+    let drawn_again = Rc::new(Cell::new(false));
+    let seen = drawn_again.clone();
+    let _follows = cx.update(|cx| cx.observe(&view, move |_, _| seen.set(true)));
+    cx.update(|cx| crate::ui::vm::settings::vault::set_often(None, cx));
+    cx.run_until_parked();
+    assert!(drawn_again.get());
+    app.end();
 }
 
 /// Two versions wait for an answer. The main window shows its page for them.

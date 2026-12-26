@@ -115,9 +115,9 @@ impl AppState {
         let task = cx.background_spawn(async move {
             let PublishedBytes { bytes, key } = match bytes_source {
                 BytesSource::Published(published) => published,
-                BytesSource::Read(reader) => reader().map_err(|error| {
-                    crate::sync::service::ServiceError::LocalVault(error.to_string())
-                })?,
+                BytesSource::Read(reader) => {
+                    reader().map_err(|error| super::not_synced::unread_here(&error))?
+                }
             };
             let token = crate::sync::service::ensure_provider_ready(&task_config, token)?;
             let uploaded = crate::sync::config::local_revision(&bytes);
@@ -627,7 +627,7 @@ impl AppState {
                         self.apply_sync_status_for_session(
                             target,
                             session,
-                            SyncStatus::Failed(SyncFailure::Other),
+                            SyncStatus::Failed(SyncFailure::CannotMerge.into()),
                             cx,
                         );
                         return;
@@ -678,7 +678,7 @@ impl AppState {
             // that: blaming the master password would send people looking for a
             // password that does not exist.
             Err(_) => {
-                let failed = SyncStatus::Failed(SyncFailure::Other);
+                let failed = SyncStatus::Failed(SyncFailure::CopyUnreadable.into());
                 self.apply_sync_status_for_session(target, session, failed, cx);
             }
         }
@@ -807,7 +807,7 @@ impl AppState {
                             state.apply_sync_status_for_session(
                                 &callback_path,
                                 session,
-                                SyncStatus::Failed(SyncFailure::Other),
+                                SyncStatus::Failed(SyncFailure::Other.into()),
                                 cx,
                             );
                             if let Some(pending_session) = queued.pending_session {
@@ -854,7 +854,7 @@ impl AppState {
                             state.apply_sync_status_for_session(
                                 &callback_path,
                                 session,
-                                SyncStatus::Failed(SyncFailure::Other),
+                                SyncStatus::Failed(SyncFailure::Other.into()),
                                 cx,
                             );
                             (installed, None)

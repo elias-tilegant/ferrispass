@@ -238,6 +238,43 @@ vault_settings:
     make_room:
       en: Free up space there, for example by emptying the recycle bin, and sync again.
       de: Schaff dort Platz, leer zum Beispiel den Papierkorb, und gleiche dann noch einmal ab.
+    # Microsoft wants fewer requests for a while. Two or three of the sentences
+    # up to `again_later` follow, or `connect.late.by_itself`.
+    paused:
+      en: "%{place} is asking for a pause."
+      de: "%{place} bittet um eine Pause."
+    saved_here:
+      en: Your vault is saved on this Mac.
+      de: Dein Tresor ist auf diesem Mac gesichert.
+    # Instead of `connect.late.by_itself`, where the settings say that FerrisPass
+    # never syncs by itself.
+    again_later:
+      en: Sync again later.
+      de: Gleiche später noch einmal ab.
+    # The copy is damaged, or it has more in it than FerrisPass reads.
+    copy_unreadable:
+      en: FerrisPass cannot read the copy in %{place}.
+      de: FerrisPass kann die Kopie in %{place} nicht lesen.
+    # After that, while the vault is saved on this Mac.
+    not_affected:
+      en: Your vault on this Mac is not affected.
+      de: Dein Tresor auf diesem Mac ist davon nicht betroffen.
+    # Next. Only for OneDrive and SharePoint, where most files have some.
+    earlier_version:
+      en: "%{place} usually keeps earlier versions of a file. Restore one there that still worked, then sync again."
+      de: "%{place} hebt meist frühere Versionen einer Datei auf. Stell dort eine wieder her, die noch ging, und gleiche dann noch einmal ab."
+    # The same for iCloud Drive, which has none to restore.
+    second_copy:
+      en: Once the copy is all right again, sync again. Otherwise disconnect and set sync up again with a second copy. This one stays as it is.
+      de: Ist die Kopie wieder in Ordnung, gleiche noch einmal ab. Sonst trenne den Abgleich und richte ihn mit einer zweiten Kopie neu ein. Diese hier bleibt, wie sie ist.
+    # It opens, and it is not the same vault. `right_file` and `or_disconnect` go
+    # on after it.
+    cannot_merge:
+      en: Your vault and the copy in %{place} cannot be combined. Another vault may be there now.
+      de: Dein Tresor und die Kopie in %{place} lassen sich nicht zusammenführen. Vielleicht liegt dort jetzt ein anderer.
+    right_file:
+      en: Once the right file is there again, sync again.
+      de: Liegt dort wieder die richtige Datei, gleiche noch einmal ab.
     # The copy does not open with what opens the vault here: a password, both,
     # or a key file alone.
     other_password:
