@@ -412,7 +412,7 @@ impl AppShell {
     /// Does what the default button of the sheet does.
     fn take_save_advice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let advice = self.state.read(cx).save_advice();
-        let action = advice.and_then(|(trouble, _)| crate::ui::vm::save::action(trouble));
+        let action = advice.and_then(|why| crate::ui::vm::save::action(why.trouble));
         match action {
             Some(_) => self.on_action_save_vault(&SaveVault, window, cx),
             None => self.close_save_advice(cx),

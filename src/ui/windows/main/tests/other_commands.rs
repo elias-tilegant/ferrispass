@@ -6,6 +6,7 @@ use super::signed_out::{OUT, belongs_to, both_signed_out, shown};
 use super::*;
 use crate::app::registry::CommandId;
 use crate::app::{SaveStatus, SyncStatus};
+use crate::keepass::SaveTrouble;
 use crate::sync::config;
 use crate::sync::http::fake::{self, Serving};
 use crate::ui::windows::panel::tests::run_in_own_home;
@@ -194,7 +195,7 @@ fn the_list_of_accounts_goes_with_the_accounts(cx: &mut TestAppContext) {
     // A failed save comes first there, and the accounts are still the same.
     for (save, is_open) in [
         (SaveStatus::Idle, true),
-        (SaveStatus::Failed(String::new()), false),
+        (SaveStatus::Failed(SaveTrouble::Other.into()), false),
     ] {
         (app.state).update(cx, |state, _| state.set_status_for_test(save, OUT));
         tells(cx);

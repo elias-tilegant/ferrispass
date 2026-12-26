@@ -27,7 +27,6 @@
 //!    vault, and those about the cloud with the connection. Written down is only
 //!    which entries the cloud is asked about, by their ids.
 
-use super::sync::merge_blocked;
 use super::*;
 use crate::keepass::merge::question::{Both, Question, Thing};
 use crate::keepass::merge::{Answers, ApplyError, Known, apply, can_be_merged, compare};
@@ -632,10 +631,10 @@ impl AppState {
         let Some((target, mut held)) = target.zip(self.decisions.held.remove(&vault)) else {
             return Answered::Stale;
         };
-        let Err(error) = self.take_the_answers(&target, vault, &mut held, cx) else {
+        if self.take_the_answers(&target, vault, &mut held, cx).is_ok() {
             self.decisions.held.insert(vault, held);
             return Answered::Saves;
-        };
+        }
         // The next save or sync compares again, and somebody can answer
         // something else then.
         match &*held.theirs {
@@ -644,9 +643,7 @@ impl AppState {
                 self.apply_sync_status_for_session(&target, *session, status, cx);
             }
             Theirs::File(_) => {
-                let trouble = SaveTrouble::ChangedElsewhere;
-                let message = merge_blocked(&error);
-                self.save_failed(&target, vault, trouble, false, message, cx);
+                self.save_failed(&target, vault, SaveTrouble::ChangedElsewhere, false, cx);
             }
         }
         Answered::Stale

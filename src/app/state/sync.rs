@@ -4,14 +4,8 @@
 use super::may_only_read::Look;
 use super::merge_save::{MergeSave, MergeSaved, save_merge};
 use super::*;
-use crate::keepass::merge::{Answers, ApplyError, apply};
+use crate::keepass::merge::{Answers, apply};
 use crate::sync::service::RefreshCheck;
-
-/// What stands behind a save about two copies that cannot be put
-/// together.
-pub(super) fn merge_blocked(error: &ApplyError) -> String {
-    format!("Merge blocked: {error}")
-}
 
 impl AppState {
     /// Syncs the vault in front, as "Sync now" does. Nothing happens when

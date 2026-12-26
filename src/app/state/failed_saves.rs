@@ -3,15 +3,58 @@
 //! `services::save_retry`.
 
 use super::*;
-use crate::keepass::SaveTrouble;
+use crate::keepass::{SaveError, SaveTrouble};
+
+/// Why a save did not work.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotWritten {
+    pub trouble: SaveTrouble,
+    /// The error in its own words, which are English. Only where the trouble
+    /// has no name of its own, since a window quotes them then.
+    exactly: Option<String>,
+}
+
+impl NotWritten {
+    pub(crate) fn new(trouble: SaveTrouble, error: impl ToString) -> Self {
+        Self {
+            trouble,
+            exactly: (trouble == SaveTrouble::Other).then(|| error.to_string()),
+        }
+    }
+
+    pub fn exactly(&self) -> Option<&str> {
+        self.exactly.as_deref()
+    }
+}
+
+impl From<SaveTrouble> for NotWritten {
+    fn from(trouble: SaveTrouble) -> Self {
+        Self {
+            trouble,
+            exactly: None,
+        }
+    }
+}
+
+impl From<&SaveError> for NotWritten {
+    fn from(error: &SaveError) -> Self {
+        Self::new(error.trouble(), error)
+    }
+}
+
+/// An error of the disk, in these words.
+#[cfg(test)]
+impl From<&str> for NotWritten {
+    fn from(error: &str) -> Self {
+        Self::new(SaveTrouble::Other, error)
+    }
+}
 
 /// The last save of a vault failed. Kept until a later one is through or the
 /// changes are given up.
 #[derive(Clone, Debug)]
 pub(super) struct FailedSave {
-    trouble: SaveTrouble,
-    /// The error in its own words.
-    message: String,
+    why: NotWritten,
     /// Tries in a row that failed, since the last time somebody asked.
     tries: u32,
     /// All of them, which tells one failure from the next.
@@ -39,22 +82,22 @@ impl AppState {
     /// The last save of the open vault failed for `trouble`.
     pub(crate) fn fail_save_for_test(&mut self, trouble: SaveTrouble) {
         let session = self.active_vault_session_id.expect("an open vault");
+        let why = NotWritten::new(trouble, "/geheim");
         let failed = FailedSave {
-            trouble,
-            message: "/geheim".into(),
+            why: why.clone(),
             tries: 1,
             failures: 1,
             unconfirmed: None,
             question_failed: false,
         };
         self.failed_saves.insert(session, failed);
-        self.save_status = SaveStatus::Failed("/geheim".into());
+        self.save_status = SaveStatus::Failed(why);
     }
 
     /// Gives every failed save another reason, for a screen that shows it.
     pub(crate) fn pretend_the_reason_is(&mut self, trouble: SaveTrouble, cx: &mut Context<Self>) {
         for failed in self.failed_saves.values_mut() {
-            failed.trouble = trouble;
+            failed.why = NotWritten::new(trouble, "/geheim");
         }
         cx.notify();
     }
@@ -93,7 +136,7 @@ impl AppState {
                 UnsavedVault {
                     session,
                     failures: failed.map_or(0, |failed| failed.failures),
-                    trouble: failed.map(|failed| failed.trouble).unwrap_or_default(),
+                    trouble: failed.map(|failed| failed.why.trouble).unwrap_or_default(),
                     tries: failed.map_or(0, |failed| failed.tries),
                 }
             })
@@ -143,11 +186,11 @@ impl AppState {
         &mut self,
         target: &Path,
         session_id: VaultSessionId,
-        trouble: SaveTrouble,
+        why: impl Into<NotWritten>,
         sync_after: bool,
-        message: String,
         cx: &mut Context<Self>,
     ) {
+        let why = why.into();
         if self.unpersisted_vault_sessions.contains(&session_id) {
             let before = self.failed_saves.get(&session_id);
             let (tries, failures) = before.map_or((0, 0), |it| (it.tries, it.failures));
@@ -155,8 +198,7 @@ impl AppState {
             let now = self.document_generation_for_session(target, session_id);
             let unconfirmed = before.and_then(|it| it.unconfirmed);
             let failed = FailedSave {
-                trouble,
-                message: message.clone(),
+                why: why.clone(),
                 tries: tries.saturating_add(1),
                 failures: failures.wrapping_add(1),
                 unconfirmed,
@@ -183,24 +225,21 @@ impl AppState {
         {
             *status = SyncStatus::Waiting;
         }
-        self.apply_save_status_for_session(target, session_id, SaveStatus::Failed(message), cx);
+        self.apply_save_status_for_session(target, session_id, SaveStatus::Failed(why), cx);
         cx.notify();
     }
 
     /// Notes that the file has the vault as it was at `generation`, and that
     /// macOS did not confirm it. `sync_after` as for a save that failed.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn save_unconfirmed(
         &mut self,
         target: &Path,
         session_id: VaultSessionId,
         generation: Option<u64>,
         sync_after: bool,
-        message: String,
         cx: &mut Context<Self>,
     ) {
-        let trouble = SaveTrouble::Unconfirmed;
-        self.save_failed(target, session_id, trouble, sync_after, message, cx);
+        self.save_failed(target, session_id, SaveTrouble::Unconfirmed, sync_after, cx);
         if let Some(failed) = self.failed_saves.get_mut(&session_id) {
             failed.unconfirmed = generation;
             failed.question_failed = false;
@@ -233,7 +272,7 @@ impl AppState {
             return false;
         };
         failed.unconfirmed = Some(generation);
-        failed.trouble = SaveTrouble::Unconfirmed;
+        failed.why = SaveTrouble::Unconfirmed.into();
         true
     }
 
@@ -256,7 +295,7 @@ impl AppState {
     pub(super) fn trouble_of(&self, session_id: VaultSessionId) -> Option<SaveTrouble> {
         self.failed_saves
             .get(&session_id)
-            .map(|failed| failed.trouble)
+            .map(|failed| failed.why.trouble)
     }
 
     /// The same, as far as there is something to say about it. That both sides
@@ -264,7 +303,14 @@ impl AppState {
     /// after that has a reason of its own. The vault is not saved before it is
     /// through, so quitting and the lock ask [`Self::trouble_of`].
     pub(super) fn trouble_to_say(&self, session_id: VaultSessionId) -> Option<SaveTrouble> {
-        let trouble = self.trouble_of(session_id)?;
+        self.unless_it_is_settled(session_id, self.trouble_of(session_id)?)
+    }
+
+    fn unless_it_is_settled(
+        &self,
+        session_id: VaultSessionId,
+        trouble: SaveTrouble,
+    ) -> Option<SaveTrouble> {
         let is_over = trouble == SaveTrouble::BothChanged && self.nothing_to_choose(session_id);
         (!is_over).then_some(trouble)
     }
@@ -320,16 +366,13 @@ impl AppState {
     /// Whatever says something about it asks [`Self::save_trouble_to_say`].
     pub fn save_trouble(&self) -> Option<SaveTrouble> {
         let session = self.session_the_window_shows_as_failed()?;
-        Some(self.trouble_of(session).unwrap_or_default())
+        self.why_not_saved(session).map(|why| why.trouble)
     }
 
     /// What there is to say about that save, see [`Self::trouble_to_say`].
     pub fn save_trouble_to_say(&self) -> Option<SaveTrouble> {
         let session = self.session_the_window_shows_as_failed()?;
-        match self.trouble_of(session) {
-            Some(_) => self.trouble_to_say(session),
-            None => Some(SaveTrouble::default()),
-        }
+        self.unless_it_is_settled(session, self.save_trouble()?)
     }
 
     fn session_the_window_shows_as_failed(&self) -> Option<VaultSessionId> {
@@ -342,15 +385,21 @@ impl AppState {
         }
     }
 
-    /// Why the last save of the vault in front failed, and the error in its
-    /// own words, for the sheet that says what to do. A repeat changes nothing
-    /// before it is over, so the text stays while somebody reads it.
-    pub fn save_advice(&self) -> Option<(SaveTrouble, &str)> {
-        let session = self.active_vault_session_id?;
-        match (self.failed_saves.get(&session), &self.save_status) {
-            (Some(failed), _) => Some((failed.trouble, &failed.message)),
-            (None, SaveStatus::Failed(message)) => Some((SaveTrouble::default(), message)),
-            (None, _) => None,
+    /// Why the last save of the vault in front failed, for the sheet that says
+    /// what to do. A repeat changes nothing before it is over, so the text
+    /// stays while somebody reads it.
+    pub fn save_advice(&self) -> Option<&NotWritten> {
+        self.why_not_saved(self.active_vault_session_id?)
+    }
+
+    /// Only the status knows it of a vault that had nothing unsaved.
+    fn why_not_saved(&self, session: VaultSessionId) -> Option<&NotWritten> {
+        if let Some(failed) = self.failed_saves.get(&session) {
+            return Some(&failed.why);
+        }
+        match self.save_status_for_session(session)? {
+            SaveStatus::Failed(why) => Some(why),
+            _ => None,
         }
     }
 
@@ -376,7 +425,7 @@ impl AppState {
     /// that is no advice while one of them can still be saved.
     pub(super) fn place_behind_the_lock(&self, session: VaultSessionId) -> impl Ord + use<> {
         let failed = self.failed_saves.get(&session);
-        let hopeless = failed.is_some_and(|it| !it.trouble.remedy().saving_again_helps());
+        let hopeless = failed.is_some_and(|it| !it.why.trouble.remedy().saving_again_helps());
         (hopeless, session.0)
     }
 
@@ -409,7 +458,7 @@ mod tests {
         state.update(cx, |state, cx| {
             let (path, session) = open(state, "work");
             state.mark_vault_session_unpersisted(session);
-            state.save_failed(&path, session, SaveTrouble::Other, true, "disk".into(), cx);
+            state.save_failed(&path, session, "disk", true, cx);
             let late = state.unsaved_vaults()[0];
 
             state
@@ -423,9 +472,25 @@ mod tests {
 
             // That save failed as well, so the late try is about the past.
             state.saves_in_flight.clear();
-            state.save_failed(&path, session, SaveTrouble::Other, true, "disk".into(), cx);
+            state.save_failed(&path, session, "disk", true, cx);
             state.save_unsaved_vault(late, cx);
             assert!(state.saves_in_flight.is_empty(), "the late try ran");
+        });
+    }
+
+    /// A sync writes to the file of a vault that has nothing unsaved, too. If
+    /// that fails, the sheet has the same reason for it as for any other.
+    #[gpui::test]
+    fn a_vault_with_nothing_unsaved_has_its_reason_too(cx: &mut gpui::TestAppContext) {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            let (path, session) = open(state, "saved");
+            assert_eq!(state.save_advice(), None);
+            let why = NotWritten::from(SaveTrouble::NoRoom);
+            state.save_failed(&path, session, why.clone(), false, cx);
+            assert_eq!(state.unsaved_vaults(), []);
+            assert_eq!(state.save_trouble(), Some(SaveTrouble::NoRoom));
+            assert_eq!(state.save_advice(), Some(&why));
         });
     }
 
@@ -445,7 +510,7 @@ mod tests {
                 state.park_active();
                 let (path, session) = open(state, &format!("vault-{index}"));
                 state.mark_vault_session_unpersisted(session);
-                state.save_failed(&path, session, trouble, false, "disk".into(), cx);
+                state.save_failed(&path, session, trouble, false, cx);
             }
             state.quarantine_sessions_for_deferred_lock();
             let named = state.failed_save_behind_the_lock();
@@ -470,7 +535,7 @@ mod tests {
                 state.park_active();
                 let (path, session) = open(state, name);
                 state.mark_vault_session_unpersisted(session);
-                state.save_failed(&path, session, trouble, false, format!("of {name}"), cx);
+                state.save_failed(&path, session, trouble, false, cx);
                 session
             };
             fail("hopeless", SaveTrouble::ChangedElsewhere);
@@ -486,7 +551,10 @@ mod tests {
                 screen(state),
                 (named("other"), Some(SaveTrouble::Other), true)
             );
-            assert_eq!(state.save_status, SaveStatus::Failed("of other".into()));
+            assert_eq!(
+                state.save_status,
+                SaveStatus::Failed(SaveTrouble::Other.into())
+            );
 
             let only_the_hopeless_one = (
                 named("hopeless"),
@@ -557,14 +625,7 @@ mod tests {
         state.update(cx, |state, cx| {
             let (first, first_session) = open(state, "first");
             state.mark_vault_session_unpersisted(first_session);
-            state.save_failed(
-                &first,
-                first_session,
-                SaveTrouble::NoRoom,
-                false,
-                "disk full".into(),
-                cx,
-            );
+            state.save_failed(&first, first_session, SaveTrouble::NoRoom, false, cx);
             assert_eq!(state.save_trouble(), Some(SaveTrouble::NoRoom));
             state.park_active();
             assert_eq!(state.save_trouble(), None, "no vault is on screen");
@@ -661,7 +722,7 @@ mod tests {
             |cx: &mut gpui::TestAppContext| cx.update(crate::app::actions::quit_waits_for_a_save);
         let fail = |state: &mut AppState, path: &Path, session, cx: &mut Context<AppState>| {
             state.mark_vault_session_unpersisted(session);
-            state.save_failed(path, session, SaveTrouble::Other, false, "disk".into(), cx);
+            state.save_failed(path, session, "disk", false, cx);
         };
         let (path, first) = state.update(cx, |state, cx| {
             let (_, behind) = open(state, "behind");
@@ -800,7 +861,7 @@ mod tests {
         state.update(cx, |state, cx| {
             let (path, session) = open(state, "failed");
             state.mark_vault_session_unpersisted(session);
-            state.save_failed(&path, session, SaveTrouble::Other, false, "disk".into(), cx);
+            state.save_failed(&path, session, "disk", false, cx);
             assert_eq!(stalled_save_vaults(), ["failed.kdbx"]);
             state.park_active();
             open(state, "healthy");

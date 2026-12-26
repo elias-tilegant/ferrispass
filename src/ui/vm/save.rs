@@ -13,6 +13,7 @@
 
 use gpui::SharedString;
 
+use crate::app::NotWritten;
 use crate::keepass::SaveTrouble;
 use crate::tr;
 
@@ -187,17 +188,16 @@ pub struct Sheet {
     pub action: Option<SharedString>,
 }
 
-/// `message` is the error in its own words.
-pub fn sheet(trouble: SaveTrouble, message: &str) -> Sheet {
-    let text = not_saved(trouble, false);
+pub fn sheet(why: &NotWritten) -> Sheet {
+    let text = not_saved(why.trouble, false);
     Sheet {
         title: text.in_short,
         sentences: [Some(text.why), text.still_here, Some(text.next)]
             .into_iter()
             .flatten()
             .collect(),
-        exactly: (trouble == SaveTrouble::Other).then(|| tr!("save.exactly", error = message)),
-        action: action(trouble),
+        exactly: (why.exactly()).map(|error| tr!("save.exactly", error = error)),
+        action: action(why.trouble),
     }
 }
 
@@ -229,6 +229,17 @@ pub(crate) mod tests {
         SaveTrouble::SecondName,
         SaveTrouble::OldFormat,
     ];
+
+    /// The words of the system are English. They stand there only where
+    /// FerrisPass has none of its own.
+    #[test]
+    fn the_exact_error_is_quoted_where_nothing_else_names_it() {
+        for trouble in ALL {
+            let sheet = sheet(&NotWritten::new(trouble, "os error 5"));
+            let quotes = sheet.exactly.is_some_and(|it| it.contains("os error 5"));
+            assert_eq!(quotes, trouble == SaveTrouble::Other, "{trouble:?}");
+        }
+    }
 
     #[test]
     fn only_a_failure_that_can_pass_gets_a_promise() {

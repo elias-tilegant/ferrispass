@@ -88,9 +88,7 @@ impl AppState {
                 if installed {
                     self.the_merge_is_in_the_vault(vault, with_the_cloud);
                 }
-                let message = error.to_string();
-                let trouble = error.trouble();
-                self.save_failed(&target, vault, trouble, sync_after, message, cx);
+                self.save_failed(&target, vault, &error, sync_after, cx);
                 return MergeSaved::NotSaved;
             }
         };
@@ -114,9 +112,8 @@ impl AppState {
         if installed {
             self.the_merge_is_in_the_vault(vault, with_the_cloud);
         }
-        if let Some(error) = receipt.durability_error() {
-            let message = format!("Merge was written, but directory sync failed: {error}");
-            self.save_unconfirmed(&target, vault, generation, sync_after, message, cx);
+        if !receipt.is_durable() {
+            self.save_unconfirmed(&target, vault, generation, sync_after, cx);
             return MergeSaved::Unconfirmed { installed };
         }
         if installed {

@@ -1011,9 +1011,10 @@ const MARKS: std::ops::RangeInclusive<usize> = 1..=32;
 /// `look`.
 fn tour(mut look: impl FnMut(&MainWindowVm, &str)) {
     let mut window = open(full_of_secrets());
-    window
-        .state
-        .set_status_for_test(SaveStatus::Failed(mark(27)), SyncStatus::Reconnect);
+    window.state.set_status_for_test(
+        SaveStatus::Failed(mark(27).as_str().into()),
+        SyncStatus::Reconnect,
+    );
     window.around.typing = true;
     window.refresh();
     look(&window.vm, "opened");

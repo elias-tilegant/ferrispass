@@ -41,8 +41,6 @@ use crate::keepass::{ChangedFile, SaveError, SaveReceipt, SaveTrouble, Unmergeab
 /// How often one save starts over because the file has changed once more.
 const ROUNDS: u32 = 3;
 
-const BOTH_CHANGED: &str = "The file and this vault both changed the same thing.";
-
 /// A save on its way from a changed file to a merged one.
 struct FileMerge {
     target: PathBuf,
@@ -139,7 +137,7 @@ impl AppState {
             Ok(file) => file,
             Err(why) => {
                 self.nobody_asks(merge.vault, false, cx);
-                return self.leave_the_file(merge, why.trouble, why.message, cx);
+                return self.leave_the_file(merge, NotWritten::new(why.trouble, why.message), cx);
             }
         };
         // Everything asked for until now is in the vault this merges.
@@ -158,12 +156,12 @@ impl AppState {
         let known = self.known_about_the_file(merge.vault);
         let report = compare(document.database(), file.database(), &known);
         if report.needs_the_window() {
-            if let Err(error) = can_be_merged(document.database(), file.database()) {
-                return self.merge_is_blocked(merge, &error, cx);
+            if can_be_merged(document.database(), file.database()).is_err() {
+                return self.merge_is_blocked(merge, cx);
             }
             let vault = merge.vault;
             let is_open = self.vault_session_is_current(&merge.target, vault);
-            self.leave_the_file(merge, SaveTrouble::BothChanged, BOTH_CHANGED.into(), cx);
+            self.leave_the_file(merge, SaveTrouble::BothChanged, cx);
             if is_open {
                 let asked = (report, known, base_generation);
                 self.ask_about_the_file(vault, file, asked, cx);
@@ -176,19 +174,14 @@ impl AppState {
                 self.a_merge_settles_it(merge.vault, false, cx);
                 self.write_over_the_file(merge, &file, merged, base_generation, cx);
             }
-            Err(error) => self.merge_is_blocked(merge, &error, cx),
+            Err(_) => self.merge_is_blocked(merge, cx),
         }
     }
 
-    fn merge_is_blocked(
-        &mut self,
-        merge: FileMerge,
-        error: &crate::keepass::merge::ApplyError,
-        cx: &mut Context<Self>,
-    ) {
-        let message = format!("Merge blocked: {error}");
+    /// The two copies cannot be put together at all.
+    fn merge_is_blocked(&mut self, merge: FileMerge, cx: &mut Context<Self>) {
         self.nobody_asks(merge.vault, false, cx);
-        self.leave_the_file(merge, SaveTrouble::ChangedElsewhere, message, cx);
+        self.leave_the_file(merge, SaveTrouble::ChangedElsewhere, cx);
     }
 
     /// The file stays as it is, and the changes stay in the vault. A new
@@ -196,17 +189,17 @@ impl AppState {
     fn leave_the_file(
         &mut self,
         merge: FileMerge,
-        trouble: SaveTrouble,
-        message: String,
+        why: impl Into<NotWritten>,
         cx: &mut Context<Self>,
     ) {
-        if self.the_new_key_was_not_saved(merge.vault, trouble, cx) {
+        let why = why.into();
+        if self.the_new_key_was_not_saved(merge.vault, why.trouble, cx) {
             let queued = self.give_back_the_slot(&merge);
             return self.go_on_without_the_key(&merge, queued, cx);
         }
         let queued = self.give_back_the_slot(&merge);
         let sync_after = merge.sync_after || queued.as_ref().is_some_and(|it| it.sync_after);
-        self.save_failed(&merge.target, merge.vault, trouble, sync_after, message, cx);
+        self.save_failed(&merge.target, merge.vault, why, sync_after, cx);
         self.go_on_after(&merge, queued, cx);
     }
 

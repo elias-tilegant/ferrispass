@@ -80,6 +80,7 @@ mod vault_page;
 mod versions;
 
 pub use editor::{EditorDiscard, EditorSave, EditorState, PreviousCopy};
+pub use failed_saves::NotWritten;
 pub(crate) use failed_saves::UnsavedVault;
 pub use health::{
     EntryInVault, FileState, HealthStamp, HideError, OpenVaultId, VaultHealth, VaultPasswords,
@@ -845,8 +846,8 @@ pub enum SaveStatus {
     Saving,
     /// The most recent save succeeded.
     Saved,
-    /// The most recent save failed. The sheet "Not saved" shows the message.
-    Failed(String),
+    /// The most recent save failed. The sheet "Not saved" says why.
+    Failed(NotWritten),
 }
 
 /// What a background tick needs to know about a vault's sync state, without

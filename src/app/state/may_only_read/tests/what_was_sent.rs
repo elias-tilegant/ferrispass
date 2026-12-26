@@ -193,7 +193,7 @@ fn a_sync_does_not_wait_for_a_save_that_failed(cx: &mut TestAppContext) {
             });
             state.syncs_in_flight.insert(vault.clone(), on_its_way);
             state.sync_status = SyncStatus::Syncing;
-            state.save_failed(vault, now.vault, trouble, true, String::new(), cx);
+            state.save_failed(vault, now.vault, trouble, true, cx);
             let is_running = matches!(state.sync_status, SyncStatus::Syncing);
             assert_eq!(is_running, goes_on, "{owner:?} {pending:?}");
             state.syncs_in_flight.remove(vault);

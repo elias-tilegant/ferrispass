@@ -670,7 +670,7 @@ fn a_new_password_that_waits_for_macos_is_the_password(cx: &mut TestAppContext) 
         state.start_key_change(&file.path, session, new, NEW.to_string().into());
         state.mark_vault_session_unpersisted(session);
         let written = state.the_file_has_the_new_key(session, written, cx);
-        state.save_unconfirmed(&file.path, session, written, true, "disk".into(), cx);
+        state.save_unconfirmed(&file.path, session, written, true, cx);
         assert!(state.only_confirmation_is_missing(&file.path, session));
     });
     assert!(app.session_has(&file, NEW, cx));
@@ -693,7 +693,7 @@ fn a_new_password_is_written_although_only_a_word_was_missing(cx: &mut TestAppCo
         let session = state.vault_session_id_for(&file.path).expect("unlocked");
         let written = state.document_generation_for_session(&file.path, session);
         state.mark_vault_session_unpersisted(session);
-        state.save_unconfirmed(&file.path, session, written, true, "disk".into(), cx);
+        state.save_unconfirmed(&file.path, session, written, true, cx);
         assert!(state.only_confirmation_is_missing(&file.path, session));
     });
     let touch_id = TouchIdAfterwards::NotUsed;
