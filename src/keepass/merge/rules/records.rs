@@ -280,3 +280,25 @@ fn a_clock_ahead_does_not_push_out_a_new_record() {
     assert_eq!(records.count(), 200);
     assert!(db.meta.custom_data.contains_key(&key(id, 20)));
 }
+
+/// On a Mac whose clock is behind, what the others have just deleted is ahead. It
+/// still is the latest, and one of the old ones goes.
+#[test]
+fn a_clock_behind_does_not_throw_out_the_latest_record() {
+    let (mut db, id) = vault();
+    delete_for_good(&mut db, id, 15);
+    let old = db.meta.custom_data.remove(&key(id, 15));
+    let some = old.expect("the record");
+    let now = now().and_utc().timestamp();
+    let hours = |hours: i64| format!("FerrisPass.Deleted.{}.{}", id.uuid(), now + hours * 3600);
+    for ago in 1..=200 {
+        db.meta.custom_data.insert(hours(-ago), some.clone());
+    }
+    db.meta.custom_data.insert(hours(23), some.clone());
+    db.meta.custom_data.insert(hours(25), some);
+    deleted::keep_the_latest(&mut db);
+    let is_there = |hour| db.meta.custom_data.contains_key(&hours(hour));
+    let (latest, far_ahead) = (is_there(23), is_there(25));
+    assert!(latest && !far_ahead, "{latest} {far_ahead}");
+    assert!(is_there(-199) && !is_there(-200));
+}

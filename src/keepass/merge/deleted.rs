@@ -17,7 +17,7 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use chrono::{DateTime, NaiveDateTime};
+use chrono::{DateTime, NaiveDateTime, TimeDelta};
 use keepass::db::{
     CustomDataItem, CustomDataValue, Database, EntryId, EntryRef, GroupId, GroupRef,
 };
@@ -29,7 +29,7 @@ use super::decide::who_has_the_place;
 use super::parts::parts;
 use super::question::{Known, Thing};
 use super::waiting::Waiting;
-use super::{Contents, MAX_CLOCK_SKEW, Side, is_future_dated, unseen};
+use super::{Contents, MAX_CLOCK_SKEW, Side, is_future_dated, now, unseen};
 use crate::keepass::document::group_is_within;
 use crate::keepass::history;
 
@@ -183,7 +183,8 @@ impl Record {
     /// A clock was ahead that has dated this. So something of an earlier time can
     /// have come later.
     fn is_ahead(&self, time: i64) -> bool {
-        time > self.at || has_not_come(time)
+        let at = DateTime::from_timestamp(time, 0).map(|at| at.naive_utc());
+        time > self.at || at.is_some_and(is_future_dated)
     }
 
     /// A move of the second in which a version was made is another thing.
@@ -276,12 +277,6 @@ fn named_by(key: &str) -> Option<(Uuid, i64)> {
     Some((Uuid::parse_str(id).ok()?, at))
 }
 
-/// Only a clock that is ahead has such a time already.
-fn has_not_come(time: i64) -> bool {
-    let at = DateTime::from_timestamp(time, 0).map(|at| at.naive_utc());
-    at.is_some_and(is_future_dated)
-}
-
 /// By what was deleted, the latest ones first.
 fn records(db: &Database) -> HashMap<Uuid, Vec<Record>> {
     let mut records: HashMap<Uuid, Vec<Record>> = HashMap::new();
@@ -322,11 +317,13 @@ pub(in crate::keepass) fn note(db: &mut Database, known: impl IntoIterator<Item 
 }
 
 /// Only the latest records stay. The merge puts those of two vaults together.
-/// Those of a clock that is ahead go first. Many of them would push out every new
-/// one until their time has come.
+/// Those that are more than a day ahead go first. Many of them would push out
+/// every new one until their time has come. It is not less than a day, because
+/// for a clock that is behind the new ones of the others are ahead.
 pub(super) fn keep_the_latest(db: &mut Database) {
     let keys = db.meta.custom_data.keys();
-    let when = |key: &String| named_by(key).map(|(_, at)| (!has_not_come(at), at));
+    let tomorrow = seconds(Some(now() + TimeDelta::days(1)));
+    let when = |key: &String| named_by(key).map(|(_, at)| (at <= tomorrow, at));
     let mut every: Vec<(Option<(bool, i64)>, String)> = keys
         .filter(|key| key.starts_with(KEY))
         .map(|key| (when(key), key.clone()))
