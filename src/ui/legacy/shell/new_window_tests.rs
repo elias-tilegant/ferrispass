@@ -9,6 +9,7 @@ use super::*;
 use crate::app::settings::ThemeChoice;
 use crate::tr;
 use crate::ui::ds::components::probe;
+use crate::ui::vm::lock::{Ask, Stage};
 use crate::ui::vm::settings::general::choose_theme;
 use crate::ui::vm::start::no_vault;
 use crate::ui::windows::hud;
@@ -171,4 +172,41 @@ fn a_command_for_an_entry_says_that_the_vault_is_locked(cx: &mut TestAppContext)
         });
         assert_eq!(said, Some(tr!("typing.unlock_first")), "{command:?}");
     }
+}
+
+/// The list of the vaults only offers something, and over the lock screen an answer
+/// would stand behind it.
+#[gpui::test]
+fn the_list_of_the_vaults_makes_room_for_an_answer(cx: &mut TestAppContext) {
+    cx.update(crate::app::services::settings::keep_in_memory);
+    let app = open(cx, consultant());
+    app.lock(cx);
+    let unlock_first = tr!("typing.unlock_first");
+    // macOS is light in a test, so nobody sees this change.
+    let light = SharedString::from("Appearance: Light");
+    let commands: [(&dyn gpui::Action, &SharedString); 4] = [
+        (&NewEntry, &unlock_first),
+        (&GeneratePassword, &unlock_first),
+        (&CopyCode, &unlock_first),
+        (&ToggleTheme, &light),
+    ];
+    for (command, words) in commands {
+        let name = command.name();
+        app.open_dialog(cx);
+        assert!(app.at(cx, "vault-switcher").is_some(), "{name}");
+        app.dispatch(cx, command);
+        assert!(app.at(cx, "vault-switcher").is_none(), "{name}");
+        let screen = shell(app.window, cx, |shell, window, cx| {
+            shell.lock_screen(window, cx).expect("the lock screen")
+        });
+        let (Stage::Ask(Ask { error, .. }) | Stage::Unusable { error, .. }) = screen.stage else {
+            panic!("{name}: the screen has no place for it");
+        };
+        assert_eq!(error.as_ref(), Some(words), "{name}");
+    }
+    // Dark can be seen, and nobody closes a list for that.
+    app.open_dialog(cx);
+    app.dispatch(cx, &ToggleTheme);
+    assert!(app.at(cx, "vault-switcher").is_some());
+    assert_eq!(window_says(cx), [None, None]);
 }

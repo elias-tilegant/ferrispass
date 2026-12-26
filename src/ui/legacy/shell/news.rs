@@ -50,10 +50,13 @@ impl AppShell {
         });
     }
 
-    /// Whether the page is open in this window, over the lock screen or in the
-    /// view of a vault.
-    pub(super) fn shows_the_news(&self, cx: &App) -> bool {
-        matches!(self.lies_over(cx), Some(Overlay::News(_))) || self.main_view.read(cx).shows_news()
+    /// Whether an answer of the window closes what somebody reads: the page in
+    /// the view of a vault, or what only offers something over the lock screen.
+    pub(super) fn makes_room_for_an_answer(&self, cx: &App) -> bool {
+        match self.state.read(cx).open_vault() {
+            Some(_) => self.main_view.read(cx).shows_news(),
+            None => self.lies_over(cx).is_some_and(|it| !holds_something(it)),
+        }
     }
 
     /// Something in the app changed: somebody may have asked for the page

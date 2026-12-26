@@ -367,9 +367,9 @@ impl AppShell {
         let (next, text_size) = (settings.theme.next(), settings.text_size);
         crate::ui::ds::apply_choice(next, text_size, Some(window), cx);
         self.update_settings(|settings| settings.theme = next, cx);
-        // Words would close the page somebody reads, for something they see.
+        // Words would close what somebody reads, for something they see.
         let is_seen = cx.ds().mode.is_dark() != was_dark;
-        if !(is_seen && self.shows_the_news(cx)) {
+        if !(is_seen && self.makes_room_for_an_answer(cx)) {
             self.tell(look_is_now(next), cx);
         }
     }

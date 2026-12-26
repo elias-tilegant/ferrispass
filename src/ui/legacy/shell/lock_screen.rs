@@ -764,13 +764,14 @@ impl AppShell {
     /// Says what became of something that somebody has just done in this
     /// window: in the head of the list, or on the lock screen below the
     /// field. It stays there until the next thing is done. The page about a
-    /// version makes room for it, as it does over a vault.
+    /// version makes room for it, as it does over a vault, and so does the list
+    /// of the vaults.
     pub(super) fn answer(&mut self, words: SharedString, cx: &mut Context<Self>) {
         let is_open = matches!(self.state.read(cx).vault_status(), VaultStatus::Open { .. });
         if is_open {
             return (self.main_view).update(cx, |view, cx| view.say(words, cx));
         }
-        if matches!(self.lies_over(cx), Some(Overlay::News(_))) {
+        if self.makes_room_for_an_answer(cx) {
             self.uncover(cx);
         }
         self.visit.answer = Some(words);
