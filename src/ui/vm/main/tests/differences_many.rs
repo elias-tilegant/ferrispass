@@ -747,7 +747,7 @@ fn thousands_of_names_are_counted_at_once() {
     for (at, question) in questions.iter_mut().enumerate() {
         let one = question.differences[0].clone();
         let fields = (0..8).map(|field| Difference {
-            what: What::Own(format!("Feld {at} {field}")),
+            what: What::Own(format!("Feld {at} {field}").into()),
             ..one.clone()
         });
         question.differences = fields.collect();
