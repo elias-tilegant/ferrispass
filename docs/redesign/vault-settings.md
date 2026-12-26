@@ -51,7 +51,7 @@ A sentence that is not true is not there. `Facts` has only what is so: whether t
 - **A copy that cannot be combined with the vault** opens with the password and is another vault, or changes something the merge refuses. Neither side is changed. Another try ends the same, so there is no button for one. For somebody who shares the vault, the way is to ask, otherwise to disconnect.
 - **Everything else** has the error itself at the end, in quotation marks. It is in English and there for whoever helps. `ServiceError::to_quote` leaves out whatever names a person, an organization, a file or a folder. `NotSynced` takes it along only while the reason has no name, so it is gone with the next status and with a lock. No other window shows it.
 
-For the first three, a press on the line of the sync in the sidebar opens these settings instead of trying again.
+In the sidebar, a press on the line of the sync opens these settings if the reason has a name, and they say what helps. If there is no network, or the reason has no name, it tries again.
 
 Every vault counts as somebody's own. The name and color of a vault, and one that is shared, have no place in the model yet.
 

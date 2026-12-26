@@ -294,12 +294,7 @@ impl MainView {
     fn sync_press(state: SyncState) -> Option<SyncPress> {
         Some(match state {
             SyncState::Silent | SyncState::Running | SyncState::Saving => return None,
-            // Another try comes too early, or finds the same again. Why, and what
-            // helps, is in the settings of the vault.
-            SyncState::Failed(
-                SyncFailure::Paused | SyncFailure::CopyUnreadable | SyncFailure::CannotMerge,
-            ) => |_, _, window, cx| window.dispatch_action(Box::new(OpenSyncSettings), cx),
-            SyncState::UpToDate(_) | SyncState::Offline | SyncState::Failed(_) => {
+            SyncState::UpToDate(_) | SyncState::Offline | SyncState::Failed(SyncFailure::Other) => {
                 |_, _, window, cx| window.dispatch_action(Box::new(SyncNow), cx)
             }
             SyncState::SignInNeeded => Self::sign_in_at_the_foot,
@@ -310,8 +305,10 @@ impl MainView {
                 }
             },
             // The settings of the vault have the question and its answers, and
-            // say what the sync waits for.
-            SyncState::Asks(_) | SyncState::Waiting => {
+            // say what the sync waits for. Where it failed for a reason with a
+            // name, another try comes too early or finds the same again, and they
+            // say what helps.
+            SyncState::Asks(_) | SyncState::Waiting | SyncState::Failed(_) => {
                 |_, _, window, cx| window.dispatch_action(Box::new(OpenSyncSettings), cx)
             }
         })

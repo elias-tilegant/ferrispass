@@ -13,6 +13,10 @@ fn a_press_leads_to_why_it_is_not_synced(cx: &mut TestAppContext) {
         (SyncFailure::Other, true),
         (SyncFailure::Offline, true),
         (SyncFailure::Paused, false),
+        (SyncFailure::FileGone, false),
+        (SyncFailure::NoAccess, false),
+        (SyncFailure::MayNotChange, false),
+        (SyncFailure::NoRoom, false),
         (SyncFailure::CopyUnreadable, false),
         (SyncFailure::CannotMerge, false),
     ] {
