@@ -626,8 +626,7 @@ impl AppState {
         let message = merge_blocked(&error);
         match &*held.theirs {
             Theirs::Cloud { session, .. } => {
-                let status = SyncStatus::Failed(message);
-                self.apply_sync_status_for_session(&target, *session, status, cx);
+                self.fails_with(&target, *session, message, cx);
             }
             Theirs::File(_) => {
                 let trouble = SaveTrouble::ChangedElsewhere;
@@ -792,9 +791,8 @@ impl AppState {
             return;
         };
         if let Err(error) = can_be_merged(document.database(), &theirs) {
-            let status = SyncStatus::Failed(merge_blocked(&error));
             self.nobody_asks(session.vault, true, cx);
-            self.apply_sync_status_for_session(target, session, status, cx);
+            self.fails_with(target, session, merge_blocked(&error), cx);
             return;
         }
         let asked = Asked::new(report, known, document.generation());
