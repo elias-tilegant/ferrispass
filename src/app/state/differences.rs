@@ -36,7 +36,7 @@ use super::*;
 use crate::keepass::merge::question::{Both, Question, Thing};
 use crate::keepass::merge::{Answers, ApplyError, Known, apply, can_be_merged, compare};
 use crate::keepass::{ChangedFile, SaveTrouble};
-use crate::sync::config::SyncProvider;
+use crate::sync::config::CloudPlace;
 use uuid::Uuid;
 
 /// Where the other copy is.
@@ -44,7 +44,7 @@ use uuid::Uuid;
 pub enum Other {
     /// In the file of the vault. Another program has written it.
     File,
-    Cloud(SyncProvider),
+    Cloud(CloudPlace),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +87,7 @@ enum Theirs {
     Cloud {
         database: Box<Database>,
         revision: String,
-        provider: SyncProvider,
+        place: CloudPlace,
         session: SyncSession,
     },
 }
@@ -339,7 +339,7 @@ impl<'a> Differences<'a> {
     pub fn other(&self) -> Other {
         match &*self.held.theirs {
             Theirs::File(_) => Other::File,
-            Theirs::Cloud { provider, .. } => Other::Cloud(*provider),
+            Theirs::Cloud { place, .. } => Other::Cloud(*place),
         }
     }
 
@@ -745,7 +745,7 @@ impl AppState {
         let theirs = Theirs::Cloud {
             database: Box::new(theirs),
             revision,
-            provider: binding.config.provider,
+            place: binding.config.place(),
             session,
         };
         self.apply_sync_status_for_session(target, session, SyncStatus::Waiting, cx);

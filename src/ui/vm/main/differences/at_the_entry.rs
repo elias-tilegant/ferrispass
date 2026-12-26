@@ -11,7 +11,7 @@ use crate::app::read::SnapshotId;
 use crate::app::{AppState, OpenVaultId};
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, Thing, What};
-use crate::sync::config::SyncProvider;
+use crate::sync::config::CloudPlace;
 use crate::tr;
 
 /// The entry on the page is one somebody is asked about.
@@ -47,8 +47,8 @@ impl Undecided {
 }
 
 /// What is different there, and whose values the page shows.
-fn in_the_cloud(question: &Question, place: SyncProvider) -> (SharedString, Vec<SharedString>) {
-    let (other, there) = (Other::Cloud(place), place.display_name());
+fn in_the_cloud(question: &Question, place: CloudPlace) -> (SharedString, Vec<SharedString>) {
+    let (other, there) = (Other::Cloud(place), place.name());
     let here = from(other, Side::Local);
     if question.deleted.is_some() {
         return (heading(question, other), vec![whether()]);

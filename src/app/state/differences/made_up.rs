@@ -22,7 +22,7 @@ impl MadeUp {
             questions,
             answers: HashMap::new(),
             again: HashMap::new(),
-            other: Other::Cloud(SyncProvider::ICloudDrive),
+            other: Other::Cloud(CloudPlace::ICloudDrive),
             then: None,
             phase: Phase::Asking,
         }
@@ -47,10 +47,10 @@ impl AppState {
         let generation = document.expect("its document").generation();
         let theirs = match all.other {
             Other::File => Theirs::File(Box::new(ChangedFile::made_up())),
-            Other::Cloud(provider) => Theirs::Cloud {
+            Other::Cloud(place) => Theirs::Cloud {
                 database: Box::new(Database::new()),
                 revision: "1".to_string(),
-                provider,
+                place,
                 session: SyncSession {
                     vault: vault.0,
                     binding: 0,

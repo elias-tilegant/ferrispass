@@ -9,7 +9,7 @@ use crate::app::differences::{Answered, Other, Phase, Then};
 use crate::app::{EntryInVault, OpenVaultId, PasswordChange};
 use crate::keepass::merge::question::{Both, Setting, Thing};
 use crate::keepass::merge::{Answers, Known, apply, compare};
-use crate::sync::config::SyncProvider;
+use crate::sync::config::CloudPlace;
 
 pub(super) fn about(entry: EntryId) -> Thing {
     Thing::Entry(entry.uuid())
@@ -1076,7 +1076,7 @@ fn a_question_about_the_cloud_waits_and_its_answer_syncs(cx: &mut TestAppContext
     let [bank, mail] = [file.bank, file.mail].map(about);
     let page = app.page(cx).expect("questions");
     assert_eq!(page.open, 2);
-    assert_eq!(page.other, Other::Cloud(SyncProvider::ICloudDrive));
+    assert_eq!(page.other, Other::Cloud(CloudPlace::ICloudDrive));
     assert!(matches!(app.sync_status(cx), SyncStatus::Waiting));
     app.is_saved(&file, cx);
     assert_eq!(
@@ -1147,7 +1147,7 @@ fn the_file_is_asked_about_before_the_cloud(cx: &mut TestAppContext) {
     cloud.change(|theirs| rename_user(theirs, file.mail, "another Mac", here));
     app.save(cx);
     let other = |cx: &mut TestAppContext| app.page(cx).map(|page| page.other);
-    let in_the_cloud = Some(Other::Cloud(SyncProvider::ICloudDrive));
+    let in_the_cloud = Some(Other::Cloud(CloudPlace::ICloudDrive));
     assert_eq!(other(cx), in_the_cloud);
 
     app.change_the_same_thing(&file, cx);
@@ -1567,7 +1567,7 @@ fn a_wish_goes_when_another_copy_has_a_question(cx: &mut TestAppContext) {
     app.decide(&about(file.bank), Side::Local, cx);
     cx.run_until_parked();
     let page = app.page(cx).expect("the first question again");
-    assert_eq!(page.other, Other::Cloud(SyncProvider::ICloudDrive));
+    assert_eq!(page.other, Other::Cloud(CloudPlace::ICloudDrive));
     assert_eq!(ready(cx), None);
     app.state.read_with(cx, |state, _| {
         let asked = state.differences(vault).expect("a question");

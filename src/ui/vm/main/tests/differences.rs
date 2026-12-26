@@ -17,9 +17,9 @@ use crate::keepass::merge::question::{
     Both, Difference, Known, Question, Reason, Setting, Shown, Thing, What, Which, Why,
 };
 use crate::keepass::merge::{Side, compare};
-use crate::sync::config::SyncProvider;
+use crate::sync::config::CloudPlace;
 
-const ICLOUD: Other = Other::Cloud(SyncProvider::ICloudDrive);
+const ICLOUD: Other = Other::Cloud(CloudPlace::ICloudDrive);
 
 /// Everything secret in these vaults has this in it.
 pub(crate) const SECRET: &str = "s3cret";
@@ -508,6 +508,41 @@ fn a_file_is_called_a_file() {
         waits(Other::File, &vault),
         "Until you decide, your changes are not in the file."
     );
+}
+
+/// Whoever let FerrisPass put the vault into their own OneDrive may never have
+/// heard of SharePoint. One in a library is there.
+#[test]
+fn the_other_side_has_the_name_somebody_knows() {
+    let (_, each) = one_of_each();
+    let mut copies = copies();
+    copies.passwords(today());
+    let two_passwords = copies.asked();
+    let [here, there] = today().map(|at| fmt::time(&at));
+    for (place, name, never) in [
+        (CloudPlace::OneDrive, "OneDrive", "SharePoint"),
+        (CloudPlace::SharePoint, "SharePoint", "OneDrive"),
+    ] {
+        let around = Around {
+            other: Other::Cloud(place),
+            ..around()
+        };
+        assert_eq!(
+            between(around.other),
+            format!("Between this Mac and {name}")
+        );
+        let asks = page(&two_passwords, &around);
+        assert_eq!(asks.fields[0].sides[1].label, name);
+        let says = format!("Changed today: here at {here}, in {name} at {there}.");
+        assert_eq!(all(&asks.why[..1]), says);
+        assert_eq!(asks.answers[1].label, format!("From {name}"));
+        for question in &each {
+            let asks = || everything_said(&page(question, &around));
+            for says in asks().into_iter().chain(in_german(asks)) {
+                assert!(!says.contains(never), "{never}");
+            }
+        }
+    }
 }
 
 fn because(reason: Reason, here: Option<DateTime<Local>>, there: Option<DateTime<Local>>) -> Why {
