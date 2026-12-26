@@ -88,6 +88,7 @@ What the pages are for is a value, `Purpose` in `src/app/start/purpose.rs`. It s
 - The welcome has three ways and not four. "Move from another app" waits for the import.
 - "Show" on the last page opens Quick Access, which is what a click on the menu bar icon does.
 - When FerrisPass opens at login and there is no vault, no window comes up.
+- The shortcut of Quick Access works from the beginning and not only from the last page on. As the icon in the menu bar does, it opens the panel, which says that FerrisPass isn't set up yet and leads to this window.
 - The first page of one more vault says "a vault of its own next to …" and not "a second vault", because it may be the third.
 
 ## Still open

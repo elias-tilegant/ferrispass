@@ -194,6 +194,9 @@ fn open_main_window(
     on_screen: bool,
 ) {
     if start_window::is_wanted(&app_state, cx) {
+        // The shell of the main window does this otherwise. Quick Access says
+        // then that nothing is set up yet, and leads here.
+        services::hotkeys::follow_the_settings(cx);
         if on_screen {
             start_window::open(app_state, cx);
         }
