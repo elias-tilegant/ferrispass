@@ -14,6 +14,7 @@
 //! where that folder gets another name.
 
 use std::ops::Range;
+use std::path::Path;
 use std::rc::Rc;
 
 use chrono::{DateTime, Local};
@@ -532,12 +533,21 @@ pub(super) fn build(
 /// called what the lock screen calls them.
 pub fn vaults_by_name(vaults: &[KnownVault]) -> Vec<(&KnownVault, SharedString)> {
     let mut sorted: Vec<&KnownVault> = vaults.iter().collect();
-    sorted.sort_by_cached_key(|vault| (vault_name(&vault.path).to_lowercase(), &vault.path));
+    sort_by_name(&mut sorted, |vault| &vault.path);
     let known = || vaults.iter().map(|vault| vault.path.as_path());
     sorted
         .into_iter()
         .map(|vault| (vault, shown_name(&vault.path, known())))
         .collect()
+}
+
+/// Puts vaults into the order they have in every list. The one used last comes
+/// first in none of them: what stands somewhere stays there.
+pub fn sort_by_name<T>(vaults: &mut [T], path: impl Fn(&T) -> &Path) {
+    vaults.sort_by_cached_key(|vault| {
+        let path = path(vault);
+        (vault_name(path).to_lowercase(), path.to_path_buf())
+    });
 }
 
 impl std::fmt::Debug for SidebarItem {

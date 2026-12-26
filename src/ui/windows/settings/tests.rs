@@ -29,6 +29,7 @@ use crate::ui::ds::components::main_window::heard::{self, Heard};
 use crate::ui::ds::tokens::TEXT_SIZE_LARGE;
 use crate::ui::vm::settings::new_password::{self, Field};
 use crate::ui::vm::settings::quick::OrderChoice;
+use crate::ui::vm::settings::touch_id;
 use crate::ui::windows::connect;
 use crate::ui::windows::main::tests::unsaved;
 
@@ -383,6 +384,31 @@ fn the_keys_go_through_the_pages(cx: &mut TestAppContext) {
     }
     press(cx, "cmd-9");
     assert_eq!(place(cx), places[0], "there is no ninth");
+}
+
+/// The vaults stand where they do in the main window, by name, in the sidebar
+/// and under Touch ID, also when another one was used last or is unlocked. So
+/// ⌘4 stays the same page.
+#[gpui::test]
+fn the_vaults_stand_by_name(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.state.update(cx, |state, _| {
+        for name in ["Work", "archive"] {
+            state.remember_for_test(path(name));
+        }
+    });
+    app.unlock(cx, "Home");
+    app.open(cx, None);
+    let by_name = ["archive", "Home", "Work"];
+    let places = with(cx, |view, _, cx| view.places(cx));
+    assert_eq!(places[3..], by_name.map(vault));
+    let said = said(cx);
+    let rows = said.iter().filter(|node| node.role == gpui::Role::TreeItem);
+    let rows: Vec<&str> = rows.map(|node| &*node.name).skip(3).collect();
+    assert_eq!(rows, ["archive, locked", "Home", "Work, locked"]);
+    let switches = cx.update(|cx| touch_id::Facts::read(&app.state, cx).vaults);
+    let switches: Vec<&str> = switches.iter().map(|vault| &*vault.name).collect();
+    assert_eq!(switches, by_name);
 }
 
 /// Every page says what it is, and nothing on it that takes a press is

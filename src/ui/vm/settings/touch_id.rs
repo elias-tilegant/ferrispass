@@ -21,6 +21,7 @@ use super::{change, say};
 use crate::app::services::settings::SettingsStore;
 use crate::app::{AppState, TouchIdRefused};
 use crate::tr;
+use crate::ui::vm::main::sort_by_name;
 
 /// Everything the rows depend on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,7 +29,7 @@ pub struct Facts {
     /// This Mac has a sensor, also one that is out of reach right now because
     /// the lid is closed.
     pub sensor: bool,
-    /// The vaults in the list, in its order.
+    /// The vaults in the list, by name.
     pub vaults: Vec<VaultFacts>,
     /// The Mac password opens them as well.
     pub mac_password: bool,
@@ -85,20 +86,21 @@ impl Facts {
             .get()
             .biometric_allow_passcode_fallback;
         let state = state.read(cx);
+        let recents = state.recents().iter();
+        let mut vaults: Vec<VaultFacts> = recents
+            .map(|recent| VaultFacts {
+                path: recent.path.clone(),
+                name: state.name_in_the_list(&recent.path),
+                on: state.uses_touch_id(&recent.path),
+                outdated: state.touch_id_is_outdated(&recent.path),
+                open: state.is_unlocked_path(&recent.path),
+                has_password: state.has_password(&recent.path).unwrap_or(true),
+            })
+            .collect();
+        sort_by_name(&mut vaults, |vault| &vault.path);
         Self {
             sensor: has_sensor(state),
-            vaults: state
-                .recents()
-                .iter()
-                .map(|recent| VaultFacts {
-                    path: recent.path.clone(),
-                    name: state.name_in_the_list(&recent.path),
-                    on: state.uses_touch_id(&recent.path),
-                    outdated: state.touch_id_is_outdated(&recent.path),
-                    open: state.is_unlocked_path(&recent.path),
-                    has_password: state.has_password(&recent.path).unwrap_or(true),
-                })
-                .collect(),
+            vaults,
             mac_password,
         }
     }
