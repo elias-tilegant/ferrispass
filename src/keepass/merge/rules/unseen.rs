@@ -87,6 +87,32 @@ fn a_field_that_was_hidden_later_is_a_secret_in_every_version() {
     assert!(every(&merged, id, "PIN").contains(&"1234".into()));
 }
 
+/// And one that is hidden only in a version before the twenty a record names. A
+/// value of it that the deletion has never seen is a secret all the same.
+#[test]
+fn a_field_that_was_hidden_long_ago_is_still_a_secret() {
+    for is_hidden_once in [true, false] {
+        let (mut base, id) = vault();
+        base.meta.history_max_items = Some(-1);
+        if is_hidden_once {
+            hide(&mut base, id, 1, "PIN", "1234");
+        }
+        set(&mut base, id, 2, "PIN", "5678");
+        for minute in 3..=30 {
+            set(&mut base, id, minute, fields::NOTES, &format!("{minute}"));
+        }
+        let (mut first, mut second) = (base.clone(), base);
+        set(&mut first, id, 40, "PIN", "never sent");
+        set(&mut second, id, 41, "PIN", "9012");
+        let bin = trash(&second);
+        relocate(&mut second, id, 42, bin);
+        let first = without_a_word(&first, &second, id);
+        delete_for_good(&mut second, id, 50);
+        let is_there = without_a_word(&first, &second, id).entry(id).is_some();
+        assert_eq!(is_there, is_hidden_once);
+    }
+}
+
 /// Both have thrown it away in one second. The time on top is the one the
 /// deletion names, and what is below it is not.
 #[test]

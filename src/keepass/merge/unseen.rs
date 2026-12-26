@@ -11,14 +11,16 @@ use keepass::db::EntryRef;
 
 use super::parts::{Held, Part, is_hidden, is_secret, parts_in_fields};
 
-/// Whether one of these earlier versions of an entry holds a secret, and none of
-/// those the deletions `named` has it.
+/// Whether one of the versions `others` of an entry holds a secret, and none of
+/// those the deletions `named` has it. A deletion does not say of every one of
+/// the `earlier` versions what it is.
 ///
 /// The version on top is not among the named ones, whatever its time says. Two
 /// Macs can throw an entry away in one second, and then it has the time of
 /// theirs and holds something else.
 pub(super) fn has_a_secret(
     entry: &EntryRef<'_>,
+    earlier: &[EntryRef<'_>],
     named: &[&EntryRef<'_>],
     others: &[&EntryRef<'_>],
 ) -> bool {
@@ -26,7 +28,7 @@ pub(super) fn has_a_secret(
         return false;
     }
     // As where somebody is asked: a field is one if any version hides it.
-    let every = named.iter().chain(others).copied().chain([entry]);
+    let every = earlier.iter().chain([entry]);
     let fields = every.flat_map(|version| &version.fields);
     let hidden: HashSet<&str> = fields
         .filter(|(_, value)| is_hidden(value))

@@ -14,6 +14,7 @@
 //! version (see [`super::unseen`]). Whoever is asked and keeps it leaves an
 //! answer with the entry, see [`super::answered`].
 
+use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::{DateTime, NaiveDateTime};
@@ -266,6 +267,8 @@ fn named_by(key: &str) -> Option<(Uuid, i64)> {
     Some((Uuid::parse_str(id).ok()?, at))
 }
 
+/// By what was deleted. Each version of an entry is looked up in all of them, so
+/// no more are taken than this app writes into a file.
 fn records(db: &Database) -> HashMap<Uuid, Vec<Record>> {
     let mut records: HashMap<Uuid, Vec<Record>> = HashMap::new();
     for (key, item) in &db.meta.custom_data {
@@ -274,6 +277,10 @@ fn records(db: &Database) -> HashMap<Uuid, Vec<Record>> {
         {
             records.entry(id).or_default().push(Record::read(at, text));
         }
+    }
+    for of_one in records.values_mut() {
+        of_one.sort_unstable_by_key(|record| Reverse(record.at));
+        of_one.truncate(MOST);
     }
     records
 }
@@ -801,7 +808,7 @@ fn hides_a_secret(records: &Records<'_>, entry: &EntryRef<'_>) -> bool {
         let has_a_time = told(version.times.last_modification).is_some();
         records.knew_version(version) || !has_a_time && knew_one_without
     });
-    unseen::has_a_secret(entry, &named, &others)
+    unseen::has_a_secret(entry, &earlier, &named, &others)
 }
 
 /// Let the merge delete what was known when it was deleted. The library goes by
