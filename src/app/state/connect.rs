@@ -9,7 +9,7 @@ use crate::sync::service::StillConnected;
 use crate::sync::shared_vault::Stop;
 
 mod copy;
-mod there;
+pub(super) mod there;
 
 pub use copy::CopyNumber;
 pub(super) use copy::CopyOnItsWay;

@@ -29,27 +29,27 @@ macro_rules! at_home {
 
 mod marks;
 
-const HERE: &str = "pw";
-const THERE: &str = "an older one";
+pub(crate) const HERE: &str = "pw";
+pub(crate) const THERE: &str = "an older one";
 const ACCOUNT: &str = "puts-together";
-const BOTH: [SyncProvider; 2] = [SyncProvider::ICloudDrive, SyncProvider::SharePoint];
+pub(crate) const BOTH: [SyncProvider; 2] = [SyncProvider::ICloudDrive, SyncProvider::SharePoint];
 
 /// The one file.
-struct There {
+pub(crate) struct There {
     provider: SyncProvider,
     path: PathBuf,
     bytes: RefCell<Vec<u8>>,
     version: Cell<usize>,
     uploads: Cell<usize>,
-    is_offline: Cell<bool>,
+    pub(crate) is_offline: Cell<bool>,
     /// What Microsoft says to an upload.
-    receives: Cell<u16>,
+    pub(crate) receives: Cell<u16>,
     /// Who gets to it besides the owner.
     others: Cell<bool>,
 }
 
 impl There {
-    fn put(&self, bytes: Vec<u8>) {
+    pub(crate) fn put(&self, bytes: Vec<u8>) {
         match self.provider {
             SyncProvider::ICloudDrive => fs::write(&self.path, bytes).unwrap(),
             SyncProvider::SharePoint => {
@@ -59,7 +59,7 @@ impl There {
         }
     }
 
-    fn get(&self) -> Vec<u8> {
+    pub(crate) fn get(&self) -> Vec<u8> {
         match self.provider {
             SyncProvider::ICloudDrive => fs::read(&self.path).unwrap(),
             SyncProvider::SharePoint => self.bytes.borrow().clone(),
@@ -120,11 +120,11 @@ impl There {
     }
 }
 
-struct Bench {
-    folder: tempfile::TempDir,
-    there: Rc<There>,
+pub(crate) struct Bench {
+    pub(crate) folder: tempfile::TempDir,
+    pub(crate) there: Rc<There>,
     keychain: Rc<keychain::Keychain>,
-    state: Entity<AppState>,
+    pub(crate) state: Entity<AppState>,
     wanted: Arc<AtomicBool>,
     _server: Serving,
 }
@@ -134,7 +134,7 @@ fn yesterday() -> NaiveDateTime {
 }
 
 /// So many entries, all from yesterday.
-fn vault_with(count: usize) -> Database {
+pub(crate) fn vault_with(count: usize) -> Database {
     let mut db = Database::with_config(keepass::config::DatabaseConfig {
         kdf_config: keepass::config::KdfConfig::Aes { rounds: 1_000 },
         ..Default::default()
@@ -145,7 +145,7 @@ fn vault_with(count: usize) -> Database {
     db
 }
 
-fn add(db: &mut Database, title: &str) {
+pub(crate) fn add(db: &mut Database, title: &str) {
     let mut top = db.root_mut();
     let mut entry = top.add_entry();
     entry.set_unprotected(fields::TITLE, title);
@@ -161,7 +161,7 @@ fn entry_called(db: &Database, title: &str) -> EntryId {
 
 /// Another password in the entry, `ago` minutes ago. The one before is one of its
 /// earlier versions.
-fn change(db: &mut Database, title: &str, password: &str, ago: i64) {
+pub(crate) fn change(db: &mut Database, title: &str, password: &str, ago: i64) {
     let id = entry_called(db, title);
     let mut entry = db.entry_mut(id).unwrap();
     let before = vec![(*entry).clone()];
@@ -175,7 +175,7 @@ fn password_of(db: &Database, title: &str) -> Option<String> {
     entry.get(fields::PASSWORD).map(str::to_owned)
 }
 
-fn titles(db: &Database) -> Vec<String> {
+pub(crate) fn titles(db: &Database) -> Vec<String> {
     let all = db.iter_all_entries();
     let mut all: Vec<_> = all
         .filter_map(|entry| entry.get(fields::TITLE).map(str::to_owned))
@@ -184,18 +184,18 @@ fn titles(db: &Database) -> Vec<String> {
     all
 }
 
-fn key(password: &str) -> DatabaseKey {
+pub(crate) fn key(password: &str) -> DatabaseKey {
     DatabaseKey::new().with_password(password)
 }
 
-fn bytes_with(db: &Database, key: DatabaseKey) -> Vec<u8> {
+pub(crate) fn bytes_with(db: &Database, key: DatabaseKey) -> Vec<u8> {
     let mut bytes = Vec::new();
     db.save(&mut bytes, key).expect("its bytes");
     bytes
 }
 
 /// `here` is open on this Mac, and `there` is in the cloud with that password.
-fn bench(
+pub(crate) fn bench(
     provider: SyncProvider,
     here: &Database,
     there: &Database,
@@ -233,11 +233,11 @@ fn bench(
 }
 
 impl Bench {
-    fn vault(&self) -> PathBuf {
+    pub(crate) fn vault(&self) -> PathBuf {
         self.folder.path().join("Haus.kdbx")
     }
 
-    fn unlock(&self, cx: &mut TestAppContext) {
+    pub(crate) fn unlock(&self, cx: &mut TestAppContext) {
         self.state.update(cx, |state, cx| {
             state.ask_in_the_window();
             state.open_file_for_test(&self.vault());
@@ -253,7 +253,7 @@ impl Bench {
         cx.run_until_parked();
     }
 
-    fn at(&self) -> FileAt {
+    pub(crate) fn at(&self) -> FileAt {
         match self.there.provider {
             SyncProvider::ICloudDrive => FileAt::ICloudDrive(self.there.path.clone()),
             SyncProvider::SharePoint => FileAt::Microsoft {
@@ -341,30 +341,42 @@ impl Bench {
         (self.state).read_with(cx, |state, _| state.brought_by(number))
     }
 
-    fn open_questions(&self, cx: &TestAppContext) -> usize {
+    pub(crate) fn open_questions(&self, cx: &TestAppContext) -> usize {
         (self.state).read_with(cx, |state, _| state.open_questions(&self.vault()))
     }
 
-    fn settings(&self) -> Option<SyncConfig> {
+    /// Somebody takes what is here, for the next question without an answer.
+    pub(crate) fn answer_the_next(&self, cx: &mut TestAppContext) {
+        self.state.update(cx, |state, cx| {
+            let vault = OpenVaultId(state.vault_session_id_for(&self.vault()).unwrap());
+            let asked = state.differences(vault).expect("somebody has to decide");
+            let mut open = asked.questions().iter().map(|question| &question.thing);
+            let next = open.find(|thing| asked.answer(thing).is_none());
+            let (next, stamp) = (next.unwrap().clone(), asked.stamp());
+            state.answer_difference(vault, &next, Side::Local, stamp, cx);
+        });
+    }
+
+    pub(crate) fn settings(&self) -> Option<SyncConfig> {
         config::load(&self.vault()).unwrap()
     }
 
-    fn here<T>(&self, read: impl FnOnce(&Database) -> T) -> T {
+    pub(crate) fn here<T>(&self, read: impl FnOnce(&Database) -> T) -> T {
         let bytes = fs::read(self.vault()).unwrap();
         read(&Database::parse(&bytes, key(HERE)).expect("it opens"))
     }
 
-    fn there<T>(&self, password: &str, read: impl FnOnce(&Database) -> T) -> T {
+    pub(crate) fn there<T>(&self, password: &str, read: impl FnOnce(&Database) -> T) -> T {
         read(&Database::parse(&self.there.get(), key(password)).expect("it opens"))
     }
 
-    fn notice(&self, cx: &mut TestAppContext) -> Option<String> {
+    pub(crate) fn notice(&self, cx: &mut TestAppContext) -> Option<String> {
         self.state
             .update(cx, |state, _| state.take_pending_notice())
     }
 
     /// Runs `what`, and neither file nor any setting is another one after it.
-    fn changes_nothing<T>(&self, what: impl FnOnce() -> T) -> T {
+    pub(crate) fn changes_nothing<T>(&self, what: impl FnOnce() -> T) -> T {
         let files = || (fs::read(self.vault()).unwrap(), self.there.get());
         let before = files();
         let came = what();
@@ -542,7 +554,8 @@ fn it_says_why_nobody_can_look(cx: &mut TestAppContext) {
         parallelism: 4,
     });
     let session = |state: &AppState| state.vault_session_id_for(&app.vault()).unwrap();
-    let file = bring(app.at(), &app.vault()).expect("it is there");
+    let file = the_file_at(app.at()).expect("it is there");
+    let file = bring(file, &app.vault()).expect("it is there");
     let look = app.state.read_with(cx, |state, _| {
         let costs = DatabaseOpenError::Io(Error::new(ErrorKind::InvalidData, costs));
         state.what_it_is(&app.vault(), session(state), file, Opened::Not(costs))

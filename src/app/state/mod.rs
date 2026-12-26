@@ -48,6 +48,9 @@ mod connect;
 pub mod differences;
 pub(crate) use beside::Fetching;
 use connect::CopyOnItsWay;
+/// A vault and a file that is there already, for the tests of its window.
+#[cfg(test)]
+pub(crate) use connect::there::tests as file_there;
 pub(crate) use connect::{
     Copied, Fetched, FileAt, FileThere, FirstSync, Look, Made, PutTogether, SameVault,
 };

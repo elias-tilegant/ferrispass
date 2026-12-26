@@ -588,6 +588,11 @@ vault_settings:
     locked_before:
       en: FerrisPass was locked before “%{vault}” was copied to %{cloud}. The vault is unchanged. You can try again in the settings.
       de: FerrisPass wurde gesperrt, bevor „%{vault}“ nach %{cloud} kopiert war. Der Tresor ist unverändert. In den Einstellungen kannst du es noch einmal versuchen.
+    # The file was in the cloud before. FerrisPass was locked, or something went wrong
+    # after the window was closed.
+    not_tied:
+      en: “%{vault}” does not sync with the file in %{cloud}, because FerrisPass could not finish setting that up. Neither has changed. You can try again in the settings.
+      de: „%{vault}“ wird nicht mit der Datei in %{cloud} abgeglichen, weil FerrisPass das nicht zu Ende einrichten konnte. Beide sind unverändert. In den Einstellungen kannst du es noch einmal versuchen.
     # It was fetched while somebody edited an entry.
     is_here:
       en: “%{vault}” is on this Mac now. You can find it in the list of your vaults.

@@ -35,6 +35,11 @@ pub(crate) enum FileAt {
         /// Where the account has signed in.
         tenant: Option<String>,
     },
+    /// In the folder of FerrisPass, in the OneDrive of whoever has signed in.
+    OwnOneDrive {
+        name: String,
+        token: AccessToken,
+    },
 }
 
 /// One of the two files, for whoever has to choose.
@@ -46,6 +51,7 @@ pub struct Version {
 }
 
 /// The file as it is there, still encrypted.
+#[derive(Clone)]
 pub(crate) struct FileThere {
     /// Those of the vault, if the two are tied.
     settings: SyncConfig,
@@ -190,10 +196,12 @@ impl AppState {
         let open = self.open_files();
         let (path, wanted) = (vault.to_path_buf(), is_wanted.clone());
         let task = cx.background_spawn(async move {
+            let no = |why: ServiceError| Look::No(no_look(&why));
+            let at = the_file_at(at).map_err(no)?;
             if let Some(other) = whose_it_is(&at, &path, &open) {
                 return Err(Look::BelongsTo(other));
             }
-            let file = bring(at, &path).map_err(|why| Look::No(no_look(&why)))?;
+            let file = bring(at, &path).map_err(no)?;
             let opened = keys.open(&file.bytes, &wanted);
             Ok((file, opened))
         });
@@ -402,12 +410,43 @@ impl WasThere {
     }
 }
 
+/// The one file, and in OneDrive not only its name: that can be another file later.
+enum OneFile {
+    ICloudDrive(PathBuf),
+    Microsoft(Box<DriveItemHit>, AccessToken, Option<String>),
+}
+
+fn the_file_at(at: FileAt) -> Result<OneFile, ServiceError> {
+    let (file, token, tenant) = match at {
+        FileAt::ICloudDrive(file) => return Ok(OneFile::ICloudDrive(file)),
+        FileAt::Microsoft {
+            file,
+            token,
+            tenant,
+        } => {
+            let token = service::good_for_a_copy(token, tenant.as_deref())?;
+            (file, token, tenant)
+        }
+        FileAt::OwnOneDrive { name, token } => {
+            let token = service::good_for_a_copy(token, None)?;
+            let file = graph::new_file::find(&name, &token)?;
+            // It was there when FerrisPass wanted to make one.
+            let file = file.ok_or(GraphError::Status {
+                status: 404,
+                code: None,
+            })?;
+            (Box::new(file), token, None)
+        }
+    };
+    Ok(OneFile::Microsoft(file, token, tenant))
+}
+
 /// The other vault on this Mac that syncs with the file, if there is one. A place
 /// without a file is only where one was.
-fn whose_it_is(at: &FileAt, vault: &Path, open: &[PathBuf]) -> Option<PathBuf> {
+fn whose_it_is(at: &OneFile, vault: &Path, open: &[PathBuf]) -> Option<PathBuf> {
     let mut known = match at {
-        FileAt::ICloudDrive(file) => crate::sync::config::copies_of_icloud_file(file),
-        FileAt::Microsoft { file, .. } => {
+        OneFile::ICloudDrive(file) => crate::sync::config::copies_of_icloud_file(file),
+        OneFile::Microsoft(file, ..) => {
             crate::sync::config::copies_of_remote_file(&file.drive_id, &file.item_id)
         }
     };
@@ -415,18 +454,13 @@ fn whose_it_is(at: &FileAt, vault: &Path, open: &[PathBuf]) -> Option<PathBuf> {
     Places::beside(open).copy_among(&known)
 }
 
-fn bring(at: FileAt, vault: &Path) -> Result<FileThere, ServiceError> {
+fn bring(at: OneFile, vault: &Path) -> Result<FileThere, ServiceError> {
     let (found, saved) = match at {
-        FileAt::ICloudDrive(file) => {
+        OneFile::ICloudDrive(file) => {
             let found = service::prepare_icloud_connect(&file, vault)?;
             (found, saved_at(&file))
         }
-        FileAt::Microsoft {
-            file,
-            token,
-            tenant,
-        } => {
-            let token = service::good_for_a_copy(token, tenant.as_deref())?;
+        OneFile::Microsoft(file, token, tenant) => {
             // It can have been saved since somebody found it.
             let now = graph::get_item_metadata(&file.drive_id, &file.item_id, &token);
             let saved = now.map_or(file.last_modified.clone(), |now| now.last_modified);
@@ -467,4 +501,4 @@ fn is_too_large(error: &std::io::Error) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

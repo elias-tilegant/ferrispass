@@ -1,0 +1,356 @@
+//! The pages for a file that is there already, with the bench of the state below
+//! them.
+
+use gpui::{AppContext as _, TestAppContext};
+
+use super::*;
+use crate::app::connect::there::Check;
+use crate::app::services::lock::{LockReason, lock_all};
+use crate::app::share_state_for_test;
+use crate::app::state::PutTogether;
+use crate::app::state::file_there::{
+    BOTH, Bench, HERE, THERE, add, bench, bytes_with, change, key, titles, vault_with,
+};
+use crate::sync::config;
+use crate::ui::windows::panel::tests::run_in_own_home;
+
+macro_rules! at_home {
+    ($test:literal) => {
+        if !run_in_own_home(module_path!(), $test) {
+            return;
+        }
+    };
+}
+
+/// The window for it.
+struct Shown<'a> {
+    app: &'a Bench,
+    service: Entity<FileThereService>,
+}
+
+impl Bench {
+    /// The window opens, and nobody has looked yet.
+    fn show(&self, cx: &mut TestAppContext) -> Shown<'_> {
+        cx.update(|cx| {
+            share_state_for_test(cx, self.state.clone());
+            lock::install(&self.state, cx);
+        });
+        let (state, vault) = (self.state.clone(), self.vault());
+        let (name, at) = ("Haus.kdbx".to_owned(), self.at());
+        let service = cx.new(|cx| FileThereService::new(state, vault, name, at, true, cx));
+        Shown { app: self, service }
+    }
+}
+
+impl Shown<'_> {
+    fn read<T>(&self, cx: &TestAppContext, read: impl FnOnce(&There) -> T) -> T {
+        self.service
+            .read_with(cx, |service, _| read(service.there()))
+    }
+
+    fn page(&self, cx: &TestAppContext) -> Page {
+        self.read(cx, There::page)
+    }
+
+    fn begin(&self, what: fn(&mut There) -> Option<Ask>, cx: &mut TestAppContext) {
+        self.service.update(cx, |service, cx| service.act(cx, what));
+    }
+
+    fn check(&self, password: &str, cx: &mut TestAppContext) {
+        self.service
+            .update(cx, |service, cx| service.check(password, cx));
+    }
+
+    fn cancel(&self, cx: &mut TestAppContext) {
+        self.service.update(cx, |service, cx| service.cancel(cx));
+    }
+
+    /// Nothing that has opened the file is left, and nothing of the file.
+    fn holds_nothing(&self, cx: &TestAppContext) -> bool {
+        self.service.read_with(cx, |service, _| {
+            matches!(service.found, Kept::Nothing) && service.typed.is_none()
+        })
+    }
+
+    /// Runs until the page is `page`, and not further.
+    fn until(&self, page: Page, cx: &mut TestAppContext) {
+        while self.page(cx) != page {
+            assert!(cx.executor().tick(), "it never comes to {page:?}");
+        }
+    }
+}
+
+#[gpui::test]
+fn a_file_that_is_the_vault_is_put_together(cx: &mut TestAppContext) {
+    at_home!("a_file_that_is_the_vault_is_put_together");
+    for provider in BOTH {
+        let old = vault_with(2);
+        let (mut mine, mut theirs) = (old.clone(), old);
+        add(&mut mine, "Mine");
+        add(&mut theirs, "Theirs");
+        add(&mut theirs, "Theirs too");
+        let app = bench(provider, &mine, &theirs, HERE, cx);
+        let window = app.show(cx);
+        assert_eq!(window.page(cx), Page::Looking);
+        app.changes_nothing(|| cx.run_until_parked());
+        assert_eq!(window.page(cx), Page::Same);
+        let sides = window.read(cx, |there| there.sides().unwrap());
+        assert_eq!((sides.here.entries, sides.there.entries), (3, 4));
+
+        window.begin(There::tie, cx);
+        let mut seen = vec![PutTogether::Compares];
+        while window.page(cx) == Page::Joining {
+            let doing = window.read(cx, There::doing);
+            if seen.last() != Some(&doing) {
+                seen.push(doing);
+            }
+            assert!(cx.executor().tick(), "it is never done");
+        }
+        use PutTogether::{Compares, SavesHere, SavesThere};
+        assert_eq!(seen, [Compares, SavesHere, SavesThere]);
+        assert_eq!(window.page(cx), Page::Done);
+        assert_eq!(window.read(cx, There::came), 2);
+        assert_eq!(app.here(titles), app.there(HERE, titles));
+        assert!(window.holds_nothing(cx));
+        // Microsoft is still asked who gets to the file.
+        cx.run_until_parked();
+        config::delete(&app.vault()).unwrap();
+    }
+}
+
+/// The file stays here for the next try, and afterwards it has the password of the
+/// vault.
+#[gpui::test]
+fn somebody_types_the_password_of_the_file(cx: &mut TestAppContext) {
+    at_home!("somebody_types_the_password_of_the_file");
+    for provider in BOTH {
+        let mine = vault_with(2);
+        let app = bench(provider, &mine, &mine, THERE, cx);
+        let window = app.show(cx);
+        cx.run_until_parked();
+        assert_eq!(window.page(cx), Page::DoesNotOpen);
+        app.changes_nothing(|| {
+            for _ in 0..2 {
+                window.check("a guess", cx);
+                assert_eq!(window.read(cx, There::check), Check::Runs);
+                cx.run_until_parked();
+                assert_eq!(window.read(cx, There::check), Check::Wrong);
+            }
+            window.check(THERE, cx);
+            cx.run_until_parked();
+        });
+        assert_eq!(window.page(cx), Page::Same);
+        assert!(window.read(cx, There::is_typed));
+        window.begin(There::tie, cx);
+        cx.run_until_parked();
+        assert_eq!(window.page(cx), Page::Done);
+        assert_eq!(app.there(HERE, titles).len(), 2);
+        assert!(window.holds_nothing(cx));
+        config::delete(&app.vault()).unwrap();
+    }
+}
+
+#[gpui::test]
+fn a_check_that_nobody_waits_for_says_nothing(cx: &mut TestAppContext) {
+    at_home!("a_check_that_nobody_waits_for_says_nothing");
+    let mine = vault_with(1);
+    let app = bench(BOTH[0], &mine, &mine, THERE, cx);
+    let window = app.show(cx);
+    cx.run_until_parked();
+    let types_another = |there: &mut There| {
+        there.no_check();
+        None
+    };
+    window.check(THERE, cx);
+    window.begin(types_another, cx);
+    cx.run_until_parked();
+    assert_eq!(window.page(cx), Page::DoesNotOpen);
+    assert_eq!(window.read(cx, There::check), Check::None);
+    // The one after it counts, also while the first is still under way.
+    window.check("a guess", cx);
+    window.begin(types_another, cx);
+    window.check(THERE, cx);
+    cx.run_until_parked();
+    assert_eq!(window.page(cx), Page::Same);
+}
+
+/// Somebody saves the file there while the page says what is in it.
+#[gpui::test]
+fn a_file_that_has_changed_is_shown_again(cx: &mut TestAppContext) {
+    at_home!("a_file_that_has_changed_is_shown_again");
+    for provider in BOTH {
+        for password in [HERE, THERE] {
+            let mine = vault_with(1);
+            let app = bench(provider, &mine, &mine, password, cx);
+            let window = app.show(cx);
+            cx.run_until_parked();
+            if password == THERE {
+                window.check(password, cx);
+                cx.run_until_parked();
+            }
+            let mut theirs = mine.clone();
+            add(&mut theirs, "Theirs");
+            app.there.put(bytes_with(&theirs, key(password)));
+            app.changes_nothing(|| {
+                window.begin(There::tie, cx);
+                cx.run_until_parked();
+            });
+            // Nobody has to type it once more.
+            assert_eq!(window.page(cx), Page::Same);
+            assert!(window.read(cx, There::is_again));
+            let sides = window.read(cx, |there| there.sides().unwrap());
+            assert_eq!(sides.there.entries, 2);
+            window.begin(There::tie, cx);
+            cx.run_until_parked();
+            assert_eq!(window.page(cx), Page::Done);
+            config::delete(&app.vault()).unwrap();
+        }
+    }
+}
+
+/// Somebody answers in the main window, and the page here goes on by itself.
+#[gpui::test]
+fn the_page_says_how_many_questions_are_open(cx: &mut TestAppContext) {
+    at_home!("the_page_says_how_many_questions_are_open");
+    for provider in BOTH {
+        let old = vault_with(3);
+        let (mut mine, mut theirs) = (old.clone(), old);
+        for title in ["Entry 00", "Entry 01"] {
+            change(&mut mine, title, "from here", 5);
+            change(&mut theirs, title, "from there", 60);
+        }
+        let app = bench(provider, &mine, &theirs, HERE, cx);
+        let window = app.show(cx);
+        cx.run_until_parked();
+        window.begin(There::tie, cx);
+        cx.run_until_parked();
+        assert_eq!(window.page(cx), Page::Decide);
+        assert_eq!(window.read(cx, There::open), 2);
+        assert!(!window.read(cx, There::can_cancel));
+
+        let mut pages = Vec::new();
+        for left in [1, 0] {
+            app.answer_the_next(cx);
+            pages.push(window.page(cx));
+            while cx.executor().tick() {
+                pages.push(window.page(cx));
+            }
+            assert_eq!(app.open_questions(cx), left);
+        }
+        pages.dedup();
+        assert_eq!(pages, [Page::Decide, Page::Joining, Page::Done]);
+        config::delete(&app.vault()).unwrap();
+    }
+}
+
+/// Closing the window is "Cancel" while both are compared. After that it is only a
+/// closed window.
+#[gpui::test]
+fn closing_the_window_undoes_the_tie_until_something_is_written(cx: &mut TestAppContext) {
+    at_home!("closing_the_window_undoes_the_tie_until_something_is_written");
+    for provider in BOTH {
+        let mine = vault_with(1);
+        let mut theirs = mine.clone();
+        add(&mut theirs, "Theirs");
+        for steps in 0.. {
+            let app = bench(provider, &mine, &theirs, THERE, cx);
+            let window = app.show(cx);
+            cx.run_until_parked();
+            window.check(THERE, cx);
+            cx.run_until_parked();
+            window.begin(There::tie, cx);
+            let runs = (0..steps).all(|_| cx.executor().tick());
+            let (page, can_cancel) = window.read(cx, |there| (there.page(), there.can_cancel()));
+            window.cancel(cx);
+            assert!(window.holds_nothing(cx));
+            cx.run_until_parked();
+            assert_eq!(app.settings().is_none(), can_cancel, "{steps}: {page:?}");
+            let both = match can_cancel {
+                true => (1, app.there(THERE, titles).len()),
+                false => (2, app.there(HERE, titles).len()),
+            };
+            assert_eq!((app.here(titles).len(), 2), both, "{steps}: {page:?}");
+            assert_eq!(app.notice(cx), None, "{steps}: {page:?}");
+            if !can_cancel {
+                config::delete(&app.vault()).unwrap();
+            }
+            if page == Page::Done {
+                assert!(steps > 3, "it has several steps");
+                break;
+            }
+            assert!(runs, "it is never done");
+        }
+    }
+}
+
+/// A lock before anything was tied: somebody has pressed "Sync", so they hear that
+/// the vault does not.
+#[gpui::test]
+fn a_lock_ends_the_pages(cx: &mut TestAppContext) {
+    at_home!("a_lock_ends_the_pages");
+    for provider in BOTH {
+        for is_tied in [false, true] {
+            let mine = vault_with(1);
+            let app = bench(provider, &mine, &mine, HERE, cx);
+            let window = app.show(cx);
+            cx.run_until_parked();
+            window.begin(There::tie, cx);
+            while is_tied && app.settings().is_none() {
+                assert!(cx.executor().tick(), "it is never tied");
+            }
+            cx.update(|cx| lock_all(LockReason::Session, cx));
+            assert_eq!(window.page(cx), Page::Looking);
+            assert!(window.holds_nothing(cx));
+            cx.run_until_parked();
+            assert_eq!(window.page(cx), Page::Looking, "every answer is late");
+            assert_eq!(app.settings().is_some(), is_tied);
+            assert_eq!(app.notice(cx).is_some(), !is_tied);
+            config::delete(&app.vault()).unwrap();
+        }
+    }
+}
+
+#[gpui::test]
+fn a_vault_that_is_disconnected_meanwhile_is_not_tied_any_more(cx: &mut TestAppContext) {
+    at_home!("a_vault_that_is_disconnected_meanwhile_is_not_tied_any_more");
+    let old = vault_with(1);
+    let (mut mine, mut theirs) = (old.clone(), old);
+    change(&mut mine, "Entry 00", "from here", 5);
+    change(&mut theirs, "Entry 00", "from there", 60);
+    for provider in BOTH {
+        let app = bench(provider, &mine, &theirs, HERE, cx);
+        let window = app.show(cx);
+        cx.run_until_parked();
+        window.begin(There::tie, cx);
+        window.until(Page::Decide, cx);
+        app.state.update(cx, |state, cx| {
+            (state.disconnect_sync_for(&app.vault(), cx)).expect("nothing else goes on");
+        });
+        cx.run_until_parked();
+        assert_eq!(app.settings(), None);
+        assert_eq!(window.page(cx), Page::Same, "it can begin again");
+    }
+}
+
+/// The tie holds, and the next sync goes on with it.
+#[gpui::test]
+fn a_first_sync_that_did_not_work_is_tried_again(cx: &mut TestAppContext) {
+    at_home!("a_first_sync_that_did_not_work_is_tried_again");
+    let old = vault_with(1);
+    let (mut mine, mut theirs) = (old.clone(), old);
+    add(&mut mine, "Mine");
+    add(&mut theirs, "Theirs");
+    let app = bench(BOTH[1], &mine, &theirs, HERE, cx);
+    let window = app.show(cx);
+    cx.run_until_parked();
+    app.there.receives.set(500);
+    window.begin(There::tie, cx);
+    cx.run_until_parked();
+    assert_eq!(window.page(cx), Page::Late);
+    app.there.receives.set(200);
+    window.begin(There::sync_again, cx);
+    cx.run_until_parked();
+    assert_eq!(window.page(cx), Page::Done);
+    assert_eq!(app.there(HERE, titles).len(), 3);
+    config::delete(&app.vault()).unwrap();
+}
