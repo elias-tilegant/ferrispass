@@ -34,8 +34,8 @@ use gpui::{
 use gpui_component::input::{self, Input, InputState, Textarea, TextareaState};
 use gpui_component::{FocusableExt as _, Size};
 
-use super::super::AccessibilityId;
 use super::super::button::ClickHandler;
+use super::super::{AccessibilityId, InputKeys as _, OneLine};
 use super::axis::{SPILL, label};
 use super::control::{Press, QuietVerb, Tool, VerbSize, VerbTone, keep_press, outside_ring};
 use super::drop_list::cover;
@@ -394,6 +394,7 @@ pub struct EditField {
     content: Content,
     identifier: bool,
     uncopied: bool,
+    holds: OneLine,
     look: FieldLook,
     /// The style of the name of the entry.
     style: Option<TextStyle>,
@@ -454,6 +455,7 @@ impl EditField {
             content,
             identifier: false,
             uncopied: false,
+            holds: OneLine::Words,
             look: FieldLook::default(),
             style: None,
             wrong: false,
@@ -482,6 +484,12 @@ impl EditField {
     /// this field, or it would stay on the clipboard.
     pub fn uncopied(mut self) -> Self {
         self.uncopied = true;
+        self
+    }
+
+    /// What it holds, for a paste of several lines. Without it they are words.
+    pub fn holds(mut self, holds: OneLine) -> Self {
+        self.holds = holds;
         self
     }
 
@@ -673,6 +681,7 @@ impl RenderOnce for EditField {
                         input.context_menu(|_, _, _| protected_context_menu().into())
                     });
                 let input = div()
+                    .keys_of_one_line(&state, self.holds)
                     .relative()
                     .text_style(style)
                     .child(input)
@@ -697,7 +706,12 @@ impl RenderOnce for EditField {
                     });
                 // The Kit pads several lines by itself, whatever it is told.
                 let (x, y) = (Size::default().input_px(), Size::default().input_py());
-                let input = div().ml(-x).mr(-x - px(AFTER_LINES)).my(-y).child(input);
+                let input = div()
+                    .edit_keys_end_here()
+                    .ml(-x)
+                    .mr(-x - px(AFTER_LINES))
+                    .my(-y)
+                    .child(input);
                 input.into_any_element()
             }
             Content::Framed(input, state) => div()

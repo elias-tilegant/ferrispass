@@ -111,7 +111,7 @@ use crate::ui::vm::panel::{
 };
 
 use super::super::press::{Began, Presses};
-use super::super::settings;
+use super::super::{settings, start};
 use super::locked::Locked;
 use super::parts::{
     CodeTime, CopyHandler, action_bar, assemble_preview, missing, page, preview, search_group,
@@ -1210,12 +1210,14 @@ impl PanelView {
                 state.select_entry(entry_id, cx);
             });
         }
-        crate::app::show_main_window(cx);
-        if let Some(action) = then
-            && let Some(main) = crate::app::actions::main_window(cx)
-        {
-            let _ = main.update(cx, |_, window, cx| window.dispatch_action(action, cx));
-        }
+        let Some(action) = then else {
+            return crate::app::show_main_window(cx);
+        };
+        start::with_the_main_window(cx, move |cx| {
+            if let Some(main) = crate::app::actions::main_window(cx) {
+                let _ = main.update(cx, |_, window, cx| window.dispatch_action(action, cx));
+            }
+        });
     }
 
     /// The entry the panel has selected, by id.

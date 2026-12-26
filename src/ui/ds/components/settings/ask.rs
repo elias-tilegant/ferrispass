@@ -2,7 +2,7 @@
 //! on, or an order of one's own.
 //!
 //! It stands under the row that asks, as high as the button beside it, and it
-//! frames an input the page brings. What is wrong with it follows under it,
+//! frames an input the page brings. What there is to say about it follows under it,
 //! where VoiceOver says it by itself.
 
 use gpui::{
@@ -28,6 +28,7 @@ pub struct AskField {
     label: Option<SharedString>,
     focused: bool,
     error: Option<SharedString>,
+    hint: Option<SharedString>,
     action: Option<Button>,
 }
 
@@ -41,6 +42,7 @@ impl AskField {
             label: None,
             focused: false,
             error: None,
+            hint: None,
             action: None,
         }
     }
@@ -61,6 +63,12 @@ impl AskField {
     /// What is wrong with it, under it.
     pub fn error(mut self, words: Option<SharedString>) -> Self {
         self.error = words;
+        self
+    }
+
+    /// What there is to know about it, under it and under what is wrong.
+    pub fn hint(mut self, words: Option<SharedString>) -> Self {
+        self.hint = words;
         self
     }
 
@@ -123,9 +131,13 @@ impl RenderOnce for AskField {
                     .child(frame)
                     .children(self.action),
             )
-            .children(
-                self.error
-                    .map(|words| RowNote::new((self.id, "error"), NoteSign::Bad, words)),
-            )
+            .children(self.error.map(|words| {
+                let id = (self.id.clone(), "error");
+                RowNote::new(id, NoteSign::Bad, words)
+            }))
+            .children(self.hint.map(|words| {
+                let id = (self.id.clone(), "hint");
+                RowNote::new(id, NoteSign::Attention, words)
+            }))
     }
 }

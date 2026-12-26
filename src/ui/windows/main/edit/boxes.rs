@@ -18,6 +18,7 @@ use crate::keepass::EntryField;
 use crate::launch::sap::KEY_HOST;
 use crate::platform::key_repeat;
 use crate::tr;
+use crate::ui::ds::components::{fits_one_line, forget_refused_paste};
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::widgets::secret_input::SecretInput;
 
@@ -205,6 +206,7 @@ impl FieldBox {
         match &self.body {
             Body::Line(state) => {
                 state.update(cx, |state, cx| state.set_value(value, window, cx));
+                forget_refused_paste(state, cx);
             }
             Body::Area(state) => {
                 state.update(cx, |state, cx| state.set_value(value, window, cx));
@@ -511,6 +513,15 @@ impl Editor {
             .collect();
     }
 
+    /// The cursor left a field, or the form changed in another way than by
+    /// typing, such as with a throw of the die. A paste that a secret did not
+    /// take is no news any more.
+    pub(super) fn pastes_are_past(&self, cx: &mut App) {
+        for state in self.boxes.iter().filter_map(FieldBox::line) {
+            forget_refused_paste(state, cx);
+        }
+    }
+
     /// Somebody begins to replace the secret in `key`. It is the one that comes
     /// back, whatever they try in its place: once it is gone the field is
     /// empty, and nothing is no secret to go back to.
@@ -635,6 +646,7 @@ impl Editor {
         let Some(at) = self.boxes.iter().position(|field| field.id == id) else {
             return;
         };
+        self.pastes_are_past(cx);
         let key = self.boxes[at].key.clone();
         if self.cursor.as_ref() == Some(&key) {
             self.cursor = None;
@@ -672,8 +684,7 @@ impl Editor {
             return;
         };
         if field.secret && shows && !text.is_empty() && !field.has_text(cx) {
-            // An input of one line would lose the breaks.
-            if has_breaks(&text) {
+            if !fits_one_line(&text) {
                 window.focus(&field.text, cx);
                 return;
             }
@@ -801,7 +812,9 @@ impl Editor {
     }
 }
 
-pub(super) fn has_breaks(text: &str) -> bool {
+/// Whether a text that anybody can read needs a field of several lines. Such a
+/// field breaks nowhere else. With a tab in it, it would only be higher.
+fn has_breaks(text: &str) -> bool {
     text.contains(['\n', '\r'])
 }
 
@@ -982,6 +995,7 @@ impl MainView {
         editor.replaces(key);
         editor.write(key, "");
         editor.is_changed_by_hand();
+        editor.pastes_are_past(cx);
         editor.rolled_last = false;
         if *key == EntryField::Password.into() {
             editor.before_roll = None;

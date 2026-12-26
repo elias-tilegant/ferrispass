@@ -1432,6 +1432,28 @@ fn no_match_names_the_vault_and_offers_unlock_only_with_a_parked_vault(cx: &mut 
     assert!(app.is_editing(cx), "the main window starts a new entry");
 }
 
+/// The main window is not always there. It comes with a new entry in it, and
+/// with the generator open if that is what was asked for.
+#[gpui::test]
+fn a_new_entry_brings_the_main_window_with_it(cx: &mut TestAppContext) {
+    let app = open_app(cx, &sample());
+    for key in ["cmd-n", "alt-cmd-g"] {
+        cx.update(|cx| {
+            let main = actions::main_window(cx).expect("the main window");
+            let _ = main.update(cx, |_, window, _| window.remove_window());
+        });
+        cx.run_until_parked();
+        assert!(cx.windows().is_empty(), "{key}");
+        let panel = app.open_panel(cx);
+        keys(cx, panel, key);
+        assert!(!panel_is_open(cx), "{key}");
+        assert_eq!(cx.windows().len(), 1, "{key}");
+        assert!(app.is_editing(cx), "{key}");
+        let has_a_password = unsaved::password(cx).is_some_and(|it| !it.is_empty());
+        assert_eq!(has_a_password, key == "alt-cmd-g", "{key}");
+    }
+}
+
 /// A website that does not open says so in the bar: an alert, in the words
 /// of `quick.error.website_failed`, without the entry's title or its host.
 /// The panel stays open.
