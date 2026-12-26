@@ -80,10 +80,15 @@ fn of_the_sign_in(error: &AuthError) -> Vec<Cut> {
         (sentence.to_string(), number.unwrap_or("…".into()))
     };
     match error {
-        // In front of it is one short word, see `auth::server_error`.
+        // In front of it is a code like `access_denied`, see `auth::server_error`.
         AuthError::Server(said) => {
-            let sentence = said.split_once(": ").map(|(_, sentence)| sentence);
-            sentence.map(only_the_number).into_iter().collect()
+            let (code, sentence) = said.split_once(": ").unwrap_or((said, ""));
+            let is_a_code = code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+            match (is_a_code, sentence) {
+                (true, "") => Vec::new(),
+                (true, sentence) => vec![only_the_number(sentence)],
+                (false, _) => vec![only_the_number(said)],
+            }
         }
         AuthError::InvalidGrant(Some(sentence)) => vec![only_the_number(sentence)],
         AuthError::Network { .. }

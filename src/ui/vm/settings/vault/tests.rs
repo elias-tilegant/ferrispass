@@ -643,16 +643,18 @@ fn the_state_of_the_sync_reads_like_the_design() {
             SyncStage::Failed(SyncFailure::CopyUnreadable),
             "Nicht abgeglichen",
             "FerrisPass kann die Kopie in iCloud Drive nicht lesen. Dein Tresor auf diesem Mac \
-             ist davon nicht betroffen. Trenne den Abgleich und richte ihn mit einer zweiten \
-             Kopie neu ein. Diese hier bleibt, wie sie ist.",
+             ist davon nicht betroffen. Ist die Kopie wieder in Ordnung, gleiche noch einmal \
+             ab. Sonst trenne den Abgleich und richte ihn mit einer zweiten Kopie neu ein. \
+             Diese hier bleibt, wie sie ist.",
         ),
         (
             SharePoint,
             SyncStage::Failed(SyncFailure::CannotMerge),
             "Nicht abgeglichen",
             "Dein Tresor und die Kopie in SharePoint lassen sich nicht zusammenführen. \
-             Vielleicht liegt dort jetzt ein anderer. Weißt du nichts davon, frag die Person, \
-             mit der du den Tresor teilst. Gibt es keine, trenne den Abgleich.",
+             Vielleicht liegt dort jetzt ein anderer. Liegt dort wieder die richtige Datei, \
+             gleiche noch einmal ab. Weißt du nichts davon, frag die Person, mit der du den \
+             Tresor teilst. Gibt es keine, trenne den Abgleich.",
         ),
     ];
     for (place, stage, name, about) in cases {

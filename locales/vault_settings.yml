@@ -265,12 +265,16 @@ vault_settings:
       de: "%{place} hebt meist frühere Versionen einer Datei auf. Stell dort eine wieder her, die noch ging, und gleiche dann noch einmal ab."
     # The same for iCloud Drive, which has none to restore.
     second_copy:
-      en: Disconnect, then set sync up again with a second copy. This one stays as it is.
-      de: Trenne den Abgleich und richte ihn mit einer zweiten Kopie neu ein. Diese hier bleibt, wie sie ist.
-    # It opens, and it is not the same vault. `or_disconnect` goes on after it.
+      en: Once the copy is all right again, sync again. Otherwise disconnect and set sync up again with a second copy. This one stays as it is.
+      de: Ist die Kopie wieder in Ordnung, gleiche noch einmal ab. Sonst trenne den Abgleich und richte ihn mit einer zweiten Kopie neu ein. Diese hier bleibt, wie sie ist.
+    # It opens, and it is not the same vault. `right_file` and `or_disconnect` go
+    # on after it.
     cannot_merge:
       en: Your vault and the copy in %{place} cannot be combined. Another vault may be there now.
       de: Dein Tresor und die Kopie in %{place} lassen sich nicht zusammenführen. Vielleicht liegt dort jetzt ein anderer.
+    right_file:
+      en: Once the right file is there again, sync again.
+      de: Liegt dort wieder die richtige Datei, gleiche noch einmal ab.
     # The copy does not open with what opens the vault here: a password, both,
     # or a key file alone.
     other_password:

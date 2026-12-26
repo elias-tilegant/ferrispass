@@ -27,7 +27,7 @@ fn a_quote_names_nobody_and_no_place() {
     let attribute = || keyring::Error::Invalid(account(), "too odd".into());
     let sentence = format!("invalid_client: AADSTS50034: The account {NAME} does not exist.");
     let later = format!("invalid_grant: {NAME} is blocked (AADSTS50020), says {NAME}.");
-    let cases: [(ServiceError, &str); 20] = [
+    let cases: [(ServiceError, &str); 21] = [
         (
             AuthError::Server(sentence).into(),
             "authorization server returned an error: invalid_client: AADSTS50034: …",
@@ -51,6 +51,10 @@ fn a_quote_names_nobody_and_no_place() {
         (
             AuthError::Server("server_error".into()).into(),
             "authorization server returned an error: server_error",
+        ),
+        (
+            AuthError::Server(format!("{NAME} is gone: AADSTS50034")).into(),
+            "authorization server returned an error: AADSTS50034: …",
         ),
         (
             GraphError::DriveNotFound(NAME.into()).into(),

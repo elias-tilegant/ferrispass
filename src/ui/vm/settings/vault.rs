@@ -826,6 +826,7 @@ impl Facts {
                 Sign::Attention,
                 vec![
                     Some(tr!("vault_settings.sync.cannot_merge", place = place)),
+                    Some(tr!("vault_settings.sync.right_file")),
                     Some(tr!("vault_settings.sync.or_disconnect")),
                 ],
                 Some(Act::SyncNow),
