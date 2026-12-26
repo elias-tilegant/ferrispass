@@ -101,6 +101,13 @@ fn ends_a_part(c: char) -> bool {
     ends_a_line(c) || c == '\t'
 }
 
+/// Whether an input of one line can have `secret` as it is. It shows nothing of
+/// a tab or a break, and with the next letter it may write the secret back
+/// without them.
+pub fn fits_one_line(secret: &str) -> bool {
+    !secret.contains(ends_a_part)
+}
+
 /// The link whose lines these are, if they are nothing else.
 ///
 /// A name below a link looks much like the rest of it. So the first line has to

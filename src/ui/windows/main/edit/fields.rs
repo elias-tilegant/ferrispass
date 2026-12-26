@@ -7,7 +7,7 @@ use gpui::{
 use gpui_component::input::InputState;
 use zeroize::Zeroizing;
 
-use super::boxes::{Body, FieldBox, has_breaks};
+use super::boxes::{Body, FieldBox};
 use super::draw::{Form, does, moves, with};
 use super::lists::{Open, OwnVerb, ROLES, rule_row};
 use super::{Answer, Key, MainView, Shown, dates};
@@ -23,11 +23,11 @@ use crate::keepass::password_rule::RuleKind;
 use crate::keepass::{EntryField, FieldQuestion};
 use crate::launch::sap::{KEY_CLIENT, KEY_HOST, KEY_INSTANCE};
 use crate::ui::ds::ActiveTokens as _;
-use crate::ui::ds::components::OneLine;
 use crate::ui::ds::components::main_window::{
     EditField, EditLine, EditNote, EntryStep, OtherVersion, PasswordField, Picks, QuietVerb,
     RuleList, SelectField, Tool,
 };
+use crate::ui::ds::components::{OneLine, fits_one_line};
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -542,8 +542,7 @@ impl Form<'_> {
         }
         let of_words = is_password
             && (editor.session.rolled()).is_some_and(|rule| rule.kind() == RuleKind::Words);
-        // An input of one line would lose the breaks of a text.
-        let one_line = !has_breaks(&secret);
+        let one_line = fits_one_line(&secret);
         let field = field.revealed(secret, of_words);
         if !one_line {
             return field.focus_handle(place.text.clone());

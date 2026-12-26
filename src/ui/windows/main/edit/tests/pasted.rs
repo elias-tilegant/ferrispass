@@ -32,6 +32,15 @@ fn says(app: &App, cx: &mut TestAppContext) -> Vec<String> {
         .collect()
 }
 
+impl App {
+    /// Whether the keyboard is on a secret that shows as a text.
+    fn is_on_the_text(&self, cx: &mut TestAppContext, key: &Key) -> bool {
+        let text = self.form(cx, |form| form.at(key).map(|field| field.text.clone()));
+        let text = text.expect("the field");
+        self.with(cx, |_, window, _| text.is_focused(window))
+    }
+}
+
 /// Every field of the form that somebody types in.
 fn fields(app: &App, cx: &mut TestAppContext) -> Vec<Key> {
     app.form(cx, |form| {
@@ -199,6 +208,21 @@ fn the_hint_about_a_paste_goes(cx: &mut TestAppContext) {
     assert_eq!(says(&app, cx).len(), 0, "after a lock");
 }
 
+/// A key for one-time codes that is not there yet has no dots, and its field
+/// is not emptied when somebody leaves it.
+#[gpui::test]
+fn the_hint_under_an_empty_field_goes(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.add(cx, crate::app::editor::Addition::OneTimeCode);
+    app.go(cx, CODE);
+    assert!(!app.is_masked(cx, CODE));
+    paste(&app, cx, "otpauth://totp/Mail?secret=JBSWY3DP\nEHPK3PXP");
+    assert_eq!(says(&app, cx).len(), 1);
+    app.go(cx, EntryField::Title);
+    assert_eq!(says(&app, cx), [""; 0]);
+}
+
 /// Somebody may have hidden a list there, and then all of it belongs in the
 /// field. With a PIN it does not.
 #[gpui::test]
@@ -287,4 +311,95 @@ fn a_password_of_two_lines_stays_with_a_new_title(cx: &mut TestAppContext) {
     assert!(entries[0].custom_fields[0].value == "one\ntwo");
     let opened = file.open_entry(&id).expect("the entry");
     assert!(*opened.fields().password == ODD);
+}
+
+/// What an input of one line may lose, or shows nothing of, does not go into
+/// one. The secret shows as a text then, and a letter changes nothing.
+#[gpui::test]
+fn a_shown_secret_with_more_in_it_is_not_typed_in(cx: &mut TestAppContext) {
+    let odd = [
+        '\t', '\n', '\r', '\u{b}', '\u{c}', '\u{85}', '\u{2028}', '\u{2029}',
+    ];
+    let secret = |odd: char| format!("sec{odd}ret");
+    let app = open(
+        cx,
+        vault(|root| {
+            for (number, odd) in odd.into_iter().enumerate() {
+                new(&format!("Odd {number}"))
+                    .login("nora", &secret(odd))
+                    .secret("Spare codes", &secret(odd))
+                    .add(root);
+            }
+        }),
+    );
+    for (number, odd) in odd.into_iter().enumerate() {
+        app.edit_entry(cx, &format!("Odd {number}"));
+        let codes = app.form(cx, |form| Key::OwnValue(form.own[0].number));
+        for key in [Key::from(PASSWORD), codes] {
+            let case = (number, key == PASSWORD.into());
+            app.eye(cx, key.clone());
+            app.with(cx, |view, window, cx| {
+                view.go_to_field(&key, window, cx);
+            });
+            assert!(app.is_on_the_text(cx, &key), "{case:?}");
+            app.typed(cx, "x");
+            app.keys(cx, "backspace");
+            assert!(app.is_on_the_text(cx, &key), "{case:?}");
+            let stays = app.form(cx, |form| *form.text(&key) == secret(odd));
+            assert!(stays, "{case:?}");
+        }
+        assert!(app.form(cx, |form| form.changes().is_empty()), "{number}");
+        app.keys(cx, "escape");
+        assert!(!app.is_editing(cx), "{number}");
+    }
+}
+
+/// Behind it are the entry and the last deletion, as behind any field.
+#[gpui::test]
+fn a_key_with_nothing_to_do_on_a_shown_secret(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Mailbox").login("nora", "pw-mail").add(root);
+            new("Odd").login("nora", "one\ntwo").add(root);
+        }),
+    );
+    let deleted = app.pick(cx, "Mailbox");
+    app.keys(cx, "cmd-backspace");
+    assert_eq!(app.in_trash(cx, &deleted), Some(true));
+    app.edit_entry(cx, "Odd");
+    app.eye(cx, PASSWORD);
+    app.with(cx, |view, window, cx| {
+        view.go_to_field(&PASSWORD.into(), window, cx);
+    });
+    for key in EDITS {
+        app.keys(cx, key);
+        assert_eq!(app.in_trash(cx, &deleted), Some(true), "{key}");
+        assert!(app.copied().is_none(), "{key}");
+        assert!(app.is_on_the_text(cx, &PASSWORD.into()), "{key}");
+    }
+}
+
+/// A break needs room below. A tab does not, and an input of several lines
+/// would be higher and show nothing in it.
+#[gpui::test]
+fn only_a_break_makes_a_field_of_several_lines(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Odd")
+                .field("Tab", "a\tb")
+                .field("Break", "a\nb")
+                .add(root);
+        }),
+    );
+    app.edit_entry(cx, "Odd");
+    for (name, has_one_line) in [("Tab", true), ("Break", false)] {
+        let line = app.form(cx, |form| {
+            let own = form.own.iter().find(|own| own.name == name);
+            let key = Key::OwnValue(own.expect("the field").number);
+            form.at(&key).expect("its input").line().cloned()
+        });
+        assert_eq!(line.is_some(), has_one_line, "{name}");
+    }
 }
