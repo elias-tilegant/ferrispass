@@ -62,6 +62,8 @@ pub enum Found {
 pub struct Sides {
     pub here: Version,
     pub there: Version,
+    /// What opens the file is what somebody has typed for it.
+    pub is_typed: bool,
 }
 
 /// Why the vault cannot sync with this file.
@@ -106,7 +108,7 @@ pub struct There {
     name: String,
     is_chosen: bool,
     sides: Option<Sides>,
-    /// What opens it is what somebody has typed.
+    /// As the last look says, see [`Sides::is_typed`].
     is_typed: bool,
     check: Check,
     why_not: Option<NotThis>,
@@ -289,7 +291,7 @@ impl There {
             Found::Same(sides) => {
                 self.go(Page::Same);
                 self.sides = Some(sides);
-                self.is_typed |= is_typed;
+                self.is_typed = sides.is_typed;
             }
             Found::DoesNotOpen | Found::KeyFileDoesNotFit => self.go(Page::DoesNotOpen),
             Found::Not(why) => {

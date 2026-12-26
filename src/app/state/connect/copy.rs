@@ -300,7 +300,11 @@ impl AppState {
             }
             Err(why @ NotCopied::WithoutSignIn { .. }) => {
                 // The settings are there. A locked vault finds them later and
-                // says the same.
+                // says the same. An open one is as after any other tie, and syncs
+                // with the next sign-in.
+                if let Some(opens_it) = was_there {
+                    self.is_ready_for(&vault, opens_it);
+                }
                 self.copies.retain(|copy| copy.number != number);
                 self.route_sync_status(&vault, SyncStatus::Reconnect { detail: None });
                 Copied::Not(why)

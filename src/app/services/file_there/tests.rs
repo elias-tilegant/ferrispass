@@ -178,7 +178,8 @@ fn a_check_that_nobody_waits_for_says_nothing(cx: &mut TestAppContext) {
 fn a_file_that_has_changed_is_shown_again(cx: &mut TestAppContext) {
     at_home!("a_file_that_has_changed_is_shown_again");
     for provider in BOTH {
-        for password in [HERE, THERE] {
+        // What opens it, and what opens the one after it.
+        for (password, next) in [(HERE, HERE), (THERE, THERE), (THERE, HERE)] {
             let mine = vault_with(1);
             let app = bench(provider, &mine, &mine, password, cx);
             let window = app.show(cx);
@@ -189,7 +190,7 @@ fn a_file_that_has_changed_is_shown_again(cx: &mut TestAppContext) {
             }
             let mut theirs = mine.clone();
             add(&mut theirs, "Theirs");
-            app.there.put(bytes_with(&theirs, key(password)));
+            app.there.put(bytes_with(&theirs, key(next)));
             app.changes_nothing(|| {
                 window.begin(There::tie, cx);
                 cx.run_until_parked();
@@ -197,6 +198,7 @@ fn a_file_that_has_changed_is_shown_again(cx: &mut TestAppContext) {
             // Nobody has to type it once more.
             assert_eq!(window.page(cx), Page::Same);
             assert!(window.read(cx, There::is_again));
+            assert_eq!(window.read(cx, There::is_typed), next == THERE);
             let sides = window.read(cx, |there| there.sides().unwrap());
             assert_eq!(sides.there.entries, 2);
             window.begin(There::tie, cx);

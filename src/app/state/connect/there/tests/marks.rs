@@ -25,6 +25,42 @@ impl Bench {
     }
 }
 
+/// The sign-in could not be stored, and the settings could not go again. The vault is
+/// tied all the same, and with the next sign-in it syncs. So it needs what every other
+/// tie gives it: what opens the file there, and which marks are the owner's.
+#[gpui::test]
+fn a_tie_without_a_sign_in_has_what_the_next_sync_needs(cx: &mut TestAppContext) {
+    at_home!("a_tie_without_a_sign_in_has_what_the_next_sync_needs");
+    let old = vault_with(3);
+    let (mut mine, mut theirs) = (old.clone(), old);
+    mark(&mut mine, "Entry 00");
+    mark(&mut theirs, "Entry 01");
+    let app = bench(SyncProvider::SharePoint, &mine, &theirs, THERE, cx);
+    app.there.others.set(true);
+    let same = app.finds_the_same(cx);
+    let (made, vault) = (Box::new(same.settings.clone()), app.vault());
+    config::save(&made).unwrap();
+    app.state.update(cx, |state, cx| {
+        let session = state.vault_session_id_for(&vault).unwrap();
+        let (number, making) = state.sync_with_a_file(same, cx).expect("it can be tied");
+        drop(making);
+        let why = NotCopied::WithoutSignIn {
+            why: ServiceError::SettingsChanged,
+            made,
+        };
+        let copied = state.copy_came(number, session, Err(why), cx);
+        assert!(matches!(
+            copied,
+            Copied::Not(NotCopied::WithoutSignIn { .. })
+        ));
+        let keys = state.keys_of_the_cloud_copy(&vault, session).unwrap();
+        assert!(keys.contains(&key(THERE)), "what opens the file there");
+    });
+    let kept = crate::app::health::notes::load(&vault).unwrap();
+    assert_eq!(kept.own_marks.len(), 1, "the one mark that was here");
+    config::delete(&vault).unwrap();
+}
+
 /// The file there is shared, and somebody has hidden a notice for themselves. For
 /// the owner of this vault only their own mark counts.
 #[gpui::test]

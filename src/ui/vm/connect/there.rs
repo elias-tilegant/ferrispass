@@ -160,7 +160,10 @@ fn same(there: &There, facts: &Facts, shown: &Shown) -> Page {
         (true, Needs::KeyFile) => tr!("connect.already.same.new_key_file"),
         (true, _) => tr!("connect.already.same.new_password"),
     };
-    let sides = there.sides().map(|Sides { here, there: other }| {
+    let sides = there.sides().map(|sides| {
+        let Sides {
+            here, there: other, ..
+        } = sides;
         let other = Fact::new(tr!("connect.there"), version(other, facts));
         vec![
             Fact::new(tr!("connect.here"), version(here, facts)),

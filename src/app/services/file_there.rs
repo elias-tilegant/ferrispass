@@ -217,9 +217,13 @@ impl FileThereService {
         let mut keeps = |file| self.found = Kept::File(file);
         let found = match look {
             Look::IsTheSame(same) => {
-                let (here, there) = (same.here, same.there);
+                let sides = Sides {
+                    here: same.here,
+                    there: same.there,
+                    is_typed: same.is_typed,
+                };
                 self.found = Kept::Same(same);
-                Found::Same(Sides { here, there })
+                Found::Same(sides)
             }
             Look::DoesNotOpen(file) => {
                 keeps(file);
@@ -249,7 +253,7 @@ impl FileThereService {
         let Kept::Same(same) = std::mem::replace(&mut self.found, Kept::Nothing) else {
             return;
         };
-        self.typed = self.there.is_typed().then(|| same.key());
+        self.typed = same.is_typed.then(|| same.key());
         self.was_tied = false;
         let begun = (self.state).update(cx, |state, cx| state.sync_with_a_file(*same, cx));
         let Some((number, begun)) = begun else {
@@ -284,7 +288,12 @@ impl FileThereService {
         match copied {
             // See `look`, which has heard of it before.
             Copied::Tied => {}
-            Copied::Not(why) => self.act(cx, |there| there.not_tied(&why)),
+            Copied::Not(why) => {
+                self.act(cx, |there| there.not_tied(&why));
+                if self.there.page().is_tied() {
+                    self.typed = None;
+                }
+            }
             Copied::LockedBefore | Copied::Nothing => self.act(cx, There::given_up),
         }
     }

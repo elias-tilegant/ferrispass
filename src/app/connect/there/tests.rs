@@ -4,6 +4,11 @@ use super::*;
 use crate::sync::config::SyncConfig;
 
 fn sides() -> Sides {
+    opened(false)
+}
+
+/// The file opens with what somebody has typed, or with what the vault has.
+fn opened(is_typed: bool) -> Sides {
     let version = |entries| Version {
         entries,
         saved: None,
@@ -11,6 +16,7 @@ fn sides() -> Sides {
     Sides {
         here: version(48),
         there: version(46),
+        is_typed,
     }
 }
 
@@ -75,7 +81,7 @@ pub(crate) fn every_page(cloud: Cloud, is_chosen: bool, name: &str) -> Vec<There
     ]);
     at(&[shut]);
     at(&[shut, tries]);
-    at(&[shut, tries, same]);
+    at(&[shut, tries, &|there| there.found(Found::Same(opened(true)))]);
     for answer in [
         Found::DoesNotOpen,
         Found::KeyFileDoesNotFit,
@@ -153,7 +159,7 @@ fn a_password_is_tried_one_at_a_time() {
         assert_eq!(there.check(), Check::None, "somebody types another one");
     }
     there.try_it();
-    there.found(Found::Same(sides()));
+    there.found(Found::Same(opened(true)));
     assert_eq!((there.page(), there.is_typed()), (Page::Same, true));
 }
 
@@ -183,14 +189,17 @@ fn a_file_that_has_changed_is_looked_at_again() {
     there.found(Found::Same(sides()));
     assert!(there.is_again());
     assert_eq!(there.tie(), Some(Ask::Tie), "somebody has to say so again");
-    // It still opens with what was typed before.
-    let mut there = found(Found::DoesNotOpen);
-    there.try_it();
-    there.found(Found::Same(sides()));
-    there.tie();
-    there.not_tied(&NotCopied::IsAnotherNow);
-    there.found(Found::Same(sides()));
-    assert!(there.is_typed());
+    // It still opens with what was typed before, or by now with the password of the
+    // vault here. Then nothing changes for the other Macs.
+    for is_typed in [true, false] {
+        let mut there = found(Found::DoesNotOpen);
+        there.try_it();
+        there.found(Found::Same(opened(true)));
+        there.tie();
+        there.not_tied(&NotCopied::IsAnotherNow);
+        there.found(Found::Same(opened(is_typed)));
+        assert_eq!(there.is_typed(), is_typed);
+    }
 }
 
 #[test]

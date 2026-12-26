@@ -65,6 +65,9 @@ pub(crate) struct SameVault {
     settings: SyncConfig,
     token: AccessToken,
     key: DatabaseKey,
+    /// It opens only with what somebody has typed, and not with what opens the vault
+    /// here.
+    pub is_typed: bool,
     pub here: Version,
     pub there: Version,
 }
@@ -124,16 +127,17 @@ pub enum PutTogether {
     SavesThere,
 }
 
-/// Opens the file. The keys are those the vault has, and then those that somebody
-/// has typed.
+/// Opens the file.
 struct Keys {
-    keys: Vec<DatabaseKey>,
+    /// The one of the vault here. It comes first.
+    own: Option<DatabaseKey>,
+    typed: Option<DatabaseKey>,
     /// The same password without the key file, to tell what does not fit.
     without_file: Option<DatabaseKey>,
 }
 
 enum Opened {
-    With(Box<Database>, DatabaseKey, usize),
+    With(Box<Database>, DatabaseKey, bool, usize),
     OnlyWithoutTheKeyFile,
     Not(DatabaseOpenError),
     NobodyWaits,
@@ -149,7 +153,9 @@ impl Keys {
             is_wanted.then(|| open_with_one_of(bytes, vec![key.clone()]))
         };
         let mut why = None;
-        for key in self.keys {
+        let own = self.own.map(|key| (key, false));
+        let typed = self.typed.map(|key| (key, true));
+        for (key, is_typed) in own.into_iter().chain(typed) {
             match try_it(&key) {
                 None => return Opened::NobodyWaits,
                 Some(Ok((database, _))) => {
@@ -158,7 +164,7 @@ impl Keys {
                         crate::keepass::repository::snapshot_with_icons(&database, &mut icons)
                             .live_entries()
                             .len();
-                    return Opened::With(Box::new(database), key, entries);
+                    return Opened::With(Box::new(database), key, is_typed, entries);
                 }
                 Some(Err(error)) if is_wrong_key(&error) => why = Some(error),
                 Some(Err(error)) => return Opened::Not(error),
@@ -184,13 +190,14 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> Option<Task<Look>> {
         let session = self.vault_session_id_for(vault)?;
-        let mut keys = self.keys_of_the_cloud_copy(vault, session)?;
+        let own = self.keys_of_the_cloud_copy(vault, session)?;
         if self.has_sync_binding_for(vault) {
             return None;
         }
-        keys.extend(typed);
+        // Without a copy, the vault has no other one.
         let keys = Keys {
-            keys,
+            own: own.into_iter().next(),
+            typed,
             without_file: None,
         };
         let open = self.open_files();
@@ -221,7 +228,8 @@ impl AppState {
         let document = self.document_for_session(vault, session)?;
         let has_a_key_file = document.keyfile_path().is_some();
         let keys = Keys {
-            keys: vec![document.key_with(password)],
+            own: None,
+            typed: Some(document.key_with(password)),
             without_file: has_a_key_file.then(|| DatabaseKey::new().with_password(password)),
         };
         let wanted = is_wanted.clone();
@@ -261,8 +269,8 @@ impl AppState {
         let Some(document) = self.document_for_session(vault, session) else {
             return Look::Nothing;
         };
-        let (database, key, entries) = match opened {
-            Opened::With(database, key, entries) => (database, key, entries),
+        let (database, key, is_typed, entries) = match opened {
+            Opened::With(database, key, is_typed, entries) => (database, key, is_typed, entries),
             Opened::OnlyWithoutTheKeyFile => return Look::KeyFileDoesNotFit(Box::new(file)),
             Opened::Not(error) if is_wrong_key(&error) => {
                 return Look::DoesNotOpen(Box::new(file));
@@ -288,6 +296,7 @@ impl AppState {
             settings: file.settings,
             token: file.token,
             key,
+            is_typed,
         }))
     }
 

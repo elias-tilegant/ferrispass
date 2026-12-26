@@ -105,6 +105,8 @@ pub(crate) fn microsoft(item: &'static str, download: u16) -> Answering {
                 let own = "https://nordhafen-my.sharepoint.com/personal/n_weiss_nordhafen_example";
                 (200, format!(r#"{{"webUrl": "{own}/Documents"}}"#))
             }
+            // Nothing in particular: a test that needs a list brings one.
+            "query" => (200, r#"{"value": []}"#.into()),
             "driveItem" if here.is_busy.get() => (504, String::new()),
             "driveItem" => {
                 let file = format!(
