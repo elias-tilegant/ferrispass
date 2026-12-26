@@ -307,8 +307,8 @@ connect:
           en: This file does not open
           de: Diese Datei geht nicht auf
         password:
-          en: The master password of “%{file}” is not the one of your vault here. Maybe you mixed up the files. Nothing has been changed.
-          de: „%{file}“ hat ein anderes Master-Passwort als dein Tresor hier. Vielleicht hast du sie verwechselt. Geändert wurde nichts.
+          en: “%{file}” does not open with the master password of your vault here. Maybe you mixed up the files. Nothing has been changed.
+          de: „%{file}“ geht mit dem Master-Passwort deines Tresors hier nicht auf. Vielleicht hast du sie verwechselt. Geändert wurde nichts.
         both:
           en: “%{file}” does not open with your master password and your key file. Maybe you mixed up the files. Nothing has been changed.
           de: „%{file}“ geht mit deinem Master-Passwort und deiner Schlüsseldatei nicht auf. Vielleicht hast du sie verwechselt. Geändert wurde nichts.
@@ -317,8 +317,12 @@ connect:
           de: „%{file}“ geht mit deiner Schlüsseldatei nicht auf. Vielleicht hast du sie verwechselt. Geändert wurde nichts.
         # Under the field.
         what_for:
-          en: If it is this vault after all, with an older or newer password, type that one here.
-          de: Ist es doch dieser Tresor mit einem älteren oder neueren Passwort, tipp das hier ein.
+          password:
+            en: If it is this vault after all, with an older or newer password, type that one here.
+            de: Ist es doch dieser Tresor mit einem älteren oder neueren Passwort, tipp das hier ein.
+          key_file:
+            en: If it is this vault after all, with a master password, type that one here.
+            de: Ist es doch dieser Tresor mit einem Master-Passwort, tipp das hier ein.
       # The label of the field.
       label:
         en: Master password of that file
@@ -375,6 +379,10 @@ connect:
       text:
         en: FerrisPass could not take a look at the file.
         de: FerrisPass konnte nicht in die Datei sehen.
+      # The look has worked, and what comes after it has not.
+      not_tied:
+        en: FerrisPass could not set up the sync with this file.
+        de: FerrisPass konnte den Abgleich mit dieser Datei nicht einrichten.
       gone:
         title:
           en: The file is no longer there
@@ -417,8 +425,8 @@ connect:
           de: "%{count} Entscheidungen sind offen. Bis dahin bleibt alles, wie es ist, hier und dort."
       # `page` is "differences.name".
       where:
-        en: You find them in the main window under “%{page}”. After that, the sync goes on by itself.
-        de: Du findest sie im Hauptfenster unter „%{page}“. Danach geht der Abgleich von selbst weiter.
+        en: You decide in the main window under “%{page}”. After that, the sync goes on by itself.
+        de: Du entscheidest im Hauptfenster unter „%{page}“. Danach geht der Abgleich von selbst weiter.
     # Both are the same.
     done:
       from_there:

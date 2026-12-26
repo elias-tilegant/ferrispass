@@ -134,14 +134,14 @@ pub(crate) fn close_in_front(cx: &mut App) -> bool {
     })
 }
 
-/// ⌘M: covers a password that somebody types, for the picture the Dock keeps of the
-/// window. A code can stay: it is good for minutes, and only together with an account.
+/// ⌘M. The window goes to the Dock with a picture without the password. A code can
+/// stay: it is good for minutes, and only together with an account.
 pub(crate) fn minimize_in_front(cx: &mut App) -> bool {
     let view = cx.try_global::<ConnectWindow>();
     let view = view.map(|open| open.view.clone());
     in_front(cx, |window, cx| {
         if let Some(view) = view {
-            let _ = view.update(cx, |view, cx| view.covers_the_password(window, cx));
+            let _ = view.update(cx, |view, cx| view.goes_to_the_dock(window, cx));
         }
         minimized::minimize_after_the_next_picture(window);
     })

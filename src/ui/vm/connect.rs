@@ -228,6 +228,8 @@ pub struct Main {
     /// Return presses it. Not where it leads into another program that then has
     /// the keyboard, and not before what it needs is there.
     pub has_return: bool,
+    /// What is missing before it does anything.
+    pub why_not: Option<SharedString>,
 }
 
 /// What a button does.
@@ -333,6 +335,7 @@ impl Page {
             act: Some(act),
             label,
             has_return: act != Act::SystemSettings,
+            why_not: None,
         };
         Self {
             main: Some(main),
@@ -340,10 +343,27 @@ impl Page {
         }
     }
 
-    /// The button is there from the beginning, and does something once `is_there`.
-    fn once(mut self, is_there: bool) -> Self {
+    /// The button is there from the beginning, and does nothing as long as there is a
+    /// `why_not`.
+    fn needs(mut self, why_not: Option<SharedString>) -> Self {
         if let Some(main) = &mut self.main {
-            main.has_return &= is_there;
+            main.has_return &= why_not.is_none();
+            main.why_not = why_not;
+        }
+        self
+    }
+
+    /// Somebody has pressed the button all the same. The last line says what is
+    /// missing, unless the one about a link does.
+    pub fn pressed_too_soon(mut self) -> Self {
+        let about_a_link =
+            |block: &Block| matches!(block, Block::Link(says) if *says != LinkSays::Nothing);
+        if let Some(why_not) = self.main.as_ref().and_then(|main| main.why_not.clone())
+            && !self.blocks.iter().any(about_a_link)
+        {
+            let was_small = Block::Small(why_not.clone());
+            self.blocks.retain(|block| *block != was_small);
+            self.blocks.push(Block::Attention(why_not));
         }
         self
     }
@@ -354,6 +374,7 @@ impl Page {
             act: None,
             label: tr!("join.waits"),
             has_return: false,
+            why_not: None,
         };
         Self {
             main: Some(main),

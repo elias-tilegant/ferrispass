@@ -25,6 +25,14 @@ fn press_all(
         if handle(cx).is_some() {
             with(cx, |view, window, cx| view.close(window, cx));
         }
+        // Nobody offers a sync to a vault that has one.
+        if about == About::Copy {
+            app.state.update(cx, |state, cx| {
+                let done = state.disconnect_sync_for(&app.vault(), cx);
+                done.expect("nothing else goes on");
+            });
+            cx.run_until_parked();
+        }
         ask_for(about, app.vault(), cx);
         show(cx);
         read(cx);
@@ -33,11 +41,12 @@ fn press_all(
             return pressed;
         };
         at += 1;
-        // It is there and still waits for what somebody types or chooses.
-        let main = page_now.main.clone().filter(|main| main.act == Some(act));
-        if main.is_some_and(|main| !main.has_return) && act != Act::SystemSettings {
-            continue;
-        }
+        // Under the field it says already what is wrong with the link.
+        let is_said = act == Act::WithTheLink
+            && page_now
+                .blocks
+                .iter()
+                .any(|it| matches!(it, Block::Link(_)));
         cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
         cx.update(|cx| cx.open_url(""));
         finder::shown::take();
@@ -54,6 +63,7 @@ fn press_all(
             cx.simulate_new_path_selection(|_| None);
         }
         let is_noticed = has_turned
+            || is_said
             || copied.as_deref() != Some("before")
             || cx.opened_url().is_some_and(|address| !address.is_empty())
             || !finder::shown::take().is_empty()
@@ -76,12 +86,6 @@ fn every_button_of_a_copy_does_something(cx: &mut TestAppContext) {
     for number in 0..every_page().len() {
         let copy = || every_page().remove(number);
         let show = |cx: &mut TestAppContext| {
-            // The copy of the button before.
-            app.state.update(cx, |state, cx| {
-                let done = state.disconnect_sync_for(&app.vault(), cx);
-                done.expect("nothing else goes on");
-            });
-            cx.run_until_parked();
             with(cx, |view, _, cx| {
                 let Steps::Copy(service) = &view.steps else {
                     panic!("a copy");

@@ -72,7 +72,7 @@ fn link(join: &Join) -> Page {
         return page.waits();
     }
     page.main(Act::WithTheLink, tr!("start.go_on"))
-        .once(known.why_not.is_none())
+        .needs(known.why_not)
         .other(Act::WithoutLink, tr!("connect.which.link.without"))
 }
 
@@ -100,7 +100,7 @@ fn which(join: &Join, facts: &Facts) -> Page {
     };
     let page = page
         .main(Act::TakeIt, tr!("join.found.take"))
-        .once(!is_empty);
+        .needs(is_empty.then(|| tr!("join.which.nothing_fits")));
     // One of the list is gone, so the others may be as well.
     let page = match join.trouble() == Some(Stop::NoVault) {
         true => page.other(Act::TryAgain, tr!("join.which.none.again")),

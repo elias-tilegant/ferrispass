@@ -99,6 +99,7 @@ The vault can be in the cloud already, from another Mac or from an earlier try. 
 - What somebody types for the file is a master password. It is gone with its page, with a lock and with the window. The key that has opened the file stays with the open vault until both files have the key of the vault here. If FerrisPass is locked or quits before that, the sync asks about the other password, as it does when somebody has changed it on another Mac.
 - A page that says "the master password from here then applies there too" says so before the press, because other Macs need it from then on. That depends on what opens the file at the last look, not on what somebody has typed once.
 - What the owner has marked in the vault here is noted right before the tie. A mark that comes out of a file others get to is not the owner's.
+- If the vault gets a sync from somewhere else meanwhile, no page offers one any more. The page for a vault that syncs comes instead. A page for a vault that has left the list closes, except while both are put together.
 - If the account may only read the file, what came from there stays, and the page says that the changes from here are missing there.
 
 "It is another vault" means that FerrisPass finds nothing both have in common. It ties nothing then, whatever opens the file.
@@ -120,7 +121,7 @@ With a file that is there already:
 
 6. Copy a vault to a second Mac, change an entry on each and disconnect the first one. Make a copy in iCloud Drive there: the name is taken, the page says that it is this vault, and after the sync both Macs have both changes.
 7. The same with a file in OneDrive, once from the list and once with a link. Change one entry on both Macs before: the page says that one decision is open and leads to it.
-8. The same with another master password on the second Mac: the page asks for it. Another program that listens for keys hears nothing meanwhile, and the picture in the Dock shows only dots.
+8. The same with another master password on the second Mac: the page asks for it. Another program that listens for keys hears nothing meanwhile. Minimize the window with ⌘M and with the yellow button while a password stands there: the picture in the Dock does not show it, and the field is empty afterwards.
 9. Cancel while a password is checked, and close the window while both are compared: nothing is written, and the vault has no sync.
 
 In the window:

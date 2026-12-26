@@ -132,8 +132,9 @@ impl ConnectView {
                     let label = tr!("join.link.label");
                     let field = LargeField::plain(label, &self.fields.link)
                         .focused(Self::has_the_caret(&self.fields.link, window, cx));
-                    let hint = what_is_known(says).map(line);
-                    sheet.child(field).maybe_below(above, hint)
+                    let hint = what_is_known(says.clone()).map(line);
+                    let sheet = sheet.child(field).maybe_below(above, hint);
+                    sheet.went_wrong(what_is_wrong(says))
                 }
                 Block::List(rows) => self.list(sheet, rows, window, cx),
                 Block::Small(words) => {
@@ -239,7 +240,8 @@ impl ConnectView {
         let is_calm = act.is_none() || !main.has_return || !window.is_window_active();
         // A press that began on the button of another page is none on this one.
         let id = act.map_or("connect-waits".into(), name_of);
-        let action = MainAction::new(id, EntryShape::default(), label).calm(is_calm);
+        let action = MainAction::new(id, EntryShape::default(), label);
+        let action = action.calm(is_calm).why_not(main.why_not);
         action.on_click(cx.listener(move |view, _, window, cx| {
             if let Some(act) = act {
                 view.run(act, window, cx);
@@ -305,6 +307,15 @@ fn what_is_known(says: LinkSays) -> Option<Hint> {
         }
         LinkSays::Trouble(what) => Hint::danger("connect-link", what),
     })
+}
+
+/// The end of the page says it, and has to come into view.
+fn what_is_wrong(says: LinkSays) -> Option<SharedString> {
+    match says {
+        LinkSays::Nothing | LinkSays::PointsTo(_) => None,
+        LinkSays::Odd { said, .. } => Some(said),
+        LinkSays::Trouble(what) => Some(what),
+    }
 }
 
 /// What a button is for, whatever it is called and wherever it stands.

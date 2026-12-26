@@ -1,15 +1,17 @@
 //! A file that is in the cloud already: from the name that is taken, or from the list
 //! somebody has chosen it from, to both being the same.
 
-use gpui::WeakEntity;
+use gpui::{WeakEntity, WindowVisibility};
 use gpui_component::input::InputState;
 use keepass::{Database, DatabaseKey};
 
 use super::*;
 use crate::app::Held;
 use crate::app::connect::there::Found;
-use crate::platform::minimized;
+use crate::platform::minimized::{self, TO_THE_DOCK};
 use crate::platform::secure_input as keys;
+use crate::ui::ds::components::announced::heard;
+use crate::ui::vm::join::LinkSays;
 
 const OLDER: &str = "an older one";
 
@@ -73,6 +75,13 @@ fn says_what_is_wrong(cx: &mut TestAppContext) -> bool {
     page.blocks.iter().any(is_wrong)
 }
 
+/// Somebody has pressed the button before that was there.
+fn says_what_is_missing(cx: &mut TestAppContext) -> bool {
+    let page = page(cx);
+    let why_not = page.main.and_then(|main| main.why_not);
+    why_not.is_some_and(|why_not| page.blocks.contains(&Block::Attention(why_not)))
+}
+
 #[gpui::test]
 fn a_name_that_is_taken_leads_to_the_file(cx: &mut TestAppContext) {
     if !run_in_own_home(module_path!(), "a_name_that_is_taken_leads_to_the_file") {
@@ -130,9 +139,10 @@ fn somebody_knows_the_password_of_the_file(cx: &mut TestAppContext) {
     assert!(is_calm(cx) && keeps_the_keys(cx) && !is_held(&app, cx));
     read(cx);
     tap(cx, "enter");
-    assert!(!says_what_is_wrong(cx));
+    assert!(!says_what_is_wrong(cx) && says_what_is_missing(cx));
 
     types(cx, "a guess");
+    assert!(!says_what_is_missing(cx));
     assert!(!is_calm(cx) && is_held(&app, cx));
     tap(cx, "enter");
     assert_eq!(at(cx), At::There(TherePage::DoesNotOpen));
@@ -217,31 +227,61 @@ fn what_was_typed_goes_with_the_window(cx: &mut TestAppContext) {
     app.end();
 }
 
-/// The Dock keeps a picture of the window.
+/// The Dock keeps a picture of the window, and nobody looks anything up there. Behind
+/// another window what was typed stays, and is covered.
 #[gpui::test]
-fn the_picture_in_the_dock_covers_the_password(cx: &mut TestAppContext) {
-    if !run_in_own_home(
-        module_path!(),
-        "the_picture_in_the_dock_covers_the_password",
-    ) {
+fn minimizing_takes_the_password_away(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "minimizing_takes_the_password_away") {
         return;
     }
     let app = haus("there-dock", cx);
     is_there(&app, OLDER);
     meets_the_file(cx);
-    types(cx, OLDER);
-    with(cx, |view, window, cx| {
-        let field = view.fields.password.clone();
-        field.update(cx, |field, cx| field.set_masked(false, window, cx));
-    });
-    minimized::fake::take();
-    tap(cx, "cmd-m");
-    assert_eq!(minimized::fake::take(), (1, 0));
-    let is_covered = with(cx, |view, _, cx| {
-        let field = view.fields.password.read(cx);
-        field.presentation().is_masked()
-    });
-    assert!(is_covered && typed(cx) == OLDER);
+    type Way = fn(&mut TestAppContext);
+    let ways: [(&str, Way); 2] = [
+        ("⌘M", |cx| {
+            minimized::fake::take();
+            tap(cx, "cmd-m");
+            assert_eq!(minimized::fake::take(), (1, 0), "with the old picture");
+        }),
+        ("the yellow button", |cx| {
+            see(cx).simulate_visibility_change(WindowVisibility::Hidden);
+            cx.executor().advance_clock(TO_THE_DOCK[0]);
+            cx.run_until_parked();
+            assert!(typed(cx) == OLDER, "nobody knows yet");
+            let name = with(cx, |view, _, _| view.name.to_string());
+            minimized::fake::put(Some(&name));
+            cx.executor().advance_clock(TO_THE_DOCK[1]);
+            cx.run_until_parked();
+        }),
+    ];
+    for (what, goes) in ways {
+        types(cx, "a guess");
+        read(cx);
+        tap(cx, "enter");
+        assert!(says_what_is_wrong(cx));
+        tap(cx, "cmd-a");
+        types(cx, OLDER);
+        with(cx, |view, window, cx| {
+            let field = view.fields.password.clone();
+            field.update(cx, |field, cx| field.set_masked(false, window, cx));
+        });
+        see(cx).deactivate_window();
+        cx.run_until_parked();
+        let is_covered = with(cx, |view, _, cx| {
+            let field = view.fields.password.read(cx);
+            field.presentation().is_masked()
+        });
+        assert!(is_covered && typed(cx) == OLDER, "{what}");
+        see(cx).update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        goes(cx);
+        assert!(typed(cx).is_empty() && !is_held(&app, cx), "{what}");
+        assert!(!says_what_is_wrong(cx), "{what}");
+        assert_eq!(at(cx), At::There(TherePage::DoesNotOpen), "{what}");
+        see(cx).simulate_visibility_change(WindowVisibility::Visible);
+        minimized::fake::put(None);
+    }
     app.end();
 }
 
@@ -293,8 +333,10 @@ fn the_list_is_chosen_from_by_the_keys(cx: &mut TestAppContext) {
     assert_eq!(rows(cx), 12);
     types(cx, "nobody has it");
     assert_eq!(rows(cx), 0);
-    tap(cx, "enter");
+    assert!(!says_what_is_missing(cx));
+    click(cx, "fp-main-action");
     assert_eq!(at(cx), At::Which(JoinPage::Which), "there is none to take");
+    assert!(says_what_is_missing(cx));
     tap(cx, "cmd-a");
     tap(cx, "backspace");
     assert_eq!(rows(cx), 12);
@@ -320,8 +362,22 @@ fn a_link_leads_to_the_file(cx: &mut TestAppContext) {
     with(cx, |view, window, cx| view.run(Act::PasteLink, window, cx));
     assert_eq!(at(cx), At::Which(JoinPage::Link));
     read(cx);
-    tap(cx, "enter");
+    assert!(!says_what_is_missing(cx));
+    click(cx, "fp-main-action");
     assert_eq!(at(cx), At::Which(JoinPage::Link), "nothing is typed");
+    assert!(says_what_is_missing(cx));
+    // The caret is in the field again. What is no link says so once it is pasted.
+    cx.write_to_clipboard(ClipboardItem::new_string("example.invalid".into()));
+    heard();
+    tap(cx, "cmd-v");
+    let blocks = page(cx).blocks;
+    let [Block::Link(LinkSays::Odd { said, .. })] = blocks.as_slice() else {
+        panic!("it is none");
+    };
+    assert!(heard().iter().any(|(says, _)| says.starts_with(&**said)));
+    tap(cx, "enter");
+    assert!(page(cx).blocks == blocks, "that says it already");
+    tap(cx, "cmd-a");
     types(
         cx,
         "https://nordhafen.sharepoint.com/:u:/s/Beratung/EaBcD?e=x",
@@ -339,6 +395,36 @@ fn a_link_leads_to_the_file(cx: &mut TestAppContext) {
     assert!(link.starts_with("https://nordhafen"));
     tap(cx, "escape");
     assert_eq!(at(cx), At::Which(JoinPage::Which));
+    app.end();
+}
+
+/// An organization that lets nobody in leads back in the same steps as before, also
+/// for somebody who never had a link.
+#[gpui::test]
+fn the_way_back_from_a_refusal_ends_at_the_copy(cx: &mut TestAppContext) {
+    let app = haus("there-blocked", cx);
+    for has_a_link in [false, true] {
+        let mut all = joins::every_page_to_choose("nora").into_iter();
+        let join = all.find(|join| {
+            join.page() == JoinPage::Blocked && join.link_in_use().is_some() == has_a_link
+        });
+        shows_a_choice(join.expect("the page"), "nora", cx);
+        let mut seen = Vec::new();
+        while !matches!(at(cx), At::Copy(_)) {
+            assert!(seen.len() < 5, "{seen:?}");
+            read(cx);
+            tap(cx, "escape");
+            seen.push(at(cx));
+        }
+        let mut back = vec![At::Which(JoinPage::SignIn), At::Copy(CopyPage::Plan)];
+        if has_a_link {
+            back.insert(1, At::Which(JoinPage::Link));
+        }
+        assert_eq!(seen, back);
+        with(cx, |view, window, cx| {
+            view.begin(About::Copy, false, window, cx)
+        });
+    }
     app.end();
 }
 

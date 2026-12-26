@@ -42,7 +42,7 @@ use crate::app::services::menubar;
 use crate::app::services::sign_in_again::SignInAgain;
 use crate::app::start::Folders;
 use crate::app::start::join::{Code, Join, Page as JoinPage};
-use crate::platform::finder;
+use crate::platform::{finder, minimized};
 use crate::sync::config::SyncConfig;
 use crate::ui::ds::{ActiveTokens as _, DsTokens};
 use crate::ui::vm::connect::{self as vm, Act, Block, Facts, Page, Tie, WayOut};
@@ -127,6 +127,8 @@ pub struct ConnectView {
     at: At,
     /// Goes up each time the window begins something else.
     begun: u64,
+    /// It is about to close, a moment later. No page comes any more that would keep it.
+    closes: bool,
     /// Goes up with each page, so that an answer of a dialog finds its own.
     visit: u64,
     /// When the page came, on GPUI's clock, or when its main button began to do
@@ -166,7 +168,11 @@ pub struct ConnectView {
     copied: Option<(Act, Task<()>)>,
     /// The dialog for a folder is open.
     chooses: bool,
+    /// Somebody has pressed the main button before what it needs was there.
+    pressed_too_soon: bool,
     clock: Option<Task<()>>,
+    /// Looks whether the window has got to the Dock.
+    to_the_dock: Option<Task<()>>,
     /// The window's own focus, where nothing on the page has it.
     focus: FocusHandle,
     /// The stops for Tab of what somebody chooses from.
@@ -201,9 +207,18 @@ impl ConnectView {
             cx.observe_window_activation(window, |view, window, cx| {
                 if window.is_window_active() {
                     view.is_back(cx);
+                } else {
+                    view.covers_the_password(window, cx);
                 }
                 view.guard_the_keys(window, cx);
             }),
+            // The yellow button. ⌘M comes through `minimize_in_front`.
+            minimized::watch(
+                window,
+                cx,
+                |view| &mut view.to_the_dock,
+                Self::is_in_the_dock,
+            ),
             // What had it is no longer on the page.
             cx.on_focus_lost(window, |view, window, cx| window.focus(&view.focus, cx)),
             cx.observe_global_in::<DsTokens>(window, |view, window, cx| {
@@ -229,6 +244,7 @@ impl ConnectView {
             fields,
             at: At::Elsewhere,
             begun: 0,
+            closes: false,
             visit: 0,
             came: cx.background_executor().now(),
             came_by_itself: true,
@@ -248,7 +264,9 @@ impl ConnectView {
             is_in_browser: false,
             copied: None,
             chooses: false,
+            pressed_too_soon: false,
             clock: None,
+            to_the_dock: None,
             focus: cx.focus_handle(),
             ways,
             points_at: None,
@@ -265,6 +283,7 @@ impl ConnectView {
         self.leaves(window, cx);
         let (state, vault) = (self.state.clone(), self.vault.clone());
         self.begun += 1;
+        self.closes = false;
         self.known = None;
         let (steps, follows) = match about {
             About::Copy => {
@@ -339,6 +358,43 @@ impl ConnectView {
         }
     }
 
+    /// Whether something goes on here that ends first, or somebody has to read what was
+    /// left behind, also for a vault that is not on the list any more.
+    fn ends_first(&self) -> bool {
+        match self.at {
+            At::Copy(page) => matches!(
+                page,
+                CopyPage::Making | CopyPage::Syncing | CopyPage::MayBeThere
+            ),
+            At::There(page) => page == TherePage::Joining,
+            At::Which(_) => false,
+            At::Again(_) | At::Elsewhere => self.is_busy(),
+        }
+    }
+
+    /// Whether the page offers a sync to a vault that has one by now. Another FerrisPass
+    /// can have written the settings meanwhile.
+    fn has_a_sync_by_now(&self, cx: &gpui::App) -> bool {
+        let offers_one = match self.at {
+            At::Copy(page) => !matches!(
+                page,
+                CopyPage::Making
+                    | CopyPage::Syncing
+                    | CopyPage::Done
+                    | CopyPage::Late
+                    | CopyPage::NotSignedIn
+                    | CopyPage::MayBeThere
+            ),
+            At::There(page) => !page.is_tied(),
+            At::Which(_) => true,
+            At::Again(_) | At::Elsewhere => false,
+        };
+        let facts = self.facts.as_ref();
+        offers_one
+            && facts.is_some_and(|facts| facts.settings.is_some())
+            && self.state.read(cx).has_another_copy(&self.vault)
+    }
+
     /// Gives the window the name of what it is about, in the language of the
     /// moment. VoiceOver and the menu "Window" have it from there.
     fn name_the_window(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -378,10 +434,13 @@ impl ConnectView {
             self.page_came(by_press, cx);
         }
         // For a vault that has left the list there is nothing more to do here.
-        // A step that goes on ends first.
         let is_listed = self.facts.as_ref().is_some_and(|facts| facts.is_listed);
-        if self.was_listed && !is_listed && !self.is_busy() {
+        if self.was_listed && !is_listed && !self.ends_first() {
             self.close(window, cx);
+            return;
+        }
+        if !self.closes && self.has_a_sync_by_now(cx) {
+            self.begin(About::Elsewhere, by_press, window, cx);
             return;
         }
         self.browser_follows(cx);
@@ -392,6 +451,7 @@ impl ConnectView {
         self.visit += 1;
         self.asks_the_it = false;
         self.copied = None;
+        self.pressed_too_soon = false;
         self.points_at = None;
         self.facts = None;
         let facts = self.facts(cx);
@@ -450,8 +510,8 @@ impl ConnectView {
         let is_last = matches!(
             self.at,
             At::Elsewhere
-                | At::Copy(CopyPage::Done)
-                | At::There(TherePage::Done)
+                | At::Copy(CopyPage::Done | CopyPage::NotSignedIn)
+                | At::There(TherePage::Done | TherePage::NotSignedIn)
                 | At::Again(AgainPage::Done)
         );
         if is_last && tie != self.tie {
@@ -461,7 +521,8 @@ impl ConnectView {
         self.turn(false, window, cx);
     }
 
-    fn close(&self, window: &Window, cx: &mut Context<Self>) {
+    fn close(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.closes = true;
         window::close(self.begun, window, cx);
     }
 
@@ -548,7 +609,10 @@ impl ConnectView {
             Steps::Elsewhere => vm::elsewhere::page(&facts),
         };
         self.facts = Some(facts);
-        page
+        match self.pressed_too_soon {
+            true => page.pressed_too_soon(),
+            false => page,
+        }
     }
 
     // What somebody does.
@@ -656,7 +720,7 @@ impl ConnectView {
             }),
             Act::TryAgain => self.try_again(cx),
             Act::ItIsThere => self.choose_a_file(window, cx),
-            Act::Check => self.check(window, cx),
+            Act::Check => self.check(cx),
             Act::SyncWithIt => self.there_act(cx, There::tie),
             Act::AnotherFile => self.back(window, cx),
             Act::TakeIt => self.which_act(cx, Join::take),
@@ -695,6 +759,11 @@ impl ConnectView {
                 self.close(window, cx);
             }
             Act::Done => self.close(window, cx),
+        }
+        let is_main = |main: &vm::Main| main.act == Some(act) && main.why_not.is_some();
+        if page.main.as_ref().is_some_and(is_main) {
+            self.pressed_too_soon = true;
+            self.types_next(window, cx);
         }
         self.turn(true, window, cx);
     }
@@ -937,9 +1006,11 @@ impl ConnectView {
     }
 
     /// Return, also in a field. It stands on every page, so also a second one after
-    /// a press would be for a page that nobody has read.
+    /// a press would be for a page that nobody has read. If something is missing, the
+    /// page says what.
     fn goes_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let main = self.page(None, cx).main.filter(|main| main.has_return);
+        let main = self.page(None, cx).main;
+        let main = main.filter(|main| main.has_return || main.why_not.is_some());
         if !self.has_just_come(cx)
             && let Some(act) = main.and_then(|main| main.act)
         {

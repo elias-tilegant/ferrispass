@@ -10,8 +10,8 @@ use zeroize::Zeroizing;
 
 use super::{At, ConnectView, JoinPage, Steps, TherePage};
 use crate::app::Held;
-use crate::platform::key_repeat;
 use crate::platform::secure_input::{self, HoldError, SecureInputGuard};
+use crate::platform::{key_repeat, minimized};
 use crate::tr;
 use crate::ui::ds::components::start::show_vault;
 use crate::ui::widgets::secret_input::SecretInput;
@@ -72,23 +72,28 @@ impl ConnectView {
         };
         let typed = self.join(cx).map(|join| join.typed().to_owned());
         let search = self.join(cx).map(|join| join.search().to_owned());
-        let field = match self.at {
-            At::There(TherePage::DoesNotOpen) => self.fields.password.clone(),
+        match self.at {
             At::Which(JoinPage::Link) => {
                 fill(&self.fields.link, &typed.unwrap_or_default(), window, cx);
-                self.fields.link.clone()
             }
             At::Which(JoinPage::Which) => {
                 fill(&self.fields.search, &search.unwrap_or_default(), window, cx);
-                self.fields.search.clone()
             }
-            _ => {
-                window.focus(&self.focus, cx);
-                return self.guard_the_keys(window, cx);
-            }
+            _ => {}
+        }
+        self.types_next(window, cx);
+        self.guard_the_keys(window, cx);
+    }
+
+    /// The caret goes where somebody types on this page.
+    pub(super) fn types_next(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = match self.at {
+            At::There(TherePage::DoesNotOpen) => &self.fields.password,
+            At::Which(JoinPage::Link) => &self.fields.link,
+            At::Which(JoinPage::Which) => &self.fields.search,
+            _ => return window.focus(&self.focus, cx),
         };
         field.update(cx, |field, cx| field.focus(window, cx));
-        self.guard_the_keys(window, cx);
     }
 
     fn field_changed(
@@ -98,6 +103,7 @@ impl ConnectView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.pressed_too_soon &= !matches!(event, InputEvent::Change);
         match event {
             InputEvent::Change if *field == self.fields.password => self.password_changed(cx),
             InputEvent::Change => {
@@ -141,12 +147,11 @@ impl ConnectView {
     }
 
     /// "Check".
-    pub(super) fn check(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let field = self.fields.password.clone();
-        let password = Zeroizing::new(field.read(cx).value().to_string());
-        if password.is_empty() {
-            field.update(cx, |field, cx| field.focus(window, cx));
-        } else if let Steps::There { there, .. } = &self.steps {
+    pub(super) fn check(&self, cx: &mut Context<Self>) {
+        let password = Zeroizing::new(self.fields.password.read(cx).value().to_string());
+        if !password.is_empty()
+            && let Steps::There { there, .. } = &self.steps
+        {
             there.update(cx, |there, cx| there.check(&password, cx));
         }
     }
@@ -172,7 +177,25 @@ impl ConnectView {
         field.read(cx).focus_handle(cx).is_focused(window)
     }
 
-    /// The window goes to the Dock, which keeps a picture of it.
+    /// Whether the window is in the Dock. If it is, the password goes.
+    pub(super) fn is_in_the_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let is_there = minimized::is_minimized(&self.name);
+        if is_there {
+            self.goes_to_the_dock(window, cx);
+        }
+        is_there
+    }
+
+    /// Nobody looks a password up there. A try that runs goes on.
+    pub(super) fn goes_to_the_dock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.forgets_the_password(window, cx);
+        if !self.is_checking(cx) {
+            self.no_check(cx);
+        }
+        cx.notify();
+    }
+
+    /// Another window is in front, maybe the one where somebody looks it up.
     pub(super) fn covers_the_password(&self, window: &mut Window, cx: &mut Context<Self>) {
         let field = &self.fields.password;
         field.update(cx, |field, cx| field.set_masked(true, window, cx));

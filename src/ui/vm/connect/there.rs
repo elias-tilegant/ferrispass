@@ -231,7 +231,10 @@ fn closed(there: &There, facts: &Facts, shown: &Shown) -> Page {
             Needs::Both => tr!("connect.already.closed.chosen.both", file = name),
             Needs::KeyFile => tr!("connect.already.closed.chosen.key_file", file = name),
         };
-        let what_for = tr!("connect.already.closed.chosen.what_for");
+        let what_for = match needs {
+            Needs::KeyFile => tr!("connect.already.closed.chosen.what_for.key_file"),
+            _ => tr!("connect.already.closed.chosen.what_for.password"),
+        };
         (tr!("connect.already.closed.chosen.title"), text, what_for)
     } else {
         let text = match needs {
@@ -273,11 +276,12 @@ fn closed(there: &There, facts: &Facts, shown: &Shown) -> Page {
         None => page.block(Block::Small(what_for)),
     };
     let page = outside(is_another_now(page, there), shown);
+    let nothing_typed = (!shown.is_typed).then(|| tr!("start.confirm.nothing_typed"));
     let page = match there.check() {
         Check::Runs => page.waits(),
         _ => page
             .main(Act::Check, tr!("connect.already.closed.check"))
-            .once(shown.is_typed),
+            .needs(nothing_typed),
     };
     something_else(page, there)
 }
@@ -385,6 +389,10 @@ fn stopped(there: &There, shown: &Shown) -> Page {
         Some(Stop::NoAccess) if is_microsoft => {
             (tr!("join.no_access.title"), tr!("join.no_access.file"))
         }
+        _ if there.was_the_tie() => (
+            tr!("connect.failed.title"),
+            tr!("connect.already.stopped.not_tied"),
+        ),
         _ => (
             tr!("connect.failed.title"),
             tr!("connect.already.stopped.text"),

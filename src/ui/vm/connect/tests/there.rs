@@ -143,10 +143,59 @@ fn the_button_for_a_password_waits_for_one() {
         let main = page_of(there, &facts(), &shown).main;
         let main = main.expect("the button");
         assert_eq!((main.act, main.has_return), (Some(Act::Check), is_typed));
+        assert_eq!(main.why_not.is_none(), is_typed);
     }
     let runs = asks.find(|it| it.check() == Check::Runs).expect("a try");
     let main = of_the_file(runs, &facts()).main.expect("the button");
     assert_eq!((main.act, main.has_return), (None, false), "one at a time");
+}
+
+/// The look has worked, so that is not what the page says. And a file that does not open
+/// can need a key file: whether it has another password, nobody knows.
+#[test]
+fn a_page_says_only_what_is_known() {
+    let stops = || there_steps::every_page(Cloud::OneDrive, true, "Haus").into_iter();
+    for there in stops().filter(|it| it.page() == TherePage::Stopped) {
+        let says = german(|| texts(&of_the_file(&there, &facts())));
+        let is_about_the_tie = says.has("konnte den Abgleich mit dieser Datei nicht einrichten");
+        assert_eq!(is_about_the_tie, there.was_the_tie());
+        assert!(!says.has("nicht in die Datei sehen") || !there.was_the_tie());
+    }
+    let shut = stops().find(|it| it.page() == TherePage::DoesNotOpen);
+    let shut = shut.expect("the page with the field");
+    let [password, both, key_file] = ways_to_open(facts());
+    for (facts, has_a_password) in [(password, true), (both, true), (key_file, false)] {
+        let says = german(|| texts(&of_the_file(&shut, &facts)));
+        assert!(!says.has("anderes Master-Passwort"));
+        assert_eq!(says.has("älteren oder neueren"), has_a_password);
+    }
+}
+
+/// The first page of a way that ends in a press is there before what it needs.
+#[test]
+fn a_press_too_soon_is_answered() {
+    let mut answers = Vec::new();
+    let mut ask = |page: Page| {
+        let Some(why_not) = page.main.as_ref().and_then(|main| main.why_not.clone()) else {
+            return assert!(page.clone().pressed_too_soon() == page, "it does something");
+        };
+        let after = page.clone().pressed_too_soon();
+        let is_answer = |block: &Block| *block == Block::Attention(why_not.clone());
+        let is_silent = Block::Small(why_not.clone());
+        assert!(!after.blocks.contains(&is_silent), "said twice");
+        answers.push((page != after, after.blocks.iter().any(is_answer)));
+    };
+    for there in every_page("Haus") {
+        ask(page_of(&there, &facts(), &shown(&there)));
+    }
+    for join in join_steps::every_page_to_choose("Haus") {
+        ask(to_choose(&join, false));
+    }
+    // A link that is none has said so itself.
+    let silent = answers.iter().filter(|answer| **answer == (false, false));
+    assert_eq!(silent.count(), 2);
+    assert!(answers.iter().all(|(turns, says)| turns == says));
+    assert!(answers.len() > 10);
 }
 
 /// What somebody can do about a file with the name of the new copy, and about one
