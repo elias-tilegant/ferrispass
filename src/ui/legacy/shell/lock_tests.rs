@@ -266,6 +266,7 @@ fn a_session_lock_clears_a_password_nobody_sent(cx: &mut TestAppContext) {
 /// the user takes. Lock everything has a check of its own.
 #[gpui::test]
 fn a_lock_by_hand_waits_once_for_an_unsaved_entry(cx: &mut TestAppContext) {
+    OLD_SHAPE.set(true);
     let app = bench(cx);
     let main = app.open_window(cx);
     type Way<'a> = (&'a str, &'a dyn Fn(&mut TestAppContext));
@@ -402,7 +403,7 @@ fn each_lock_says_why_once_everything_is_gone(cx: &mut TestAppContext) {
     });
 
     type Way<'a> = (LockReason, &'a dyn Fn(&mut TestAppContext));
-    let ways: [Way; 6] = [
+    let ways: [Way; 5] = [
         (LockReason::Click, &|cx| {
             shell(main, cx, |shell, window, cx| {
                 shell.click_lock_vault(&ClickEvent::default(), window, cx)
@@ -416,17 +417,6 @@ fn each_lock_says_why_once_everything_is_gone(cx: &mut TestAppContext) {
                 .advance_clock(Duration::from_secs(IDLE_CHECK_SECS));
         }),
         (LockReason::Session, &|_| app.session.lock()),
-        (LockReason::UnlockCancelled, &|cx| {
-            app.state.update(cx, |state, cx| {
-                let _ = state.lock_vault(cx);
-                state.request_password(vault("Second"), cx);
-            });
-            cx.run_until_parked();
-            cx.update(|cx| app.copy(cx));
-            shell(main, cx, |shell, window, cx| {
-                shell.cancel_unlock(window, cx)
-            })
-        }),
     ];
     for (reason, lock) in ways {
         app.unlock(cx);
@@ -441,6 +431,7 @@ fn each_lock_says_why_once_everything_is_gone(cx: &mut TestAppContext) {
 /// is one can only be told while the vault is open.
 #[gpui::test]
 fn an_automatic_lock_reports_a_move_that_was_not_saved(cx: &mut TestAppContext) {
+    OLD_SHAPE.set(true);
     let app = bench(cx);
     let main = app.open_window(cx);
     app.state.update(cx, |state, cx| {
@@ -579,25 +570,28 @@ fn a_discard_cannot_be_confirmed_while_a_try_publishes(cx: &mut TestAppContext) 
 fn a_save_that_fails_after_the_lock_waits_for_the_next_window(cx: &mut TestAppContext) {
     let app = bench(cx);
     app.unlock(cx);
+    let slip = |cx: &mut TestAppContext| {
+        app.state.read_with(cx, |state, _| {
+            let (notice, all) = state.notice()?;
+            assert_eq!(all, 1, "said twice");
+            Some(notice.text.clone())
+        })
+    };
     lock_over_a_save_that_fails(&app, cx);
-    assert_eq!(take_error_notice(), None, "there is no window to show it");
 
     let main = app.open_window(cx);
-    let notice = take_error_notice().expect("the next window has to say it");
-    assert_eq!(
-        notice,
-        crate::tr!("lock.not_saved", vault = "Work.kdbx").as_str()
-    );
+    let says = crate::tr!("lock.not_saved", vault = "Work.kdbx");
+    assert_eq!(slip(cx), Some(says.clone()));
     app.state.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
-    assert_eq!(take_error_notice(), None, "said twice");
+    assert_eq!(slip(cx), Some(says));
 
     // The window that is there shows the failed save itself, as before.
     app.state
         .update(cx, |state, cx| state.discard_deferred_saves_and_lock(cx));
     app.unlock(cx);
     lock_over_a_save_that_fails(&app, cx);
-    assert_eq!(take_error_notice(), None);
+    assert_eq!(slip(cx), None);
 
     // Once the changes are given up there is nothing left to say.
     main.update(cx, |_, window, _| window.remove_window())
@@ -609,7 +603,7 @@ fn a_save_that_fails_after_the_lock_waits_for_the_next_window(cx: &mut TestAppCo
         .update(cx, |state, cx| state.discard_deferred_saves_and_lock(cx));
     cx.run_until_parked();
     app.open_window(cx);
-    assert_eq!(take_error_notice(), None);
+    assert_eq!(slip(cx), None);
 }
 
 /// Each screen of a lock begins at its top, however far down somebody was in
@@ -696,9 +690,6 @@ fn return_never_gives_the_changes_up(cx: &mut TestAppContext) {
 fn a_waiting_lock_opens_no_other_vault(cx: &mut TestAppContext) {
     let app = bench(cx);
     let main = app.open_window(cx);
-    shell(main, cx, |shell, window, cx| {
-        shell.use_new_main_view(window, cx);
-    });
     app.unlock(cx);
     let leads_away = |cx: &mut TestAppContext, action: &dyn gpui::Action| {
         let mut window = gpui::VisualTestContext::from_window(main, cx);
@@ -899,12 +890,16 @@ fn nothing_is_chosen_in_a_switcher_that_is_gone(cx: &mut TestAppContext) {
     choose(cx, Stop::OpenFile);
     assert!(!asks_for_a_file(cx), "no switcher is there");
     app.state.update(cx, |state, cx| {
-        state.open_overlay(Overlay::Connect, cx);
+        state.open_overlay(Overlay::NotSaved, cx);
     });
     choose(cx, Stop::OpenFile);
     assert!(!asks_for_a_file(cx));
     app.state.read_with(cx, |state, _| {
-        assert_eq!(*state.overlay(), Overlay::Connect, "it closes nothing else");
+        assert_eq!(
+            *state.overlay(),
+            Overlay::NotSaved,
+            "it closes nothing else"
+        );
     });
     let open = |cx: &mut TestAppContext| {
         app.state.update(cx, |state, cx| {

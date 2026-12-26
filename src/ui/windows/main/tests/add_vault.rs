@@ -51,6 +51,7 @@ fn the_plus_over_the_vaults_has_three_ways(cx: &mut TestAppContext) {
 /// The old window has no way to a new vault, and its own to a shared one.
 #[gpui::test]
 fn the_old_window_offers_what_it_can_do(cx: &mut TestAppContext) {
+    crate::ui::app_shell::OLD_SHAPE.set(true);
     let app = open_app(cx, &[entry("Bank")]);
     let mut window = VisualTestContext::from_window(app.main, cx);
     window.simulate_keystrokes("cmd-o");

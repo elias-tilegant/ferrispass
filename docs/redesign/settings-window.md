@@ -1,6 +1,6 @@
 # The settings window
 
-The settings are a window of their own: 800 by 660 points, the pages on the left, the options of one page on a sheet at the right. It opens in a debug build with `FERRISPASS_NEW_WINDOW=1`, together with the new main window. Without that switch the settings are the dialog they were.
+The settings are a window of their own: 800 by 660 points, the pages on the left, the options of one page on a sheet at the right.
 
 | Where | What |
 |---|---|

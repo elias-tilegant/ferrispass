@@ -122,8 +122,8 @@ impl Drop for TempLaunchFile {
 
 /// Resolve (and lazily create) the per-user launch tempdir. All launch
 /// payloads land here, and `sweeper::purge_all()` wipes the whole
-/// thing on lock/quit. Idempotent - safe to call from `AppShell::new`
-/// before we know if we'll ever launch anything.
+/// thing on lock/quit. Idempotent - safe to call at the start, before we
+/// know if we'll ever launch anything.
 pub fn launch_dir() -> io::Result<PathBuf> {
     let mut path = launch_base_dir();
     path.push(format!("ferrispass-launch-{}", instance_tag()));

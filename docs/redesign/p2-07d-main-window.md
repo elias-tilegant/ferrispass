@@ -1,16 +1,12 @@
 # P2.07 d: The new main window
 
-The new main window can be opened: the sidebar, the list and the page of an entry, put together from the [parts](p2-07a-window-parts.md) and the [model](p2-07b-window-model.md), with every key and menu item of its first step. It is off. A release build has the old window whatever anybody sets, and in a debug build without the switch nothing has changed.
+The new main window: the sidebar, the list and the page of an entry, put together from the [parts](p2-07a-window-parts.md) and the [model](p2-07b-window-model.md), with every key and menu item of its first step. At first a debug build opened it when it was asked to. Now every start does, in every build.
 
 Started from `rebuild` at `d2be2e9` on 2026-12-23.
 
-## How to turn it on
+## What it opens with
 
-```sh
-FERRISPASS_NEW_WINDOW=1 cargo run
-```
-
-Any value turns it on, and it counts for the whole run. `src/ui/windows/main/switch.rs` is the one place that reads it, `only_a_debug_build_can_open_the_new_window` in `tests/architecture.rs` holds that it stays the one place and stays out of release builds. The window opens the vaults of the app that runs, so try it with a copy of a vault or with a new one.
+Place and size are those of the last time. A window that was saved smaller than 900 x 600, which 0.9.6 allowed, grows to that and keeps its place. One that nobody could reach on the displays there are now opens in the middle. Which folders are open is in the vault.
 
 ## How it is put together
 
@@ -34,7 +30,7 @@ AppShell                 the root of the window: dialogs, the old screens, the l
 | `folders.rs`, `drag.rs` | Making, renaming and deleting folders; taking an entry to one with the mouse |
 | `edit/` | The editor, in the place of the page, see [entry-editor.md](entry-editor.md) |
 | `on_screen.rs` | What a press can mean: what the last frame showed, and for how long |
-| `title.rs`, `switch.rs` | The title bar that is not drawn, the smallest size, the switch |
+| `title.rs` | The title bar that is not drawn, the smallest size |
 
 `src/ui/legacy/shell/new_window.rs` puts the view into the old window. `MainView` never asks the shell for anything. What it needs of it, the lock, another vault and the dialog that chooses files, comes in as functions when it is made.
 
@@ -117,6 +113,8 @@ The plus beside "Vaults" offers the three ways there are: a new vault, a file on
 ⌘O opens the vault switcher over the window or the lock screen: a field to search in, the vaults of the sidebar with the same names, and the same three ways. The mark begins on another vault, an unlocked one first, so ⌘O and Return go there and the same keys come back. `src/ui/vm/switcher.rs` decides all of it.
 
 While a lock waits for a save, neither leads anywhere, because no other vault can be opened then.
+
+FerrisPass takes the shortcut of Quick Access with the last page of the first start or with the main window, whichever comes first. Before that there is nothing to show, and it should not hold a key of the whole Mac for nothing.
 
 There is no page for no vault. When the vault on the screen is removed, the window asks for the next one of the list. With the last one gone the first start takes its place: that window opens before this one closes, and leaves the keyboard where it was. Escape on the lock screen goes back to a vault that is still open, and offers the others if there is none. `there_is_always_a_vault_or_the_first_start` does all of that in any order.
 
@@ -219,8 +217,6 @@ While no entry is shown, the menu bar offers none of this, and the keys do nothi
 
 Nothing of the old window shows in the new one. `the_new_window_draws_nothing_of_the_old_one` holds that.
 
-A window that was saved smaller than 900 x 600, which the old one allows, opens at that size and in its place.
-
 Neither window has these:
 
 - typing user and password into another program from a button, "Type in" and "Type there"; ⇧⌘T and the menu bar do it
@@ -229,7 +225,7 @@ Neither window has these:
 - which vault belongs to a team: every vault has the ring of one's own
 - importing from another program
 
-Before it can replace the old window it also needs the old screens translated, since German is off until then. What a person can still see in English with the new window:
+German is off until everything is translated. What a person can still see in English:
 
 - what some actions say when they fail (`src/app/state/`, `src/biometric/`, `src/sync/http.rs`)
 - SharePoint (`src/ui/legacy/screens/`)

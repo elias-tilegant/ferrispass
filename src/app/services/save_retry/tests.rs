@@ -5,7 +5,6 @@ use std::fs;
 use std::path::PathBuf;
 
 use gpui::TestAppContext;
-use gpui_component::WindowExt as _;
 use keepass::DatabaseKey;
 use keepass::config::{DatabaseConfig, KdfConfig};
 use keepass::db::{Database, fields};
@@ -532,9 +531,12 @@ fn quitting_asks_again_after_every_new_failure(cx: &mut TestAppContext) {
     app.edit(&file, "new", cx);
     assert!(held_back(cx), "the first one is told");
     cx.run_until_parked();
-    let main = cx.windows()[0];
-    let said = main.update(cx, |_, window, cx| window.notifications(cx).len());
-    assert_eq!(said.ok(), Some(1));
+    assert_eq!(cx.windows().len(), 1);
+    let [said, _] = crate::ui::windows::main::tests::window_says(cx);
+    assert_eq!(
+        said,
+        Some(crate::tr!("save.quit_loses", vault = "work.kdbx"))
+    );
     file.mend();
     after(FIRST_PAUSE, cx);
     assert_eq!(file.saved_username(), "new");

@@ -231,29 +231,6 @@ fn a_dialog_lies_over_the_window(cx: &mut TestAppContext) {
     assert_eq!(app.in_trash(cx, &key), Some(false), "no key below");
 }
 
-/// The window that opens without the switch is the old one: no view, none of
-/// its keys, no strip.
-#[gpui::test]
-fn without_the_switch_the_old_window_opens(cx: &mut TestAppContext) {
-    assert!(!new_main_window(), "tests turn it on by hand");
-    let app = panel_app(cx);
-    assert!(app.see(cx).debug_bounds("fp-main-window").is_none());
-    assert!(app.see(cx).debug_bounds("shell-strip").is_none());
-}
-
-fn panel_app(cx: &mut TestAppContext) -> OldWindow {
-    use crate::ui::windows::panel::tests::{entry, open_app};
-    OldWindow(open_app(cx, &[entry("Garden")]).main)
-}
-
-struct OldWindow(AnyWindowHandle);
-
-impl OldWindow {
-    fn see(&self, cx: &mut TestAppContext) -> VisualTestContext {
-        VisualTestContext::from_window(self.0, cx)
-    }
-}
-
 /// Without an entry on the page the head of the list says why the last save
 /// failed, also with the sidebar hidden, and leads to the sheet with all of
 /// it. The foot of the sidebar leads there too.

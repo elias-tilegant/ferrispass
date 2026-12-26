@@ -2,12 +2,16 @@
 //! window, the dialogs of macOS that are answered late, a file that is held
 //! over it, and the other windows.
 
+use std::time::SystemTime;
+
 use super::*;
 use crate::app::services::emergency_sheet::system::PRINTED;
 use crate::app::start::Place;
-use crate::app::{Overlay, with_shared_shell};
+use crate::app::with_shared_shell;
 use crate::ui::ds::a11y_prefs::fake::VOICEOVER;
 use crate::ui::vm::start::ChoiceOf;
+use crate::ui::windows::main::tests::unsaved;
+use crate::ui::windows::panel::tests::run_in_own_home;
 
 fn some_file(name: &str) -> PathBuf {
     let file = home().join(name);
@@ -55,6 +59,52 @@ fn a_login_without_a_vault_shows_no_window(cx: &mut TestAppContext) {
     cx.update(crate::app::show_main_window);
     cx.run_until_parked();
     the_window(cx, state, Rc::default()).on(cx, Step::Welcome);
+}
+
+/// A crash can leave a file with a password for SAP GUI. Without a vault there
+/// is no main window, and at login no window at all, and the file goes anyway.
+#[gpui::test]
+fn a_start_without_a_vault_deletes_what_a_crash_has_left(cx: &mut TestAppContext) {
+    let test = "a_start_without_a_vault_deletes_what_a_crash_has_left";
+    if !run_in_own_home(module_path!(), test) {
+        return;
+    }
+    let folder = crate::launch::launch_dir().expect("the launch folder");
+    let left = |name: &str, seconds: u64| {
+        let path = folder.join(name);
+        let then = SystemTime::now() - Duration::from_secs(seconds);
+        let file = fs::File::create(&path).expect("a file");
+        file.set_modified(then).expect("its age");
+        path
+    };
+    for on_screen in [true, false] {
+        let state = prepare(cx);
+        cx.update(|cx| cx.set_global(window::ComesWithTheApp));
+        let old = left("old.sapc", 90);
+        let young = left("young.sapc", 5);
+        cx.update(|cx| {
+            if on_screen {
+                crate::app::open_main_window_for_test(cx, state.clone());
+            } else {
+                crate::app::open_main_window_at_login_for_test(cx, state.clone());
+            }
+        });
+        cx.run_until_parked();
+        assert!(cx.update(|cx| with_shared_shell(cx, |_, _| ())).is_none());
+        assert!(!old.exists(), "on screen: {on_screen}");
+        assert!(young.exists(), "somebody may be signing in with it");
+
+        // The young one gets old, and another sign-in begins.
+        left("young.sapc", 125);
+        let another = left("another.sapc", 5);
+        cx.executor().advance_clock(Duration::from_secs(120));
+        cx.run_until_parked();
+        assert!(!young.exists(), "the second look, on screen: {on_screen}");
+        assert!(another.exists());
+        if on_screen {
+            the_window(cx, state, Rc::default()).close(cx);
+        }
+    }
 }
 
 /// Two clicks in the Dock before the window is there.
@@ -421,26 +471,14 @@ fn an_unsaved_entry_does_not_hold_the_window_back(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let main = cx.update(|cx| actions::main_window(cx)).expect("beside it");
     assert_ne!(main, app.window);
-    app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::AddEntry, cx));
-    main.update(cx, |_, window, cx| {
-        let title = with_shared_shell(cx, |shell, cx| {
-            shell.mark_entry_form_pristine(cx);
-            shell.new_entry_title_input().clone()
-        })
-        .expect("the shell");
-        title.update(cx, |title, cx| title.set_value("Router", window, cx));
-        let is_unsaved = with_shared_shell(cx, |shell, cx| shell.entry_form_is_dirty(cx));
-        assert_eq!(is_unsaved, Some(true));
-    })
-    .unwrap();
+    unsaved::begin(cx, main);
     app.close(cx);
     assert!(!app.is_there(cx));
     assert_eq!(cx.update(|cx| cx.windows()), [main]);
     app.state.read_with(cx, |state, _| {
-        assert!(matches!(state.overlay(), Overlay::AddEntry));
         assert!(state.has_any_unlocked());
     });
+    assert!(unsaved::is_there(cx) && !unsaved::is_asked_about(cx));
 }
 
 /// VoiceOver can be switched on while the window is in front.

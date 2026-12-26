@@ -39,8 +39,8 @@ use crate::ui::AppShell;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::windows::{main, start as start_window};
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, QuitMode, SharedString, Styled as _,
-    TitlebarOptions, WeakEntity, WindowBounds, WindowOptions, px, size,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, QuitMode, Styled as _, TitlebarOptions,
+    WeakEntity, WindowBounds, WindowOptions, px, size,
 };
 use gpui_component::{ActiveTheme as _, Root};
 use services::settings::SettingsStore;
@@ -66,6 +66,7 @@ fn share_state(state: &Entity<AppState>, cx: &mut App) {
     cx.set_global(SharedAppState(state.clone()));
     services::lock::install(state, cx);
     services::save_retry::install(state, cx);
+    services::launches::install(cx);
 }
 
 /// Called by the shell when it is built.
@@ -169,9 +170,7 @@ pub fn run() {
         // the Dock against the same state, rather than restarting the app.
         share_state(&app_state, cx);
         services::menubar::install(app_state.clone(), cx);
-        if crate::ui::windows::main::new_main_window() {
-            services::dock::install(&app_state, cx);
-        }
+        services::dock::install(&app_state, cx);
         open_main_window(cx, app_state, startup_settings.window, on_screen);
         services::incoming::install(incoming, cx);
     });
@@ -202,7 +201,6 @@ fn open_main_window(
         }
         return;
     }
-    let new_shape = main::new_main_window();
     // A saved size and position, when it still makes sense. Anything smaller
     // than the window minimum, or with a non-finite coordinate from a
     // hand-edited file, falls back to a centred default rather than opening
@@ -220,16 +218,8 @@ fn open_main_window(
             }
         })
         .collect();
-    let (least, titlebar) = if new_shape {
-        let text_size = cx.ds().text_size;
-        (main::LEAST_SIZE, main::titlebar(APP_NAME, text_size))
-    } else {
-        let titlebar = TitlebarOptions {
-            title: Some(SharedString::from(APP_NAME)),
-            ..TitlebarOptions::default()
-        };
-        ((860., 560.), titlebar)
-    };
+    let least = main::LEAST_SIZE;
+    let titlebar = main::titlebar(APP_NAME, cx.ds().text_size);
     let window_bounds = saved
         .and_then(|bounds| bounds.reopens_at(least, &displays))
         .map(|bounds| {
@@ -238,10 +228,7 @@ fn open_main_window(
                 size: size(px(bounds.width), px(bounds.height)),
             })
         })
-        .unwrap_or_else(|| {
-            let width = if new_shape { 1180. } else { 1120. };
-            WindowBounds::centered(size(px(width), px(760.)), cx)
-        });
+        .unwrap_or_else(|| WindowBounds::centered(size(px(1180.), px(760.)), cx));
 
     cx.spawn(async move |cx| {
         // Somebody may ask twice before the window is there. A second one would

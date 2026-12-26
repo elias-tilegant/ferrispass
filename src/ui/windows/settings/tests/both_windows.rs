@@ -1,5 +1,5 @@
-//! The settings beside the main window in its new shape: what a key, a lock
-//! and a password field mean while there are two windows.
+//! The settings beside the main window: what a key, a lock and a password
+//! field mean while there are two windows.
 
 use std::cell::Cell;
 
@@ -13,24 +13,17 @@ use crate::keepass::merge::Side;
 use crate::keepass::{KeePassRepository, SaveTrouble};
 use crate::sync::config::{self, SyncConfig, SyncProvider};
 use crate::sync::http;
-use crate::ui::AppShell;
+use crate::ui::app_shell::OLD_SHAPE;
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::windows::main::tests::unsaved;
 
 const OF_THE_ENTRY: &str = "SENTINEL-ENTRY";
 
-/// The app with a main window in the new shape and a vault with one entry.
+/// The app with a main window and a vault with one entry.
 fn both(cx: &mut TestAppContext) -> Bench {
     let app = bench(cx);
-    cx.update(actions::bind_main_window_keys);
-    let made = app.main.update(cx, |_, window, cx| {
-        window.activate_window();
-        let shape = |shell: &mut AppShell, cx: &mut Context<AppShell>| {
-            shell.use_new_main_view(window, cx);
-        };
-        crate::app::with_shared_shell(cx, shape)
-    });
-    made.expect("the main window").expect("its shell");
+    let front = (app.main).update(cx, |_, window, _| window.activate_window());
+    front.expect("the main window");
     let mut database = Database::new();
     let mut root = database.root_mut();
     let mut entry = root.add_entry();
@@ -271,6 +264,7 @@ fn the_form_in_the_main_window_holds_it_up(cx: &mut TestAppContext) {
 /// whichever vault comes to the front. It says which one it is about then.
 #[gpui::test]
 fn the_connect_dialog_names_a_vault_that_is_not_in_front(cx: &mut TestAppContext) {
+    OLD_SHAPE.set(true);
     let app = bench(cx);
     app.unlock(cx, "Work");
     app.unlock(cx, "Home");
@@ -298,6 +292,7 @@ fn the_connect_dialog_names_a_vault_that_is_not_in_front(cx: &mut TestAppContext
 /// providers.
 #[gpui::test]
 fn a_new_sign_in_is_tried_again_for_its_own_vault(cx: &mut TestAppContext) {
+    OLD_SHAPE.set(true);
     let asked = Rc::new(Cell::new(0));
     let hears = asked.clone();
     let _server = http::fake::serve(move |request| {

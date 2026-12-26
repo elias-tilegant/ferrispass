@@ -21,6 +21,11 @@ impl AppState {
     /// Falls back to an empty AppState (Welcome screen) when the list is
     /// empty or the file isn't readable.
     pub fn with_resume() -> Self {
+        Self::resumed(crate::biometric::default_store())
+    }
+
+    /// The same with another place for the passwords that Touch ID opens.
+    pub(crate) fn resumed(biometric: Arc<dyn BiometricStore>) -> Self {
         let recents = recents::load_pruned();
         let initial_vault = recents
             .entries
@@ -52,7 +57,7 @@ impl AppState {
         // updated before its first use has had no version before.
         state.greeting = crate::news::look_back();
         crate::news::write_down(&mut state.greeting);
-        state.biometric = crate::biometric::default_store();
+        state.biometric = biometric;
         state.biometric_registry = crate::biometric::registry::load_or_default();
         state
     }

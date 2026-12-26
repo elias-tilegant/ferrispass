@@ -9,13 +9,13 @@ use std::time::SystemTime;
 use gpui_component::WindowExt as _;
 
 use super::*;
+use crate::app::PasswordChange;
 use crate::app::services::hotkeys::Shortcut as Which;
 use crate::app::services::settings::{SettingsStore, change_in_memory, keep_in_memory};
 use crate::app::services::{activity, lock, shortcuts};
 use crate::app::settings::{AppSettings, TextSize};
 use crate::app::shortcuts::Combo;
 use crate::app::time::wall_clock_for_test;
-use crate::app::{PasswordChange, with_shared_shell};
 use crate::autotype::hotkey::fake as refuses;
 use crate::biometric::{BiometricRegistry, memory::InMemoryBiometricStore};
 use crate::keepass::{EntryDraft, VaultDocument};
@@ -42,14 +42,12 @@ enum Kind {
     Main,
 }
 
-/// The app as it is with the new main window, before there is a window.
+/// The app before there is a window.
 pub(super) fn with_all_windows(cx: &mut TestAppContext) -> Entity<AppState> {
     if cx.update(|cx| cx.try_global::<Prepared>().is_none()) {
         cx.update(keep_in_memory);
         cx.update(|cx| cx.set_global(window::ComesWithTheApp));
         let state = prepare(cx);
-        cx.update(actions::bind_main_window_keys);
-        cx.update(actions::bind_settings_keys);
         return state;
     }
     prepare(cx)
@@ -69,19 +67,11 @@ pub(super) fn open_settings(cx: &mut TestAppContext, vault: Option<&Path>) -> An
     options::handle(cx)
 }
 
-/// The main window in its new shape, beside whatever is there.
+/// The main window, beside whatever is there.
 pub(super) fn open_main(cx: &mut TestAppContext) -> AnyWindowHandle {
     cx.update(open_the_main_window);
     cx.run_until_parked();
-    let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
-    let shape = main.update(cx, |_, window, cx| {
-        with_shared_shell(cx, |shell, cx| {
-            shell.use_new_main_view(window, cx);
-        })
-    });
-    shape.expect("the window").expect("its shell");
-    cx.run_until_parked();
-    main
+    cx.update(|cx| actions::main_window(cx)).expect("a window")
 }
 
 pub(super) fn to_the_front(cx: &mut TestAppContext, window: AnyWindowHandle) {
@@ -251,7 +241,9 @@ fn what_holds_quitting_back_is_said_in_the_main_window(cx: &mut TestAppContext) 
         let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
         assert_ne!(main, app.window, "{key}");
         assert!(is_in_front(cx, main), "{key}");
-        assert_eq!(notices(cx, main), 1, "{key}");
+        let [said, _] = crate::ui::windows::main::tests::window_says(cx);
+        let vault = format!("{key}.kdbx");
+        assert_eq!(said, Some(tr!("save.quit_loses", vault = vault)), "{key}");
         assert!(cx.update(actions::quit_from_anywhere), "{key}: told once");
         close_all(cx);
     }
@@ -734,6 +726,7 @@ fn another_vault_waits_for_an_entry_that_is_not_saved(cx: &mut TestAppContext) {
         }),
         ("shared", Step::Join, |app, _, cx| app.keys(cx, "enter")),
     ];
+    fs::create_dir_all(home()).unwrap();
     let vaults = ["Mit Eintrag 1", "Mit Eintrag 2", "Mit Eintrag 3"];
     for (n, (what, step, go)) in ways.into_iter().enumerate() {
         let (microsoft, _keychain) = (microsoft(vaults[n], 200), tokens::fake::empty());

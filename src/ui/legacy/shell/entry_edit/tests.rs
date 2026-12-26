@@ -41,6 +41,7 @@ fn replace_database(document: &mut VaultDocument, database: ::keepass::db::Datab
 /// The main window over a vault with two folders and one entry, which is
 /// selected and open in the editor.
 fn bench(cx: &mut TestAppContext) -> Bench {
+    crate::ui::app_shell::OLD_SHAPE.set(true);
     cx.update(|cx| {
         gpui_component::init(cx);
         crate::app::actions::init(cx);
