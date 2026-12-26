@@ -630,6 +630,19 @@ fn another_password_begins_the_page_anew(cx: &mut TestAppContext) {
     assert_eq!(app.answer_on_the_page(cx), None, "not all of it was seen");
 }
 
+/// Somebody is at the answers with the keyboard when another question comes in
+/// the place of theirs. Return would answer what nobody has read, so the
+/// keyboard goes to the list.
+#[gpui::test]
+fn the_keyboard_leaves_the_answers_of_another_question(cx: &mut TestAppContext) {
+    let [before, after] = asked::a_secret_changes(asked::LATER_PASSWORD);
+    let app = asks(cx, and_another(before));
+    app.focus_the_answers(cx);
+    assert!(!app.is_on_the_list(cx));
+    app.is_asked(cx, and_another(after), HashMap::new());
+    assert!(app.is_on_the_list(cx));
+}
+
 /// With an answer that loses nothing the other one can still lose something,
 /// so whoever comes back to it has to see all of it again.
 #[gpui::test]

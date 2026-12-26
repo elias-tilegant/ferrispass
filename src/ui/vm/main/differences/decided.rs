@@ -52,7 +52,6 @@ impl LeftBehind {
     pub fn of(question: &Question, answer: Option<Side>, other: Other) -> Option<Self> {
         let left = opposite(answer?);
         let is_there = matches!(question.thing, Thing::Entry(_))
-            && question.deleted.is_none()
             && !is_only_place(question)
             && *question.other_stays.on(left);
         is_there.then(|| Self {

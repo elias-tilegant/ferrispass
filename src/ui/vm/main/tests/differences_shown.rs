@@ -415,6 +415,16 @@ fn the_page_says_why_it_is_not_saved() {
         assert!(elsewhere.is_none(), "{trouble:?}: once is enough");
         assert_eq!(window.number(), number);
         assert!(window.vm.answering(Side::Remote).is_none());
+
+        // One more try dims the button, and the reason stays.
+        let (tries, sync) = (SaveStatus::Saving, SyncStatus::Idle);
+        window.state.set_status_for_test(tries, sync);
+        assert!(window.refresh().any(), "{trouble:?}");
+        let Some(Outcome::NotSaved { says, trying, .. }) = window.outcome() else {
+            panic!("{trouble:?}");
+        };
+        assert_eq!(*says, save::not_saved(trouble, false).in_full());
+        assert!(*trying, "{trouble:?}");
     }
 }
 

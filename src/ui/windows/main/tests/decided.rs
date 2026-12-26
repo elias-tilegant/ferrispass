@@ -64,7 +64,7 @@ impl App {
     }
 
     /// Puts the keyboard on the first answer, as Tab does.
-    fn focus_the_answers(&self, cx: &mut TestAppContext) {
+    pub(super) fn focus_the_answers(&self, cx: &mut TestAppContext) {
         self.keys(cx, "tab");
         self.with(cx, |view, window, cx| {
             let first = view.page_pane.read(cx).decides.stops().first_answer.clone();
@@ -495,12 +495,16 @@ fn a_double_click_on_edit_goes_one_step(cx: &mut TestAppContext) {
     assert!(app.why_it_asks(cx).starts_with("Decide this first."));
     app.wait(cx, QUESTION_RESTS);
     app.click(cx, later);
+    assert_eq!((app.apart(cx), app.shown(cx)), (None, Some(entry.clone())));
+    // Nor does the second half of one on "Later" ask for the form again.
+    app.wait(cx, Duration::from_millis(200));
+    app.click(cx, later);
     assert_eq!((app.apart(cx), app.shown(cx)), (None, Some(entry)));
 }
 
-/// The form does not open under a dialog. It is there once that closes.
-#[gpui::test]
-fn the_form_waits_for_the_dialog(cx: &mut TestAppContext) {
+/// Somebody has decided about this entry and wants to edit it once that is
+/// saved.
+fn waits_for_the_form(cx: &mut TestAppContext) -> (App, EntryKey) {
     let (vault, _) = asked_about::one_of_each();
     let app = open(cx, vault);
     app.lock_screen_is_gone(cx);
@@ -513,6 +517,46 @@ fn the_form_waits_for_the_dialog(cx: &mut TestAppContext) {
     };
     app.has_to_decide(cx, all);
     app.goes_to_the_differences(cx);
+    (app, entry)
+}
+
+/// The entry is in the trash by now. There is nothing to edit, and the page does
+/// not lead to it either.
+#[gpui::test]
+fn no_form_opens_for_what_is_in_the_trash(cx: &mut TestAppContext) {
+    let (app, entry) = waits_for_the_form(cx);
+    app.state.update(cx, |state, _| {
+        let deleted = state.document_for_test().delete_entry(entry.as_str());
+        deleted.expect("the entry is there");
+    });
+    app.made_up_is_saved(cx);
+    assert!(!app.is_editing(cx));
+    let says = ["Your answer is saved.", "To all entries"].map(str::to_string);
+    assert_eq!(app.is_all_decided(cx), Some(says));
+}
+
+/// The dialog comes just after the window has heard that all is saved. The
+/// form does not open under it, and the page leads to the entry.
+#[gpui::test]
+fn the_form_does_not_open_under_a_dialog(cx: &mut TestAppContext) {
+    let (app, _) = waits_for_the_form(cx);
+    let vault = app.vault_id(cx);
+    app.with(cx, |view, _, cx| {
+        let saved = |state: &mut AppState, _: &mut Context<AppState>| state.made_up_is_saved(vault);
+        app.state.update(cx, saved);
+        view.hear_what_is_settled(cx);
+    });
+    app.open_dialog(cx);
+    app.close_dialog(cx);
+    assert!(!app.is_editing(cx));
+    let says = ["Your answer is saved.", "To the entry"].map(str::to_string);
+    assert_eq!(app.is_all_decided(cx), Some(says));
+}
+
+/// The form does not open under a dialog. It is there once that closes.
+#[gpui::test]
+fn the_form_waits_for_the_dialog(cx: &mut TestAppContext) {
+    let (app, entry) = waits_for_the_form(cx);
     app.open_dialog(cx);
     app.made_up_is_saved(cx);
     assert!(!app.is_editing(cx));

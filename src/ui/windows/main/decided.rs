@@ -115,9 +115,10 @@ impl MainView {
             return;
         };
         // A form would take what somebody types into the name of a folder or is
-        // about to search for. "All decided" leads to the entry as well.
+        // about to search for, and none opens under a dialog. "All decided"
+        // leads to the entry as well.
         let writes = self.naming.is_some() || self.search_has_focus(window, cx);
-        if writes || self.is_editing() || !self.vm.is_live(&key) {
+        if writes || self.is_covered(cx) || self.is_editing() || !self.vm.is_live(&key) {
             return;
         }
         self.back_to_the_entry(&key, window, cx);
