@@ -73,19 +73,22 @@ scripts/verify-gpui.py       # "all of it holds", exit 0
 cargo audit
 ```
 
-The script unpacks, builds and runs nothing. It holds each crate against the commit of its release:
+`verify-gpui.py` needs Python 3.11, and the `python3` of Xcode is 3.9. It reads the archives as they are, and builds and runs
+nothing out of them; only the `cargo tree` it asks at the end may unpack one, into cargo's own folder. It holds each crate against
+the commit of its release:
 
 - the archive is the one `Cargo.lock` names, by its checksum, and comes from crates.io;
 - it names the commit of the release (`.cargo_vcs_info.json`), was not published with changes nobody committed, and the tag on
   GitHub is still that commit;
-- every file in it is the file of that commit. git's own ids are compared, so only a few files are fetched;
-- it is built with what the manifest in the commit says: needs, features, build script, whether it is a macro. cargo writes a
-  manifest of its own into each archive, so that one is compared on its own;
+- every file in it is the file of that commit and is there once. git's own ids are compared, so only a few files are fetched;
+- it is built with what the manifest in the commit says: needs, features, build script, the file the library begins with, edition,
+  whether it is a macro. cargo writes a manifest of its own into each archive, so that one is compared on its own;
 - nothing is built that nobody turned on: `inspector`, `hot-reload`, speech, the web view and the other crates in
   `NEVER_BUILT` and `FEATURES_OFF`, and our manifest does not name `gpui-kit`;
-- the lock that `gpui_platform_apple` ships has a checksum for each crate, see below.
+- the lock that `gpui_platform_apple` ships has a checksum for each crate, see below. It is the one of our lock where both name
+  the same version, and its `gpui` is ours.
 
-A new crate with `gpui` or `zed-` in its name fails the run until somebody says where it comes from.
+A new crate whose name begins with `gpui`, `zed-` or `zed_` fails the run until somebody says where it comes from.
 
 On a bump:
 

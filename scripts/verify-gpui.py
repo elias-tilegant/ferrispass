@@ -4,13 +4,15 @@
     scripts/verify-gpui.py [--root <repository>] [--work <empty folder>]
 
 Every archive of theirs is the one Cargo.lock names, holds what the commit of
-its release holds, and is built with the manifest of that commit. Nothing of
-it is unpacked, built or run. `docs/release-process.md` says what to do on a
-bump.
+its release holds, and is built with the manifest of that commit. The archives
+are read as they are, and nothing out of them is built or run. Only `cargo tree`
+may unpack one, into cargo's own folder. `docs/release-process.md` says what to
+do on a bump.
 
-Needs git, cargo and Python 3.11, the archives (scripts/fetch-crates.sh gets
-them) and the network for the commits on GitHub. Leaves with 0 when all of it
-holds, with 1 when something does not, and with 2 when it could not look.
+Needs git, cargo and Python 3.11 (the one of Xcode is 3.9), the archives
+(scripts/fetch-crates.sh gets them) and the network for the commits on GitHub.
+Leaves with 0 when all of it holds, with 1 when something does not, and with 2
+when it could not look.
 """
 
 import argparse
@@ -78,8 +80,9 @@ READ_BY_HAND = {
     },
 }
 
-# It ships a Cargo.lock that decides what its build script makes cargo fetch,
-# see scripts/fetch-crates.sh.
+# It ships a Cargo.lock that decides what its build script makes cargo fetch and
+# out of which `gpui` it makes the header of its shaders, see
+# scripts/fetch-crates.sh.
 SHIPS_A_LOCK = "gpui_platform_apple"
 
 # They stand in the lock because of a feature nobody turns on.
@@ -104,7 +107,7 @@ FEATURES_OFF = {
 
 # -----------------------------------------------------------------------------
 
-THEIRS = re.compile(r"gpui([-_].*)?|zed-.*")
+THEIRS = re.compile(r"gpui([-_].*)?|zed[-_].*")
 KINDS = ("dependencies", "build-dependencies", "dev-dependencies")
 
 faults = []
@@ -121,8 +124,10 @@ def cannot_look(why):
 
 
 def run(*command):
+    # git would take settings and folders of the caller from there.
+    others = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     env = {
-        **os.environ,
+        **others,
         "GIT_CONFIG_GLOBAL": "/dev/null",
         "GIT_CONFIG_SYSTEM": "/dev/null",
         "GIT_TERMINAL_PROMPT": "0",
@@ -199,10 +204,13 @@ def files_in(crate, archive, top):
             if member.isdir():
                 continue
             inside = member.name.startswith(top) and ".." not in member.name.split("/")
-            if member.isfile() and inside:
-                found[member.name[len(top) :]] = members.extractfile(member).read()
-            else:
+            path = member.name[len(top) :]
+            if not member.isfile() or not inside:
                 fault(crate, f"holds {member.name}, which is no file of it")
+            elif path in found:
+                fault(crate, f"holds {path} twice")
+            else:
+                found[path] = members.extractfile(member).read()
     return found
 
 
@@ -278,34 +286,51 @@ def written_out(spec):
     return {"version": spec} if isinstance(spec, str) else dict(spec)
 
 
-def compare_manifests(crate, built, written, workspace, has_build_script):
+def what_it_says(manifest, workspace, has_build_script):
+    """What decides which code cargo compiles and how, also where the manifest
+    says nothing."""
+    package, library = manifest["package"], manifest.get("lib", {})
+    script = package.get("build", has_build_script)
+    edition = package.get("edition", "2015")
+    if isinstance(edition, dict):
+        edition = workspace["workspace"]["package"]["edition"]
+    return {
+        **needs(manifest, workspace),
+        **{("feature", name): on for name, on in manifest.get("features", {}).items()},
+        "build script": "build.rs" if script is True else script,
+        "library": library.get("path", "src/lib.rs"),
+        "name": library.get("name", package["name"].replace("-", "_")),
+        "kind": library.get("crate-type", library.get("crate_type", ["lib"])),
+        "macro": bool(library.get("proc-macro", library.get("proc_macro", False))),
+        "edition": edition,
+        "links": package.get("links"),
+    }
+
+
+def compare_manifests(crate, built, written):
     """cargo writes a manifest of its own into the archive and builds with that
     one. It has to say what the one in the commit says."""
-    ours, theirs = needs(built, {}), needs(written, workspace)
-    for key in sorted(set(ours) | set(theirs)):
-        if ours.get(key) != theirs.get(key):
-            fault(crate, f"is built with {key} {ours.get(key)}, in the commit {theirs.get(key)}")
-    if built.get("features", {}) != written.get("features", {}):
-        fault(crate, "is built with other features")
-    script = written["package"].get("build", "build.rs" if has_build_script else False)
-    if built["package"].get("build", False) != script:
-        fault(crate, f"is built with the script {built['package'].get('build')}")
-    if is_a_macro(built) != is_a_macro(written):
-        fault(crate, "is a macro on one side only")
-    if built["package"].get("links") != written["package"].get("links"):
-        fault(crate, "links something else")
+    for key in sorted(set(built) | set(written), key=str):
+        if built.get(key) != written.get(key):
+            fault(crate, f"is built with {key} {built.get(key)}, in the commit {written.get(key)}")
 
 
-def is_a_macro(manifest):
-    library = manifest.get("lib", {})
-    return bool(library.get("proc-macro", library.get("proc_macro", False)))
-
-
-def check_the_lock_it_ships(crate, name, files):
-    for other in tomllib.loads(files["Cargo.lock"].decode())["package"]:
-        held = other.get("source") == CRATES_IO and other.get("checksum")
-        if other["name"] != name and not held:
-            fault(crate, f"the lock it ships has no checksum for {other['name']}")
+def check_the_lock_it_ships(crate, package, files, packages):
+    """It holds what our own lock does not name, and what both name is one."""
+    ours = {(one["name"], one["version"]): one.get("checksum") for one in packages}
+    shipped = tomllib.loads(files["Cargo.lock"].decode())["package"]
+    for other in shipped:
+        id_ = (other["name"], other["version"])
+        # The crate itself, as every lock has it.
+        if id_ == (package["name"], package["version"]) and "source" not in other:
+            continue
+        if other.get("source") != CRATES_IO or not other.get("checksum"):
+            fault(crate, f"the lock it ships has no checksum for {id_[0]}")
+        elif ours.get(id_, other["checksum"]) != other["checksum"]:
+            fault(crate, f"the lock it ships has another {' '.join(id_)}")
+    gpui = [one["version"] for one in shipped if one["name"] == "gpui"]
+    if gpui != [one["version"] for one in packages if one["name"] == "gpui"]:
+        fault(crate, f"the lock it ships has gpui {gpui}")
 
 
 def check_the_list(packages):
@@ -322,9 +347,9 @@ def check_the_list(packages):
     return [package for package in packages if package["name"] in listed]
 
 
-def check_archives(packages, caches, work):
+def check_archives(listed, packages, caches, work):
     commits, compared = {}, 0
-    for package in packages:
+    for package in listed:
         name, version = package["name"], package["version"]
         crate = f"{name} {version}"
         if package.get("source") != CRATES_IO:
@@ -350,10 +375,12 @@ def check_archives(packages, caches, work):
             tomllib.loads(files[path].decode()) for path in ("Cargo.toml", "Cargo.toml.orig")
         )
         script = os.path.join(folder, "build.rs")
-        compare_manifests(crate, built, written, commit.manifest, script in commit.files)
+        built = what_it_says(built, {}, "build.rs" in files)
+        written = what_it_says(written, commit.manifest, script in commit.files)
+        compare_manifests(crate, built, written)
         if name == SHIPS_A_LOCK:
-            check_the_lock_it_ships(crate, name, files)
-        if built["package"].get("build"):
+            check_the_lock_it_ships(crate, package, files, packages)
+        if built["build script"]:
             print(f"  {crate} has a build script")
     print(f"{compared} files compared with {len(commits)} commits")
 
@@ -370,6 +397,8 @@ def check_what_is_built(root):
         "--format", "{p}|{f}", "--manifest-path", os.path.join(root, "Cargo.toml"),
     ).decode()  # fmt: skip
     lines = {line.removesuffix(" (*)") for line in tree.split("\n") if "|" in line}
+    if not any(line.startswith("gpui v") for line in lines):
+        fault("cargo tree", "does not name gpui, so nothing was looked at")
     for line in sorted(lines):
         package, _, features = line.partition("|")
         name = package.split(" ")[0]
@@ -394,7 +423,8 @@ def main():
         packages = tomllib.load(lock)["package"]
 
     listed = check_the_list([one for one in packages if THEIRS.fullmatch(one["name"])])
-    check_archives(listed, caches, args.work or tempfile.mkdtemp(prefix="verify-gpui."))
+    with tempfile.TemporaryDirectory(prefix="verify-gpui.") as work:
+        check_archives(listed, packages, caches, args.work or work)
     check_what_is_built(args.root)
     print(f"{len(faults)} faults" if faults else "all of it holds")
     sys.exit(1 if faults else 0)
