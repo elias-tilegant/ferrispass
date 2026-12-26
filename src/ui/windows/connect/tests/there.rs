@@ -40,7 +40,7 @@ pub(super) fn is_there(app: &copies::Bench, password: &str) -> PathBuf {
 }
 
 /// "Create the copy" in iCloud Drive, where the name is taken.
-fn meets_the_file(cx: &mut TestAppContext) {
+pub(super) fn meets_the_file(cx: &mut TestAppContext) {
     tap(cx, "1");
     assert_eq!(at(cx), At::Copy(CopyPage::Plan));
     read(cx);
@@ -143,6 +143,7 @@ fn somebody_knows_the_password_of_the_file(cx: &mut TestAppContext) {
     assert!(!says_what_is_wrong(cx), "that was about the one before");
     assert!(keeps_the_keys(cx) && is_held(&app, cx));
 
+    read(cx);
     tap(cx, "enter");
     assert_eq!(at(cx), At::There(TherePage::Same));
     assert!(typed(cx).is_empty() && !is_held(&app, cx) && !keeps_the_keys(cx));

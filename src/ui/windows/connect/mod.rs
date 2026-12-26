@@ -904,6 +904,8 @@ impl ConnectView {
         let taken = match pressed.key.as_str() {
             // One press is one step, however long it is held.
             "enter" | "escape" if key.is_held => true,
+            // The field has told of it. Left to the input, it would count as typing.
+            "enter" if self.fields.any_has_the_caret(window, cx) => true,
             // A button with the focus has its own Return.
             "enter" if self.focus.is_focused(window) || window.focused(cx).is_none() => {
                 self.goes_on(window, cx);

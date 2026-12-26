@@ -48,6 +48,12 @@ impl Fields {
         (fields, follows)
     }
 
+    pub fn any_has_the_caret(&self, window: &Window, cx: &App) -> bool {
+        [&self.password, &self.link, &self.search]
+            .iter()
+            .any(|field| ConnectView::has_the_caret(field, window, cx))
+    }
+
     pub fn has_a_password(&self, cx: &App) -> bool {
         !self.password.read(cx).value().is_empty()
     }
