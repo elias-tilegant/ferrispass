@@ -149,8 +149,11 @@ pub fn open(place: Option<Place>, cx: &mut App) {
             });
             cx.new(|cx| Root::new(view, window, cx).bg(cx.theme().background))
         });
-        if opened.await.is_ok() {
-            cx.update(|cx| comes_to_the_front(None, cx));
+        match opened.await {
+            Ok(_) => {
+                cx.update(|cx| comes_to_the_front(None, cx));
+            }
+            Err(error) => crate::app::did_not_open(&error),
         }
     });
 }

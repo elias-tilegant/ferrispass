@@ -85,6 +85,8 @@ struct Display {
     /// What a window that is still to come will say. It takes the words as it
     /// is made, so these are the newest until then.
     coming: Option<(Run, Said)>,
+    /// How often a window was asked for.
+    asked: u64,
     shown: Option<Shown>,
 }
 
@@ -284,7 +286,10 @@ pub fn window_options(cx: &App) -> WindowOptions {
 
 fn show(run: Run, said: Said, cx: &mut App) {
     put_away(cx);
-    cx.global_mut::<Display>().coming = Some((run, said));
+    let display = cx.global_mut::<Display>();
+    display.coming = Some((run, said));
+    display.asked += 1;
+    let asked = display.asked;
     in_turn(cx, async move |cx| {
         // It was called off, or a window that was on its way took the words.
         if cx.update(|cx| cx.global::<Display>().coming.is_none()) {
@@ -309,10 +314,19 @@ fn show(run: Run, said: Said, cx: &mut App) {
             });
             cx.new(|cx| Root::new(view, window, cx))
         });
-        let Ok(window) = opened.await else {
-            return;
+        let window = match opened.await {
+            Ok(window) => AnyWindowHandle::from(window),
+            Err(error) => {
+                crate::app::did_not_open(&error);
+                return cx.update(|cx| {
+                    let display = cx.global_mut::<Display>();
+                    // Words that came since then have a window of their own.
+                    if display.asked == asked {
+                        display.coming = None;
+                    }
+                });
+            }
         };
-        let window = AnyWindowHandle::from(window);
         // AppKit is asked while the app is free.
         let shown = cx.update(|cx| {
             let shown = cx.global::<Display>().shown.as_ref();

@@ -114,8 +114,11 @@ pub(crate) fn open(cx: &mut App) {
             let view = cx.new(|cx| AboutView::new(window, cx));
             cx.new(|cx| Root::new(view, window, cx).bg(ground))
         });
-        if opened.await.is_ok() {
-            cx.update(comes_to_the_front);
+        match opened.await {
+            Ok(_) => {
+                cx.update(comes_to_the_front);
+            }
+            Err(error) => crate::app::did_not_open(&error),
         }
     });
 }

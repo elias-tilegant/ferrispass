@@ -253,7 +253,8 @@ pub(crate) fn open_with_hint(hint: Option<Hint>, cx: &mut App) {
                     let _ = handle.update(cx, |_, window, _| activation::show_panel(window));
                 }
                 // No window shows what was read for it.
-                Err(_) => {
+                Err(error) => {
+                    crate::app::did_not_open(&error);
                     let vm = cx.global::<PanelWindow>().vm.clone();
                     vm.update(cx, |vm, _| vm.remember(now));
                 }
