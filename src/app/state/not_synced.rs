@@ -48,7 +48,25 @@ pub(super) fn unread_here(error: &SaveError) -> ServiceError {
         | SaveError::HardlinkedTarget(path)
         | SaveError::OpenLock { path, .. }
         | SaveError::Lock { path, .. } => vec![path],
-        _ => Vec::new(),
+        // Every other one is named, so that a new one is looked at as well.
+        SaveError::Aborted
+        | SaveError::CreateTemp(_)
+        | SaveError::WriteTemp(_)
+        | SaveError::CopyMetadata(_)
+        | SaveError::Rename(_)
+        | SaveError::PublishNew(_)
+        | SaveError::ResolveTarget(_)
+        | SaveError::OpenTargetLock(_)
+        | SaveError::TargetLock(_)
+        | SaveError::ReadRevision(_)
+        | SaveError::TooLarge
+        | SaveError::TooMuch
+        | SaveError::StorageState
+        | SaveError::StorageUnbound
+        | SaveError::StalePayload
+        | SaveError::Encode(_)
+        | SaveError::DoesNotOpen
+        | SaveError::UnwritableFormat => Vec::new(),
     };
     let paths = paths.into_iter().map(|path| quote::path(path)).collect();
     ServiceError::LocalVault(quote::without(error.to_string(), paths))

@@ -163,6 +163,7 @@ impl ConnectView {
         cx: &mut Context<Self>,
     ) -> Self {
         let locks = lock::install(&state, cx);
+        let settings = SettingsStore::handle(cx);
         let ways = [cx.focus_handle(), cx.focus_handle()];
         let mut subscriptions = vec![
             cx.observe_in(&state, window, |view, _, window, cx| {
@@ -174,6 +175,8 @@ impl ConnectView {
             cx.subscribe_in(&locks, window, |view, _, _: &LockWaits, window, cx| {
                 view.locked(window, cx);
             }),
+            // Whether FerrisPass syncs by itself, see `again`.
+            cx.observe(&settings, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, |view, window, cx| {
                 if window.is_window_active() {
                     view.is_back(cx);

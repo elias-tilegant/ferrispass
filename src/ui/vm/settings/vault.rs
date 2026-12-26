@@ -808,21 +808,19 @@ impl Facts {
                     (!by_itself).then_some(Act::SyncNow),
                 )
             }
-            SyncStage::Failed(SyncFailure::CopyUnreadable) => {
-                let (helps, act) = self.instead_of_the_copy(provider);
-                (
-                    not_synced(),
-                    Sign::Attention,
-                    vec![
-                        Some(tr!("vault_settings.sync.copy_unreadable", place = place)),
-                        helps,
-                    ],
-                    act,
-                )
-            }
-            // Another try would only find the same two again. Nor is an earlier
-            // version of the file the way on: whoever shares it can have put
-            // another vault there on purpose.
+            SyncStage::Failed(SyncFailure::CopyUnreadable) => (
+                not_synced(),
+                Sign::Attention,
+                vec![
+                    Some(tr!("vault_settings.sync.copy_unreadable", place = place)),
+                    is_saved.then(|| tr!("vault_settings.sync.not_affected")),
+                    self.instead_of_the_copy(provider),
+                ],
+                Some(Act::SyncNow),
+            ),
+            // An earlier version of the file is not the way on: whoever shares it
+            // can have put another vault there on purpose. Once they have put it
+            // right, somebody has to try again.
             SyncStage::Failed(SyncFailure::CannotMerge) => (
                 not_synced(),
                 Sign::Attention,
@@ -830,7 +828,7 @@ impl Facts {
                     Some(tr!("vault_settings.sync.cannot_merge", place = place)),
                     Some(tr!("vault_settings.sync.or_disconnect")),
                 ],
-                None,
+                Some(Act::SyncNow),
             ),
             SyncStage::Failed(SyncFailure::Other) => (
                 not_synced(),
@@ -894,18 +892,16 @@ impl Facts {
     /// another file in its place unseen. OneDrive and SharePoint keep what the
     /// file was before. iCloud Drive does not, but a second copy leaves this one
     /// alone.
-    fn instead_of_the_copy(&self, place: SyncProvider) -> (Option<SharedString>, Option<Act>) {
+    fn instead_of_the_copy(&self, place: SyncProvider) -> Option<SharedString> {
         match place {
             SyncProvider::SharePoint => {
                 let place = self.place_name(place);
-                let earlier = tr!("vault_settings.sync.earlier_version", place = place);
-                (Some(earlier), Some(Act::SyncNow))
+                Some(tr!("vault_settings.sync.earlier_version", place = place))
             }
             // Without the file on this Mac there is nothing to copy.
-            SyncProvider::ICloudDrive => (
-                (self.file_is_there).then(|| tr!("vault_settings.sync.second_copy")),
-                None,
-            ),
+            SyncProvider::ICloudDrive => {
+                (self.file_is_there).then(|| tr!("vault_settings.sync.second_copy"))
+            }
         }
     }
 

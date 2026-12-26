@@ -10,6 +10,7 @@ use super::graph::GraphError;
 use super::http::unreadable;
 use super::icloud::ICloudError;
 use super::service::ServiceError;
+use super::shared_vault::number_in;
 use super::tokens::TokenError;
 
 /// What is cut out of an error, and what stands there instead.
@@ -72,16 +73,19 @@ fn cuts(error: &ServiceError) -> Vec<Cut> {
 }
 
 /// Microsoft's sentence can name an account, an organization or an app. Its
-/// number says the same and names nobody.
+/// number says the same and names nobody, and it can stand anywhere in there.
 fn of_the_sign_in(error: &AuthError) -> Vec<Cut> {
+    let only_the_number = |sentence: &str| {
+        let number = number_in(sentence).map(|number| format!("AADSTS{number}: …"));
+        (sentence.to_string(), number.unwrap_or("…".into()))
+    };
     match error {
-        AuthError::Server(said) | AuthError::InvalidGrant(Some(said)) => {
-            let sentence = match said.split_once("AADSTS") {
-                Some((_, rest)) => rest.trim_start_matches(|c: char| c.is_ascii_digit()),
-                None => said.split_once(": ").map_or("", |(_, sentence)| sentence),
-            };
-            vec![left_out(sentence.trim_start_matches([':', ' ']))]
+        // In front of it is one short word, see `auth::server_error`.
+        AuthError::Server(said) => {
+            let sentence = said.split_once(": ").map(|(_, sentence)| sentence);
+            sentence.map(only_the_number).into_iter().collect()
         }
+        AuthError::InvalidGrant(Some(sentence)) => vec![only_the_number(sentence)],
         AuthError::Network { .. }
         | AuthError::Parse(_)
         | AuthError::Declined

@@ -516,9 +516,7 @@ fn each_state_of_the_sync_has_the_button_that_helps() {
     use SyncProvider::SharePoint;
     let helps = |stage| match stage {
         SyncStage::Connecting | SyncStage::Running => None,
-        SyncStage::Failed(
-            SyncFailure::FileGone | SyncFailure::CannotMerge | SyncFailure::Paused,
-        ) => None,
+        SyncStage::Failed(SyncFailure::FileGone | SyncFailure::Paused) => None,
         SyncStage::Waiting => None,
         SyncStage::SignInNeeded => Some(Act::SignIn),
         SyncStage::Conflict => Some(Act::LookAtVersions),
@@ -753,7 +751,31 @@ fn what_helps_an_unreadable_copy_depends_on_the_place() {
     let nothing_here = said(SyncProvider::ICloudDrive, |facts| {
         facts.file_is_there = false
     });
-    assert!(!nothing_here.contains("Disconnect"), "{nothing_here}");
+    assert_eq!(
+        nothing_here,
+        "FerrisPass cannot read the copy in iCloud Drive."
+    );
+}
+
+/// Somebody else can put the copy right, and a sync that is only started by hand
+/// does not notice. The row never says that a vault is well which is not saved.
+#[test]
+fn a_copy_that_was_put_right_needs_another_try() {
+    for why in [SyncFailure::CopyUnreadable, SyncFailure::CannotMerge] {
+        for place in [SyncProvider::SharePoint, SyncProvider::ICloudDrive] {
+            let facts = synced(place, SyncStage::Failed(why));
+            let acts = [Act::Disconnect, Act::SyncNow];
+            assert_eq!(*sync_row(&facts).acts, acts, "{why:?} {place:?}");
+        }
+    }
+    for (save_failed, file_is_there) in [(false, true), (true, true), (false, false)] {
+        let unreadable = SyncStage::Failed(SyncFailure::CopyUnreadable);
+        let mut facts = synced(SyncProvider::SharePoint, unreadable);
+        facts.file_is_there = file_is_there;
+        facts.open.as_mut().expect("unlocked").save_failed = save_failed;
+        let is_well = about(&sync_row(&facts)).contains("is not affected");
+        assert_eq!(is_well, !save_failed && file_is_there);
+    }
 }
 
 /// Nobody is sent to a copy that does not open or is another vault, and the next

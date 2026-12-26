@@ -253,9 +253,13 @@ vault_settings:
       de: Gleiche später noch einmal ab.
     # The copy is damaged, or it has more in it than FerrisPass reads.
     copy_unreadable:
-      en: FerrisPass cannot read the copy in %{place}. Your vault on this Mac is not affected.
-      de: FerrisPass kann die Kopie in %{place} nicht lesen. Dein Tresor auf diesem Mac ist davon nicht betroffen.
-    # After that. Only for OneDrive and SharePoint, where most files have some.
+      en: FerrisPass cannot read the copy in %{place}.
+      de: FerrisPass kann die Kopie in %{place} nicht lesen.
+    # After that, while the vault is saved on this Mac.
+    not_affected:
+      en: Your vault on this Mac is not affected.
+      de: Dein Tresor auf diesem Mac ist davon nicht betroffen.
+    # Next. Only for OneDrive and SharePoint, where most files have some.
     earlier_version:
       en: "%{place} usually keeps earlier versions of a file. Restore one there that still worked, then sync again."
       de: "%{place} hebt meist frühere Versionen einer Datei auf. Stell dort eine wieder her, die noch ging, und gleiche dann noch einmal ab."

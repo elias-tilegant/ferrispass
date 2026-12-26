@@ -26,7 +26,8 @@ fn a_quote_names_nobody_and_no_place() {
     let account = || format!("n.weiss@{NAME}.example");
     let attribute = || keyring::Error::Invalid(account(), "too odd".into());
     let sentence = format!("invalid_client: AADSTS50034: The account {NAME} does not exist.");
-    let cases: [(ServiceError, &str); 17] = [
+    let later = format!("invalid_grant: {NAME} is blocked (AADSTS50020), says {NAME}.");
+    let cases: [(ServiceError, &str); 20] = [
         (
             AuthError::Server(sentence).into(),
             "authorization server returned an error: invalid_client: AADSTS50034: …",
@@ -34,6 +35,18 @@ fn a_quote_names_nobody_and_no_place() {
         (
             AuthError::Server(format!("invalid_scope: {NAME} says no")).into(),
             "authorization server returned an error: invalid_scope: …",
+        ),
+        (
+            AuthError::Server(later).into(),
+            "authorization server returned an error: invalid_grant: AADSTS50020: …",
+        ),
+        (
+            AuthError::InvalidGrant(Some(format!("AADSTS700082: {NAME} is gone."))).into(),
+            "refresh token is no longer valid; user must reconnect (AADSTS700082: …)",
+        ),
+        (
+            AuthError::InvalidGrant(Some(format!("{NAME} is gone."))).into(),
+            "refresh token is no longer valid; user must reconnect (…)",
         ),
         (
             AuthError::Server("server_error".into()).into(),
