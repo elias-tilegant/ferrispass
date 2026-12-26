@@ -664,27 +664,22 @@ fn row(paths: &mut Paths<'_>, entry: &Indexed, said: Said, now: &DateTime<Local>
     // line is can be read in the entry.
     let what = what.filter(|_| said != Said::Nothing || folder.is_none());
     // A folder is often called what the systems in it are. The row has that
-    // word already then, or the head above it.
+    // word already then, or the head above it. A client and a user are never
+    // left out: without them the entry would look like one that has none.
     let is_said = |what: &SharedString| {
         let mut folders = folder.iter().flat_map(|names| names.split(", "));
         folders.any(|name| looks_like(name) == looks_like(what))
     };
     let what = what.filter(|what| !is_said(what));
-    let mut parts: Vec<SharedString> = Vec::new();
-    let all = [
+    let parts: Vec<SharedString> = [
         folder_unsaid,
         what,
         unsaid_client(entry),
         entry.user.clone(),
-    ];
-    for part in all.into_iter().flatten() {
-        if !parts
-            .iter()
-            .any(|said| looks_like(said) == looks_like(&part))
-        {
-            parts.push(part);
-        }
-    }
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
     EntryRow {
         key: entry.key.clone(),
         kind: entry.kind,
