@@ -48,6 +48,7 @@ use crate::keepass::limits::KdfCost;
 use crate::keepass::repository::{STANDARD_FIELDS, collect_custom_fields, find_group_id};
 
 pub(super) mod answered;
+mod as_saved;
 mod ask;
 mod carry_out;
 mod common;
@@ -65,6 +66,7 @@ mod rules;
 mod waiting;
 pub mod words;
 
+pub(crate) use as_saved::as_saved;
 use decide::{EntryPlan, Judge, Plan};
 pub(crate) use parts::is_kept;
 pub use question::{
