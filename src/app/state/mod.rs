@@ -586,6 +586,9 @@ pub struct AppState {
     /// What was asked about the others who get to the file of a vault. See
     /// [`only_mine`].
     who_gets_to_it: HashMap<PathBuf, (SyncSession, only_mine::Access)>,
+    /// The entries the owner of a private vault has left out of the checks, by their
+    /// ids. See [`only_mine`].
+    own_marks: HashMap<PathBuf, (VaultSessionId, HashSet<String>)>,
     /// The vaults whose file was not there at the last look.
     gone_once: HashMap<PathBuf, SyncSession>,
     /// Of a vault in which folders were opened or closed: up to which state the file
@@ -904,6 +907,7 @@ impl Default for AppState {
             sync_failures: HashMap::new(),
             may_only_read: HashMap::new(),
             who_gets_to_it: HashMap::new(),
+            own_marks: HashMap::new(),
             gone_once: HashMap::new(),
             only_folders_moved: HashMap::new(),
             saves_in_flight: HashMap::new(),

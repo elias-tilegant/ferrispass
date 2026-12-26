@@ -23,77 +23,90 @@ pub fn is_only_mine(
 ) -> Result<bool, GraphError> {
     let url = format!("{GRAPH_BASE}/me/drive?$select=id,owner");
     let mine: MyDrive = match http_get(&url, token) {
-        // The account has no OneDrive.
-        Err(GraphError::Status { status: 404, .. }) => return Ok(false),
+        // The account has no OneDrive. Guests and accounts without a license get
+        // another answer to that than the others.
+        Err(GraphError::Status {
+            status: 400 | 403 | 404,
+            ..
+        }) => return Ok(false),
         answer => parse_json(&answer?)?,
     };
-    let Some(me) = mine.owner.and_then(Identities::user) else {
+    let me = mine.owner.and_then(|owner| owner.user?.id);
+    let Some(me) = me.filter(|id| !id.is_empty()) else {
         return Ok(false);
     };
-    if !mine.id.eq_ignore_ascii_case(drive_id) {
+    if !is_same_id(&mine.id, drive_id) {
         return Ok(false);
     }
     let url = format!("{GRAPH_BASE}/drives/{drive_id}/items/{item_id}/permissions");
     let list: Permissions = parse_json(&http_get(&url, token)?)?;
     let is_all = list.next_page.is_none();
-    Ok(is_all && (list.value.into_iter()).all(|permission| permission.lets_in_only(&me)))
+    Ok(is_all && (list.value.iter()).all(|permission| lets_in_only(permission, &me)))
 }
+
+/// Microsoft leaves out the zeros in front of the ids of private accounts, but not
+/// everywhere.
+fn is_same_id(one: &str, other: &str) -> bool {
+    let [one, other] = [one, other].map(|id| id.trim_start_matches('0'));
+    one.eq_ignore_ascii_case(other)
+}
+
+/// Whether a permission lets nobody in but `me`. Every field has to be one of those
+/// that say so, or say nothing about people.
+fn lets_in_only(permission: &Fields, me: &str) -> bool {
+    let says = |field: &str| permission.get(field).is_some_and(|value| !value.is_null());
+    let says_who = says("link") || says("grantedToV2") || says("grantedTo");
+    let is_nobody_else = |(field, value): (&String, &Value)| match field.as_str() {
+        _ if value.is_null() => true,
+        "id" | "roles" | "shareId" | "inheritedFrom" => true,
+        "expirationDateTime" | "hasPassword" => true,
+        // The address of the file. It opens for those who get to it anyway.
+        "link" => value["scope"] == "existingAccess",
+        // The second one is the name of it before. Microsoft still sends both.
+        "grantedToV2" | "grantedTo" => is_only(value, me),
+        "grantedToIdentitiesV2" | "grantedToIdentities" => {
+            (value.as_array()).is_some_and(|all| all.iter().all(|who| is_only(who, me)))
+        }
+        field => field.contains('@'),
+    };
+    says_who && permission.iter().all(is_nobody_else)
+}
+
+/// `siteUser` is the same person, as a website of an organization calls them.
+fn is_only(who: &Value, me: &str) -> bool {
+    let is_me = who["user"]["id"]
+        .as_str()
+        .is_some_and(|id| is_same_id(id, me));
+    let mut names = who.as_object().into_iter().flatten();
+    let is_nobody_else = names.all(|(kind, who)| {
+        who.is_null() || matches!(kind.as_str(), "user" | "siteUser") || kind.contains('@')
+    });
+    is_me && is_nobody_else
+}
+
+type Fields = serde_json::Map<String, Value>;
 
 #[derive(Deserialize)]
 struct MyDrive {
     id: String,
-    owner: Option<Identities>,
+    owner: Option<Owner>,
 }
 
 #[derive(Deserialize)]
-struct Identities {
-    user: Option<Identity>,
+struct Owner {
+    user: Option<User>,
 }
 
 #[derive(Deserialize)]
-struct Identity {
+struct User {
     id: Option<String>,
-}
-
-impl Identities {
-    fn user(self) -> Option<String> {
-        self.user?.id.filter(|id| !id.is_empty())
-    }
 }
 
 #[derive(Deserialize)]
 struct Permissions {
-    value: Vec<Permission>,
+    value: Vec<Fields>,
     #[serde(rename = "@odata.nextLink")]
     next_page: Option<Value>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Permission {
-    link: Option<Link>,
-    invitation: Option<Value>,
-    granted_to_v2: Option<Identities>,
-    /// The name of it before. Microsoft still sends both.
-    granted_to: Option<Identities>,
-}
-
-#[derive(Deserialize)]
-struct Link {
-    scope: Option<String>,
-}
-
-impl Permission {
-    /// Whether it lets nobody in but `me`.
-    fn lets_in_only(self, me: &str) -> bool {
-        if let Some(link) = self.link {
-            // The address of the file. It opens for those who get to it anyway.
-            return link.scope.as_deref() == Some("existingAccess");
-        }
-        let who = self.granted_to_v2.or(self.granted_to);
-        let who = who.and_then(Identities::user);
-        self.invitation.is_none() && who.is_some_and(|who| who.eq_ignore_ascii_case(me))
-    }
 }
 
 #[cfg(test)]

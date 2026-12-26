@@ -260,3 +260,59 @@ fn what_was_hidden_in_a_private_vault_is_shown_in_a_shared_one(cx: &mut TestAppC
     other.interval(cx);
     assert_eq!(other.hidden(cx), NOBODY);
 }
+
+/// The marks of somebody else can come in before Microsoft says that there is
+/// somebody else. For the owner they hide nothing all the same.
+#[gpui::test]
+fn only_the_marks_of_the_owner_are_taken_over(cx: &mut TestAppContext) {
+    at_home!("only_the_marks_of_the_owner_are_taken_over");
+    let mark = |all: &All, title: &str| {
+        all.others(|db| {
+            let entry = entry_called(db, title);
+            let mut entry = db.entry_mut(entry).unwrap();
+            entry.quality_check = Some(false);
+            let before = entry.times.last_modification.unwrap();
+            entry.times.last_modification = Some(before + TimeDelta::seconds(1));
+        });
+    };
+    // It was shared while it was locked: a folder above it, or the file. Or since the
+    // last look, with a sync before the next one.
+    for case in ["folder", "file", "open"] {
+        let all = All::private(cx);
+        let (mac, onedrive) = (&all.reader, &all.onedrive);
+        mac.interval(cx);
+        mac.hide("Entry 00", true, cx);
+        // Another Mac of the owner.
+        mac.add("Mine", cx);
+        mark(&all, "Mine");
+        mac.interval(cx);
+        mac.interval(cx);
+        assert_eq!(mac.hidden(cx).len(), 2, "{case}");
+        // Marked once more by somebody else, after the owner wants to see it again.
+        mac.add("Seen", cx);
+        mac.hide("Seen", true, cx);
+        mac.hide("Seen", false, cx);
+        if case != "open" {
+            mac.lock(cx);
+        }
+        onedrive.list.replace(list(&[READER, OTHER]));
+        onedrive.is_shared.set(case != "folder");
+        mark(&all, "Entry 01");
+        mark(&all, "Seen");
+        if case != "open" {
+            mac.unlock(cx);
+        }
+        if case == "folder" {
+            mac.interval(cx);
+        } else {
+            mac.sync_now(cx);
+        }
+        assert_eq!(mac.database(cx, marked).len(), 4, "{case}");
+        mac.interval(cx);
+        assert!(mac.is_shared(cx), "{case}");
+        let mut hidden = mac.hidden(cx);
+        hidden.sort();
+        assert_eq!(hidden, ["Entry 00", "Mine"], "{case}");
+        end(mac);
+    }
+}

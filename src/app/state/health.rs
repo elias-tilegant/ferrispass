@@ -444,25 +444,28 @@ impl AppState {
         Ok(())
     }
 
+    /// The ids of the entries that are marked in the vault itself.
+    pub(super) fn marked_entries(&self, vault: OpenVaultId) -> Option<HashSet<String>> {
+        let (_, document) = self.open_document(vault)?;
+        let held = document.held_entries();
+        let marked = held.iter().filter(|held| held.left_out());
+        Some(marked.map(|held| held.entry.id.to_string()).collect())
+    }
+
     /// A vault of one's own turns out to be shared. What its owner hid is marked in
     /// it, which no longer hides anything, so this Mac takes it over.
-    pub(super) fn take_over_marks(&mut self, vault: OpenVaultId) {
-        let Some((path, document)) = self.open_document(vault) else {
+    pub(super) fn take_over_marks(&mut self, path: &Path, vault: VaultSessionId) {
+        let own = self.own_marks.remove(path);
+        let Some((_, own)) = own.filter(|(of, _)| *of == vault) else {
             return;
         };
+        let marked = self.marked_entries(OpenVaultId(vault)).unwrap_or_default();
         // Best effort: otherwise the notices are there again, which hides nothing.
         let Ok(mut notes) = self.notes_about(path) else {
             return;
         };
-        for held in document
-            .held_entries()
-            .iter()
-            .filter(|held| held.left_out())
-        {
-            notes
-                .hidden
-                .entry(held.entry.id.to_string())
-                .or_insert(true);
+        for id in own.intersection(&marked) {
+            notes.hidden.entry(id.clone()).or_insert(true);
         }
         let _ = self.keep_notes_about(path, notes);
         self.health.changes += 1;
@@ -716,6 +719,12 @@ impl AppState {
                 .document_mut_for_session(&path, key.vault.0)
                 .ok_or(HideError::Gone)?;
             let changed = document.set_left_out(&key.id, hidden);
+            if let Some((_, own)) = self.own_marks.get_mut(&path) {
+                match hidden {
+                    true => own.insert(key.id.to_string()),
+                    false => own.remove(&*key.id),
+                };
+            }
             if changed.map_err(|_| HideError::Gone)? {
                 self.show_the_changed_entries();
                 self.request_save_for_session(path, key.vault.0, true, cx);

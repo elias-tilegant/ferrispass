@@ -84,9 +84,27 @@ impl AppState {
     ) {
         if is_shared {
             self.note_who_gets_to_it(target, session, Access::SeenShared, false, cx);
-        } else if self.access(target) == Some(Access::SeenShared) {
+            return;
+        }
+        match self.access(target) {
             // No longer. The list says whether that leaves anybody.
-            self.who_gets_to_it.remove(target);
+            Some(Access::SeenShared) => {
+                self.who_gets_to_it.remove(target);
+            }
+            // Still the owner alone, and what has come since is from another Mac.
+            Some(Access::Known) if !self.is_shared(target) => {
+                self.hold_own_marks(target, session.vault);
+            }
+            _ => {}
+        }
+    }
+
+    /// Notes what is marked in a private vault. If it turns out to be shared, these
+    /// are the marks of its owner. One that somebody else has set comes with a merge
+    /// before Microsoft is asked, and is not among them.
+    pub(super) fn hold_own_marks(&mut self, target: &Path, vault: VaultSessionId) {
+        if let Some(marked) = self.marked_entries(OpenVaultId(vault)) {
+            self.own_marks.insert(target.to_path_buf(), (vault, marked));
         }
     }
 
@@ -110,10 +128,12 @@ impl AppState {
                 changed = Some(binding.config.clone());
             }
         });
+        if only_mine {
+            self.hold_own_marks(target, session.vault);
+        } else {
+            self.take_over_marks(target, session.vault);
+        }
         if let Some(config) = changed {
-            if !only_mine {
-                self.take_over_marks(OpenVaultId(session.vault));
-            }
             // Best effort: it is asked again after the next unlock.
             let _ = crate::sync::config::save(&config);
             cx.notify();
