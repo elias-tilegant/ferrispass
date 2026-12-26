@@ -43,7 +43,7 @@ use crate::keepass::{EntryTimes, is_star};
 use crate::launch::sap::user_field;
 use crate::tr;
 use crate::ui::ds::components::main_window::TileLetter;
-use crate::ui::vm::readable::entry_title;
+use crate::ui::vm::readable::{entry_title, looks_like};
 
 /// What an entry is, in the order the list shows the kinds of one folder.
 ///
@@ -430,14 +430,34 @@ impl Index {
     /// The names from the customer or the folder of the first level down to
     /// `folder`, without those down to `depth`.
     pub fn path_below(&self, folder: &Folder, depth: usize) -> Option<SharedString> {
+        let names = self.names_below(folder, depth);
+        (!names.is_empty()).then(|| names.join(", ").into())
+    }
+
+    /// The names in [`Self::path_below`], one by one: a comma can be part of
+    /// one.
+    fn names_below(&self, folder: &Folder, depth: usize) -> Vec<SharedString> {
         let mut names = Vec::new();
         let mut at = folder;
         while at.depth > depth && !(at.holds_customers && !names.is_empty()) {
             names.push(at.name());
-            at = &self.folders[at.parent?];
+            let Some(above) = at.parent else { break };
+            at = &self.folders[above];
         }
         names.reverse();
-        (!names.is_empty()).then(|| names.join(", ").into())
+        names
+    }
+
+    /// Whether a folder in [`Self::folder_name`] is called `word`.
+    pub fn is_in_a_folder_called(&self, entry: &Indexed, word: &str) -> bool {
+        let names = if entry.in_trash {
+            let deleted = entry.deleted_with.map(|at| self.deleted[at].name());
+            deleted.into_iter().collect()
+        } else {
+            self.names_below(&self.folders[entry.folder], 0)
+        };
+        let word = looks_like(word);
+        names.iter().any(|name| looks_like(name) == word)
     }
 
     /// How many entries have expired by `now`. Together with the day it says

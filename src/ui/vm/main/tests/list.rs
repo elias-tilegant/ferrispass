@@ -176,6 +176,38 @@ fn a_row_does_not_say_the_line_after_a_folder_of_that_name() {
     assert_eq!(says("NHC 100").as_deref(), Some("N.WEISS"));
 }
 
+/// A folder can be called after both lines in it. Its name says neither of
+/// them alone, so each row has its own. The folder around the customers is not
+/// in the row, so it says nothing.
+#[test]
+fn a_folder_with_a_comma_in_its_name_is_one_folder() {
+    let mut window = open(vault(|root| {
+        folder(root, "Customers", |customers| {
+            folder(customers, "Nordhafen AG", |customer| {
+                new("NHC 100")
+                    .login("N.WEISS")
+                    .line("Customers")
+                    .add(customer);
+                folder(customer, "ERP, EWM", |systems| {
+                    new("NHP 100").login("N.WEISS").line("ERP").add(systems);
+                    new("NHW 100").login("N.WEISS").line("EWM").add(systems);
+                    new("NHX 100")
+                        .login("N.WEISS")
+                        .line("erp, ewm")
+                        .add(systems);
+                });
+            });
+        });
+    }));
+    window.go_to(Place::AllItems);
+    let says = |title: &str| window.first_row(title).second_line.clone();
+    let row = |title: &str| says(title).expect("a second line").to_string();
+    assert!(row("NHP 100").ends_with("ERP, EWM · ERP · N.WEISS"));
+    assert!(row("NHW 100").ends_with("ERP, EWM · EWM · N.WEISS"));
+    assert!(row("NHX 100").ends_with("ERP, EWM · N.WEISS"));
+    assert!(row("NHC 100").ends_with("Customers · N.WEISS"));
+}
+
 /// Without its user or its client an entry looks like one that has none, so
 /// both stay, whatever the folder, the line or the other one is called.
 #[test]
