@@ -982,32 +982,30 @@ impl MainWindowVm {
     }
 
     /// Where the entry or the folder is that somebody has just taken out of the
-    /// trash. The list shows the trash, so nothing else says it.
-    pub fn restored_words(&self, key: &EntryKey) -> Option<SharedString> {
+    /// trash. The list shows the trash, so nothing else says it. Each name goes
+    /// through `cut`, which can make it shorter.
+    pub fn restored_words(
+        &self,
+        key: &EntryKey,
+        cut: impl Fn(SharedString) -> SharedString,
+    ) -> Option<SharedString> {
         let index = self.index.as_ref()?;
-        if let Some(folder) = index.folder(key.as_str()) {
-            let above = &index.folders[folder.parent?];
-            let name = folder.name();
-            return Some(if above.depth == 0 {
-                tr!("main.restored.folder", folder = name)
-            } else {
-                tr!(
-                    "main.restored.in_folder",
-                    folder = above.name(),
-                    entry = name
-                )
-            });
-        }
-        let entry = index.get(key).filter(|entry| !entry.in_trash)?;
-        let folder = &index.folders[entry.folder];
-        Some(if folder.depth == 0 {
-            tr!("main.restored.loose", entry = entry.title())
+        let (name, inside) = match index.folder(key.as_str()) {
+            Some(folder) => (folder.name(), folder.parent?),
+            None => {
+                let entry = index.get(key).filter(|entry| !entry.in_trash)?;
+                (entry.title(), entry.folder)
+            }
+        };
+        let is_folder = index.folder(key.as_str()).is_some();
+        let (name, inside) = (cut(name), &index.folders[inside]);
+        Some(if inside.depth > 0 {
+            let folder = cut(inside.name());
+            tr!("main.restored.in_folder", folder = folder, entry = name)
+        } else if is_folder {
+            tr!("main.restored.folder", folder = name)
         } else {
-            tr!(
-                "main.restored.in_folder",
-                folder = folder.name(),
-                entry = entry.title()
-            )
+            tr!("main.restored.loose", entry = name)
         })
     }
 

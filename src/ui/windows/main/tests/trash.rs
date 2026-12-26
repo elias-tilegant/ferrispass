@@ -11,6 +11,7 @@ use crate::app::actions::{
 use crate::autotype::typer::fake::take_typed;
 use crate::i18n::{Language, shown_in};
 use crate::tr;
+use crate::ui::ds::components::main_window::heard;
 
 impl App {
     fn news(&self, cx: &mut TestAppContext) -> Option<SharedString> {
@@ -292,6 +293,57 @@ fn what_was_in_no_folder_is_simply_back(cx: &mut TestAppContext) {
     });
     let says = "Wieder da, in keinem Ordner: Mailbox";
     assert_eq!(words.as_deref(), Some(says));
+}
+
+/// Two long names would fill the head of the list. Each is cut in its middle,
+/// and VoiceOver has all of both.
+#[gpui::test]
+fn long_names_leave_the_head_of_the_list_low(cx: &mut TestAppContext) {
+    const TITLE: &str = "Customer portal of the harbor authority for the old warehouse, read only";
+    const FOLDER: &str = "Everything about the move of the office in 2026 and the years after it";
+    const TITLE_DRAWN: &str = "Customer portal of…rehouse, read only";
+    const FOLDER_DRAWN: &str = "Everything about t…the years after it";
+    let document = vault(|root| {
+        new("Short").login("nora", "pw-short").add(root);
+        folder(root, FOLDER, |group| {
+            new(TITLE).login("nora", "pw-long").add(group);
+            new("Mail").login("nora", "pw-mail").add(group);
+        });
+    });
+    let app = open(cx, document);
+    let height = |cx: &mut TestAppContext| {
+        let head = app.at(cx, "fp-list-refusal");
+        head.expect("the sentence").size.height
+    };
+    let mut heights = Vec::new();
+    for (title, drawn, whole) in [
+        ("Short", "Back, not in a folder: Short".to_string(), None),
+        (
+            "Mail",
+            format!("Back in {FOLDER_DRAWN}: Mail"),
+            Some(format!("Back in {FOLDER}: Mail")),
+        ),
+        (
+            TITLE,
+            format!("Back in {FOLDER_DRAWN}: {TITLE_DRAWN}"),
+            Some(format!("Back in {FOLDER}: {TITLE}")),
+        ),
+    ] {
+        app.show_in_trash(cx, title);
+        app.wait(cx, Duration::from_secs(1));
+        app.click_on(cx, "fp-main-action");
+        let whole = whole.unwrap_or_else(|| drawn.clone());
+        let says = app.view.read_with(cx, |view, cx| match view.says(cx) {
+            Some(list::Says::News(words, says)) => [words.to_string(), says.to_string()],
+            _ => panic!("it says nothing"),
+        });
+        assert_eq!(says, [drawn, whole.clone()]);
+        let heard = heard::again(&mut app.see(cx));
+        let read_out = heard::read_out(&heard);
+        assert!(read_out.iter().any(|(words, _)| *words == whole));
+        heights.push(height(cx));
+    }
+    assert!(heights[2] <= heights[0] * 3., "{heights:?}");
 }
 
 /// Taking back does not work: the head says so, and offers it again.

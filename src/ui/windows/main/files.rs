@@ -21,9 +21,10 @@ use crate::ui::ds::components::main_window::{
 use crate::ui::vm::main::{EntryKey, FileLine, FileLines};
 
 /// So many characters of a name are drawn in the head of the list, where the
-/// reason is what somebody has to read. With its quotes that is one line of a
-/// narrow list. VoiceOver reads out all of them.
-const IN_A_SENTENCE: usize = 36;
+/// reason, or the place something went to, is what somebody has to read. With
+/// its quotes that is one line of a narrow list. VoiceOver reads out all of
+/// them.
+pub(super) const IN_A_SENTENCE: usize = 36;
 
 /// Whose file it is, and which.
 #[derive(Clone, PartialEq, Eq)]
