@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 use super::*;
+use crate::app::differences::Phase;
+use crate::app::differences::made_up::MadeUp;
 use crate::app::settings::{TextSize, ThemeChoice};
 use crate::i18n::{Language, shown_in};
 use crate::keepass::merge::Side;
@@ -280,6 +282,40 @@ fn an_answer_is_not_for_what_came_since(cx: &mut TestAppContext) {
     assert!(!app.asks_about_all(cx));
     assert_eq!(app.selected_name(cx).as_deref(), Some("Buchladen"));
     assert!(app.list_has_the_keys(cx), "not on an answer that is gone");
+}
+
+/// A click on an answer can be for nothing, because something else is on the
+/// page by now or because the app takes no answer. The keyboard goes to the
+/// list then, as after one that came too early.
+#[gpui::test]
+fn an_answer_for_nothing_leaves_the_keyboard_in_the_list(cx: &mut TestAppContext) {
+    let app = asks(cx, one_of_each().1);
+    let clicks = |cx: &mut TestAppContext| {
+        app.keys(cx, "tab tab");
+        assert!(!app.list_has_the_keys(cx));
+        app.with(cx, |view, window, cx| {
+            let click = ClickEvent::Mouse(Default::default());
+            view.answer_all(Side::Local, &click, window, cx);
+        });
+        assert_eq!(app.answered(cx), Vec::<String>::new());
+        assert!(app.list_has_the_keys(cx));
+    };
+    // There is a question.
+    clicks(cx);
+    assert_eq!(app.selected_name(cx).as_deref(), Some("Buchladen"));
+
+    // The app takes no answer while others are on their way to the file.
+    app.has_to_decide(
+        cx,
+        MadeUp {
+            phase: Phase::Saving,
+            ..MadeUp::new(one_of_each().1)
+        },
+    );
+    app.with(cx, |view, window, cx| view.ask_about_all(window, cx));
+    app.wait(cx, A_MOMENT);
+    clicks(cx);
+    assert!(app.asks_about_all(cx), "nothing is answered");
 }
 
 /// A sync takes the last question away while the keyboard is on the page. It

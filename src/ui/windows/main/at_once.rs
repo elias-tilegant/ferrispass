@@ -110,15 +110,17 @@ impl MainView {
             self.back_to_the_list(click, window, cx);
             return;
         }
-        let Some(asked) = self.vm.answering_all() else {
-            return;
-        };
-        let taken = self.state.update(cx, |state, cx| {
-            state.answer_differences(asked.vault, &asked.about, side, asked.stamp, cx)
+        let taken = self.vm.answering_all().map_or(0, |asked| {
+            self.state.update(cx, |state, cx| {
+                state.answer_differences(asked.vault, &asked.about, side, asked.stamp, cx)
+            })
         });
-        if taken > 0 {
-            self.vm.all_are_answered();
+        if taken == 0 {
+            // The app took none of it, so the press was for nothing.
+            self.back_to_the_list(click, window, cx);
+            return;
         }
+        self.vm.all_are_answered();
         self.acted(window, cx);
         self.bring_the_row_into_view(window, cx);
         self.another_page_came(click);
