@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 
 use super::turning::ends_with;
 use super::*;
-use crate::app::SyncStatus;
 use crate::app::connect::{again, copy};
 use crate::app::start::join::tests as joins;
+use crate::app::{SyncFailure, SyncStatus};
 use crate::sync::config::SyncProvider;
 
 /// Presses what the page has, one button after the other, each on a page of its
@@ -164,7 +164,7 @@ fn every_button_of_signing_in_again_does_something(cx: &mut TestAppContext) {
     let how = [
         SyncStatus::Idle,
         SyncStatus::Waiting,
-        SyncStatus::Failed("Nobody answers".into()),
+        SyncStatus::Failed(SyncFailure::Offline),
     ];
     for number in 0..again::tests::every_page("nora").len() {
         let again = || again::tests::every_page("nora").remove(number);

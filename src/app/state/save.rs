@@ -219,14 +219,7 @@ impl AppState {
         // discard escape waits for `Failed`, which would never arrive.
         let Some(payload) = self.what_to_write(&target, session_id, over) else {
             self.end_a_change_nobody_writes(session_id, SaveTrouble::Other, cx);
-            self.save_failed(
-                &target,
-                session_id,
-                SaveTrouble::Other,
-                sync_after,
-                "This vault is no longer open for saving.".into(),
-                cx,
-            );
+            self.save_failed(&target, session_id, SaveTrouble::Other, sync_after, cx);
             return;
         };
         let queued_save = QueuedSave::new(session_id);
@@ -281,14 +274,7 @@ impl AppState {
                         only_the_key =
                             has_new_key && state.the_new_key_was_not_saved(session_id, trouble, cx);
                         if !only_the_key {
-                            state.save_failed(
-                                &target,
-                                session_id,
-                                trouble,
-                                sync_after,
-                                error.to_string(),
-                                cx,
-                            );
+                            state.save_failed(&target, session_id, &error, sync_after, cx);
                         }
                         None
                     }
@@ -297,18 +283,8 @@ impl AppState {
                     state.note_in_file(&target, session_id, generation);
                 }
                 let durable = receipt.as_ref().is_some_and(|receipt| receipt.is_durable());
-                if let Some(error) = receipt
-                    .as_ref()
-                    .and_then(|receipt| receipt.durability_error())
-                {
-                    state.save_unconfirmed(
-                        &target,
-                        session_id,
-                        generation,
-                        sync_after,
-                        format!("Vault was written, but directory sync failed: {error}"),
-                        cx,
-                    );
+                if receipt.is_some() && !durable {
+                    state.save_unconfirmed(&target, session_id, generation, sync_after, cx);
                 } else if durable {
                     state.note_saved_state(session_id, generation);
                     state.note_moved_folders(&target, session_id);

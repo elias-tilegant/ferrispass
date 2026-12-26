@@ -92,8 +92,9 @@ impl Bench {
     fn tried(&self, name: &str, cx: &TestAppContext) -> bool {
         self.state.read_with(cx, |state, _| {
             match state.sync_status_for(&self.path(name)).expect("unlocked") {
-                SyncStatus::Failed(error) => {
-                    assert!(error.contains("bookmark"), "{error}");
+                // Without a bookmark it ends before it reaches anything.
+                SyncStatus::Failed(why) => {
+                    assert_eq!(*why, SyncFailure::Other);
                     true
                 }
                 SyncStatus::Question { .. } | SyncStatus::Idle => false,

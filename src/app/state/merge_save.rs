@@ -22,6 +22,8 @@ pub(super) struct MergeSave {
     /// Whether the vault takes the merge also if the save fails. It has to
     /// where nothing brings the other side back with the next try.
     pub(super) keep_if_unsaved: bool,
+    /// What the vault gets with it, see [`AppState::brought_from_there`].
+    pub(super) brings: usize,
 }
 
 /// How the save of a merge ended. `installed`: the vault has the merge now.
@@ -32,16 +34,12 @@ pub(super) enum MergeSaved {
     },
     /// In the file, and macOS did not confirm it.
     Unconfirmed {
-        message: String,
         installed: bool,
     },
     /// The vault was changed or locked away in the meantime. The file has the
     /// merge, and the vault doesn't.
     Overtaken,
-    NotSaved {
-        message: String,
-        installed: bool,
-    },
+    NotSaved,
 }
 
 /// The part that runs in the background: decodes the icons that came with the
@@ -82,6 +80,7 @@ impl AppState {
             base_generation,
             sync_after,
             keep_if_unsaved,
+            brings,
         } = merge;
         let receipt = match result {
             Ok(receipt) => receipt,
@@ -91,11 +90,10 @@ impl AppState {
                 });
                 if installed {
                     self.the_merge_is_in_the_vault(vault, with_the_cloud);
+                    self.came_from_there(&target, brings);
                 }
-                let message = error.to_string();
-                let trouble = error.trouble();
-                self.save_failed(&target, vault, trouble, sync_after, message.clone(), cx);
-                return MergeSaved::NotSaved { message, installed };
+                self.save_failed(&target, vault, &error, sync_after, cx);
+                return MergeSaved::NotSaved;
             }
         };
         // The merge was made from it, whatever was typed since.
@@ -117,11 +115,11 @@ impl AppState {
         self.note_in_file(&target, vault, generation);
         if installed {
             self.the_merge_is_in_the_vault(vault, with_the_cloud);
+            self.came_from_there(&target, brings);
         }
-        if let Some(error) = receipt.durability_error() {
-            let message = format!("Merge was written, but directory sync failed: {error}");
-            self.save_unconfirmed(&target, vault, generation, sync_after, message.clone(), cx);
-            return MergeSaved::Unconfirmed { message, installed };
+        if !receipt.is_durable() {
+            self.save_unconfirmed(&target, vault, generation, sync_after, cx);
+            return MergeSaved::Unconfirmed { installed };
         }
         if installed {
             self.note_saved_state(vault, generation);

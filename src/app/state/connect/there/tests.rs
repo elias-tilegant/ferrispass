@@ -28,6 +28,7 @@ macro_rules! at_home {
     };
 }
 
+mod brought;
 mod marks;
 
 pub(crate) const HERE: &str = "pw";
@@ -347,13 +348,17 @@ impl Bench {
 
     /// Somebody takes what is here, for the next question without an answer.
     pub(crate) fn answer_the_next(&self, cx: &mut TestAppContext) {
+        self.answers(Side::Local, cx);
+    }
+
+    fn answers(&self, side: Side, cx: &mut TestAppContext) {
         self.state.update(cx, |state, cx| {
             let vault = OpenVaultId(state.vault_session_id_for(&self.vault()).unwrap());
             let asked = state.differences(vault).expect("somebody has to decide");
             let mut open = asked.questions().iter().map(|question| &question.thing);
             let next = open.find(|thing| asked.answer(thing).is_none());
             let (next, stamp) = (next.unwrap().clone(), asked.stamp());
-            state.answer_difference(vault, &next, Side::Local, stamp, cx);
+            state.answer_difference(vault, &next, side, stamp, cx);
         });
     }
 

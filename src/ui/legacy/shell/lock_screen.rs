@@ -337,7 +337,6 @@ impl AppShell {
             VaultStatus::Empty | VaultStatus::LockedPendingSave => {
                 before.take().filter(|path| !state.is_being_removed(path))
             }
-            VaultStatus::Error { .. } => None,
         };
     }
 
@@ -364,10 +363,7 @@ impl AppShell {
         self.note_vault_on_screen(cx);
         let state = self.state.read(cx);
         // A dialog that is open already would go with the request.
-        let shows_nothing = matches!(
-            state.vault_status(),
-            VaultStatus::Empty | VaultStatus::Error { .. }
-        );
+        let shows_nothing = matches!(state.vault_status(), VaultStatus::Empty);
         // So would the wait for a file that has another window.
         if !shows_nothing || state.overlay().is_active() {
             return;

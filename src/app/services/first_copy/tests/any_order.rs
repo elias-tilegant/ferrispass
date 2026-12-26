@@ -6,15 +6,9 @@ use rand::Rng;
 use rand::rngs::StdRng;
 
 use super::*;
-use crate::app::state::{ConnectFlow, SyncStatus};
+use crate::app::state::SyncStatus;
 
 const STEPS: usize = 40;
-
-#[derive(Clone, Copy, PartialEq)]
-enum Place {
-    Window,
-    Dialog,
-}
 
 /// The vault, and what somebody has asked for so far.
 struct Somebody {
@@ -22,8 +16,9 @@ struct Somebody {
     cloud: Cloud,
     /// The vault is to have a copy, and nobody has said that there is none.
     wants_a_copy: bool,
-    /// Where it was asked for last. Only that place says something about it.
-    asked_in: Option<Place>,
+    /// Whether the last one asked for is the one it is to have, and not another
+    /// one beside that.
+    has_asked: bool,
     was_locked_since: bool,
     /// An earlier copy could not be taken back, and the vault keeps it.
     keeps_one: bool,
@@ -35,7 +30,6 @@ struct Somebody {
     /// How many copies can lie in iCloud Drive that the vault does not sync with:
     /// those from before a disconnect, and those a notice has named.
     left: usize,
-    in_the_dialog: usize,
     done: Vec<&'static str>,
     /// What was said since somebody has listened. The windows look for it as
     /// soon as anything changes, and so does this.
@@ -69,23 +63,20 @@ fn everything_agrees_at_the_end(cx: &mut TestAppContext, mut random: StdRng) {
         app,
         cloud,
         wants_a_copy: false,
-        asked_in: None,
+        has_asked: false,
         was_locked_since: false,
         keeps_one: false,
         edits: 0,
         theirs: Vec::new(),
         deleted: None,
         left: 0,
-        in_the_dialog: 0,
         done: Vec::new(),
         notices,
     };
     for _ in 0..STEPS {
         let done = match random.random_range(0..28) {
-            0..=2 => somebody.creates(cx),
-            3 => somebody.creates_in_the_dialog(cx),
-            4 => somebody.closes_the_window(cx),
-            5 => somebody.closes_the_dialog(cx),
+            0..=3 => somebody.creates(cx),
+            4 | 5 => somebody.closes_the_window(cx),
             6 => somebody.locks(cx),
             7 | 8 => somebody.unlocks(cx),
             9 => somebody.disconnects(cx),
@@ -137,7 +128,7 @@ impl Somebody {
         self.app.state.read_with(cx, |state, _| {
             matches!(
                 state.sync_status_for_test(&self.app.vault()),
-                SyncStatus::Restoring | SyncStatus::Reconnect { .. }
+                SyncStatus::Restoring | SyncStatus::Reconnect
             )
         })
     }
@@ -154,7 +145,7 @@ impl Somebody {
         if self.app.service.is_none() {
             self.app.open(cx);
             if has_one {
-                self.asked_in = None;
+                self.has_asked = false;
             }
         }
         match (self.app.page(cx), self.cloud) {
@@ -189,50 +180,10 @@ impl Somebody {
         }
         if self.app.page(cx) == Page::Making {
             self.wants_a_copy = true;
-            self.asked_in = Some(Place::Window);
+            self.has_asked = true;
             self.was_locked_since = false;
         }
         "creates"
-    }
-
-    /// The dialog is about the copy it makes until that is over.
-    fn is_in_the_dialog(&self, cx: &mut TestAppContext) -> bool {
-        self.app.state.read_with(cx, |state, _| {
-            matches!(
-                state.connect_flow(),
-                Some(ConnectFlow::ICloudTransferring { .. })
-            )
-        })
-    }
-
-    fn creates_in_the_dialog(&mut self, cx: &mut TestAppContext) -> &'static str {
-        if !self.is_open(cx) || self.is_in_the_dialog(cx) {
-            return "-";
-        }
-        let has_one = self.has_one(cx);
-        if self.app.is_tied(cx) && !self.waits_for_its_sync(cx) {
-            return "-";
-        }
-        self.hears_the_last_words(cx);
-        self.in_the_dialog += 1;
-        let there = self
-            .app
-            .in_drive(&format!("Dialog {}.kdbx", self.in_the_dialog));
-        self.app.state.update(cx, |state, cx| {
-            state.open_overlay(Overlay::Connect, cx);
-            state.begin_connect_flow(cx);
-            state.start_icloud_connect(cx);
-            state.publish_to_icloud(self.app.vault(), there, cx);
-        });
-        assert!(self.is_in_the_dialog(cx), "{:?}", self.done);
-        if has_one {
-            self.asked_in = None;
-            return "asks for another one in the dialog";
-        }
-        self.wants_a_copy = true;
-        self.asked_in = Some(Place::Dialog);
-        self.was_locked_since = false;
-        "creates in the dialog"
     }
 
     /// That is "Cancel" as long as the page says so.
@@ -245,20 +196,10 @@ impl Somebody {
             (self.app.service()).read_with(cx, |service, _| service.copy().can_cancel());
         self.app.cancel(cx);
         self.app.service = None;
-        if is_under_way && can_cancel && self.asked_in == Some(Place::Window) {
+        if is_under_way && can_cancel && self.has_asked {
             self.wants_a_copy = false;
         }
         "closes the window"
-    }
-
-    fn closes_the_dialog(&mut self, cx: &mut TestAppContext) -> &'static str {
-        if self.is_in_the_dialog(cx) && self.asked_in == Some(Place::Dialog) {
-            self.wants_a_copy = false;
-        }
-        self.app.state.update(cx, |state, cx| {
-            state.close_overlay(cx);
-        });
-        "closes the dialog"
     }
 
     fn locks(&mut self, cx: &mut TestAppContext) -> &'static str {
@@ -420,28 +361,16 @@ impl Somebody {
     /// Whoever hears that there is no copy does not wait for one.
     fn listens(&mut self, cx: &mut TestAppContext) {
         let notice = self.notices.take().join(" ");
-        let dialog = self
-            .app
-            .state
-            .read_with(cx, |state, _| match state.connect_flow() {
-                Some(ConnectFlow::Failed(why)) if self.asked_in == Some(Place::Dialog) => {
-                    why.clone()
-                }
-                _ => String::new(),
-            });
-        let has_a_page_for_it = self.asked_in == Some(Place::Window)
+        let has_a_page_for_it = self.has_asked
             && self.app.service.is_some()
             && !matches!(
                 self.app.page(cx),
                 Page::Making | Page::Syncing | Page::Done | Page::Late | Page::NotSignedIn
             );
         let was_locked = self.was_locked_since
-            && self.asked_in.is_some()
+            && self.has_asked
             && notice.contains("FerrisPass was locked before");
-        // A second one that nobody makes has "was not copied" in it as well.
-        let is_about_another = notice.contains("already exists for this local vault");
-        let no = "was not copied";
-        let says_no = notice.contains(no) && !is_about_another || dialog.contains(no);
+        let says_no = notice.contains("was not copied");
         if has_a_page_for_it || was_locked || says_no {
             self.wants_a_copy = false;
         }
@@ -468,10 +397,7 @@ impl Somebody {
             self.unlocks(cx);
         }
         self.signs_in_again(cx);
-        // "Try again", and what the timer does as soon as no dialog is open.
-        self.app.state.update(cx, |state, cx| {
-            state.close_overlay(cx);
-        });
+        // "Try again", and what the timer does.
         self.app.state.update(cx, AppState::retry_sync_restore);
         cx.run_until_parked();
         self.app.state.update(cx, AppState::auto_sync_all);

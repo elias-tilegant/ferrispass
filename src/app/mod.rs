@@ -13,7 +13,6 @@ pub mod settings;
 pub mod shortcuts;
 pub mod start;
 mod state;
-pub mod sync_history;
 pub(crate) mod time;
 pub mod unlock;
 
@@ -24,15 +23,14 @@ pub use state::read;
 pub use state::{
     About, AnotherConnects, AppState, BiometricAttempt, BiometricLaunch, ConnectFlow,
     EditorDiscard, EditorSave, EditorState, EntryInVault, FaviconDownloadStatus, FileState,
-    HealthStamp, HideError, InTheWay, LibrarySelection, Notice, OpenVaultId, Overlay,
+    HealthStamp, HideError, InTheWay, LibrarySelection, NotWritten, Notice, OpenVaultId, Overlay,
     PasswordChange, PasswordRefused, PreviousCopy, PutTogether, RemovalRefused, SaveStatus,
     SignInAfterwards, StoredForVault, SyncActivity, SyncBinding, SyncFailure, SyncNeeds,
-    SyncOverview, SyncQuestion, SyncStage, SyncStatus, SyncTone, SyncTrouble, TouchIdAfterwards,
+    SyncOverview, SyncQuestion, SyncStage, SyncStatus, SyncTrouble, TouchIdAfterwards,
     TouchIdRefused, UnlockPrompt, UnlockedVault, VaultHealth, VaultIcons, VaultPasswords,
-    VaultStatus, VaultSummary, VaultSync, VaultToCheck, Version,
+    VaultStatus, VaultSync, VaultToCheck, Version,
 };
 pub(crate) use state::{FileAt, Held};
-pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 
 use crate::ui::AppShell;
 use crate::ui::ds::ActiveTokens as _;

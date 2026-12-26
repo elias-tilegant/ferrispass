@@ -27,7 +27,6 @@
 //!    vault, and those about the cloud with the connection. Written down is only
 //!    which entries the cloud is asked about, by their ids.
 
-use super::sync::merge_blocked;
 use super::*;
 use crate::keepass::merge::question::{Both, Question, Thing};
 use crate::keepass::merge::{Answers, ApplyError, Known, apply, can_be_merged, compare};
@@ -413,6 +412,16 @@ impl AppState {
         held.is_some_and(|held| held.way == Way::Asking)
     }
 
+    /// Whether everything about the vault at `path` is answered and the save of
+    /// it has failed. Not while the first try runs.
+    pub(super) fn answers_are_not_saved(&self, path: &Path) -> bool {
+        let vault = self.vault_session_id_for(path);
+        vault.is_some_and(|vault| {
+            let held = self.decisions.held.get(&vault);
+            held.is_some_and(|held| matches!(self.phase_of(vault, held), Phase::Failed(_)))
+        })
+    }
+
     /// Another window leads to the questions about the vault at `path`, which
     /// is in front by now. Returns whether the page has any. It has them until
     /// the answers are in the file, and says so if they can't get there.
@@ -632,20 +641,19 @@ impl AppState {
         let Some((target, mut held)) = target.zip(self.decisions.held.remove(&vault)) else {
             return Answered::Stale;
         };
-        let Err(error) = self.take_the_answers(&target, vault, &mut held, cx) else {
+        if self.take_the_answers(&target, vault, &mut held, cx).is_ok() {
             self.decisions.held.insert(vault, held);
             return Answered::Saves;
-        };
+        }
         // The next save or sync compares again, and somebody can answer
         // something else then.
-        let message = merge_blocked(&error);
         match &*held.theirs {
             Theirs::Cloud { session, .. } => {
-                self.fails_with(&target, *session, message, cx);
+                let status = SyncStatus::Failed(SyncFailure::Other);
+                self.apply_sync_status_for_session(&target, *session, status, cx);
             }
             Theirs::File(_) => {
-                let trouble = SaveTrouble::ChangedElsewhere;
-                self.save_failed(&target, vault, trouble, false, message, cx);
+                self.save_failed(&target, vault, SaveTrouble::ChangedElsewhere, false, cx);
             }
         }
         Answered::Stale
@@ -710,8 +718,11 @@ impl AppState {
             // decodes them in the background and puts them in place.
             Theirs::Cloud { .. } => (document.known_icons(), Some(merged.clone())),
         };
+        let brings = for_the_cloud.as_ref();
+        let brings = brings.map_or(0, |merged| self.brought_from_there(target, vault, merged));
         let answered = document.answered(merged, theirs, answers, known, icons);
         self.replace_database_for_session(target, vault, answered, cx);
+        self.came_from_there(target, brings);
         let state = self.document_generation_for_session(target, vault);
         let state = state.unwrap_or_default();
         held.way = Way::InTheVault(state);
@@ -729,10 +740,7 @@ impl AppState {
             {
                 // It always has to go out: somebody has just decided.
                 let revision = revision.clone();
-                let rows = Vec::new();
-                self.commit_merged_for(
-                    target, *session, merged, revision, 0, true, rows, state, cx,
-                );
+                self.commit_merged_for(target, *session, merged, revision, 0, true, state, cx);
             }
             _ => self.request_save_for_session(target.to_path_buf(), vault, true, cx),
         }
@@ -816,7 +824,6 @@ impl AppState {
     ) {
         let has_failed = matches!(self.sync_status_for(target), Some(SyncStatus::Failed(_)));
         if has_failed && self.revision_in_question(target).is_some() {
-            self.sync_failures.remove(target);
             self.apply_sync_status_for_session(target, session, SyncStatus::Waiting, cx);
         }
     }
@@ -844,9 +851,10 @@ impl AppState {
         let Some((document, binding)) = document.zip(binding) else {
             return;
         };
-        if let Err(error) = can_be_merged(document.database(), &theirs) {
+        if can_be_merged(document.database(), &theirs).is_err() {
+            let status = SyncStatus::Failed(SyncFailure::Other);
             self.nobody_asks(session.vault, true, cx);
-            self.fails_with(target, session, merge_blocked(&error), cx);
+            self.apply_sync_status_for_session(target, session, status, cx);
             return;
         }
         let asked = Asked::new(report, known, document.generation());

@@ -574,14 +574,6 @@ fn a_file_that_nobody_asks_for_does_not_hold_the_page(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
     };
-    // Refused in the main window.
-    take(&other, cx);
-    app.state.update(cx, |state, cx| {
-        state.fail_vault_selection(Some(other.clone()), "no", cx)
-    });
-    cx.run_until_parked();
-    assert_eq!(app.step(cx), Step::Open);
-
     // Unlocked there, and its last save fails before a lock.
     let document = KeePassRepository::open_with_password(&open, "alt").unwrap();
     app.state.update(cx, |state, cx| {

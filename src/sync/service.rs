@@ -208,23 +208,6 @@ pub enum RefreshCheck {
     },
 }
 
-/// Step 1 of connect: request a device code. Just wraps `auth::` so the
-/// caller doesn't need to know about both modules.
-pub fn request_device_code(
-    tenant: Option<&str>,
-) -> Result<auth::DeviceCodeChallenge, ServiceError> {
-    Ok(auth::request_device_code(tenant)?)
-}
-
-/// Step 2 of connect, after sign-in: enumerate every `.kdbx` file the
-/// user has access to (across all SharePoint sites + personal OneDrive).
-/// Returned list is sorted newest-first; name is the deterministic tie-breaker.
-pub fn list_kdbx_files(token: &AccessToken) -> Result<Vec<DriveItemHit>, ServiceError> {
-    let mut hits = graph::search_kdbx_files(token)?;
-    sort_kdbx_files(&mut hits);
-    Ok(hits)
-}
-
 pub(super) fn sort_kdbx_files(hits: &mut [DriveItemHit]) {
     // Graph returns lastModifiedDateTime as ISO 8601 UTC, whose lexical order
     // is chronological. Reversing the comparison puts newest entries first

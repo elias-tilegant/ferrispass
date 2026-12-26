@@ -4,14 +4,8 @@
 use super::may_only_read::Look;
 use super::merge_save::{MergeSave, MergeSaved, save_merge};
 use super::*;
-use crate::keepass::merge::{Answers, ApplyError, apply};
+use crate::keepass::merge::{Answers, apply};
 use crate::sync::service::RefreshCheck;
-
-/// What the log and the old window say about two copies that cannot be put
-/// together.
-pub(super) fn merge_blocked(error: &ApplyError) -> String {
-    format!("Merge blocked: {error}")
-}
 
 impl AppState {
     /// Syncs the vault in front, as "Sync now" does. Nothing happens when
@@ -311,7 +305,7 @@ impl AppState {
     /// Quiet by design. Transient failures (offline, a brief Graph blip)
     /// leave the current status untouched rather than flapping the UI to
     /// `Failed` on every tick. A terminal `InvalidGrant` does flip to
-    /// `Reconnect` (with the Azure reason) so the user discovers an expired
+    /// `Reconnect` so the user discovers an expired
     /// sign-in while the app is open - early enough to fix it before it
     /// blocks a real save.
     pub(super) fn auto_sync_for_path(&mut self, target: &Path, cx: &mut Context<Self>) {
@@ -480,11 +474,11 @@ impl AppState {
                     Err(error) if state.was_refused_before(&error, sign_ins) => {
                         state.auto_sync_for_path(&callback_path, cx);
                     }
-                    Err(ServiceError::Auth(AuthError::InvalidGrant(detail))) => {
+                    Err(ServiceError::Auth(AuthError::InvalidGrant(_))) => {
                         state.apply_sync_status_for_session(
                             &callback_path,
                             session,
-                            SyncStatus::Reconnect { detail },
+                            SyncStatus::Reconnect,
                             cx,
                         );
                     }
@@ -625,21 +619,17 @@ impl AppState {
                 // entries only we have, or a divergence our side won.
                 // Whether it does is certain only once both are merged.
                 let may_need_upload = report.has_local_contribution();
-                // Snapshot the change list now, but defer the actual append until the
-                // local save phase inside commit_merged_for has
-                // succeeded. That way a save/reload failure doesn't
-                // leave phantom rows in the activity log.
-                let history_entries = sync_history::entries_from_report(
-                    &report,
-                    &crate::keepass::merge::Resolutions::default(),
-                    chrono::Local::now(),
-                );
                 let answers = Answers::default();
                 let merged = match apply(&local_db, &remote_db, &answers, &report) {
                     Ok(merged) => merged,
-                    Err(error) => {
+                    Err(_) => {
                         self.nobody_asks(session.vault, true, cx);
-                        self.fails_with(target, session, merge_blocked(&error), cx);
+                        self.apply_sync_status_for_session(
+                            target,
+                            session,
+                            SyncStatus::Failed(SyncFailure::Other),
+                            cx,
+                        );
                         return;
                     }
                 };
@@ -669,7 +659,6 @@ impl AppState {
                     remote_etag,
                     auto_merged_count,
                     needs_upload,
-                    history_entries,
                     base_generation,
                     cx,
                 );
@@ -684,14 +673,13 @@ impl AppState {
                 };
                 self.apply_sync_status_for_session(target, session, question, cx);
             }
-            Err(error) => {
-                // The question above is asked for a key that does not fit and
-                // for nothing else. A file that is damaged or has too much in
-                // it is just that: blaming the master password would send
-                // people looking for a password that does not exist.
-                let error = crate::keepass::repository::open_error_text(&error);
-                let message = format!("Cannot read the remote vault: {error}");
-                self.fails_with(target, session, message, cx);
+            // The question above is asked for a key that does not fit and for
+            // nothing else. A file that is damaged or has too much in it is just
+            // that: blaming the master password would send people looking for a
+            // password that does not exist.
+            Err(_) => {
+                let failed = SyncStatus::Failed(SyncFailure::Other);
+                self.apply_sync_status_for_session(target, session, failed, cx);
             }
         }
     }
@@ -703,13 +691,6 @@ impl AppState {
     ///
     /// `auto_merged` is the count surfaced in the "Synced · N merged" badge -
     /// non-zero only on the silent-merge path.
-    ///
-    /// `history_entries` are the pre-computed activity-log rows for this
-    /// merge. They're appended to the target vault's history only after
-    /// the local save + reload succeeds (phase 1) - so a save failure
-    /// can't leave phantom rows referencing changes that never
-    /// actually committed. A merge the user settled has none left here: the
-    /// vault took it, and its rows, when they did.
     ///
     /// `base_generation` is the document's mutation generation at the time
     /// `merged` was computed. The UI stays fully interactive while the
@@ -729,7 +710,6 @@ impl AppState {
         remote_etag: String,
         auto_merged: usize,
         needs_upload: bool,
-        history_entries: Vec<SyncHistoryEntry>,
         base_generation: u64,
         cx: &mut Context<Self>,
     ) {
@@ -764,6 +744,7 @@ impl AppState {
             // One that was settled by hand is in the vault already, and gets
             // its icons here.
             keep_if_unsaved: true,
+            brings: self.brought_from_there(target, session.vault, &merged),
         };
         let merged_for_document = merged.clone();
         let Some(document) = self.document_for_session(target, session.vault) else {
@@ -822,14 +803,11 @@ impl AppState {
                     }
                     let ended = state.finish_merge_save(merge, merged, result, cx);
                     let (installed, receipt) = match ended {
-                        MergeSaved::NotSaved { message, installed } => {
-                            if installed {
-                                state.append_sync_history_for(&callback_path, history_entries);
-                            }
+                        MergeSaved::NotSaved => {
                             state.apply_sync_status_for_session(
                                 &callback_path,
                                 session,
-                                SyncStatus::Failed(message),
+                                SyncStatus::Failed(SyncFailure::Other),
                                 cx,
                             );
                             if let Some(pending_session) = queued.pending_session {
@@ -872,14 +850,11 @@ impl AppState {
                             }
                             return None;
                         }
-                        MergeSaved::Unconfirmed { message, installed } => {
-                            if installed {
-                                state.append_sync_history_for(&callback_path, history_entries);
-                            }
+                        MergeSaved::Unconfirmed { installed } => {
                             state.apply_sync_status_for_session(
                                 &callback_path,
                                 session,
-                                SyncStatus::Failed(message),
+                                SyncStatus::Failed(SyncFailure::Other),
                                 cx,
                             );
                             (installed, None)
@@ -889,7 +864,6 @@ impl AppState {
                                 // Not only once the cloud has it, which can
                                 // take until FerrisPass runs again.
                                 state.note_what_is_open(&callback_path, session);
-                                state.append_sync_history_for(&callback_path, history_entries);
                             }
                             (installed, Some(receipt))
                         }
@@ -1078,9 +1052,8 @@ impl AppState {
                     }
                     Err(e) => {
                         // A refresh token that died mid-merge must surface as
-                        // Reconnect (with the Azure reason), same as the plain
-                        // sync paths - otherwise the user loses the one-click
-                        // reconnect affordance and just sees a generic failure.
+                        // Reconnect, same as the plain sync paths - otherwise
+                        // nothing leads to signing in again.
                         let status = state.note_sync_failure(&callback_path, e);
                         state.apply_sync_status_for_session(&callback_path, session, status, cx);
                     }

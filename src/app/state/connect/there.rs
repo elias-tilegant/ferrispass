@@ -19,7 +19,7 @@ use super::copy::Step;
 use super::*;
 use crate::app::start::places::Places;
 use crate::keepass::limits::LimitExceeded;
-use crate::keepass::merge::can_be_merged;
+use crate::keepass::merge::{can_be_merged, entries_brought};
 use crate::keepass::{is_wrong_key, open_with_one_of};
 use crate::sync::graph::{self, GraphError};
 use crate::sync::icloud::ICloudError;
@@ -173,7 +173,9 @@ impl Keys {
         match self.without_file.as_ref().map(try_it) {
             Some(None) => Opened::NobodyWaits,
             Some(Some(Ok(_))) => Opened::OnlyWithoutTheKeyFile,
-            _ => Opened::Not(why.expect("a vault has a key")),
+            // The keys of an open vault begin with its own, and a try is about the
+            // one that was typed.
+            _ => Opened::Not(why.expect("there is always a key to try")),
         }
     }
 }
@@ -363,22 +365,31 @@ impl AppState {
         }
     }
 
-    /// `rows` say what a sync has brought into the vault.
-    pub(in crate::app::state) fn came_from_there(
-        &mut self,
+    /// How many entries of `merged` the vault does not have like that. They are from
+    /// the file it is tied to. 0 for a copy that was new.
+    pub(in crate::app::state) fn brought_from_there(
+        &self,
         vault: &Path,
-        rows: &[SyncHistoryEntry],
-    ) {
-        use sync_history::SyncChangeKind::{AddedFromRemote, UpdatedFromRemote};
-        let brought =
-            |row: &&SyncHistoryEntry| matches!(row.kind, AddedFromRemote | UpdatedFromRemote);
-        let brought = rows.iter().filter(brought).count();
+        session: VaultSessionId,
+        merged: &Database,
+    ) -> usize {
+        let is_from_there =
+            |copy: &CopyOnItsWay| copy.vault == vault && copy.is_tied() && copy.was_there.is_some();
+        if !self.copies.iter().any(is_from_there) {
+            return 0;
+        }
+        let document = self.document_for_session(vault, session);
+        document.map_or(0, |document| entries_brought(document.database(), merged))
+    }
+
+    /// The vault has as many entries from there now, see [`Self::brought_from_there`].
+    pub(in crate::app::state) fn came_from_there(&mut self, vault: &Path, entries: usize) {
         for copy in &mut self.copies {
             if copy.vault == vault
                 && copy.is_tied()
                 && let Some(there) = &mut copy.was_there
             {
-                there.came += brought;
+                there.came += entries;
             }
         }
     }

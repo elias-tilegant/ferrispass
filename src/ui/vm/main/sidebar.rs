@@ -222,8 +222,7 @@ pub enum SyncState {
 }
 
 impl SyncState {
-    /// `why` is the reason of a sync that failed.
-    pub fn of(save_failed: bool, sync: &SyncStatus, why: Option<SyncFailure>) -> Self {
+    pub fn of(save_failed: bool, sync: &SyncStatus) -> Self {
         if save_failed {
             return Self::NotSaved;
         }
@@ -233,9 +232,9 @@ impl SyncState {
             SyncStatus::Connecting | SyncStatus::Restoring | SyncStatus::Syncing => Self::Running,
             SyncStatus::Synced { at, .. } => Self::UpToDate(*at),
             SyncStatus::Question { about, .. } => Self::Asks(*about),
-            SyncStatus::Failed(_) if why == Some(SyncFailure::Offline) => Self::Offline,
+            SyncStatus::Failed(SyncFailure::Offline) => Self::Offline,
             SyncStatus::Failed(_) => Self::Failed,
-            SyncStatus::Reconnect { .. } => Self::SignInNeeded,
+            SyncStatus::Reconnect => Self::SignInNeeded,
         }
     }
 

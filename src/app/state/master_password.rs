@@ -389,7 +389,7 @@ impl AppState {
             self.parked.get(target).map(|parked| &parked.sync_status)
         };
         self.has_sync_binding_for(target)
-            || self.is_being_connected(target)
+            || self.is_being_copied(target)
             || status.is_some_and(|status| !matches!(status, SyncStatus::Disconnected))
                 && !known_to_have_no_sync_config(crate::sync::config::config_path_for(target))
     }

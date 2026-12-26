@@ -561,6 +561,21 @@ pub fn has_something_new_for(merged: &Database, remote: &Database) -> bool {
     left.has_local_contribution() || !left.questions().is_empty()
 }
 
+/// How many entries are new in `after`, or not what they were in `before`. What
+/// lies in the trash does not count, and another folder is no change.
+pub(crate) fn entries_brought(before: &Database, after: &Database) -> usize {
+    let [had, has] = [before, after].map(|db| live_folders([db]));
+    let is_as_before = |entry: &EntryRef<'_>| {
+        let then = before.entry(entry.id());
+        then.is_some_and(|then| {
+            had.contains(&then.parent().id()) && entry_holds_the_same(&then, entry)
+        })
+    };
+    let live = after.iter_all_entries();
+    let live = live.filter(|entry| has.contains(&entry.parent().id()));
+    live.filter(|entry| !is_as_before(entry)).count()
+}
+
 /// The database's own settings when the two copies disagree and no change
 /// time can rank them.
 ///

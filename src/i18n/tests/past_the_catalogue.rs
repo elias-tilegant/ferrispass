@@ -67,23 +67,6 @@ const NOT_FOR_PEOPLE: &str = r"(?x)
         |strip_suffix|eq_ignore_ascii_case|debug_struct|debug_tuple
         |Error::new|BiometricError::Backend)\s*\(";
 
-/// Files of the old window. They go with it, and with them the entry here: one
-/// that has nothing more to find fails the test.
-const OLD_WINDOW: &[&str] = &[
-    "src/app/state/binding.rs",
-    "src/app/state/changed_file.rs",
-    "src/app/state/connect.rs",
-    "src/app/state/connect/copy.rs",
-    "src/app/state/merge_save.rs",
-    "src/app/state/mod.rs",
-    "src/app/state/present.rs",
-    "src/app/state/save.rs",
-    "src/app/state/sync.rs",
-    "src/app/sync_history.rs",
-    "src/app/time.rs",
-    "src/ui/legacy/shell/inputs.rs",
-];
-
 /// Which characters of `source` nobody reads: attributes, tests, what `Debug`
 /// writes, and the arguments of [`NOT_FOR_PEOPLE`].
 fn unseen(chars: &[char], parts: &[Part]) -> Vec<bool> {
@@ -227,7 +210,6 @@ fn only_for_tests(file: &str, source: &str) -> Vec<String> {
 #[test]
 fn every_text_comes_from_the_catalogue() {
     let mut problems = Vec::new();
-    let mut old: BTreeSet<&str> = OLD_WINDOW.iter().copied().collect();
     for place in SPEAKS {
         let files = rust_files(&root().join(place));
         assert!(!files.is_empty(), "nothing to scan at {place}");
@@ -242,20 +224,12 @@ fn every_text_comes_from_the_catalogue() {
             if is_a_test {
                 continue;
             }
-            let found = past_the_catalogue(&source);
-            if !found.is_empty() && OLD_WINDOW.contains(&&*file) {
-                old.remove(&*file);
-                continue;
-            }
-            problems.extend(found.into_iter().map(|(line, literal)| {
+            let found = past_the_catalogue(&source).into_iter();
+            problems.extend(found.map(|(line, literal)| {
                 format!("{file}:{line}: {literal} belongs in locales/, or is a name")
             }));
         }
     }
-    let gone = old.iter().map(|file| {
-        format!("{file} has nothing of the old window any more: take it out of OLD_WINDOW")
-    });
-    problems.extend(gone);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 

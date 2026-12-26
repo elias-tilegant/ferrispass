@@ -279,18 +279,6 @@ fn the_window_for_one_more_vault_becomes_the_first_start(cx: &mut TestAppContext
     }
 }
 
-/// No page of its own says so. What is there is the lock screen of a vault
-/// that opens.
-#[gpui::test]
-fn one_that_cannot_be_chosen_leads_back_to_the_list(cx: &mut TestAppContext) {
-    let main = main_window(cx, &["Gemeint", "Daneben"]);
-    main.state.update(cx, |state, cx| {
-        state.fail_vault_selection(None, "no vault", cx);
-    });
-    cx.run_until_parked();
-    assert_eq!(main.asks_for(cx), Some(file("Gemeint")));
-}
-
 /// Whatever somebody does with a few vaults, in whichever order: a window is
 /// always there, and it is the first start exactly when there is no vault, also
 /// if it was there for one more until then. The main one is on a vault of the

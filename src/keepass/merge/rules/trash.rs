@@ -120,3 +120,37 @@ fn in_the_trash_a_password_keeps_its_user_name() {
         assert_eq!(value(&merged, id, fields::USERNAME), "of both");
     }
 }
+
+/// What somebody has got is what they can find: nothing in the trash, and nothing
+/// that is only in another folder.
+#[test]
+fn what_was_brought_is_new_or_changed_and_not_in_the_trash() {
+    let (before, id) = vault();
+    let (bin, work) = (trash(&before), folder(&before, "Work"));
+    let after = |change: &dyn Fn(&mut Database)| {
+        let mut after = before.clone();
+        change(&mut after);
+        after
+    };
+    let add = |to: GroupId| {
+        after(&|db| {
+            db.group_mut(to).expect("a folder").add_entry();
+        })
+    };
+    let moved = |to: GroupId| after(&|db| relocate(db, id, 5, to));
+    let changed = after(&|db| set(db, id, 5, fields::PASSWORD, "other"));
+    let thrown_away = moved(bin);
+    for (n, after, brings) in [
+        (0, before.clone(), 0),
+        (1, add(work), 1),
+        (2, add(bin), 0),
+        (3, changed, 1),
+        (4, moved(work), 0),
+        (5, moved(before.root().id()), 0),
+        (6, thrown_away.clone(), 0),
+    ] {
+        assert_eq!(entries_brought(&before, &after), brings, "{n}");
+    }
+    // Out of the trash it is there again.
+    assert_eq!(entries_brought(&thrown_away, &before), 1);
+}

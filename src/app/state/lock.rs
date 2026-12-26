@@ -1,6 +1,5 @@
-//! Locking: a failed vault selection, the deferred lock that waits for
-//! pending saves, quarantined sessions, and discarding unsaved work to
-//! lock now.
+//! Locking: the deferred lock that waits for pending saves, quarantined
+//! sessions, and discarding unsaved work to lock now.
 
 use super::*;
 
@@ -15,35 +14,6 @@ fn is_within(at: Option<std::time::SystemTime>, window: std::time::Duration) -> 
 }
 
 impl AppState {
-    pub fn fail_vault_selection(
-        &mut self,
-        path: Option<PathBuf>,
-        message: impl Into<String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.record_vault_selection_failure(path, message.into());
-        cx.notify();
-    }
-
-    pub(super) fn record_vault_selection_failure(
-        &mut self,
-        path: Option<PathBuf>,
-        message: String,
-    ) {
-        if matches!(
-            self.vault,
-            VaultStatus::Open { .. } | VaultStatus::LockedPendingSave
-        ) {
-            self.vault_selection_error = Some(message);
-            return;
-        }
-
-        self.active_vault_session_id = None;
-        self.vault_selection_error = None;
-        self.rotate_auto_type_context();
-        self.vault = VaultStatus::Error { message, path };
-    }
-
     pub(super) fn refresh_locked_pending_save_status(&mut self) {
         if !matches!(self.vault, VaultStatus::LockedPendingSave) {
             return;
@@ -127,12 +97,10 @@ impl AppState {
         self.merged_files.clear();
         self.sync = None;
         self.sync_status = SyncStatus::Disconnected;
-        self.sync_history.clear();
         self.connect_operations.advance();
         self.no_copy_begins_any_more();
         self.connect_flow = None;
         self.pending_sync = None;
-        self.reconnect_target = None;
         // Holds published vault ciphertext; it must not outlive the lock.
         self.pushes_awaiting_restore.clear();
         self.auto_sync_in_flight.clear();
@@ -176,22 +144,15 @@ impl AppState {
         self.no_copy_begins_any_more();
         self.connect_flow = None;
         self.pending_sync = None;
-        self.reconnect_target = None;
         // Holds published vault ciphertext; it must not outlive the lock.
         self.pushes_awaiting_restore.clear();
         self.forget_what_waits_behind_a_push();
         // A run belonging to the vault being locked. Leaving it Running made
         // `start_favicon_download` early-return for the next vault opened.
         self.favicon_status = FaviconDownloadStatus::Idle;
-        // A stale "not a valid KDBX" message would otherwise come up later.
         // The notices stay: nobody has read them yet.
-        self.vault_selection_error = None;
         self.lock_has_ended();
         self.deferred_lock_since = None;
-        // Clear with the rest of the session secrets - entry titles in
-        // the history would otherwise outlive the unlocked DB they came
-        // from, which contradicts the rest of the lock contract.
-        self.sync_history.clear();
         // Global auto-lock semantics: any parked vault gets wiped too so
         // a single idle timeout sweeps every decrypted session at once.
         self.parked.clear();
