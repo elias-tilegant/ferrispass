@@ -28,7 +28,7 @@ mod there;
 pub use there::tie_to_a_file_there;
 
 use crate::sync::auth::{self, AccessToken, AuthError};
-use crate::sync::config::{self, ConfigError, SyncConfig, SyncProvider};
+use crate::sync::config::{self, ConfigError, LastExchange, SyncConfig, SyncProvider};
 use crate::sync::graph::new_file::{self, NotMade};
 use crate::sync::graph::{self, DriveItem, DriveItemHit, GraphError, UploadOutcome, User};
 use crate::sync::icloud::{self, ICloudError};
@@ -249,6 +249,7 @@ pub fn prepare_connect_picked(
     local_path: &Path,
 ) -> Result<ConnectResult, ServiceError> {
     let user = graph::me(&token)?;
+    let looked = keepass::db::Times::now();
     let (remote_bytes, etag_from_download) =
         download_versioned(&hit.drive_id, &hit.item_id, &token)?;
 
@@ -269,6 +270,7 @@ pub fn prepare_connect_picked(
         // The download is what the local file is about to become, so the two
         // start out identical.
         uploaded_local_revision: Some(crate::sync::config::local_revision(&remote_bytes)),
+        last_exchange: LastExchange::at(Some(looked)),
         only_mine: false,
     };
     Ok(ConnectResult {
@@ -285,13 +287,15 @@ pub fn prepare_icloud_connect(
     local_path: &Path,
 ) -> Result<ConnectResult, ServiceError> {
     let bookmark = icloud::create_bookmark(remote_path)?;
+    let looked = keepass::db::Times::now();
     let remote = icloud::read(&bookmark)?;
-    let config = SyncConfig::new_icloud(
+    let mut config = SyncConfig::new_icloud(
         local_path.to_path_buf(),
         remote.path,
         remote.refreshed_bookmark,
         remote.revision,
     );
+    config.last_exchange = LastExchange::at(Some(looked));
     Ok(ConnectResult {
         config,
         access_token: AccessToken::provider_placeholder(),
@@ -510,6 +514,7 @@ pub fn copy_to_onedrive(
         tenant: None,
         remote_bookmark: None,
         uploaded_local_revision: Some(config::local_revision(local_bytes)),
+        last_exchange: LastExchange::default(),
         only_mine: false,
     };
     let mut found = None;

@@ -465,19 +465,36 @@ impl AppState {
         Ok(())
     }
 
-    /// The ids of the entries that are marked in the vault itself.
-    pub(super) fn marked_entries(&self, vault: OpenVaultId) -> Option<BTreeSet<String>> {
-        let (_, document) = self.open_document(vault)?;
+    /// The ids of the entries that are marked in the vault itself, also while it waits
+    /// behind the lock for its last save.
+    pub(super) fn marked_entries(
+        &self,
+        path: &Path,
+        vault: VaultSessionId,
+    ) -> Option<BTreeSet<String>> {
+        let document = self.document_for_session(path, vault)?;
         let held = document.held_entries();
         let marked = held.iter().filter(|held| held.left_out());
         Some(marked.map(|held| held.entry.id.to_string()).collect())
     }
 
-    /// Whether a private vault has a mark that can be from somebody else.
-    pub(super) fn has_a_mark_in_doubt(&self, path: &Path, vault: VaultSessionId) -> bool {
-        let marked = self.marked_entries(OpenVaultId(vault)).unwrap_or_default();
-        let all_count = |notes: VaultNotes| marked.is_subset(&notes.own_marks);
-        !self.is_shared(path) && !self.notes_about(path).is_ok_and(all_count)
+    /// Whether a private vault has a mark that can be from somebody else, and that
+    /// Microsoft was not `asked` about since it was unlocked. Notes that nobody can
+    /// read or write are no reason to ask again and again.
+    pub(super) fn has_a_mark_in_doubt(
+        &self,
+        path: &Path,
+        vault: VaultSessionId,
+        asked: &BTreeSet<String>,
+    ) -> bool {
+        if self.is_shared(path) {
+            return false;
+        }
+        let marked = self.marked_entries(path, vault).unwrap_or_default();
+        let own = self.notes_about(path).unwrap_or_default().own_marks;
+        marked
+            .iter()
+            .any(|entry| !asked.contains(entry) && !own.contains(entry))
     }
 
     /// The marks of these entries are the owner's, as far as they are still there.
@@ -487,7 +504,7 @@ impl AppState {
         vault: VaultSessionId,
         own: &BTreeSet<String>,
     ) {
-        let marked = self.marked_entries(OpenVaultId(vault));
+        let marked = self.marked_entries(path, vault);
         let Some((marked, mut notes)) = marked.zip(self.notes_about(path).ok()) else {
             return;
         };

@@ -13,6 +13,8 @@ pub mod password_rule;
 pub(crate) mod repository;
 mod save_trouble;
 
+#[cfg(test)]
+pub(crate) use document::StoppedClock;
 pub use document::{
     BroughtBack, Costs, Deleted, Difference, EditDone, EditMerge, EditOutcome, Editing, EntryDraft,
     EntryField, EntryFile, EntryPast, EntryTimes, EntryVersion, EntryVersions, FAVORITE_TAG,

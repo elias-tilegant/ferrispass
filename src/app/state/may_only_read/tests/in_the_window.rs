@@ -101,7 +101,7 @@ fn vault_of(state: &AppState) -> OpenVaultId {
     OpenVaultId(state.active_vault_session_id.expect("a vault"))
 }
 
-fn open_questions(mac: &Mac, cx: &TestAppContext) -> Option<usize> {
+pub(super) fn open_questions(mac: &Mac, cx: &TestAppContext) -> Option<usize> {
     mac.state.read_with(cx, |state, _| {
         let asked = state.differences(vault_of(state));
         asked.map(|asked| asked.open())
@@ -241,6 +241,31 @@ fn a_question_goes_with_an_older_copy(cx: &mut TestAppContext) {
         assert_eq!(asked.there() == "mine", may_write);
         end(reader);
     }
+}
+
+/// The question has gone with an older copy. Later somebody changes the entry who has
+/// the version from here, and their program keeps no earlier one. Then the later user
+/// name counts, whatever was asked before.
+#[gpui::test]
+fn a_question_that_has_gone_does_not_come_back(cx: &mut TestAppContext) {
+    at_home!("a_question_that_has_gone_does_not_come_back");
+    let asked = Asked::new(false, cx);
+    let (reader, onedrive) = (&asked.all.reader, &asked.all.onedrive);
+    onedrive.put(asked.old.clone());
+    reader.interval(cx);
+    assert_eq!(open_questions(reader, cx), None);
+    assert!(reader.keeps_something(cx));
+    onedrive.file.replace(fs::read(&reader.vault).unwrap());
+    asked.all.others(|db| {
+        let mut entry = db.entry_mut(entry_called(db, "Entry 01")).unwrap();
+        entry.history = None;
+        entry.set_unprotected(fields::USERNAME, "theirs, later");
+        let at = entry.times.last_modification.unwrap();
+        entry.times.last_modification = Some(at + TimeDelta::seconds(1));
+    });
+    reader.interval(cx);
+    assert_eq!(open_questions(reader, cx), None);
+    assert_eq!(asked.here(cx), ["theirs, later"; 2]);
 }
 
 /// A sync that waits for a save asks nobody anything. So nothing leads to a page
@@ -448,6 +473,29 @@ fn nothing_is_sent_while_microsoft_wants_us_to_wait(cx: &mut TestAppContext) {
             end(reader);
         }
     }
+}
+
+/// Somebody presses "Sync now" within that time, and the account may only read. The
+/// upload is refused, which is no word about waiting, and what is there comes in.
+#[gpui::test]
+fn sync_now_brings_what_is_there_within_the_wait(cx: &mut TestAppContext) {
+    at_home!("sync_now_brings_what_is_there_within_the_wait");
+    let all = All::new(3, cx);
+    let (reader, onedrive) = (&all.reader, &all.onedrive);
+    reader.edit("Entry 01", "mine", cx);
+    assert!(reader.keeps_something(cx));
+    all.others_add("Theirs");
+    onedrive.is_busy.set(true);
+    reader.interval(cx);
+    onedrive.is_busy.set(false);
+    onedrive.done();
+    reader.interval(cx);
+    assert_eq!(onedrive.done(), []);
+    assert!(!reader.has("Theirs", cx));
+    reader.sync_now(cx);
+    assert!(reader.has("Theirs", cx));
+    assert_eq!(reader.username("Entry 01", cx), "mine");
+    assert!(reader.keeps_something(cx));
 }
 
 /// A look is on its way when somebody syncs, and Microsoft wants them to wait. What

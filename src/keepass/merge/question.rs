@@ -84,6 +84,26 @@ impl Known {
         }
     }
 
+    /// The open questions as they are written down: an id, and a letter for
+    /// each of what it holds, where it is and whether it goes. What another
+    /// program keeps in the vault has a name in place of an id, so that one is
+    /// left out.
+    pub fn in_writing(&self) -> Vec<String> {
+        let mut written: Vec<String> = self.open.iter().filter_map(in_writing).collect();
+        written.sort();
+        written
+    }
+
+    /// What [`Self::in_writing`] has written. The settings of a sync are a file
+    /// that anybody can change, so whatever is something else is left out.
+    pub fn read<'a>(
+        together: Option<NaiveDateTime>,
+        written: impl IntoIterator<Item = &'a String>,
+    ) -> Self {
+        let read = written.into_iter().filter_map(|one| read(one));
+        Self::new(together, read)
+    }
+
     /// Hold on to what is asked now, for the next time the two copies are
     /// compared, and to the `answers` that wait. What a command changes in the
     /// meantime does not become part of a question, and does not take anything
@@ -108,6 +128,51 @@ impl Known {
     pub(super) fn open_about(&self, thing: &Thing) -> Open {
         self.open.get(thing).copied().unwrap_or_default()
     }
+}
+
+const SETTINGS: [(&str, Setting); 6] = [
+    ("name", Setting::Name),
+    ("description", Setting::Description),
+    ("user", Setting::DefaultUser),
+    ("trash", Setting::Trash),
+    ("templates", Setting::Templates),
+    ("rest", Setting::Rest),
+];
+
+fn in_writing((thing, open): (&Thing, &Open)) -> Option<String> {
+    let letters = [(open.content, 'c'), (open.place, 'p'), (open.deletion, 'd')];
+    let letters: String = letters.iter().filter(|it| it.0).map(|it| it.1).collect();
+    Some(match thing {
+        Thing::Entry(id) => format!("entry:{letters}:{id}"),
+        Thing::Folder(id) => format!("folder:{letters}:{id}"),
+        Thing::Setting(Setting::IconName(id)) => format!("icon:{letters}:{id}"),
+        Thing::Setting(setting) => {
+            let (name, _) = SETTINGS.iter().find(|(_, it)| it == setting)?;
+            format!("setting:{letters}:{name}")
+        }
+    })
+}
+
+fn read(written: &str) -> Option<(Thing, Open)> {
+    let mut parts = written.splitn(3, ':');
+    let (kind, letters, id) = (parts.next()?, parts.next()?, parts.next()?);
+    let uuid = || Uuid::parse_str(id).ok();
+    let thing = match kind {
+        "entry" => Thing::Entry(uuid()?),
+        "folder" => Thing::Folder(uuid()?),
+        "icon" => Thing::Setting(Setting::IconName(uuid()?)),
+        "setting" => {
+            let (_, setting) = SETTINGS.iter().find(|(name, _)| *name == id)?;
+            Thing::Setting(setting.clone())
+        }
+        _ => return None,
+    };
+    let open = Open {
+        content: letters.contains('c'),
+        place: letters.contains('p'),
+        deletion: letters.contains('d'),
+    };
+    open.is_any().then_some((thing, open))
 }
 
 /// What a question is about.
@@ -575,12 +640,30 @@ impl fmt::Debug for Text {
 /// missing, and nothing is merged.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Answers {
-    given: HashMap<Thing, Side>,
+    given: HashMap<Thing, Given>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Given {
+    side: Side,
+    by_somebody: bool,
 }
 
 impl Answers {
     pub fn give(&mut self, thing: Thing, side: Side) {
-        self.given.insert(thing, side);
+        let by_somebody = true;
+        self.given.insert(thing, Given { side, by_somebody });
+    }
+
+    /// The same by a rule, where nobody is there to answer. The vault does not
+    /// say then that somebody has decided it.
+    pub fn settle(&mut self, thing: Thing, side: Side) {
+        let by_somebody = false;
+        self.given.insert(thing, Given { side, by_somebody });
+    }
+
+    pub(super) fn is_from_somebody(&self, thing: &Thing) -> bool {
+        self.given.get(thing).is_some_and(|given| given.by_somebody)
     }
 
     pub fn take_back(&mut self, thing: &Thing) {
@@ -588,7 +671,7 @@ impl Answers {
     }
 
     pub fn of(&self, thing: &Thing) -> Option<Side> {
-        self.given.get(thing).copied()
+        self.given.get(thing).map(|given| given.side)
     }
 
     pub fn count(&self) -> usize {
@@ -602,5 +685,55 @@ impl Answers {
             .filter(|thing| !self.given.contains_key(thing))
             .cloned()
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What was asked about is known again after a restart, by ids alone. A
+    /// name another program has given something is not written down, and
+    /// neither is anything read that nobody has written.
+    #[test]
+    fn open_questions_are_written_down_as_ids() {
+        let id = Uuid::new_v4;
+        let open = |content, place, deletion| Open {
+            content,
+            place,
+            deletion,
+        };
+        let one = open(true, false, false);
+        let settings = SETTINGS.map(|(_, setting)| (Thing::Setting(setting), one));
+        let kept: HashMap<Thing, Open> = settings
+            .into_iter()
+            .chain([
+                (Thing::Entry(id()), one),
+                (Thing::Entry(id()), open(false, true, true)),
+                (Thing::Folder(id()), open(true, true, false)),
+                (Thing::Setting(Setting::IconName(id())), one),
+            ])
+            .collect();
+        let other = Setting::OtherProgram("a name that says something".into());
+        let all = kept
+            .clone()
+            .into_iter()
+            .chain([(Thing::Setting(other), one)]);
+        let written = Known::new(None, all).in_writing();
+        assert_eq!(written.len(), kept.len());
+        assert!(!written.iter().any(|it| it.contains("says something")));
+        assert_eq!(Known::read(None, &written).open, kept);
+
+        let odd = [
+            "",
+            "entry",
+            "entry:c",
+            "entry:c:Mail",
+            "entry::6ba7b810-9dad-11d1-80b4-00c04fd430c8",
+            "setting:c:password",
+            "secret:c:6ba7b810-9dad-11d1-80b4-00c04fd430c8",
+        ];
+        let odd = odd.map(str::to_string);
+        assert!(Known::read(None, &odd).open.is_empty());
     }
 }

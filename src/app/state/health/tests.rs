@@ -140,6 +140,7 @@ fn config(path: &Path, provider: SyncProvider) -> SyncConfig {
         authenticated_at: None,
         remote_bookmark: None,
         uploaded_local_revision: None,
+        last_exchange: Default::default(),
         only_mine: false,
     }
 }

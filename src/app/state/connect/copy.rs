@@ -267,10 +267,12 @@ impl AppState {
         let was_there = copy.was_there.as_mut().map(WasThere::take_key);
         cx.notify();
         match made {
-            Ok(Some((binding, key))) if is_wanted => {
+            Ok(Some((mut binding, key))) if is_wanted => {
                 let is_new = was_there.is_none();
-                if let Some(opens_it) = was_there {
-                    self.is_ready_for(&vault, opens_it);
+                match was_there {
+                    // Nobody has compared the two yet, so there was no exchange.
+                    Some(opens_it) => self.is_ready_for(&vault, opens_it),
+                    None => self.note_the_first_exchange(&vault, session, &mut binding),
                 }
                 self.tie_to_the_copy(number, &vault, binding, cx);
                 if is_new {
@@ -311,6 +313,26 @@ impl AppState {
                     false => Copied::Nothing,
                 }
             }
+        }
+    }
+
+    /// The copy was made of a file of this vault, and only the vault knows what
+    /// it was like then.
+    fn note_the_first_exchange(
+        &self,
+        vault: &Path,
+        session: VaultSessionId,
+        binding: &mut SyncBinding,
+    ) {
+        let document = self.document_for_session(vault, session);
+        let file = binding.config.uploaded_local_revision.as_deref();
+        let at = document
+            .zip(file)
+            .and_then(|(document, file)| document.time_of_file(file));
+        if at.is_some() {
+            binding.config.last_exchange = LastExchange::at(at);
+            // Best effort: without it more is asked.
+            let _ = crate::sync::config::save(&binding.config);
         }
     }
 

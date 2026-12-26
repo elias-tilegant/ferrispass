@@ -1611,7 +1611,7 @@ fn nothing_about_its_sync_stays_in_memory(cx: &mut TestAppContext) {
             let session = state.sync_session_for(&path).expect("open");
             let moved = (0, String::new());
             state.may_only_read.insert(path.clone(), session);
-            let known = (session, only_mine::Access::Known);
+            let known = (session, only_mine::Access::SeenShared);
             state.who_gets_to_it.insert(path.clone(), known);
             state.gone_once.insert(path, session);
             state.only_folders_moved.insert(session.vault, moved);

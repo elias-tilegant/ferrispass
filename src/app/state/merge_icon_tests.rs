@@ -89,6 +89,7 @@ fn synced(cx: &mut TestAppContext) -> Synced {
             remote_bookmark: None,
             tenant: None,
             uploaded_local_revision: None,
+            last_exchange: Default::default(),
             only_mine: false,
         },
         access_token: AccessToken {

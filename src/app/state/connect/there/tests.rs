@@ -600,6 +600,7 @@ fn both_have_everything_afterwards(cx: &mut TestAppContext) {
             let tied = app.settings().expect("they are on disk");
             assert_eq!(tied.last_etag, "");
             assert_eq!(tied.uploaded_local_revision.as_deref(), Some(""));
+            assert_eq!(tied.last_exchange, LastExchange::default());
 
             cx.run_until_parked();
             assert_eq!(app.first_sync(cx), FirstSync::Worked);
@@ -617,7 +618,9 @@ fn both_have_everything_afterwards(cx: &mut TestAppContext) {
             assert_eq!(both.2.as_deref(), Some("from there"));
             // It opens with the password of this vault now.
             assert_eq!(app.there(HERE, what), both);
-            assert_ne!(app.settings().expect("it syncs").last_etag, "");
+            let settings = app.settings().expect("it syncs");
+            assert_ne!(settings.last_etag, "");
+            assert!(settings.last_exchange.time().is_some(), "both are the same");
             assert_eq!(app.notice(cx), None);
             app.state.update(cx, |state, _| {
                 let keys = state.document_for_test().keys_of_the_cloud_copy();
@@ -656,6 +659,8 @@ fn a_change_on_both_sides_is_asked_about(cx: &mut TestAppContext) {
             cx.run_until_parked();
             assert_eq!(app.open_questions(cx), 1);
             assert!(app.there.get() == there);
+            let settings = app.settings().expect("it is tied");
+            assert_eq!(settings.last_exchange.time(), None);
             config::delete(&app.vault()).unwrap();
         }
     }

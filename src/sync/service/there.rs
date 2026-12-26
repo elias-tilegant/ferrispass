@@ -44,6 +44,7 @@ pub fn tie_to_a_file_there(
         tenant,
         remote_bookmark,
         uploaded_local_revision: _,
+        last_exchange: _,
         only_mine: _,
     } = found.clone();
     let tied = SyncConfig {
@@ -61,6 +62,7 @@ pub fn tie_to_a_file_there(
         tenant,
         remote_bookmark,
         uploaded_local_revision: Some(String::new()),
+        last_exchange: LastExchange::default(),
         only_mine: false,
     };
     let written = lock::held(lock::INTERACTIVE, || {
