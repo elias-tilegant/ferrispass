@@ -83,10 +83,11 @@ impl AppState {
                 Some(wait) if vault.active => {
                     needs = match wait {
                         Wait::SignIn | Wait::Cost => SyncNeeds::Settings,
-                        Wait::Window => SyncNeeds::Window,
+                        Wait::Answers | Wait::Save => SyncNeeds::Window,
                     };
-                    // It may only wait for a save that has gone through by now.
-                    if wait == Wait::Window {
+                    // The save may have gone through by now. Without the answers
+                    // a push would only meet the same questions again.
+                    if wait == Wait::Save {
                         ready.push(vault.path.to_path_buf());
                     }
                 }
@@ -115,7 +116,8 @@ impl AppState {
     fn waits_for(&self, vault: &UnlockedVault) -> Option<Wait> {
         match vault.status {
             SyncStatus::Reconnect { .. } => Some(Wait::SignIn),
-            SyncStatus::Waiting => Some(Wait::Window),
+            status if self.sync_waits_for_answers(vault.path, status) => Some(Wait::Answers),
+            SyncStatus::Waiting => Some(Wait::Save),
             // The cost comes first. Until it is allowed, nobody can look at
             // what the cloud copy has.
             SyncStatus::Question {
@@ -124,6 +126,14 @@ impl AppState {
             } => Some(Wait::Cost),
             _ => None,
         }
+    }
+
+    /// Whether the sync of the vault at `path`, which stands at `status`, goes
+    /// on only once somebody has answered, be it about the cloud copy or about
+    /// the file. A try that failed, as one without a network does, takes no
+    /// question away.
+    pub(super) fn sync_waits_for_answers(&self, path: &Path, status: &SyncStatus) -> bool {
+        matches!(status, SyncStatus::Waiting | SyncStatus::Failed(_)) && self.has_to_decide(path)
     }
 
     fn unlocked(&self) -> impl Iterator<Item = UnlockedVault<'_>> {
@@ -157,9 +167,10 @@ enum Wait {
     SignIn,
     /// The cloud copy takes longer to unlock than was ever allowed.
     Cost,
-    /// Something is to be decided in the main window, or the vault could not be
-    /// saved.
-    Window,
+    /// Something is to be decided in the main window.
+    Answers,
+    /// The vault could not be saved.
+    Save,
 }
 
 struct UnlockedVault<'a> {
@@ -243,6 +254,8 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::differences::made_up::MadeUp;
+    use crate::ui::vm::main::tests::differences::two_passwords;
     use gpui::TestAppContext;
 
     fn path(name: &str) -> PathBuf {
@@ -502,19 +515,49 @@ mod tests {
         });
     }
 
+    type Ask = fn(&mut AppState, &Path, &mut Context<AppState>);
+
+    fn asks_about_a_password(state: &mut AppState, path: &Path, cx: &mut Context<AppState>) {
+        let session = state.vault_session_id_for(path).expect("an unlocked vault");
+        let questions = MadeUp::new(vec![two_passwords()]);
+        state.make_up(OpenVaultId(session), questions);
+        state.wait_for_answers_for_test(path, cx);
+    }
+
+    fn asks_and_then_fails(state: &mut AppState, path: &Path, cx: &mut Context<AppState>) {
+        asks_about_a_password(state, path, cx);
+        state.apply_sync_status(path, SyncStatus::Failed("no network".into()), cx);
+    }
+
+    /// Without the answers a push would only meet the same questions again, and
+    /// without a network a vault that waits would be one that failed.
+    #[gpui::test]
+    fn a_vault_in_view_that_asks_something_is_not_pushed(cx: &mut TestAppContext) {
+        let asks: [Ask; 2] = [asks_about_a_password, asks_and_then_fails];
+        for ask in asks {
+            let state = cx.new(|_| AppState::default());
+            state.update(cx, |state, cx| {
+                open(state, "one");
+                state.sync_for_test(&path("one"), SyncStatus::Idle, cx);
+                ask(state, &path("one"), cx);
+                assert_eq!(state.sync_overview().trouble, Some(SyncTrouble::Waits));
+                assert_eq!(state.sync_every_vault_now(cx), SyncNeeds::Window);
+                assert!(!matches!(status_of(state, "one"), SyncStatus::Syncing));
+                assert!(state.has_to_decide(&path("one")));
+            });
+        }
+    }
+
     /// Nobody can answer for a vault that is not in view, so another push
     /// would only meet the same question again.
     #[gpui::test]
     fn a_parked_vault_with_a_question_waits_and_is_not_pushed(cx: &mut TestAppContext) {
-        type Ask = fn(&mut AppState, &Path, &mut Context<AppState>);
-        let questions: [Ask; 2] = [
+        let questions: [Ask; 3] = [
             AppState::wait_for_answers_for_test,
             AppState::ask_about_cost_for_test,
+            asks_and_then_fails,
         ];
-        let waits = |state: &AppState| {
-            let status = status_of(state, "one");
-            matches!(status, SyncStatus::Waiting | SyncStatus::Question { .. })
-        };
+        let waits = |state: &AppState| !matches!(status_of(state, "one"), SyncStatus::Syncing);
         for ask in questions {
             let state = cx.new(|_| AppState::default());
             state.update(cx, |state, cx| {

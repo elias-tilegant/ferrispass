@@ -164,9 +164,7 @@ impl AppState {
             SyncStatus::Disconnected | SyncStatus::Idle => SyncStage::Ready,
             SyncStatus::Synced { .. } => SyncStage::UpToDate,
             SyncStatus::Question { about, .. } => SyncStage::Question(*about),
-            // Held questions leave the status at that, also those about the
-            // file, which the sync waits for.
-            SyncStatus::Waiting if self.has_to_decide(target) => SyncStage::Conflict,
+            status if self.sync_waits_for_answers(target, status) => SyncStage::Conflict,
             SyncStatus::Waiting => SyncStage::Waiting,
             SyncStatus::Reconnect { .. } => SyncStage::SignInNeeded,
             SyncStatus::Failed(_) => {

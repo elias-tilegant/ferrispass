@@ -57,7 +57,7 @@ A check in the background never asks anything. If it meets a conflict, or a clou
 
 | What waits | "Sync now" |
 |---|---|
-| The vault in view has something to decide | brings the main window forward, where it waits under "Differences" |
+| The vault in view has something to decide | brings the main window forward, where it waits under "Differences", and does not sync. So it is after a try that failed, without a network for example: another one would only meet the same questions |
 | The vault in view needs a new sign-in, or its cloud copy takes longer to unlock | opens the sync settings, where both are answered, and does not sync |
 | A vault that is not in view waits for any of these | leaves that vault alone. The main window comes forward only if no other vault can sync |
 
@@ -101,7 +101,7 @@ The menu is built from `Facts`: how many vaults are unlocked, whether one syncs 
 | `the_item_never_has_a_title` | the button is given any text |
 | `the_menu_reads_from_top_to_bottom_in_both_languages`, `the_menu_gives_the_seconds_left_at_the_moment_it_opens` | a line or a row is missing, moves or gives an old time |
 | `sync_now_brings_a_waiting_question_forward`, `a_cost_question_in_view_leads_to_the_settings_and_stays` | a question that came up in the background is taken for a sync that can be tried again |
-| `a_parked_vault_with_a_question_waits_and_is_not_pushed` | a vault that is not in view is uploaded again only to meet the same question |
+| `a_vault_in_view_that_asks_something_is_not_pushed`, `a_parked_vault_with_a_question_waits_and_is_not_pushed` | a vault is uploaded again only to meet the same question, or one that waits for answers counts as failed |
 | `sync_now_restores_the_sign_in_of_a_parked_vault`, `sync_now_finds_out_that_a_parked_vault_never_synced` | "Sync now" is offered for a vault that is not in view and does nothing for it |
 | `what_is_wrong_with_the_sync_takes_the_place_of_its_time`, `a_failed_sync_is_told_and_leaves_the_last_time` | the menu gives a time while a change has not reached the cloud |
 | `no_name_from_a_vault_reaches_the_item_or_its_menu` | a marker shows up |
@@ -124,7 +124,7 @@ These rules were taken out one at a time, and each time a test failed:
 | Offer "Sync now" where nothing syncs, or enable it while locked | `a_vault_without_sync_and_an_empty_clipboard_leave_nothing_behind`, `the_lines_follow_the_vaults` |
 | Give the newest of several sync times, or keep quiet about the sync of a parked vault | `the_overview_gives_the_time_that_holds_for_every_vault`, `observers_hear_about_a_parked_vault_too` |
 | Make all steps equally high | `every_step_of_the_level_fills_the_shell_further` |
-| Take a put-off conflict, or a question about the unlock cost, for a sync that failed | `sync_now_brings_a_waiting_question_forward` and the three tests on a waiting question in `sync_all.rs` |
+| Take a put-off conflict, or a question about the unlock cost, for a sync that failed | `sync_now_brings_a_waiting_question_forward` and the tests on a waiting question in `sync_all.rs` |
 | Restore the sign-in of the vault in view only | `sync_now_restores_the_sign_in_of_a_parked_vault` |
 | Go on offering "Sync now" for a vault that turned out to have no sync set up | `sync_now_finds_out_that_a_parked_vault_never_synced` |
 
