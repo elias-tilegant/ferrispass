@@ -125,7 +125,7 @@ fn press(cx: &mut TestAppContext, key: &str) {
     let own = handle(cx);
     cx.simulate_keystrokes(own, key);
     if is_open(cx) {
-        let keystroke = Keystroke::parse(key).expect("a key");
+        let keystroke = Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key");
         see(cx).simulate_event(KeyUpEvent { keystroke });
     }
     cx.run_until_parked();
@@ -144,7 +144,7 @@ fn row(cx: &mut TestAppContext) -> Option<usize> {
 fn wheel(cx: &mut TestAppContext, by: f32) {
     let mut own = see(cx);
     let page = own.debug_bounds("fp-about-page").expect("the page");
-    own.simulate_event(gpui::ScrollWheelEvent {
+    own.simulate_event(gpui::ScrollEvent {
         position: page.center(),
         delta: gpui::ScrollDelta::Pixels(at(px(0.), px(by))),
         ..Default::default()
@@ -347,7 +347,7 @@ fn an_escape_that_is_held_down_goes_back_once(cx: &mut TestAppContext) {
     press(cx, "escape");
     assert_eq!(page(cx), Page::Licenses);
     let again = KeyDownEvent {
-        keystroke: Keystroke::parse("escape").expect("a key"),
+        keystroke: Keystroke::parse_with_os("escape", gpui::OperatingSystem::Mac).expect("a key"),
         is_held: true,
         prefer_character_input: false,
     };
@@ -451,7 +451,7 @@ fn a_library_opens(cx: &mut TestAppContext) {
     go(cx, &[3, 3]);
     press(cx, "down");
     let held = KeyDownEvent {
-        keystroke: Keystroke::parse("enter").expect("a key"),
+        keystroke: Keystroke::parse_with_os("enter", gpui::OperatingSystem::Mac).expect("a key"),
         is_held: true,
         prefer_character_input: false,
     };

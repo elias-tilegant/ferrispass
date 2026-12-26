@@ -1393,11 +1393,13 @@ mod tests {
                 .into_iter()
                 .filter(|quad| near(quad.bounds.map(|value| px(value.0 / scale)), keycap))
                 .collect();
-            let fills = quads
+            // GPUI paints a surface with an edge as several quads.
+            let mut fills: Vec<_> = quads
                 .iter()
                 .filter(|quad| !quad.background.is_transparent())
                 .filter_map(|quad| quad.background.as_solid())
                 .collect();
+            fills.dedup();
             let edges = quads
                 .iter()
                 .map(|quad| quad.border_color)

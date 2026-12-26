@@ -374,7 +374,8 @@ impl Lock {
     fn key(&self, cx: &mut TestAppContext, key: &str) {
         cx.simulate_keystrokes(self.handle(), key);
         self.view(cx).simulate_event(gpui::KeyUpEvent {
-            keystroke: gpui::Keystroke::parse(key).expect("a key"),
+            keystroke: gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac)
+                .expect("a key"),
         });
         cx.run_until_parked();
     }
@@ -517,7 +518,8 @@ fn return_on_a_button_with_the_focus_presses_that_button(cx: &mut TestAppContext
     cx.simulate_keystrokes(lock.handle(), "tab");
     cx.simulate_keystrokes(lock.handle(), "enter");
     lock.view(cx).simulate_event(gpui::KeyUpEvent {
-        keystroke: gpui::Keystroke::parse("enter").expect("a key"),
+        keystroke: gpui::Keystroke::parse_with_os("enter", gpui::OperatingSystem::Mac)
+            .expect("a key"),
     });
     cx.run_until_parked();
     assert!(lock.is_open(cx), "the focused button is Touch ID");
@@ -688,6 +690,8 @@ fn a_wrong_password_shakes_the_field_once_and_the_third_adds_a_hint(cx: &mut Tes
         assert!(places.iter().any(|x| *x < -2.0), "and back: {places:?}");
         assert_eq!(places[11], 0.0, "it rests: {places:?}");
         assert!(asked[..11].iter().all(|asked| *asked > 0), "{asked:?}");
+        // The input still tells macOS where the last move has left its caret.
+        lock.next_frame(cx, Duration::from_millis(27));
         assert_eq!(
             lock.next_frame(cx, Duration::from_millis(27)),
             0,
@@ -742,6 +746,8 @@ fn with_reduce_motion_a_wrong_password_is_text_alone(cx: &mut TestAppContext) {
     );
     assert!(cx.read(|cx| lock.shell.read(cx).visit.shake.is_none()));
     let place = lock.bounds(cx, "fp-capsule-field");
+    // The input tells macOS where its caret is.
+    lock.next_frame(cx, Duration::from_millis(27));
     for _ in 0..12 {
         assert_eq!(lock.next_frame(cx, Duration::from_millis(27)), 0);
         assert_eq!(lock.bounds(cx, "fp-capsule-field"), place);
@@ -2345,6 +2351,10 @@ mod places {
                     .keyfile_input
                     .update(cx, |input, cx| input.focus(window, cx));
             });
+            cx.run_until_parked();
+            // The content scrolls with the frame after the one the focus asked for.
+            lock.next_frame(cx, Duration::from_millis(27));
+            lock.in_window(cx, |_, window, _| window.refresh());
             cx.run_until_parked();
             assert!(below(cx) <= 0.0, "cut at the edge: {}", below(cx));
         });

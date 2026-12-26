@@ -28,12 +28,7 @@ fn the_app_reads_every_library_of_the_list() {
     let names: Vec<_> = list.all().iter().map(|one| one.name.as_str()).collect();
     assert_eq!(names.len(), written, "one of them has no text");
 
-    for there in [
-        "rust-argon2",
-        "gpui-pre",
-        "keepass",
-        "Rust standard library",
-    ] {
+    for there in ["rust-argon2", "gpui", "keepass", "Rust standard library"] {
         assert!(names.contains(&there), "{there}");
     }
     // What the tests need, a macro and the app itself.

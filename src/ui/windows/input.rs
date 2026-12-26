@@ -8,7 +8,7 @@
 
 use gpui::{
     App, Context, DispatchPhase, InputEvent as _, IntoElement, MouseDownEvent, MouseMoveEvent,
-    ScrollWheelEvent, Styled as _, Subscription, Window, canvas,
+    ScrollEvent, Styled as _, Subscription, Window, canvas,
 };
 
 use crate::app::services::activity::{self, ActivitySource};
@@ -76,7 +76,7 @@ pub fn pointer_activity() -> impl IntoElement {
                     note(Input::Pointer, cx);
                 }
             });
-            window.on_mouse_event(|_: &ScrollWheelEvent, phase, _, cx| {
+            window.on_mouse_event(|_: &ScrollEvent, phase, _, cx| {
                 if phase == DispatchPhase::Capture {
                     note(Input::Pointer, cx);
                 }

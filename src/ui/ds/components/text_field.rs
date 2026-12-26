@@ -488,20 +488,43 @@ mod tests {
 
     #[gpui::test]
     fn text_field_has_its_own_name_not_the_placeholder(cx: &mut TestAppContext) {
-        let names = probe::in_frame(cx, |window, cx| {
-            let state =
-                cx.new(|cx| InputState::new(window, cx).placeholder(text("name@example.com")));
-            let field = TextField::new("user", &state, text("User name"));
-            let (role, ours) = probe::node(RenderOnce::render(field.input(cx), window, cx));
-            // What the Kit does without a name of its own.
-            let (_, kit) = probe::node(RenderOnce::render(Input::new(&state), window, cx));
-            (
-                role,
-                ours.label().map(str::to_string),
-                ours.placeholder().map(str::to_string),
-                kit.label().map(str::to_string),
-            )
+        // The Kit wraps its input, so its node is read from the drawn tree.
+        let states: Rc<RefCell<Option<[Entity<InputState>; 2]>>> = Rc::default();
+        let cx = probe::window(cx, move |window, cx| {
+            let mut states = states.borrow_mut();
+            let [ours, kit] = states
+                .get_or_insert_with(|| {
+                    [(); 2].map(|()| {
+                        cx.new(|cx| {
+                            InputState::new(window, cx).placeholder(text("name@example.com"))
+                        })
+                    })
+                })
+                .clone();
+            div()
+                .child(TextField::new("user", &ours, text("User name")))
+                // What the Kit does without a name of its own.
+                .child(Input::new(&kit))
+                .into_any_element()
         });
+        let fields: Vec<_> = cx
+            .update(|window, _| gpui_base::test_support::snapshots(window))
+            .into_iter()
+            .filter(|node| node.role() == Some(Role::TextInput))
+            .collect();
+        assert_eq!(fields.len(), 2);
+        let named = |ours: bool| {
+            let mut found = fields.iter();
+            found.find(|field| (field.label() == Some("User name")) == ours)
+        };
+        let ours = named(true).expect("a field with a name of its own");
+        let kit = named(false).expect("a field with the Kit's name");
+        let names = (
+            ours.role(),
+            ours.label().map(str::to_string),
+            ours.placeholder().map(str::to_string),
+            kit.label().map(str::to_string),
+        );
         let (role, name, placeholder, kit_name) = names;
         assert_eq!(role, Some(Role::TextInput));
         assert_eq!(name.as_deref(), Some("User name"));

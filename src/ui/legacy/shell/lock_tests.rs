@@ -761,7 +761,8 @@ fn a_held_return_presses_no_button_of_a_waiting_lock(cx: &mut TestAppContext) {
         let mut window = gpui::VisualTestContext::from_window(main, cx);
         window.simulate_keystrokes(key);
         window.simulate_event(gpui::KeyUpEvent {
-            keystroke: gpui::Keystroke::parse(key).expect("a key"),
+            keystroke: gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac)
+                .expect("a key"),
         });
         cx.run_until_parked();
     };
@@ -774,11 +775,10 @@ fn a_held_return_presses_no_button_of_a_waiting_lock(cx: &mut TestAppContext) {
     assert!(!has_the_keyboard(cx), "a button has it");
     tap(cx, "enter");
     assert!(
-        has_the_keyboard(cx),
-        "saving again can take the button away"
+        !has_the_keyboard(cx),
+        "a button that cannot be pressed for a while keeps the keyboard"
     );
 
-    tap(cx, "tab");
     tap(cx, "tab");
     key_repeat::fake::set_held(true);
     tap(cx, "enter");

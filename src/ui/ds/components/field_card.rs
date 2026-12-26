@@ -1101,7 +1101,8 @@ mod tests {
             assert!(cx.debug_bounds("fp-focus-ring").is_some(), "{card}: Tab");
             // A key press is a key down and a key up, which makes the click.
             for (key, copied) in [("enter", 6), ("space", 7)] {
-                let keystroke = Keystroke::parse(key).expect("a key");
+                let keystroke =
+                    Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key");
                 cx.simulate_event(gpui::KeyDownEvent {
                     keystroke: keystroke.clone(),
                     is_held: false,

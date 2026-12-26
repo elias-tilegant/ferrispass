@@ -19,14 +19,14 @@
 use std::path::PathBuf;
 
 use ferrispass::app::actions::{self, APP_CONTEXT, CopyPassword, CopyUsername, FocusSearch};
+use ferrispass::app::settings::{TextSize, ThemeChoice};
+use ferrispass::ui::ds;
+use ferrispass::ui::ds::components::TextField;
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, TestAppContext, Window, WindowHandle, div,
 };
-use gpui_component::{
-    Root,
-    input::{Input, InputState},
-};
+use gpui_component::{Root, input::InputState};
 
 const SNAPSHOT: &str = "tests/snapshots/keymap.txt";
 
@@ -55,7 +55,7 @@ fn binding_lines(cx: &mut TestAppContext) -> Vec<String> {
                 let keys = binding
                     .keystrokes()
                     .iter()
-                    .map(|keystroke| keystroke.unparse())
+                    .map(|keystroke| keystroke.unparse(gpui::OperatingSystem::Mac))
                     .collect::<Vec<_>>()
                     .join(" ");
                 let context = binding
@@ -135,13 +135,14 @@ impl Render for Shell {
                 shell.focus_search_calls += 1;
             }))
             .size_full()
-            .child(Input::new(&self.field))
+            .child(TextField::new("field", &self.field, "Name"))
     }
 }
 
 fn open_shell(cx: &mut TestAppContext) -> (WindowHandle<Root>, Entity<Shell>) {
     cx.update(|cx| {
         gpui_component::init(cx);
+        ds::init(ThemeChoice::Light, TextSize::Standard, cx);
         actions::init(cx);
     });
     let mut shell = None;
@@ -201,7 +202,8 @@ fn cmd_c_copies_the_user_name_from_the_list_but_not_from_a_text_field(cx: &mut T
         .unwrap();
     cx.run_until_parked();
     // Without a selection the field has nothing to copy, and still keeps the
-    // gesture: it must not fall through to the entry.
+    // gesture: it must not fall through to the entry. The input of the Kit
+    // passes it on since 1.0, so the text field of the app stops it.
     cx.simulate_keystrokes(window.into(), "cmd-c");
     assert_eq!(
         copies(cx),

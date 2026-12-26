@@ -179,6 +179,50 @@ fn what_nobody_touched_stays_as_it_is(cx: &mut TestAppContext) {
     }
 }
 
+/// A value with a tab or a break in it, and somebody types behind it.
+#[gpui::test]
+fn a_letter_puts_no_words_together(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Odd\tone")
+                .login("Maria\tVogt", "pw")
+                .url("https://box.example/a\nb")
+                .field("Tab", "x\ty")
+                .field("Break", "x\u{2028}y")
+                .add(root);
+        }),
+    );
+    let key = app.state.read_with(cx, |state, _| {
+        let vault = state.open_vault().expect("an open vault");
+        EntryKey::new(vault.id().session(), &vault.snapshot().live_entries()[0].id)
+    });
+    app.with(cx, |view, window, cx| view.pick(&key, window, cx));
+    app.with(cx, |view, window, cx| {
+        view.edit_shown(Begin::Name, window, cx)
+    });
+    let [tab, line_end] = app.form(cx, |form| {
+        ["Tab", "Break"].map(|name| {
+            let own = form.own.iter().find(|own| own.name == name);
+            Key::OwnValue(own.expect("the field").number)
+        })
+    });
+    let wanted = [
+        (Key::from(EntryField::Title), "Odd one7"),
+        (EntryField::Username.into(), "Maria Vogt7"),
+        (EntryField::Url.into(), "https://box.example/ab7"),
+        (tab, "x\ty7"),
+        (line_end, "x\u{2028}y7"),
+    ];
+    for (number, (key, wanted)) in wanted.into_iter().enumerate() {
+        app.go(cx, key.clone());
+        app.keys(cx, "cmd-down");
+        app.typed(cx, "7");
+        let is = app.form(cx, |form| form.text(&key).to_string());
+        assert!(is == wanted, "{number}");
+    }
+}
+
 /// Letters that are typed and taken away again leave the value as it was, down
 /// to what the input does not show.
 #[gpui::test]

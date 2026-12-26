@@ -44,10 +44,10 @@ impl App {
 
     /// Turns the wheel over `at`, down with a positive number.
     fn wheel(&self, cx: &mut TestAppContext, at: Point<Pixels>, by: f32) {
-        self.see(cx).simulate_event(ScrollWheelEvent {
+        self.see(cx).simulate_event(ScrollEvent {
             position: at,
             delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
-            ..ScrollWheelEvent::default()
+            ..ScrollEvent::default()
         });
         cx.run_until_parked();
     }

@@ -340,7 +340,8 @@ fn a_held_backspace_leaves_the_way_back(cx: &mut TestAppContext) {
     // As the keyboard sends it before the next frame is drawn.
     app.window
         .update(cx, |_, window, cx| {
-            let backspace = Keystroke::parse("backspace").expect("a key");
+            let backspace =
+                Keystroke::parse_with_os("backspace", gpui::OperatingSystem::Mac).expect("a key");
             for _ in 0..5 {
                 window.dispatch_keystroke(backspace.clone(), cx);
             }

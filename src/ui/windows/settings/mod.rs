@@ -72,6 +72,7 @@ use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
 use crate::ui::ds::typography::u;
 pub use crate::ui::vm::settings::Page;
 use crate::ui::vm::settings::{self as vm, Choice, Note, Tone, touch_id, vault as vault_vm};
+use crate::ui::windows::in_turn::in_turn;
 use crate::ui::windows::main::{buttons_at, moves_the_window, titlebar};
 use crate::ui::windows::name::WindowName;
 use crate::ui::windows::{connect, input, start};
@@ -115,33 +116,17 @@ pub(crate) fn vault_in_front(state: &AppState) -> Option<Place> {
 /// happens a moment later: this is asked for from inside the main window, by
 /// a key or in its menu, and that is not free then.
 pub fn open(place: Option<Place>, cx: &mut App) {
-    cx.defer(move |cx| {
-        if let Some(open) = cx.try_global::<SettingsWindow>() {
-            let (handle, view) = (open.handle, open.view.clone());
-            let came = handle.update(cx, |_, window, cx| {
-                if let Some(place) = &place {
-                    let _ = view.update(cx, |view, cx| view.go_to(place.clone(), window, cx));
-                }
-                window.activate_window();
-            });
-            if came.is_ok() {
-                cx.activate(true);
-                return;
-            }
+    in_turn(cx, async move |cx| {
+        if cx.update(|cx| comes_to_the_front(place.as_ref(), cx)) {
+            return;
         }
         let place = place.unwrap_or(Place::App(Page::General));
-        let Some(state) = crate::app::with_shared_state(cx, |_, cx| cx.entity()) else {
+        let state = cx.update(|cx| crate::app::with_shared_state(cx, |_, cx| cx.entity()));
+        let Some(state) = state else {
             return;
         };
-        let text_size = cx.ds().text_size;
-        let size = size_for(text_size, room(cx.primary_display()));
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(size, cx)),
-            titlebar: Some(titlebar(title(), text_size)),
-            is_resizable: false,
-            ..WindowOptions::default()
-        };
-        let opened = cx.open_window(options, |window, cx| {
+        let options = cx.update(|cx| options(cx));
+        let opened = cx.open_window(options, move |window, cx| {
             // The red button. ⌘W comes through `close_in_front`.
             window.on_window_should_close(cx, |window, cx| {
                 let_go(window, cx);
@@ -154,11 +139,41 @@ pub fn open(place: Option<Place>, cx: &mut App) {
             });
             cx.new(|cx| Root::new(view, window, cx).bg(cx.theme().background))
         });
-        if let Ok(opened) = opened {
-            let _ = opened.update(cx, |_, window, _| window.activate_window());
-            cx.activate(true);
+        match opened.await {
+            Ok(_) => {
+                cx.update(|cx| comes_to_the_front(None, cx));
+            }
+            Err(error) => crate::app::did_not_open(&error),
         }
     });
+}
+
+fn comes_to_the_front(place: Option<&Place>, cx: &mut App) -> bool {
+    let Some(open) = cx.try_global::<SettingsWindow>() else {
+        return false;
+    };
+    let (handle, view) = (open.handle, open.view.clone());
+    let came = handle.update(cx, |_, window, cx| {
+        if let Some(place) = place {
+            let _ = view.update(cx, |view, cx| view.go_to(place.clone(), window, cx));
+        }
+        window.activate_window();
+    });
+    if came.is_ok() {
+        cx.activate(true);
+    }
+    came.is_ok()
+}
+
+fn options(cx: &App) -> WindowOptions {
+    let text_size = cx.ds().text_size;
+    let size = size_for(text_size, room(cx.primary_display()));
+    WindowOptions {
+        window_bounds: Some(WindowBounds::centered(None, size, cx)),
+        titlebar: Some(titlebar(title(), text_size)),
+        is_resizable: false,
+        ..WindowOptions::default()
+    }
 }
 
 /// What the window is called, which macOS shows in the menu "Window".

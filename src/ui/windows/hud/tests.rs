@@ -353,6 +353,11 @@ fn the_settings_come_to_the_front(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|cx| cx.active_window()), Some(settings));
 }
 
+fn view_heard(cx: &App) -> SharedString {
+    let shown = cx.global::<Display>().shown.as_ref().expect("the display");
+    shown.view.upgrade().expect("it").read(cx).heard.clone()
+}
+
 fn put_in_front(cx: &mut TestAppContext, window: Option<AnyWindowHandle>) {
     match window {
         Some(window) => {
@@ -379,12 +384,7 @@ fn a_countdown_is_where_somebody_looks(cx: &mut TestAppContext) {
     wait(cx, TICK);
     assert_eq!(said(cx), Some(Said::Starts(3)));
     let first = window(cx);
-    let heard = |cx: &mut TestAppContext| {
-        cx.update(|cx| {
-            let shown = cx.global::<Display>().shown.as_ref().expect("the display");
-            shown.view.upgrade().expect("it").read(cx).heard.clone()
-        })
-    };
+    let heard = |cx: &mut TestAppContext| cx.update(|cx| view_heard(cx));
     let words = heard(cx);
     wait(cx, Duration::from_secs(1));
     assert_eq!(said(cx), Some(Said::Starts(2)));
@@ -397,6 +397,66 @@ fn a_countdown_is_where_somebody_looks(cx: &mut TestAppContext) {
     put_in_front(cx, None);
     wait(cx, Duration::from_secs(1));
     assert_eq!(said(cx), None, "the time is up");
+}
+
+/// A busy Mac, where it takes longer to make a window than to the next look at
+/// the time. The display that is on its way is not called off for the next
+/// second: it comes, once.
+#[gpui::test]
+fn a_countdown_waits_for_a_display_that_comes_late(cx: &mut TestAppContext) {
+    start(cx);
+    let dispatcher = cx.dispatcher.clone();
+    let _slow = cx.update(|cx| {
+        cx.observe_new::<HudView>(move |_, _, _| {
+            dispatcher.scheduler().clock().advance(TICK + TICK / 2);
+            // The next look is due before the window is there.
+            while dispatcher.tick(true) {}
+        })
+    });
+    let token = CancellationToken::new();
+    cx.update(|cx| count_down(Duration::from_secs(3), token.clone(), cx));
+    wait(cx, TICK);
+    assert_eq!(said(cx), Some(Said::Starts(3)));
+    assert_eq!(floating::fake::take_shown().len(), 1);
+    assert_eq!(cx.update(|cx| cx.windows()), [window(cx)]);
+    token.cancel();
+    wait(cx, TICK);
+    assert!(cx.update(|cx| cx.windows()).is_empty());
+}
+
+/// Another window that opens first holds the display up. By then the seconds
+/// are fewer, or the typing has failed: that is what it says, once.
+#[gpui::test]
+fn a_display_that_is_held_up_says_the_newest(cx: &mut TestAppContext) {
+    start(cx);
+    let second = Duration::from_secs(1);
+    let hold_up = |cx: &mut TestAppContext, lasts: Duration| {
+        cx.update(|cx| {
+            in_turn(cx, async move |cx| {
+                cx.background_executor().timer(lasts).await;
+            });
+        });
+    };
+    let lasts = second * 3;
+    hold_up(cx, second + TICK / 2);
+    cx.update(|cx| count_down(lasts, CancellationToken::new(), cx));
+    wait(cx, second);
+    assert_eq!(said(cx), None);
+    wait(cx, TICK);
+    assert_eq!(said(cx), Some(Said::Starts(2)));
+    assert_eq!(cx.update(|cx| view_heard(cx)), Said::Starts(2).whole());
+    assert_eq!(floating::fake::take_shown().len(), 1);
+
+    hold_up(cx, second * 4);
+    cx.update(|cx| count_down(lasts, CancellationToken::new(), cx));
+    wait(cx, lasts);
+    assert_eq!(said(cx), None);
+    told(cx, NONE_FITS);
+    assert_eq!(said(cx), None);
+    wait(cx, second);
+    assert_eq!(said(cx), Some(NONE_FITS));
+    assert_eq!(floating::fake::take_shown().len(), 1);
+    assert_eq!(cx.update(|cx| cx.windows()), [window(cx)]);
 }
 
 /// The last instant is still a second, and never "in 0 seconds".

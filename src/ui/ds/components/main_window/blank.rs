@@ -423,14 +423,6 @@ struct InTheMiddle {
     words: AnyElement,
 }
 
-impl IntoElement for InTheMiddle {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for InTheMiddle {
     type RequestLayoutState = ();
     type PrepaintState = ();

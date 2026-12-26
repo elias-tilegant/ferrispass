@@ -14,8 +14,8 @@
 //! a letter is shown as the capital printed on the key.
 
 use gpui::{
-    App, InteractiveElement as _, IntoElement, Keystroke, ParentElement as _, RenderOnce,
-    SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    App, InteractiveElement as _, IntoElement, Keystroke, OperatingSystem, ParentElement as _,
+    RenderOnce, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::ui::ds::ActiveTokens as _;
@@ -92,13 +92,15 @@ impl RenderOnce for Keycap {
 /// the code: loud in a debug build, left out in a release build.
 pub(in crate::ui::ds) fn parse_keys(keys: &str) -> Vec<Keystroke> {
     keys.split_whitespace()
-        .filter_map(|source| match Keystroke::parse(source) {
-            Ok(keystroke) => Some(keystroke),
-            Err(error) => {
-                debug_assert!(false, "not a key string: {error}");
-                None
-            }
-        })
+        .filter_map(
+            |source| match Keystroke::parse_with_os(source, OperatingSystem::Mac) {
+                Ok(keystroke) => Some(keystroke),
+                Err(error) => {
+                    debug_assert!(false, "not a key string: {error}");
+                    None
+                }
+            },
+        )
         .collect()
 }
 
@@ -174,7 +176,9 @@ mod tests {
     use super::*;
 
     fn cap(source: &str) -> String {
-        keycap_text(&Keystroke::parse(source).expect("a key string"))
+        keycap_text(
+            &Keystroke::parse_with_os(source, gpui::OperatingSystem::Mac).expect("a key string"),
+        )
     }
 
     #[test]
@@ -183,7 +187,10 @@ mod tests {
         assert_eq!(cap("shift-cmd-c"), "⇧⌘C");
         assert_eq!(cap("ctrl-cmd-q"), "⌃⌘Q");
         assert_eq!(cap("alt-shift-enter"), "⌥⇧⏎");
-        let keycap = Keycap::new(&Keystroke::parse("cmd-alt-c").expect("a key string"));
+        let keycap = Keycap::new(
+            &Keystroke::parse_with_os("cmd-alt-c", gpui::OperatingSystem::Mac)
+                .expect("a key string"),
+        );
         assert_eq!(keycap.text(), "⌥⌘C");
     }
 

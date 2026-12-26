@@ -468,7 +468,7 @@ mod tests {
     }
 
     fn key(source: &str) -> Keystroke {
-        Keystroke::parse(source).expect("a key")
+        Keystroke::parse_with_os(source, gpui::OperatingSystem::Mac).expect("a key")
     }
 
     /// The rows are the table's: every command the panel offers for the
@@ -775,7 +775,7 @@ mod tests {
             // The wheel takes it away. The arrow that is already at the end
             // brings it back.
             let away = if press == "down" { 2000. } else { -2000. };
-            cx.simulate_event(gpui::ScrollWheelEvent {
+            cx.simulate_event(gpui::ScrollEvent {
                 position: list.center(),
                 delta: gpui::ScrollDelta::Pixels(point(px(0.), px(away))),
                 ..Default::default()

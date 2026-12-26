@@ -1,7 +1,7 @@
 //! What does not fit: the page goes where the keyboard is and where the news
 //! are, and a long password can be read to the end.
 
-use gpui::{Bounds, Pixels, ScrollDelta, ScrollWheelEvent, point};
+use gpui::{Bounds, Pixels, ScrollDelta, ScrollEvent, point};
 
 use super::*;
 
@@ -26,7 +26,7 @@ fn is_in_view(cx: &mut VisualTestContext, what: &'static str) -> bool {
 fn scroll(cx: &mut VisualTestContext, by: f32) {
     let position = bounds(cx, "fp-start-middle").center();
     let delta = ScrollDelta::Pixels(point(px(0.), px(by)));
-    cx.simulate_event(ScrollWheelEvent {
+    cx.simulate_event(ScrollEvent {
         position,
         delta,
         ..Default::default()
@@ -263,7 +263,7 @@ fn a_long_password_stays_below_the_bar(cx: &mut TestAppContext) {
                 letters <= 200,
                 "{letters} at {width}"
             );
-            cx.simulate_event(ScrollWheelEvent {
+            cx.simulate_event(ScrollEvent {
                 position: own.center(),
                 delta: ScrollDelta::Pixels(point(px(0.), px(-2000.))),
                 ..Default::default()

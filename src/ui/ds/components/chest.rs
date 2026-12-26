@@ -448,7 +448,7 @@ mod tests {
         assert_eq!(clicks.get(), 1);
         cx.simulate_keystrokes("space");
         cx.simulate_event(gpui::KeyUpEvent {
-            keystroke: gpui::Keystroke::parse("space").unwrap(),
+            keystroke: gpui::Keystroke::parse_with_os("space", gpui::OperatingSystem::Mac).unwrap(),
         });
         assert_eq!(clicks.get(), 2, "Space presses it as well");
     }

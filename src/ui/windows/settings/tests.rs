@@ -931,6 +931,40 @@ fn a_locked_vault_is_unlocked_in_the_main_window(cx: &mut TestAppContext) {
     assert_eq!(asks, Some(path("Work")));
 }
 
+/// The window can be asked for with the vault open and be there after a lock.
+/// Then its page says no more than that of any locked vault.
+#[gpui::test]
+fn a_lock_on_the_way_leaves_the_page_of_a_locked_vault(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let lock = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let reason = crate::app::services::lock::LockReason::Idle;
+            crate::app::services::lock::lock_all(reason, cx);
+        });
+    };
+    let close = |cx: &mut TestAppContext| {
+        assert!(cx.update(close_in_front));
+        cx.run_until_parked();
+    };
+    // More turns than it takes until the window is there.
+    for (turns, name) in ["A", "B", "C", "D", "E", "F"].into_iter().enumerate() {
+        app.unlock(cx, name);
+        cx.update(|cx| super::open(Some(vault(name)), cx));
+        for _ in 0..turns {
+            cx.executor().tick();
+        }
+        lock(cx);
+        cx.run_until_parked();
+        assert!(!app.is_unlocked(cx, name));
+        assert_eq!(shows(cx), vault(name));
+        let on_the_way = said(cx);
+        close(cx);
+        app.open(cx, vault(name));
+        assert!(said(cx) == on_the_way, "locked {turns} turns later");
+        close(cx);
+    }
+}
+
 /// The red button of the main window works while that lies behind the settings,
 /// and ⌘Q comes from there. The entry goes at the second try, so the first one
 /// brings its warning to the front.

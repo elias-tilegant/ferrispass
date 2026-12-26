@@ -851,7 +851,9 @@ mod tests {
     }
 
     fn key(key: &str) -> Keystroke {
-        Keystroke::parse(key).expect("a key").with_simulated_ime()
+        Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac)
+            .expect("a key")
+            .with_simulated_ime()
     }
 
     /// What is asked for in an open list: the mark, a row, and to close.

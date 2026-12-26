@@ -7,8 +7,8 @@
 //! GPUI has no word for live on a `div`, so [`Announced`] writes it.
 
 use gpui::{
-    App, Bounds, Div, Element, ElementId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, Pixels, Role, SharedString, Stateful, StatefulInteractiveElement as _, Window,
+    App, Bounds, Div, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId, Pixels,
+    Role, SharedString, Stateful, StatefulInteractiveElement as _, Window,
     accesskit::{self, Live},
 };
 
@@ -76,14 +76,6 @@ pub struct Announced {
 impl Announced {
     pub(super) fn line(&mut self) -> &mut Stateful<Div> {
         &mut self.line
-    }
-}
-
-impl IntoElement for Announced {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
     }
 }
 

@@ -516,9 +516,9 @@ pub(crate) mod probe {
             "nothing has focus yet"
         );
         let unfocused = edges(cx);
-        // With nothing focused yet, a key press reaches no handler, so the
-        // first tab stop is taken directly after it, as Tab would.
-        cx.simulate_keystrokes("tab");
+        // A key that is no Tab moves nothing while nothing has focus. Tab
+        // does: the Kit's root takes it to the first tab stop.
+        cx.simulate_keystrokes("a");
         cx.update(|window, cx| {
             assert!(window.last_input_was_keyboard());
             assert!(window.focused(cx).is_none(), "a key press takes no focus");
@@ -529,7 +529,7 @@ pub(crate) mod probe {
             None,
             "a key press shows no ring while no control has focus"
         );
-        cx.update(|window, cx| window.focus_next(cx));
+        cx.simulate_keystrokes("tab");
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let bounds = cx.debug_bounds(control).expect("the control");
         let ring = cx.debug_bounds("fp-focus-ring").expect("a ring after Tab");

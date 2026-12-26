@@ -1013,7 +1013,7 @@ mod tests {
                         .child(column)
                         .into_any_element()
                 });
-                cx.simulate_event(gpui::ScrollWheelEvent {
+                cx.simulate_event(gpui::ScrollEvent {
                     position: gpui::point(px(100.), px(250.)),
                     delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-100.))),
                     ..Default::default()

@@ -348,7 +348,8 @@ fn a_held_escape_leaves_the_refusal_there(cx: &mut TestAppContext) {
     });
     for held in [false, true, true] {
         see(cx).simulate_event(KeyDownEvent {
-            keystroke: Keystroke::parse("escape").expect("a key"),
+            keystroke: Keystroke::parse_with_os("escape", gpui::OperatingSystem::Mac)
+                .expect("a key"),
             is_held: held,
             prefer_character_input: false,
         });

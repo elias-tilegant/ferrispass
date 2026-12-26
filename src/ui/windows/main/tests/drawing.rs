@@ -122,6 +122,27 @@ fn builds(app: &App, cx: &mut TestAppContext) -> crate::ui::vm::main::Builds {
     app.view.read_with(cx, |view, _| view.vm.builds())
 }
 
+/// FerrisPass is open all day. While nobody touches it and no code runs out,
+/// it draws nothing and asks the display for no frame.
+#[gpui::test]
+fn at_rest_nothing_is_drawn(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.lock_screen_is_gone(cx);
+    for (title, code) in [("Mailbox", false), ("NHP 100", true)] {
+        app.pick(cx, title);
+        app.pass(cx, Duration::from_secs(5));
+        let (before, builds) = (app.drawn(cx), builds(&app, cx));
+        let mut asked = 0;
+        for _ in 0..300 {
+            app.wait(cx, Duration::from_millis(100));
+            asked += app.with(cx, |_, window, cx| window.simulate_next_frame(cx));
+        }
+        assert!((app.drawn(cx) != before) == code, "{title}");
+        assert_eq!(self::builds(&app, cx), builds, "{title}");
+        assert_eq!(asked, 0, "{title}");
+    }
+}
+
 #[gpui::test]
 fn a_countdown_draws_no_row_and_no_place(cx: &mut TestAppContext) {
     ticks_draw_no_row(cx, consultant(), "NHQ 100", true);

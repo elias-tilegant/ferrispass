@@ -121,7 +121,8 @@ impl Bench {
     fn key(&self, key: &str, cx: &mut TestAppContext) {
         cx.simulate_keystrokes(self.main, key);
         VisualTestContext::from_window(self.main, cx).simulate_event(gpui::KeyUpEvent {
-            keystroke: gpui::Keystroke::parse(key).expect("a key"),
+            keystroke: gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac)
+                .expect("a key"),
         });
         cx.run_until_parked();
     }

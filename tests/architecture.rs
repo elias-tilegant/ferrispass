@@ -1416,6 +1416,65 @@ fn nothing_brings_up_a_toast() {
     assert!(found.is_empty(), "a toast comes up at {found:?}");
 }
 
+/// GPUI answers with an error to whoever asks for a window while FerrisPass is
+/// quitting. The release aborts on a panic, so an `expect` on the answer would be
+/// a crash report on the way out.
+#[test]
+fn whoever_opens_a_window_takes_the_error() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (mut openers, mut found) = (0, Vec::new());
+    for (rel, path) in rust_sources(root) {
+        if !rel.starts_with("src/") || rel.contains("tests") {
+            continue;
+        }
+        let source = fs::read_to_string(&path).expect("a source file");
+        let p = parse(&source).unwrap_or_else(|err| panic!("cannot tokenize {rel}: {err}"));
+        if !(p.tokens.iter()).any(|token| token.name() == Some("open_window")) {
+            continue;
+        }
+        openers += 1;
+        found.extend(
+            expected_answers(&p)
+                .into_iter()
+                .map(|line| format!("{rel}:{line}")),
+        );
+    }
+    assert!(openers > 0, "nothing opens a window");
+    assert!(found.is_empty(), "no window is a panic at {found:?}");
+    for (code, count) in [
+        ("async fn a() { opened.await.expect(\"one\"); }", 1),
+        ("async fn a() { (opened.await).unwrap(); }", 1),
+        (
+            "async fn a() { opened.await.ok(); first.expect(\"one\"); }",
+            0,
+        ),
+    ] {
+        let p = parse(code).expect("code");
+        assert_eq!(expected_answers(&p).len(), count, "{code}");
+    }
+}
+
+/// The lines outside of tests where an answer that was waited for has to be
+/// there: `x.await.expect(..)`, `(x.await).unwrap()`.
+fn expected_answers(p: &Parsed) -> Vec<usize> {
+    let test_items = cfg_test_items(p);
+    let mut lines = Vec::new();
+    for (i, token) in p.tokens.iter().enumerate() {
+        if !token.is_keyword("await") || test_items.iter().any(|item| item.contains(&i)) {
+            continue;
+        }
+        let mut after = p.tokens[i + 1..]
+            .iter()
+            .skip_while(|next| next.is_punct(')'));
+        let is_called = after.next().is_some_and(|next| next.is_punct('.'));
+        let name = after.next().and_then(Token::name);
+        if is_called && matches!(name, Some("expect" | "unwrap")) {
+            lines.push(token.line);
+        }
+    }
+    lines
+}
+
 /// Every name from [`PASTEBOARD_CONTENT_READERS`] in code, with its line,
 /// except inside items switched off by `#[cfg(test)]`.
 fn content_reads_outside_tests(source: &str) -> Result<Vec<(usize, String)>, String> {

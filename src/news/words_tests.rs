@@ -170,7 +170,8 @@ fn the_words_keep_their_own_rules() {
         }
         for change in &words.changed {
             if let Some(keys) = &change.keys {
-                gpui::Keystroke::parse(keys).unwrap_or_else(|err| panic!("{version}: {err}"));
+                gpui::Keystroke::parse_with_os(keys, gpui::OperatingSystem::Mac)
+                    .unwrap_or_else(|err| panic!("{version}: {err}"));
             }
         }
     }

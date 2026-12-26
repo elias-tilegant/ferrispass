@@ -549,10 +549,10 @@ fn an_entry_of_another_vault_leaves_the_list_where_it_is(cx: &mut TestAppContext
     app.go_to_security(cx);
     let list = app.at(cx, "fp-entry-list").expect("the list");
     let away = app.row_of(cx, &entry).y - list.center().y;
-    app.see(cx).simulate_event(ScrollWheelEvent {
+    app.see(cx).simulate_event(ScrollEvent {
         position: list.center(),
         delta: ScrollDelta::Pixels(point(px(0.), -away)),
-        ..ScrollWheelEvent::default()
+        ..ScrollEvent::default()
     });
     cx.run_until_parked();
     let row = app.row_of(cx, &entry);
