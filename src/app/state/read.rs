@@ -96,7 +96,7 @@ impl<'a> OpenVault<'a> {
     }
 
     /// The entries of `place`, or what `query` finds when it has words, in
-    /// the order the old window lists them. A search looks through the whole
+    /// the order of the ranking. A search looks through the whole
     /// vault whatever the place is.
     pub fn entries_in<'b>(&self, place: &LibrarySelection, query: &'b str) -> Vec<&'b VaultEntry>
     where

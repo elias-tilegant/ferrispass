@@ -164,21 +164,8 @@ impl AppState {
                 self.give_up_connection();
                 true
             }
-            Overlay::AddEntry
-            | Overlay::EditEntry { .. }
-            | Overlay::AddGroup { .. }
-            | Overlay::RenameGroup { .. }
-            | Overlay::Conflict
-            | Overlay::FileConflict
-            | Overlay::NotSaved => true,
-            Overlay::None
-            | Overlay::Connect
-            | Overlay::Settings
-            | Overlay::VaultSwitcher
-            | Overlay::AddVault
-            | Overlay::WhatsNew { .. }
-            | Overlay::News(_)
-            | Overlay::About => false,
+            Overlay::Conflict | Overlay::FileConflict | Overlay::NotSaved => true,
+            Overlay::None | Overlay::Connect | Overlay::VaultSwitcher | Overlay::News(_) => false,
         };
         if goes_along {
             self.overlay = Overlay::None;

@@ -1069,8 +1069,8 @@ fn the_page_stays_until_its_answer_is_saved(cx: &mut TestAppContext) {
     assert!(met > 0, "no save was on its way");
 }
 
-/// Changed here and deleted for good there. The old screen keeps it without a
-/// word. Here somebody is asked, and what they delete goes into the Trash.
+/// Changed here and deleted for good there. Somebody is asked, and what they
+/// delete goes into the Trash.
 #[gpui::test]
 fn a_deletion_elsewhere_is_a_question(cx: &mut TestAppContext) {
     for side in [Side::Local, Side::Remote] {

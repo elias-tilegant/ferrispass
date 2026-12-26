@@ -240,8 +240,9 @@ fn without_an_answer_the_old_password_stays(cx: &mut TestAppContext) {
             app.state.update(cx, |state, cx| state.close_overlay(cx));
         }),
         ("another sheet", |app, cx| {
-            app.state
-                .update(cx, |state, cx| state.open_overlay(Overlay::Settings, cx));
+            app.state.update(cx, |state, cx| {
+                state.open_overlay(Overlay::VaultSwitcher, cx)
+            });
         }),
         ("another vault", |app, cx| {
             let other = app.folder.path().join("other.kdbx");
@@ -454,8 +455,9 @@ const AWAY: [(&str, Way); 3] = [
         app.state.update(cx, |state, cx| state.close_overlay(cx));
     }),
     ("another sheet", |app, cx| {
-        app.state
-            .update(cx, |state, cx| state.open_overlay(Overlay::Settings, cx));
+        app.state.update(cx, |state, cx| {
+            state.open_overlay(Overlay::VaultSwitcher, cx)
+        });
     }),
     ("another vault", |app, cx| {
         let other = app.folder.path().join("other.kdbx");

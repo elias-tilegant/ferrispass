@@ -202,14 +202,6 @@ impl ThemeChoice {
             ThemeChoice::Dark => ThemeChoice::System,
         }
     }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            ThemeChoice::System => "System",
-            ThemeChoice::Light => "Light",
-            ThemeChoice::Dark => "Dark",
-        }
-    }
 }
 
 /// The text size the app is set in. The points for each are design tokens.
@@ -796,7 +788,7 @@ mod tests {
         );
     }
 
-    /// The new main window needs more room than the old one. One that was
+    /// The window of 0.9.6 could be smaller than this one can. One that was
     /// saved smaller opens at its smallest size, where it stood.
     #[test]
     fn a_window_saved_smaller_grows_to_the_least_size() {

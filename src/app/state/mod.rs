@@ -23,7 +23,7 @@ use crate::sync::auth::{AccessToken, AuthError, DeviceCodeChallenge};
 use crate::sync::config::SyncConfig;
 use crate::sync::graph::DriveItemHit;
 use crate::sync::service::ServiceError;
-use crate::update::{LastLook, UpdateInfo, UpdateStatus};
+use crate::update::{LastLook, UpdateStatus};
 use chrono::{DateTime, Local};
 use gpui::{AppContext as _, Context};
 use keepass::{DatabaseKey, db::Database};
@@ -337,7 +337,7 @@ pub struct AppState {
     /// The entry the new main window was asked to show and has not shown yet.
     /// It goes with the vault, like the choice above.
     show_request: Option<String>,
-    /// Whether the editor of the new main window has something to lose
+    /// Whether the editor of the main window has something to lose
     /// (`removal.rs`).
     unsaved_form: Option<removal::UnsavedForm>,
     /// The page about a version that the main window is asked for.
@@ -375,8 +375,7 @@ pub struct AppState {
     sync_binding_generations: HashMap<PathBuf, u64>,
     /// How often somebody has signed in again. See `was_refused_before`.
     sign_ins: u64,
-    /// User-facing sync state. Drives the status pill, the SyncSettings card
-    /// content, and whether the Conflict overlay opens.
+    /// How the sync of the vault in front stands.
     sync_status: SyncStatus,
     /// When each vault was last in step with its cloud copy, by path. Kept
     /// apart from the status, which forgets the time as soon as the next sync
@@ -442,10 +441,6 @@ pub struct AppState {
     last_update_look: Option<LastLook>,
     /// The line about the version that runs, see `news`.
     greeting: crate::news::Greeting,
-    /// Release notes for the currently-running version, loaded from the
-    /// post-update handoff file. Used by Settings → "View What's New" even
-    /// after the one-shot startup overlay has been dismissed.
-    whats_new_info: Option<UpdateInfo>,
     /// Already-unlocked vaults that aren't the active one. Lets the user
     /// switch back without re-entering the master password. Populated by
     /// `park_active` whenever the active vault is bumped off-screen (⌘O
@@ -853,7 +848,6 @@ impl Default for AppState {
             update_status: UpdateStatus::default(),
             last_update_look: None,
             greeting: crate::news::Greeting::none(),
-            whats_new_info: None,
             made_here: MadeHere::default(),
             being_removed: Vec::new(),
             held_elsewhere: Vec::new(),
@@ -955,7 +949,7 @@ pub enum SaveStatus {
     Saving,
     /// The most recent save succeeded.
     Saved,
-    /// The most recent save failed; message is suitable for a toast.
+    /// The most recent save failed. The sheet "Not saved" shows the message.
     Failed(String),
 }
 
@@ -1008,8 +1002,8 @@ struct PendingSync {
     binding: SyncBinding,
 }
 
-/// User-facing sync lifecycle. Mirrors the SaveStatus shape so the UI
-/// status pill can read both with the same vocabulary.
+/// How the sync of a vault stands. What a person reads about it is made of
+/// this in `ui::vm`, so there are no words in it.
 #[derive(Clone, Debug, Default)]
 pub enum SyncStatus {
     /// No sync configured for this vault, or no vault open.
@@ -1266,25 +1260,9 @@ impl LibrarySelection {
 pub enum Overlay {
     #[default]
     None,
-    /// Cloud provider picker (welcome → connect flow).
+    /// The pages of the first start wait for a file from iCloud Drive. They
+    /// have a window of their own and say so there.
     Connect,
-    /// Unified Settings overlay - full window. Tabs (General, Sync, …)
-    /// are tracked in AppShell as UI-local state. Universally available
-    /// (no vault-open gate), matching the Mac ⌘, convention.
-    Settings,
-    /// New entry modal - appears over the vault.
-    AddEntry,
-    /// Edit existing entry. Carries the entry id so the Save handler knows
-    /// what to update; same modal layout as `AddEntry`, just a different
-    /// header + save action.
-    EditEntry { entry_id: String },
-    /// Add a new group under `parent_group_id`. When the parent is the
-    /// database root id the modal is presented as "New group"; otherwise
-    /// "New subgroup".
-    AddGroup { parent_group_id: String },
-    /// Rename an existing group. Carries the id so the Save handler
-    /// knows which document method to call.
-    RenameGroup { group_id: String },
     /// Conflict resolution between this copy and the cloud one.
     Conflict,
     /// The same between the open vault and its file, which another program
@@ -1293,21 +1271,11 @@ pub enum Overlay {
     /// What to do about the vault in front, whose last save failed. It goes
     /// once the vault is saved.
     NotSaved,
-    /// Quick vault picker - recents list + filter + "Browse other…" row.
-    /// Universal like `Settings`: reachable from any vault state, including
-    /// Welcome and Unlock screens.
+    /// The list of the vaults FerrisPass knows, and the ways to one it does
+    /// not know. Reachable from the lock screen as well.
     VaultSwitcher,
-    /// Separate entrypoint for opening another vault. Keeps switching
-    /// between known vaults distinct from adding local / SharePoint vaults.
-    AddVault,
-    /// Release notes for the version that was just installed. Universal like
-    /// Settings so it can appear on first launch before any vault is open.
-    WhatsNew { info: UpdateInfo },
     /// The page about a version, while no vault shows that it could be in.
     News(crate::news::About),
-    /// "About FerrisPass" modal - version, tagline, repo link. Universal
-    /// like Settings so it's reachable from any vault state.
-    About,
 }
 
 impl Overlay {
@@ -1315,10 +1283,10 @@ impl Overlay {
         !matches!(self, Overlay::None)
     }
 
-    /// Whether it lies over the vault or the lock screen in the new window.
+    /// Whether it lies over the vault or the lock screen in the main window.
     /// Connecting does not: another window shows it, and it can wait for
     /// minutes there.
-    pub fn lies_over_the_new_window(&self) -> bool {
+    pub fn lies_over_the_window(&self) -> bool {
         self.is_active() && *self != Overlay::Connect
     }
 }

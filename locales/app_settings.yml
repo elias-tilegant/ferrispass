@@ -95,10 +95,6 @@ app_settings:
     dark:
       en: Dark
       de: Dunkel
-    # What the main window says after a change from its menu.
-    now:
-      en: "Appearance: %{look}"
-      de: "Darstellung: %{look}"
   text_size:
     name:
       en: Text size

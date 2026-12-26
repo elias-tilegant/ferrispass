@@ -552,9 +552,6 @@ mod tests {
         );
     }
 
-    /// The folders with the new UI.
-    const NEW_MODULES: [&str; 2] = ["src/ui/ds", "src/ui/windows"];
-
     fn rust_files(dir: &Path, files: &mut Vec<PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
@@ -569,12 +566,10 @@ mod tests {
         }
     }
 
-    /// Every Rust file in the new modules, in order.
-    fn new_module_files() -> Vec<PathBuf> {
+    /// Every Rust file of the interface, in order.
+    fn interface_files() -> Vec<PathBuf> {
         let mut files = Vec::new();
-        for dir in NEW_MODULES {
-            rust_files(&repo_file(dir), &mut files);
-        }
+        rust_files(&repo_file("src/ui"), &mut files);
         assert!(files.len() > 2, "the scan found no files: {files:?}");
         files.sort();
         files
@@ -588,15 +583,12 @@ mod tests {
             .to_string()
     }
 
-    /// Lines in the new modules that contain one of `needles`, as
+    /// Lines of the interface that contain one of `needles`, as
     /// `file:line: text`, leaving out the files in `skip`.
     fn lines_with(needles: &[&str], skip: &[&str]) -> Vec<String> {
         let skip: Vec<PathBuf> = skip.iter().map(|file| repo_file(file)).collect();
         let mut found = Vec::new();
-        for file in new_module_files()
-            .iter()
-            .filter(|file| !skip.contains(file))
-        {
+        for file in interface_files().iter().filter(|file| !skip.contains(file)) {
             let text = std::fs::read_to_string(file).expect("read source");
             for (number, line) in text.lines().enumerate() {
                 if needles.iter().any(|needle| line.contains(needle)) {
@@ -660,7 +652,7 @@ mod tests {
         // Built from pieces so the scan does not find itself.
         const METHOD: &str = concat!("font_", "family");
         let mut calls = Vec::new();
-        for file in new_module_files() {
+        for file in interface_files() {
             let text = std::fs::read_to_string(&file).expect("read source");
             for (start, _) in text.match_indices(METHOD) {
                 // Part of a longer name, such as the Kit's mono font field.
@@ -682,7 +674,7 @@ mod tests {
         calls
     }
 
-    /// What the new modules may set as a font family, written as the scan
+    /// What the interface may set as a font family, written as the scan
     /// reads it: a family of this module, named through it. Mono text goes
     /// through `Family::Mono` or `mono_family`, which follow the startup
     /// check; `MONO_FAMILY` or `MONO_FALLBACK` passed on their own would not.
@@ -700,7 +692,7 @@ mod tests {
     #[test]
     fn no_mono_literal_in_new_modules() {
         let found = lines_with(
-            &["\"JetBrains Mono\"", "\"Atkinson Hyperlegible Mono\""],
+            &["\"Atkinson Hyperlegible Mono\""],
             &["src/ui/ds/typography.rs"],
         );
         assert!(
@@ -710,7 +702,7 @@ mod tests {
         );
     }
 
-    /// Every font family the new modules set comes from this module, however
+    /// Every font family the interface sets comes from this module, however
     /// the argument is written. A literal, a `SharedString` made from one, a
     /// constant of another module or a variable could each name a family the
     /// text system does not have, and GPUI draws that in Helvetica.
@@ -746,7 +738,9 @@ mod tests {
         // The one letter on the tile of a website is a capital, as at the
         // beginning of a name.
         let tile = "src/ui/ds/components/main_window/tile.rs";
-        let found = lines_with(&[UPPERCASE], &[tile]);
+        // So is a letter on a key, as it is printed there.
+        let keys = "src/ui/vm/news.rs";
+        let found = lines_with(&[UPPERCASE], &[tile, keys]);
         assert!(
             found.is_empty(),
             "the design has no capitals, write the text as it is shown:\n{}",

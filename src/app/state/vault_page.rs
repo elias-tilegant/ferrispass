@@ -48,7 +48,7 @@ pub struct VaultSync {
     pub old_password: bool,
 }
 
-/// [`SyncStatus`] without what it carries for the conflict screen.
+/// What the page of a vault says about [`SyncStatus`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncStage {
     /// The sign-in is being restored.

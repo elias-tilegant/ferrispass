@@ -998,7 +998,6 @@ const WIDEST_LABEL: [(TextSize, f32); 2] = [(TextSize::Standard, 112.), (TextSiz
 /// is room for the answers beside each other.
 #[gpui::test]
 fn the_usual_question_fits_the_smallest_window(cx: &mut TestAppContext) {
-    let _mode = ds::tests::lock_mode();
     let window = gpui::size(px(LEAST_SIZE.0), px(LEAST_SIZE.1));
     let app = asks(cx, vec![asked::two_passwords()]);
     app.see(cx).simulate_resize(window);

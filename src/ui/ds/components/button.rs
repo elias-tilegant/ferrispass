@@ -1450,7 +1450,6 @@ mod tests {
 
     #[gpui::test]
     fn sizes_are_the_design_heights(cx: &mut TestAppContext) {
-        let _lock = crate::ui::ds::tests::lock_mode();
         cx.update(|cx| {
             gpui_component::init(cx);
             crate::ui::ds::apply(

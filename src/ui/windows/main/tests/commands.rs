@@ -1,6 +1,5 @@
 //! The keys and menu items of the window. A command means the entry that is
-//! shown, wherever the focus is, and never the one the old window's code has
-//! selected.
+//! shown, wherever the focus is.
 
 use super::*;
 use crate::app::actions::{
@@ -98,8 +97,7 @@ const CHANGES: [&str; 5] = [
     TRASH,
 ];
 
-/// What a command of the first step does to NHQ 100, while the old window's
-/// code has the mailbox selected.
+/// What each command does to NHQ 100, the entry that is shown.
 const CASES: [Case; 12] = [
     Case {
         name: "copy the user",

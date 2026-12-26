@@ -10,7 +10,6 @@ use crate::domain::VaultGroup;
 use gpui::TestAppContext;
 use keepass::{Database, db::fields};
 use std::path::PathBuf;
-use std::rc::Rc;
 
 fn fresh_open(state: &mut AppState, path: PathBuf, password: &str) {
     let document = VaultDocument::new(

@@ -9,6 +9,7 @@ use ::keepass::Database;
 use gpui::{Entity, TestAppContext};
 
 use super::*;
+use crate::app::read::VaultSession;
 use crate::i18n::{Language, shown_in};
 use crate::sync::config::SyncProvider;
 use crate::sync::http::fake;
@@ -233,7 +234,7 @@ fn a_first_copy_says_so_at_its_own_vault(cx: &mut TestAppContext) {
             if is_offered {
                 assert!(state.switch_to_unlocked(&path("Other"), cx));
             } else {
-                state.overlay = Overlay::AddEntry;
+                state.overlay = Overlay::NotSaved;
             }
             assert_eq!(status(state, "Mine"), CONNECTING);
             assert_eq!(status(state, "Other"), FAILED);
@@ -255,21 +256,21 @@ fn a_first_copy_says_so_at_its_own_vault(cx: &mut TestAppContext) {
             };
             assert!(here.contains("“Mine” was not copied"), "{is_offered}");
             assert_eq!(nowhere, "");
-            let stays = [Overlay::AddEntry, Overlay::Connect][usize::from(is_offered)].clone();
+            let stays = [Overlay::NotSaved, Overlay::Connect][usize::from(is_offered)].clone();
             assert_eq!(state.overlay, stays);
         });
     }
 }
 
-/// One that is over closes its own dialog and no editor. The dialog can be about
+/// One that is over closes its own dialog and no other. The dialog can be about
 /// a newer copy by then, of the same vault or of another one.
 #[gpui::test]
 fn the_end_of_a_copy_closes_only_its_dialog(cx: &mut TestAppContext) {
     let steps = [
         (Some(true), Overlay::Connect),
-        (Some(true), Overlay::AddEntry),
+        (Some(true), Overlay::NotSaved),
         (Some(false), Overlay::Connect),
-        (None, Overlay::AddEntry),
+        (None, Overlay::NotSaved),
     ];
     for (is_its_own, overlay) in steps {
         for has_worked in [true, false] {
@@ -712,19 +713,13 @@ fn a_vault_that_arrives_leaves_an_editor_alone(cx: &mut TestAppContext) {
     let database = Database::with_config(config);
     database.save(&mut bytes, key).expect("the vault's bytes");
     std::fs::write(&there, bytes).expect("a file");
-    let editors = [
-        Overlay::AddEntry,
-        Overlay::EditEntry {
-            entry_id: "one".into(),
-        },
-        Overlay::None,
-    ];
-    for (at, overlay) in editors.into_iter().enumerate() {
-        let is_edited = overlay != Overlay::None;
-        let copy = folder.path().join(format!("Copy {at}.kdbx"));
+    for is_edited in [true, false] {
+        let copy = folder.path().join(format!("Copy {is_edited}.kdbx"));
         let state = mine_behind_another(cx);
         state.update(cx, |state, cx| {
-            state.overlay = overlay.clone();
+            let form = state.vault_session_id_for(&path("Other"));
+            let form = form.filter(|_| is_edited).map(|id| VaultSession(Some(id)));
+            state.ask_for_an_unsaved_form(move |_| form);
             state.connect_icloud_existing(there.clone(), copy.clone(), cx);
         });
         cx.run_until_parked();
@@ -733,7 +728,7 @@ fn a_vault_that_arrives_leaves_an_editor_alone(cx: &mut TestAppContext) {
             let said = notice(state);
             assert_eq!(said.contains("is on this Mac now"), is_edited);
             assert_eq!(state.is_active_vault(&path("Other")), is_edited);
-            assert_eq!(state.overlay, overlay);
+            assert_eq!(state.overlay, Overlay::None);
             let is_listed = state.recents().iter().any(|recent| recent.path == copy);
             assert_eq!(is_listed, is_edited);
             assert_eq!(state.pending_unlock_path() == Some(copy), !is_edited);
@@ -917,7 +912,7 @@ fn a_new_sign_in_is_good_for_every_vault_of_the_account(cx: &mut TestAppContext)
         }
         assert_eq!(status("syncs"), "Idle");
         assert_eq!(status("connects"), CONNECTING);
-        assert_eq!(status("another"), SIGN_IN_NEEDED);
+        assert_eq!(status("another"), "Reconnect { detail: None }");
         assert!(state.sync_status_for(&vault("closed")).is_none());
         assert!(state.is_active_vault(&vault("another")), "still in front");
     });

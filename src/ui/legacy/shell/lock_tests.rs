@@ -1,11 +1,11 @@
 //! A lock takes away everything secret, whether the main window is there, has
 //! gone, or goes in the same update. The main window hears why it was locked
 //! and clears its own fields.
-use super::characterization_tests::take_error_notice;
 use super::*;
+use crate::app::services::clipboard::ClipboardService;
 use crate::app::services::lock::{IDLE_CHECK_SECS, fake_session_lock::FakeSessionLock};
 use crate::app::services::settings::change_in_memory;
-use crate::app::services::{activity, menubar};
+use crate::app::services::{activity, launches, menubar};
 use crate::app::{SaveStatus, VaultStatus};
 use crate::clipboard::fake::FakePasteboard;
 use crate::domain::{VaultGroup, VaultSnapshot};
@@ -47,7 +47,6 @@ pub(super) fn bench(cx: &mut TestAppContext) -> Bench {
         });
     });
     cx.run_until_parked();
-    take_error_notice();
     Bench {
         state,
         pasteboard,
@@ -259,53 +258,9 @@ fn a_session_lock_clears_a_password_nobody_sent(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(typed_password(main, cx), "");
     assert!(!app.secure_input.held());
-    assert_eq!(take_error_notice(), None, "there was no draft to lose");
-}
-
-/// A lock by hand clears the editor, so it asks first: once, whichever way
-/// the user takes. Lock everything has a check of its own.
-#[gpui::test]
-fn a_lock_by_hand_waits_once_for_an_unsaved_entry(cx: &mut TestAppContext) {
-    OLD_SHAPE.set(true);
-    let app = bench(cx);
-    let main = app.open_window(cx);
-    type Way<'a> = (&'a str, &'a dyn Fn(&mut TestAppContext));
-    let ways: [Way; 2] = [
-        ("Cmd+L", &|cx| cx.dispatch_action(main, LockVault)),
-        ("the lock button", &|cx| {
-            shell(main, cx, |shell, window, cx| {
-                shell.click_lock_vault(&ClickEvent::default(), window, cx)
-            })
-        }),
-    ];
-    let title = |cx: &mut TestAppContext| {
-        shell(main, cx, |shell, _, cx| {
-            shell.new_entry_title_input.read(cx).value().to_string()
-        })
-    };
-    for (way, lock) in ways {
-        app.unlock(cx);
-        cx.dispatch_action(main, NewEntry);
-        cx.run_until_parked();
-        cx.simulate_input(main, "Bank");
-        cx.run_until_parked();
-
-        lock(cx);
-        cx.run_until_parked();
-        assert!(
-            app.state.read_with(cx, |state, _| state.has_any_unlocked()),
-            "{way} threw the entry away without a question"
-        );
-        assert_eq!(title(cx), "Bank", "{way}");
-
-        lock(cx);
-        cx.run_until_parked();
-        assert!(
-            !app.state.read_with(cx, |state, _| state.has_any_unlocked()),
-            "{way} asked twice"
-        );
-        assert_eq!(title(cx), "", "{way}");
-    }
+    app.state.read_with(cx, |state, _| {
+        assert!(state.notice().is_none(), "there was no draft to lose");
+    });
 }
 
 /// Reports from macOS trail in after the Mac woke up. By then the user can
@@ -425,38 +380,6 @@ fn each_lock_says_why_once_everything_is_gone(cx: &mut TestAppContext) {
         cx.run_until_parked();
         assert_eq!(heard.take(), [reason]);
     }
-}
-
-/// Another group picked for an entry is a draft like any other. Whether there
-/// is one can only be told while the vault is open.
-#[gpui::test]
-fn an_automatic_lock_reports_a_move_that_was_not_saved(cx: &mut TestAppContext) {
-    OLD_SHAPE.set(true);
-    let app = bench(cx);
-    let main = app.open_window(cx);
-    app.state.update(cx, |state, cx| {
-        let entry_id = state
-            .vault_browser()
-            .expect("an open vault")
-            .snapshot
-            .live_entries()[0]
-            .id
-            .clone();
-        state.open_overlay(Overlay::EditEntry { entry_id }, cx);
-    });
-    cx.run_until_parked();
-    shell(main, cx, |shell, _, cx| {
-        shell.new_entry_target_group_id = Some("another group".into());
-        assert!(shell.entry_form_is_dirty(cx));
-    });
-
-    app.session.lock();
-    cx.run_until_parked();
-    let notice = take_error_notice().expect("the user has to be told");
-    assert!(
-        notice.contains("What was not saved in it is lost."),
-        "{notice}"
-    );
 }
 
 /// Locks while a save runs that cannot work: the folder does not exist.
@@ -712,11 +635,10 @@ fn a_waiting_lock_opens_no_other_vault(cx: &mut TestAppContext) {
     };
     // Only the shell keeps the file and the window for one more vault away.
     // The state refuses the others as well.
-    let ways: [(&dyn gpui::Action, &str); 5] = [
+    let ways: [(&dyn gpui::Action, &str); 4] = [
         (&OpenVault, "a file"),
         (&CreateVault, "a new vault"),
         (&OpenVaultSwitcher, "the switcher"),
-        (&OpenAddVault, "adding a vault"),
         (&AddSharePointVault, "SharePoint"),
     ];
     for (action, says) in ways {

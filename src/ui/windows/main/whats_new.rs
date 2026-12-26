@@ -69,7 +69,7 @@ impl MainView {
             },
             covered: {
                 let state = self.state.clone();
-                Rc::new(move |cx| state.read(cx).overlay().lies_over_the_new_window())
+                Rc::new(move |cx| state.read(cx).overlay().lies_over_the_window())
             },
             back: {
                 let main = cx.weak_entity();

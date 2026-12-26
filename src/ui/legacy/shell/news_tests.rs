@@ -1,5 +1,4 @@
-//! The page about a version where no vault is open: over the lock screen, and
-//! in the old window, which does not have it.
+//! The page about a version where no vault is open: over the lock screen.
 
 use std::time::Duration;
 
@@ -10,7 +9,7 @@ use crate::app::actions::OpenWhatsNew;
 use crate::app::with_shared_shell;
 use crate::app::{SaveStatus, VaultStatus};
 use crate::news::{Found, RUNS};
-use crate::ui::windows::main::tests::{App as Opened, consultant, open, open_locked};
+use crate::ui::windows::main::tests::{App as Opened, consultant, open};
 use crate::update::{UpdateStatus, fake};
 
 /// The app with everything locked, after an update from 0.9 and the first
@@ -168,21 +167,4 @@ fn nothing_covers_a_lock_that_waits(cx: &mut TestAppContext) {
     });
     app.dispatch(cx, &OpenWhatsNew);
     assert!(!is_there(&app, cx));
-}
-
-/// The window in its old shape has its own dialog, and no place for the page.
-#[gpui::test]
-fn the_old_window_does_not_show_it(cx: &mut TestAppContext) {
-    let app = open_locked(cx);
-    let main = cx.update(|cx| crate::app::actions::main_window(cx));
-    main.expect("the window")
-        .update(cx, |_, _, cx| {
-            with_shared_shell(cx, |shell, _| shell.main_view = None);
-        })
-        .expect("the window");
-    ask_for(&app, cx, "1.0.1");
-    app.state
-        .update(cx, |state, cx| state.ask_for_news(About::Running, cx));
-    cx.run_until_parked();
-    assert_eq!(app.overlay(cx), Overlay::None);
 }

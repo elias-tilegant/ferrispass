@@ -34,7 +34,6 @@ fn dark_after_appearance_change(
 /// and a failed save leaves it behind for good.
 #[gpui::test]
 fn appearance_change_follows_the_choice_in_memory(cx: &mut TestAppContext) {
-    let _lock = ds::tests::lock_mode();
     cx.update(|cx| {
         gpui_component::init(cx);
         crate::app::actions::init(cx);

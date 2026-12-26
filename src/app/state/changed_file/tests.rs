@@ -735,7 +735,7 @@ fn a_question_does_not_come_up_over_other_work(cx: &mut TestAppContext) {
     let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     app.change_the_same_thing(&file, cx);
-    for overlay in [Overlay::AddEntry, Overlay::Settings, Overlay::Conflict] {
+    for overlay in [Overlay::VaultSwitcher, Overlay::Conflict] {
         app.state
             .update(cx, |state, _| state.overlay = overlay.clone());
         app.save(cx);
@@ -747,7 +747,7 @@ fn a_question_does_not_come_up_over_other_work(cx: &mut TestAppContext) {
         assert_eq!(app.trouble(cx), Some(SaveTrouble::BothChanged));
     }
 
-    // The form of the new window lies in the window and is no overlay.
+    // The form lies in the window and is no overlay.
     // One of another vault is not in the way.
     let vault = app.state.read_with(cx, |state, _| {
         state.open_vault().expect("a vault").id().session()
@@ -803,8 +803,9 @@ fn the_question_leaves_nothing_behind(cx: &mut TestAppContext) {
         });
     };
     ask(cx);
-    app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::Settings, cx));
+    app.state.update(cx, |state, cx| {
+        state.open_overlay(Overlay::VaultSwitcher, cx)
+    });
     nothing(cx);
     app.state.update(cx, |state, cx| state.close_overlay(cx));
     ask(cx);

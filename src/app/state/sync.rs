@@ -19,9 +19,8 @@ pub(super) fn merge_blocked(error: &ApplyError) -> String {
 }
 
 impl AppState {
-    /// Push the active vault's local file to SharePoint. Used as the
-    /// manual SyncSettings → Sync now button. No-op when no vault is
-    /// active or the active vault is local-only.
+    /// Syncs the vault in front, as "Sync now" does. Nothing happens when
+    /// there is none, or when it is on this Mac only.
     pub fn sync_now(&mut self, cx: &mut Context<Self>) {
         let target = match &self.vault {
             VaultStatus::Open { path, .. } => path.clone(),
@@ -657,10 +656,7 @@ impl AppState {
                     return;
                 }
 
-                let editing = matches!(
-                    self.overlay,
-                    Overlay::AddEntry | Overlay::EditEntry { .. } | Overlay::AddGroup { .. }
-                ) || self.has_an_unsaved_form_of(session.vault, cx);
+                let editing = self.has_an_unsaved_form_of(session.vault, cx);
                 let plan = RemoteMergePlan::of(&report, target_is_active, interactive, editing);
                 if plan == RemoteMergePlan::AutoMerge {
                     let auto_merged_count = report.remote_only.len() + report.auto_resolved.len();

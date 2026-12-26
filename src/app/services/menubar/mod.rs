@@ -174,9 +174,8 @@ fn run(command: CommandId, just_locked: bool, cx: &mut App) {
     }
 }
 
-/// Asks the editor in the main window, which refuses once and says why. The
-/// one of the new view locks by itself once it has its answer.
-/// Without that window there is no editor, and nothing to ask.
+/// Asks the editor in the main window, which locks by itself once it has its
+/// answer. Without that window there is no editor, and nothing to ask.
 fn an_unsaved_entry_blocks_it(cx: &mut App) -> bool {
     let Some(main) = actions::main_window(cx) else {
         return false;
@@ -184,7 +183,7 @@ fn an_unsaved_entry_blocks_it(cx: &mut App) -> bool {
     let blocks = main.update(cx, |_, _, cx| {
         crate::app::with_shared_shell(cx, |shell, cx| {
             let lock = |cx: &mut App| lock::lock_all(LockReason::Menu, cx);
-            shell.entry_draft_blocks_close(cx) || shell.unsaved_entry_holds_back(lock, cx)
+            shell.draft_keeps_the_vault(lock, cx)
         })
     });
     blocks.ok().flatten() == Some(true)

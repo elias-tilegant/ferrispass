@@ -432,7 +432,6 @@ mod tests {
 
     #[gpui::test]
     fn text_field_is_28_high_at_13_and_32_at_15(cx: &mut TestAppContext) {
-        let _lock = ds::tests::lock_mode();
         assert_eq!(input_height(cx, TEXT_SIZE_STANDARD), 28.0);
         // 28 points at 13 are 32.3 at 15: the field grows with the text.
         // Layout snaps to device pixels, half a point at the test's scale.
@@ -477,7 +476,6 @@ mod tests {
     #[gpui::test]
     fn text_field_writes_body_at_13_and_15(cx: &mut TestAppContext) {
         const VALUE: &str = "nhp.example.com:3200";
-        let _lock = ds::tests::lock_mode();
         for text_size in [TEXT_SIZE_STANDARD, TEXT_SIZE_LARGE] {
             let (laid_out, body) = input_text_widths(cx, text_size, VALUE);
             assert!(
@@ -737,7 +735,6 @@ mod tests {
                     .child(div().flex_none().w(px(100.)))
             }),
         ];
-        let _lock = ds::tests::lock_mode();
         let mut wrong = Vec::new();
         for text_size in [TEXT_SIZE_STANDARD, TEXT_SIZE_LARGE] {
             for (name, place) in places {
@@ -826,7 +823,6 @@ mod tests {
 
     #[gpui::test]
     fn the_capsule_field_is_as_high_as_the_large_button(cx: &mut TestAppContext) {
-        let _lock = ds::tests::lock_mode();
         for with_button in [false, true] {
             let cx = capsule(cx, move |field| {
                 if with_button {
@@ -860,7 +856,6 @@ mod tests {
 
     #[gpui::test]
     fn the_capsule_field_shows_focus_and_error_on_its_edge(cx: &mut TestAppContext) {
-        let _lock = ds::tests::lock_mode();
         for (focused, error) in [(false, false), (true, false), (false, true), (true, true)] {
             let cx = capsule(cx, move |field| field.focused(focused).error(error));
             let edges: Vec<Hsla> = cx.update(|window, _| {

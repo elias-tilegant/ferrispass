@@ -268,7 +268,6 @@ fn two_versions_lead_to_the_questions(cx: &mut TestAppContext) {
     let app = haus("turning-versions", cx);
     ask_for(About::SignInAgain, app.vault(), cx);
     app.state.update(cx, |state, _| {
-        state.ask_in_the_window();
         let shown = state.open_vault().expect("a vault").id();
         let vault = OpenVaultId::of(shown.session()).expect("a vault");
         state.make_up(vault, MadeUp::new(vec![two_passwords()]));

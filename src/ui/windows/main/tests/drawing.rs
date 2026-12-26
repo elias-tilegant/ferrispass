@@ -464,9 +464,8 @@ fn only_a_code_that_can_be_seen_counts_down(cx: &mut TestAppContext) {
     assert!(page_in_three_seconds(&app, cx) > 20, "and moves again");
 }
 
-/// The old window counts a copy and a code down itself, and for that the
-/// shell and the state said once a second that they changed. Whoever shows
-/// the new view draws its own countdowns.
+/// A copy and a code count down by themselves. Neither the shell nor the state
+/// says once a second that it has changed.
 #[gpui::test]
 fn no_second_draws_the_whole_window(cx: &mut TestAppContext) {
     let app = open(cx, consultant());

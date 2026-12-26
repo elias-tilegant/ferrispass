@@ -1,17 +1,8 @@
 pub mod ds;
 pub mod errors;
-pub mod icons;
-// The old shell, screens and widgets read their colors from the deprecated
-// palette shim until they are rebuilt; new code reads `cx.ds()`.
-#[allow(deprecated)]
 mod legacy;
-pub mod palette;
-#[cfg(test)]
-#[allow(deprecated)]
-mod palette_tests;
 pub mod shown;
 pub mod vm;
-#[allow(deprecated)]
 pub mod widgets;
 pub mod windows;
 

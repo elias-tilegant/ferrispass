@@ -42,7 +42,7 @@ fn opens_over(
         let made = cx.open_window(WindowOptions::default(), |window, cx| {
             cx.set_global(actions::MainWindow(window.window_handle()));
             let shell = cx.new(|cx| AppShell::new(state.clone(), window, cx));
-            view = shell.read(cx).main_view_for_test();
+            view = Some(shell.read(cx).main_view_for_test());
             cx.new(|cx| Root::new(shell, window, cx))
         });
         let window = AnyWindowHandle::from(made.expect("a window"));

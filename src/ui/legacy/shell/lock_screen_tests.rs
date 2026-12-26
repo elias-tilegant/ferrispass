@@ -282,7 +282,6 @@ impl Lock {
     /// What stands in the search of the open vault.
     fn searched_for(&self, cx: &mut TestAppContext) -> String {
         let view = self.in_window(cx, |shell, _, _| shell.main_view_for_test());
-        let view = view.expect("the view");
         view.read_with(cx, |view, cx| view.typed_into_the_search(cx))
     }
 
@@ -1067,43 +1066,6 @@ fn a_copy_runs(cx: &mut TestAppContext) -> bool {
     cx.update(|cx| ClipboardService::handle(cx).read(cx).deadline().is_some())
 }
 
-/// While he wakes up the lock screen still lies over the vault. Nobody can
-/// read an entry through it, so no command uses one.
-#[gpui::test]
-fn no_entry_is_used_through_the_lock_screen(cx: &mut TestAppContext) {
-    OLD_SHAPE.set(true);
-    if !in_a_home_of_its_own("no_entry_is_used_through_the_lock_screen") {
-        return;
-    }
-    app(cx);
-    let lock = lock(cx, TouchId::Ready, true);
-    write_vault_with(&lock.path, &["Mailbox"]);
-    lock.unlock_with_touch_id(cx);
-    assert!(lock.is_open(cx) && lock.leaving(cx));
-    lock.state.update(cx, |state, cx| {
-        let vault = state.open_vault().expect("the vault");
-        let id = vault.snapshot().live_entries()[0].id.clone();
-        state.select_entry(&id, cx);
-    });
-    cx.run_until_parked();
-    let edits = |cx: &TestAppContext| {
-        cx.read(|cx| matches!(lock.state.read(cx).overlay(), Overlay::EditEntry { .. }))
-    };
-    cx.dispatch_action(lock.handle(), crate::app::actions::CopyPassword);
-    cx.dispatch_action(lock.handle(), crate::app::actions::EditEntry);
-    cx.run_until_parked();
-    assert!(lock.leaving(cx) && !a_copy_runs(cx) && !edits(cx));
-
-    lock.next_frame(cx, Duration::from_millis(320));
-    assert!(!lock.leaving(cx));
-    cx.dispatch_action(lock.handle(), crate::app::actions::CopyPassword);
-    cx.run_until_parked();
-    assert!(a_copy_runs(cx), "nothing lies over the entry");
-    cx.dispatch_action(lock.handle(), crate::app::actions::EditEntry);
-    cx.run_until_parked();
-    assert!(edits(cx));
-}
-
 /// The list has the keyboard from the first frame on, whichever way the vault
 /// was unlocked, and keeps it when the lock screen is gone.
 #[gpui::test]
@@ -1116,7 +1078,6 @@ fn the_new_window_takes_keys_at_once_and_uses_no_entry(cx: &mut TestAppContext) 
         let lock = lock(cx, TouchId::Ready, true);
         write_vault_with(&lock.path, &["Mailbox", "Portal", "Router"]);
         let view = lock.in_window(cx, |shell, _, _| shell.main_view_for_test());
-        let view = view.expect("the view");
         let figure = lock.bounds(cx, "fp-ferris").expect("the figure");
         match way {
             "touch id" => lock.unlock_with_touch_id(cx),
@@ -2313,7 +2274,6 @@ mod places {
     /// state, in a window of any size, and every state fits into it.
     #[gpui::test]
     fn the_figure_keeps_its_place_in_every_state_and_window(cx: &mut TestAppContext) {
-        let _mode = ds::tests::lock_mode();
         app(cx);
         const TEXTS: [TextSize; 2] = [TextSize::Standard, TextSize::Large];
         let looks = || {
@@ -2366,7 +2326,6 @@ mod places {
     /// gets the focus is in view.
     #[gpui::test]
     fn the_key_file_field_comes_into_view_with_the_focus(cx: &mut TestAppContext) {
-        let _mode = ds::tests::lock_mode();
         app(cx);
         shown_in::with(Language::German, || {
             let lock = State::KeyFileThirdWrong.show(cx);
@@ -2396,7 +2355,6 @@ mod places {
         if !in_a_home_of_its_own("places::ferris_wakes_up_where_he_slept") {
             return;
         }
-        let _mode = ds::tests::lock_mode();
         app(cx);
         for size in SIZES {
             let lock = State::TouchId.show(cx);
@@ -2420,7 +2378,6 @@ mod places {
         if !in_a_home_of_its_own("places::ferris_wakes_up_where_he_was_scrolled_to") {
             return;
         }
-        let _mode = ds::tests::lock_mode();
         app(cx);
         let mut seen = [0; 2];
         let states = [State::TouchId, State::ThirdWrong];

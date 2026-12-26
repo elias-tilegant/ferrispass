@@ -3,7 +3,7 @@
 //!
 //! It draws nothing. It reads the open vault through `app::read`, which
 //! cannot change anything, and keeps a place, a search and a selection of
-//! its own, so the old window and quick access keep theirs. A view sets what
+//! its own, so quick access keeps its own. A view sets what
 //! somebody did ([`MainWindowVm::set_query`], [`MainWindowVm::pick`]), calls
 //! [`MainWindowVm::refresh`], and draws [`MainWindowVm::sidebar`],
 //! [`MainWindowVm::list`] and [`MainWindowVm::page`].
@@ -87,8 +87,7 @@ pub use versions::{
 };
 pub use words::role_word;
 
-/// A place of the window: everything, the favorites, a folder. The same type
-/// the old window has.
+/// A place of the window: everything, the favorites, a folder.
 pub use crate::app::LibrarySelection as Place;
 
 use std::collections::{HashMap, HashSet};

@@ -65,14 +65,10 @@ impl AppShell {
 
     /// Whether a lock waits for a save. Nothing leads away from its screen, and
     /// whoever tries is told what comes first.
-    pub(super) fn the_save_comes_first(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub(super) fn the_save_comes_first(&mut self, cx: &mut Context<Self>) -> bool {
         let waits = self.waiting_lock(cx).is_some();
-        if waits && self.has_the_new_window() {
-            self.answer(tr!("lock.waiting.comes_first"), window, cx);
+        if waits {
+            self.answer(tr!("lock.waiting.comes_first"), cx);
         }
         waits
     }

@@ -249,14 +249,14 @@ mod tests {
     fn a_new_vault_comes_in_behind_the_one_on_screen(cx: &mut TestAppContext) {
         let state = in_front(cx);
         state.update(cx, |state, cx| {
-            state.open_overlay(Overlay::AddEntry, cx);
+            state.open_overlay(Overlay::VaultSwitcher, cx);
             state.set_search_query("bank", cx);
             let session = state.active_vault_session_id;
             assert!(state.unlock_behind(NEW.into(), document("b"), THEN, cx));
 
             assert_eq!(state.vault_on_screen(), (Some(FRONT.into()), true));
             assert_eq!(state.active_vault_session_id, session);
-            assert_eq!(state.overlay(), &Overlay::AddEntry);
+            assert_eq!(state.overlay(), &Overlay::VaultSwitcher);
             let VaultStatus::Open { search_query, .. } = state.vault_status() else {
                 panic!("it is open");
             };

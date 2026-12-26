@@ -1,5 +1,5 @@
-//! "Recently opened vaults" persistence - drives the auto-resume on
-//! startup and the Recents list on the Welcome screen.
+//! The vaults that were opened last. The app starts with the first of them,
+//! and the vault switcher lists them.
 //!
 //! Stored as a single JSON file under the platform's app-support directory,
 //! beside the per-vault sync configs:

@@ -4,8 +4,7 @@ use gpui::{px, size};
 
 use super::*;
 use crate::app::actions::{
-    self, GeneratePassword, MoveEntryToGroup, OpenAddVault, OpenConnect, OpenReconnect, OpenVault,
-    OpenVaultSwitcher,
+    self, GeneratePassword, MoveEntryToGroup, OpenReconnect, OpenVault, OpenVaultSwitcher,
 };
 use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::settings::{TextSize, ThemeChoice};
@@ -77,7 +76,7 @@ fn another_vault_waits_for_the_answer(cx: &mut TestAppContext) {
     let app = open(cx, family());
     app.edit_entry(cx, "Mailbox");
     app.typed(cx, "X");
-    let commands: [&dyn gpui::Action; 2] = [&OpenVault, &OpenAddVault];
+    let commands: [&dyn gpui::Action; 2] = [&OpenVault, &OpenVaultSwitcher];
     for command in commands {
         app.dispatch(cx, command);
         assert!(app.asks_to_save(cx), "{}", command.name());
@@ -93,17 +92,10 @@ fn the_window_for_the_sync_leaves_the_form_alone(cx: &mut TestAppContext) {
     let app = open(cx, family());
     app.edit_entry(cx, "Mailbox");
     app.typed(cx, "X");
-    for (command, about) in [
-        (&OpenConnect as &dyn gpui::Action, About::Copy),
-        (&OpenReconnect, About::SignInAgain),
-    ] {
-        app.dispatch(cx, command);
-        let shown = cx.update(|cx| connect::shown_for_test(cx));
-        assert_eq!(shown.map(|(about, _)| about), Some(about));
-        assert!(app.is_editing(cx) && !app.asks_to_save(cx));
-        cx.update(crate::app::actions::close_main_window);
-        cx.run_until_parked();
-    }
+    app.dispatch(cx, &OpenReconnect);
+    let shown = cx.update(|cx| connect::shown_for_test(cx));
+    assert_eq!(shown.map(|(about, _)| about), Some(About::SignInAgain));
+    assert!(app.is_editing(cx) && !app.asks_to_save(cx));
 }
 
 /// There is no such file, and nobody gets further than its lock screen.
@@ -141,7 +133,7 @@ impl App {
 fn whoever_leaves_is_asked_and_gets_there(cx: &mut TestAppContext) {
     type Way = fn(&App, &mut TestAppContext);
     type There = fn(&App, &mut TestAppContext) -> bool;
-    let ways: [(&str, Way, There); 14] = [
+    let ways: [(&str, Way, There); 13] = [
         (
             "a file from the Finder",
             |app, cx| {
@@ -256,11 +248,6 @@ fn whoever_leaves_is_asked_and_gets_there(cx: &mut TestAppContext) {
         (
             "the other vaults",
             |app, cx| app.dispatch(cx, &OpenVaultSwitcher),
-            |app, cx| app.overlay(cx) == Overlay::VaultSwitcher,
-        ),
-        (
-            "one more vault",
-            |app, cx| app.dispatch(cx, &OpenAddVault),
             |app, cx| app.overlay(cx) == Overlay::VaultSwitcher,
         ),
     ];

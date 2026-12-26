@@ -191,8 +191,8 @@ impl AppState {
         // A run belonging to the vault being locked. Leaving it Running made
         // `start_favicon_download` early-return for the next vault opened.
         self.favicon_status = FaviconDownloadStatus::Idle;
-        // A stale "not a valid KDBX" message would otherwise reappear on the
-        // next Welcome screen. The notices stay: nobody has read them yet.
+        // A stale "not a valid KDBX" message would otherwise come up later.
+        // The notices stay: nobody has read them yet.
         self.vault_selection_error = None;
         self.lock_has_ended();
         self.deferred_lock_since = None;
@@ -210,8 +210,8 @@ impl AppState {
         self.give_up_key_changes();
         self.lock_requested_after_save = false;
         // Touch ID UI bits are session-scoped; drop them so the next
-        // unlock screen starts clean rather than re-showing a stale
-        // "Touch ID cancelled" toast from minutes ago.
+        // unlock screen starts clean and does not say that Touch ID was
+        // cancelled, minutes after it was.
         self.clear_biometric_attempt();
         self.pending_biometric_enrollment = false;
     }

@@ -9,30 +9,19 @@ use crate::tr;
 use crate::ui::windows::start;
 
 impl AppShell {
-    /// The old window keeps its own way to a shared vault, and none to a new
-    /// one.
-    pub(crate) fn has_the_new_window(&self) -> bool {
-        self.main_view.is_some()
-    }
-
     /// Opens the window that makes or joins one more vault. Nothing changes in
     /// this one, so an entry that is not saved yet may wait.
-    pub(super) fn add_a_vault(&mut self, way: Way, window: &mut Window, cx: &mut Context<Self>) {
-        if self.the_save_comes_first(window, cx) {
+    pub(super) fn add_a_vault(&mut self, way: Way, cx: &mut Context<Self>) {
+        if self.the_save_comes_first(cx) {
             return;
         }
-        self.state.update(cx, |state, cx| {
-            if *state.overlay() == Overlay::AddVault {
-                state.close_overlay(cx);
-            }
-        });
         start::open_another(self.state.clone(), way, cx);
     }
 
     /// Opens the same window for `file` if that has to come from iCloud Drive
     /// first. This one goes to the vault once it is unlocked there.
     pub(super) fn fetches(&mut self, file: &Path, cx: &mut Context<Self>) -> bool {
-        if !self.has_the_new_window() || self.state.read(cx).opens_through(file).is_some() {
+        if self.state.read(cx).opens_through(file).is_some() {
             return false;
         }
         self.state.update(cx, |state, cx| {
@@ -62,8 +51,6 @@ impl AppShell {
             }
             return;
         }
-        // An editor that nothing was typed into goes like any other overlay.
-        self.clear_entry_form(window, cx);
         self.state.update(cx, |state, cx| state.close_overlay(cx));
         self.open_recent(vault, window, cx);
     }
@@ -92,12 +79,7 @@ impl AppShell {
             || self.has_an_unsaved_entry(cx)
             || matches!(
                 self.state.read(cx).overlay(),
-                Overlay::Connect
-                    | Overlay::AddGroup { .. }
-                    | Overlay::RenameGroup { .. }
-                    | Overlay::Conflict
-                    | Overlay::FileConflict
-                    | Overlay::NotSaved
+                Overlay::Connect | Overlay::Conflict | Overlay::FileConflict | Overlay::NotSaved
             )
     }
 }

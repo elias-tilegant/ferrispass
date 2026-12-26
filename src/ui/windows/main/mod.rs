@@ -1,7 +1,7 @@
 //! What the main window shows of an open vault.
 //!
 //! ```text
-//! AppShell                 the window's root: overlays, dialogs, old screens
+//! AppShell                 the window's root: the lock screen, the dialogs
 //!   MainView               the model, the commands, the focus
 //!     SidebarPane          the places and the vaults
 //!     ListPane             search, copy thread, head of the list
@@ -17,10 +17,9 @@
 //!
 //! The rules it keeps, which its tests hold:
 //!
-//! 1. There is one selection people see, the model's. The old one in
-//!    `AppState` follows it: a command that still runs in the old window's
-//!    code takes the entry over first (`commands.rs`), or it would act on
-//!    another one.
+//! 1. There is one selection, the model's. Whoever acts on an entry from
+//!    outside, as the shell does to type it, asks this view which one is
+//!    shown ([`MainView::entry_to_type`]).
 //! 2. A secret is read while a frame is drawn or a copy is made, and dropped.
 //!    None is in this view, in the model, in an id or in a name. Only while a
 //!    secret shows and VoiceOver runs does the tree have its value.
@@ -261,7 +260,7 @@ pub struct MainView {
     /// The vault that is shown, from its unlocking on. `None` while none is
     /// open.
     session: Option<SnapshotId>,
-    /// A dialog or an old screen lies over the window.
+    /// A dialog lies over the window.
     covered: bool,
     /// The search has rested for [`TYPING_RESTS`].
     rested: bool,
@@ -466,7 +465,7 @@ impl MainView {
     /// Something in the app changed: the vault, a dialog, the sync.
     fn state_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (session, covered, asked, decides) = self.state.update(cx, |state, _| {
-            let covered = state.overlay().lies_over_the_new_window();
+            let covered = state.overlay().lies_over_the_window();
             (
                 state.open_vault().map(|vault| vault.id()),
                 covered,

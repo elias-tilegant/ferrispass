@@ -244,8 +244,7 @@ impl AppState {
             // orphan because live payload TTLs cap at 60 s. Cheap: one
             // read_dir over a near-empty private tempdir.
             crate::launch::sweeper::sweep_stale(std::time::Duration::from_secs(60));
-            // Remember the vault for next launch's auto-resume + the
-            // Welcome screen's Recents list.
+            // Remember the vault for the next launch and the switcher.
             self.push_recent(opened.clone(), cx);
             self.greet();
             self.note_unlocked_with_the_new_password(&opened);
@@ -269,7 +268,7 @@ impl AppState {
     /// Prepend `path` to the in-memory recents list (dedup + truncate),
     /// then schedule an atomic write to disk in the background. Failures
     /// are intentionally swallowed - the next successful open will retry,
-    /// and we don't want a transient disk error to surface as a UI toast.
+    /// and we don't want a transient disk error to come up in the window.
     pub(super) fn push_recent(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.vault_is_settled(&path);
         recents::push_front_in(&mut self.recents, path, recents::MAX_RECENTS);

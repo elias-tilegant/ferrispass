@@ -1371,19 +1371,6 @@ fn a_failed_save_is_still_said(cx: &mut TestAppContext) {
 
 // ---------------------------------------------------------- while locked --
 
-/// The dialog of the old window opens by itself after an update. Here the line
-/// says it.
-#[gpui::test]
-fn the_old_dialog_does_not_open_by_itself(cx: &mut TestAppContext) {
-    let app = open(cx, consultant());
-    app.state.update(cx, |state, cx| {
-        let info = fake::info("1.0.0");
-        state.open_overlay(Overlay::WhatsNew { info }, cx);
-    });
-    cx.run_until_parked();
-    assert_eq!(app.overlay(cx), Overlay::None);
-}
-
 /// The menu shows the page over the lock screen, "Back" leads back there, and
 /// a vault that opens meanwhile gets the page beside its sidebar.
 #[gpui::test]

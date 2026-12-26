@@ -237,62 +237,13 @@ save:
     de: Entsperren …
   # The question about two versions of the same thing.
   two_versions:
-    title:
-      en: Changed here and in the file
-      de: Hier und in der Datei geändert
-    subtitle:
-      en: Pick the version that stays. FerrisPass combines everything else by itself.
-      de: Wähl jeweils die Fassung, die bleibt. Alles andere führt FerrisPass selbst zusammen.
-    future_dated:
-      one:
-        en: "%{count} entry has a date in the future, so nothing says which version is newer."
-        de: "%{count} Eintrag hat ein Datum in der Zukunft, deshalb ist nicht klar, welche Fassung neuer ist."
-      other:
-        en: "%{count} entries have a date in the future, so nothing says which version is newer."
-        de: "%{count} Einträge haben ein Datum in der Zukunft, deshalb ist nicht klar, welche Fassung neuer ist."
-    all_mine:
-      en: Keep all of mine
-      de: Alle meine behalten
-    all_from_the_file:
-      en: Take all from the file
-      de: Alle aus der Datei nehmen
     later:
       en: Later
       de: Später
-    save:
-      en: Save
-      de: Sichern
-    mine:
-      en: Your version
-      de: Deine Fassung
-    in_the_file:
-      en: In the file
-      de: In der Datei
-    # On the version that is picked, and on the other one.
-    stays:
-      en: Stays
-      de: Bleibt
-    keep_this:
-      en: Keep this
-      de: Diese behalten
-    differs:
-      en: Different
-      de: Anders
-    same:
-      en: Same
-      de: Gleich
     settings:
       en: Vault settings
       de: Einstellungen des Tresors
-    # Below the last one, where there are more than the screen has room for.
-    left_out:
-      one:
-        en: "%{count} more is not shown. Your version stays there, unless you take all from the file."
-        de: "%{count} weitere wird nicht gezeigt. Dort bleibt deine Fassung, außer du nimmst alle aus der Datei."
-      other:
-        en: "%{count} more are not shown. Your version stays there, unless you take all from the file."
-        de: "%{count} weitere werden nicht gezeigt. Dort bleibt deine Fassung, außer du nimmst alle aus der Datei."
-    # The same for the rows of one of them.
+    # Below what differs, where there is more than the page has room for.
     fields_left_out:
       one:
         en: "%{count} more field is not shown"
@@ -300,9 +251,6 @@ save:
       other:
         en: "%{count} more fields are not shown"
         de: "%{count} weitere Felder werden nicht gezeigt"
-    folder:
-      en: Folder
-      de: Ordner
     # What a row in the columns is about. A command line tool prints the same
     # rows with English names of its own, see src/keepass/merge/words.rs.
     field:
@@ -511,8 +459,7 @@ save:
     en: Another app had changed “%{vault}” as well. Both are saved now.
     de: Ein anderes Programm hatte „%{vault}“ auch geändert. Jetzt ist beides gesichert.
   # Below main.sync.waiting, in the settings: a sync stopped that found
-  # something new in the cloud while the question about two versions was on the
-  # screen.
+  # something new in the cloud while a question about two versions was open.
   sync_waits:
     en: If FerrisPass asks about the file in the main window, answer there first.
     de: Fragt FerrisPass im Hauptfenster nach der Datei, antworte erst dort.

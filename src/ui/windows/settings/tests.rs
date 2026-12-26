@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use ::keepass::Database;
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use gpui_component::WindowExt as _;
 
 use super::*;
 use crate::app::actions;
@@ -907,54 +906,6 @@ fn the_buttons_of_a_vault_do_something(cx: &mut TestAppContext) {
         );
         assert_eq!(*state.overlay(), crate::app::Overlay::None);
     });
-}
-
-/// While the main window asks where the first copy of a vault goes, this one
-/// brings another vault there. The offer goes with the vault it was for, and
-/// the place that somebody chooses then is still for that one.
-#[gpui::test]
-fn a_first_copy_is_of_the_vault_it_was_chosen_for(cx: &mut TestAppContext) {
-    use vault_vm::Act;
-    // The dialog of the old window asks where the copy goes.
-    crate::ui::app_shell::OLD_SHAPE.set(true);
-    let app = bench(cx);
-    app.unlock(cx, "Home");
-    app.unlock(cx, "Work");
-    app.open(cx, vault("Work"));
-    let run = |act, name, cx: &mut TestAppContext| {
-        with(cx, |view, window, cx| {
-            view.run(act, &path(name), window, cx)
-        });
-    };
-    run(Act::SetUpSync, "Work", cx);
-    app.main
-        .update(cx, |_, window, cx| {
-            crate::app::with_shared_shell(cx, |shell, cx| {
-                let state = shell.state().clone();
-                state.update(cx, |state, cx| state.start_icloud_connect(cx));
-                shell.prompt_for_icloud_publish(window, cx);
-            })
-        })
-        .expect("the main window");
-    // This one has no sync either, so there is nothing to look at.
-    app.open(cx, vault("Home"));
-    run(Act::LookAtVersions, "Home", cx);
-    let overlay =
-        |cx: &mut TestAppContext| app.state.read_with(cx, |state, _| state.overlay().clone());
-    assert_eq!(overlay(cx), crate::app::Overlay::None);
-    cx.simulate_new_path_selection(|_| Some("/nowhere/Work.kdbx".into()));
-    cx.run_until_parked();
-    // There is no file behind these vaults, so nothing comes of it. The dialog
-    // is gone, so the main window says it another way.
-    let notices = |_, window: &mut Window, cx: &mut App| window.notifications(cx).len();
-    assert_eq!(app.main.update(cx, notices).expect("the main window"), 1);
-    for name in ["Home", "Work"] {
-        app.state.update(cx, |state, cx| {
-            assert!(state.switch_to_unlocked(&path(name), cx));
-            let status = state.sync_status();
-            assert!(matches!(status, SyncStatus::Disconnected), "{status:?}");
-        });
-    }
 }
 
 /// "Unlock …" shows the lock screen of the main window for this vault.

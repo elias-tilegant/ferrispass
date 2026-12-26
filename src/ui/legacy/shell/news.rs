@@ -21,21 +21,8 @@ use crate::ui::windows::news::Host;
 /// Whether something would be lost with the dialog, or is decided in it.
 pub(super) fn holds_something(overlay: &Overlay) -> bool {
     match overlay {
-        Overlay::Settings
-        | Overlay::AddGroup { .. }
-        | Overlay::RenameGroup { .. }
-        | Overlay::NotSaved
-        | Overlay::Connect
-        | Overlay::Conflict
-        | Overlay::FileConflict => true,
-        // The editor is asked for itself.
-        Overlay::AddEntry | Overlay::EditEntry { .. } => false,
-        Overlay::None
-        | Overlay::VaultSwitcher
-        | Overlay::AddVault
-        | Overlay::WhatsNew { .. }
-        | Overlay::News(_)
-        | Overlay::About => false,
+        Overlay::NotSaved | Overlay::Connect | Overlay::Conflict | Overlay::FileConflict => true,
+        Overlay::None | Overlay::VaultSwitcher | Overlay::News(_) => false,
     }
 }
 
@@ -45,19 +32,18 @@ impl AppShell {
     pub(super) fn show_news(&mut self, about: About, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let is_open = matches!(state.vault_status(), VaultStatus::Open { .. });
-        // A lock takes a draft with it.
-        let writes = is_open && self.entry_form_is_dirty(cx);
-        if writes || self.lies_over(cx).is_some_and(holds_something) {
-            self.tell(tr!("news.close_this_first"), window, cx);
+        if self.lies_over(cx).is_some_and(holds_something) {
+            self.tell(tr!("news.close_this_first"), cx);
             return;
         }
-        let Some(view) = self.main_view.clone().filter(|_| is_open) else {
+        if !is_open {
             let page = Overlay::News(about);
             return self
                 .state
                 .update(cx, |state, cx| state.open_overlay(page, cx));
-        };
+        }
         self.uncover(cx);
+        let view = self.main_view.clone();
         // The view hears a moment later that the dialog is gone.
         window.defer(cx, move |window, cx| {
             view.update(cx, |view, cx| view.open_news(about, window, cx));
@@ -68,7 +54,7 @@ impl AppShell {
     /// elsewhere, a vault is open that it goes into, or it was closed.
     pub(super) fn news_follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let asked = self.state.update(cx, |state, _| state.take_asked_news());
-        if let Some(about) = asked.filter(|_| self.main_view.is_some()) {
+        if let Some(about) = asked {
             self.show_news(about, window, cx);
         }
         let state = self.state.read(cx);

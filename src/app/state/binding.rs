@@ -9,9 +9,8 @@ impl AppState {
     /// the on-disk sync config + the keychain refresh token. Runs in the
     /// background and is a no-op for local-only vaults. On
     /// `InvalidGrant` (refresh token revoked), surfaces
-    /// `SyncStatus::Reconnect` so the user is prompted to re-authenticate
-    /// via SyncSettings - we don't auto-disconnect, since that would
-    /// silently delete their config.
+    /// `SyncStatus::Reconnect` so the user is asked to sign in again - we
+    /// don't auto-disconnect, since that would silently delete their config.
     pub(super) fn try_restore_sync_binding(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let Some(session) = self.sync_session_for(&path) else {
             return;

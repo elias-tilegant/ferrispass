@@ -201,7 +201,7 @@ pub struct Favicon {
 const SMALLEST_ICON: f32 = 12.;
 
 /// The share of a place smaller than 16 points that is enough there, so that
-/// an icon that is not quite square shows in the old window's small places.
+/// an icon that is not quite square shows in small places too.
 const SMALLEST_SHARE: f32 = 0.75;
 
 /// A custom icon of a vault, decoded and ready to draw. Only

@@ -227,7 +227,6 @@ fn the_list_has_the_keyboard_when_nothing_else_has(cx: &mut TestAppContext) {
 /// above the list has whole words for every failure and all of its button.
 #[gpui::test]
 fn no_word_of_a_failed_save_is_cut(cx: &mut TestAppContext) {
-    let _mode = ds::tests::lock_mode();
     let app = open(cx, consultant());
     let least = gpui::size(px(LEAST_SIZE.0), px(LEAST_SIZE.1));
     app.see(cx).simulate_resize(least);

@@ -326,7 +326,7 @@ impl AppState {
         self.sync_now_for_path(vault, cx);
     }
 
-    pub(super) fn is_being_copied(&self, vault: &Path) -> bool {
+    pub(in crate::app::state) fn is_being_copied(&self, vault: &Path) -> bool {
         let mut copies = self.copies.iter();
         copies.any(|copy| copy.vault == vault && matches!(copy.step, Step::Making))
     }

@@ -25,21 +25,6 @@ impl AppState {
         self.last_update_look.as_ref()
     }
 
-    pub fn whats_new_info(&self) -> Option<&UpdateInfo> {
-        self.whats_new_info.as_ref()
-    }
-
-    pub fn open_whats_new(&mut self, cx: &mut Context<Self>) {
-        let Some(info) = self.whats_new_info.clone() else {
-            return;
-        };
-        self.open_overlay(Overlay::WhatsNew { info }, cx);
-    }
-
-    pub fn open_about(&mut self, cx: &mut Context<Self>) {
-        self.open_overlay(Overlay::About, cx);
-    }
-
     /// Kick off a background update check. No-op when one is already in
     /// flight, a download is running, or a replacement ended without an
     /// outcome (`UpdateStatus::is_unresolved`). Transitions:
@@ -182,11 +167,7 @@ impl AppState {
             let result = task.await;
             let _ = this.update(cx, |state, cx| {
                 state.update_status = match result {
-                    Ok(info) => {
-                        let _ = crate::update::save_pending_whats_new(&info);
-                        state.whats_new_info = Some(info.clone());
-                        UpdateStatus::ReadyToRestart(info)
-                    }
+                    Ok(info) => UpdateStatus::ReadyToRestart(info),
                     Err(error) => UpdateStatus::InstallFailed {
                         info: confirmed,
                         trouble: error.trouble(),

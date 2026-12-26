@@ -17,7 +17,6 @@ use gpui::{
     AnyWindowHandle, Entity, RenderOnce, Role, SharedString, TestAppContext, WeakEntity,
     WindowBackgroundAppearance, WindowKind,
 };
-use gpui_component::WindowExt as _;
 
 use super::parts::{action_bar, rows_of, search_group};
 use super::*;
@@ -42,7 +41,7 @@ use crate::ui::ds::components::{
     BarNotice, BarStatus, CopyThread, SearchGroup, ThreadState, probe,
 };
 use crate::ui::vm::panel::{BarModel, BarNote, PanelVm, PressedBy};
-use crate::ui::windows::main::tests::unsaved;
+use crate::ui::windows::main::tests::{unsaved, window_says};
 
 /// The vault the tests open. Its folder does not exist, so nothing is ever
 /// written there.
@@ -2758,12 +2757,6 @@ fn what_the_panel_says_stays_in_its_bar(cx: &mut TestAppContext) {
     entries.push(entry("Locker").user("nobody"));
     entries.push(entry("Script portal").url("javascript:alert(1)"));
     let app = open_app(cx, &entries);
-    let notices = |cx: &mut TestAppContext, window: AnyWindowHandle| {
-        window
-            .update(cx, |_, window, cx| window.notifications(cx).len())
-            .expect("the window")
-    };
-    let in_main = notices(cx, app.main);
     let panel = app.open_panel(cx);
     let vm = app.vm(cx);
     for (query, keystrokes, said, failed) in [
@@ -2817,12 +2810,7 @@ fn what_the_panel_says_stays_in_its_bar(cx: &mut TestAppContext) {
             failed.map(|error| BarNotice::Failed(error.text())),
             "{step}: the bar says what failed"
         );
-        assert_eq!(notices(cx, panel), 0, "{step}: a notification in the panel");
-        assert_eq!(
-            notices(cx, app.main),
-            in_main,
-            "{step}: a notification in the main window"
-        );
+        assert_eq!(window_says(cx), [None, None], "{step}: the main window");
 
         // The rows and the group, drawn with that sentence in the bar.
         let model = vm.read_with(cx, |vm, _| vm.clone());
@@ -2854,11 +2842,8 @@ fn what_the_panel_says_stays_in_its_bar(cx: &mut TestAppContext) {
     type_into(cx, panel, "nhq");
     keys(cx, panel, "enter");
     assert!(!panel_is_open(cx));
-    assert_eq!(
-        notices(cx, app.main),
-        in_main,
-        "signing in from the panel: a notification in the main window"
-    );
+    let says = window_says(cx);
+    assert_eq!(says, [None, None], "signing in from the panel");
 }
 
 /// No notification and no live region in the panel's code either, so a
@@ -3517,7 +3502,7 @@ fn the_hint_stays_dismissed_when_the_settings_write_fails(cx: &mut TestAppContex
     assert!(dir.starts_with(std::env::var_os("HOME").unwrap()));
     std::fs::create_dir_all(dir.join("settings.json.tmp")).unwrap();
     let slip = |cx: &mut TestAppContext| {
-        let [_, slip] = crate::ui::windows::main::tests::window_says(cx);
+        let [_, slip] = window_says(cx);
         slip
     };
     open_with_overflow_hint(cx, app.state);

@@ -896,8 +896,8 @@ fn an_entry_that_takes_the_place_of_another_starts_the_time_again(cx: &mut TestA
     }
 }
 
-/// The panel closes and opens again with its search: the row has to be in
-/// view of the new window for as long as in the first.
+/// The panel closes and opens again with its search: the row has to be in view
+/// there for as long as in the first one.
 #[gpui::test]
 fn a_panel_opened_again_starts_the_time_again(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());

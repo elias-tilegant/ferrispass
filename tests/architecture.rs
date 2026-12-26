@@ -1395,6 +1395,27 @@ fn clipboard_code_never_reads_pasteboard_content() {
     );
 }
 
+/// A window says in place what became of a press, or keeps it on the slip. What
+/// comes up in a corner and goes by itself is easily missed.
+#[test]
+fn nothing_brings_up_a_toast() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found = Vec::new();
+    for (rel, path) in rust_sources(root) {
+        if !rel.starts_with("src/") {
+            continue;
+        }
+        let source = fs::read_to_string(&path).expect("a source file");
+        let p = parse(&source).unwrap_or_else(|err| panic!("cannot tokenize {rel}: {err}"));
+        let lines = p
+            .tokens
+            .iter()
+            .filter_map(|token| (token.name() == Some("push_notification")).then_some(token.line));
+        found.extend(lines.map(|line| format!("{rel}:{line}")));
+    }
+    assert!(found.is_empty(), "a toast comes up at {found:?}");
+}
+
 /// Every name from [`PASTEBOARD_CONTENT_READERS`] in code, with its line,
 /// except inside items switched off by `#[cfg(test)]`.
 fn content_reads_outside_tests(source: &str) -> Result<Vec<(usize, String)>, String> {

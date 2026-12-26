@@ -279,8 +279,8 @@ fn the_window_for_one_more_vault_becomes_the_first_start(cx: &mut TestAppContext
     }
 }
 
-/// The old window has a page that says so. This one has the lock screen of a
-/// vault that opens.
+/// No page of its own says so. What is there is the lock screen of a vault
+/// that opens.
 #[gpui::test]
 fn one_that_cannot_be_chosen_leads_back_to_the_list(cx: &mut TestAppContext) {
     let main = main_window(cx, &["Gemeint", "Daneben"]);

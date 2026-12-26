@@ -52,14 +52,14 @@ impl AppState {
         &self.sync_status
     }
 
-    /// What the active vault's sync is doing, as a `Copy` summary. Callers
-    /// that only need to branch use this instead of cloning `SyncStatus`,
-    /// whose `Conflict` variant owns two decrypted databases.
+    /// What the active vault's sync is doing, for whoever only needs to
+    /// branch.
     pub fn sync_activity(&self) -> SyncActivity {
         SyncActivity::of(&self.sync_status)
     }
 
-    pub fn sync_binding(&self) -> Option<&SyncBinding> {
+    #[cfg(test)]
+    pub(crate) fn sync_binding(&self) -> Option<&SyncBinding> {
         self.sync.as_ref()
     }
 

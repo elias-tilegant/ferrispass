@@ -1135,26 +1135,17 @@ fn nothing_unsaved_is_removed(cx: &mut TestAppContext) {
         assert_eq!(app.stored("one", cx), EVERYTHING);
         assert!(app.unlocked("one", cx));
     };
-    let entry_id = || "id".to_owned();
-    for form in [
-        Overlay::AddEntry,
-        Overlay::EditEntry {
-            entry_id: entry_id(),
-        },
-        Overlay::AddGroup {
-            parent_group_id: entry_id(),
-        },
-        Overlay::RenameGroup {
-            group_id: entry_id(),
-        },
-    ] {
-        app.state.update(cx, |state, _| state.overlay = form);
-        refused(&app, cx);
-    }
+    let form = app.state.update(cx, |state, _| {
+        let vault = VaultSession(state.vault_session_id_for(&app.path("one")));
+        state.ask_for_an_unsaved_form(move |_| Some(vault));
+        vault
+    });
+    assert!(form.0.is_some());
+    refused(&app, cx);
     // A form on another vault is not in the way.
     assert_eq!(app.remove("two", cx), Ok(()));
     app.state.update(cx, |state, _| {
-        state.overlay = Overlay::None;
+        state.ask_for_an_unsaved_form(|_| None);
         let session = state.vault_session_id_for(&app.path("one")).unwrap();
         state.mark_vault_session_unpersisted(session);
     });
