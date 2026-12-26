@@ -523,6 +523,33 @@ fn a_mark_that_was_gone_before_the_vault_was_closed_is_nobodys(cx: &mut TestAppC
     }
 }
 
+/// A save ends after the mark has gone, and has written it. What came after that can
+/// be discarded, so the mark stays the owner's until the file is without it.
+#[gpui::test]
+fn a_save_from_before_takes_no_mark_away(cx: &mut TestAppContext) {
+    at_home!("a_save_from_before_takes_no_mark_away");
+    let all = All::private(cx);
+    let mac = &all.reader;
+    mac.interval(cx);
+    mac.hide("Entry 00", true, cx);
+    let own_marks = || {
+        let kept = crate::app::health::notes::load(&mac.vault).expect("notes");
+        kept.own_marks.len()
+    };
+    assert_eq!(own_marks(), 1);
+    mac.act(cx, |state, cx| {
+        let vault = state.active_vault_session_id.expect("a vault");
+        let written = state.document_generation_for_session(&mac.vault, vault);
+        let database = state.document_for_test().database();
+        let entry = entry_called(database, "Entry 00").to_string();
+        state.delete_entry_permanent(&entry, cx).unwrap();
+        state.note_in_file(&mac.vault, vault, written);
+        assert_eq!(own_marks(), 1);
+    });
+    assert_eq!(own_marks(), 0);
+    end(mac);
+}
+
 /// Nobody can keep whose marks they are. That is no reason to ask at every interval.
 #[gpui::test]
 fn notes_nobody_can_read_are_no_question(cx: &mut TestAppContext) {
