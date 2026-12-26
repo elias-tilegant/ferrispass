@@ -104,7 +104,7 @@ impl VaultDocument {
     /// The vault is tied to a file that `key` has opened, and that gets the
     /// key of this vault with the next sync. Until then both are good for it.
     pub(crate) fn the_file_there_has(&mut self, key: DatabaseKey) {
-        self.key_there = Some(key);
+        self.key_there = (key != self.database_key).then_some(key);
     }
 
     /// The keys the cloud copy may have, the likeliest first.

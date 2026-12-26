@@ -9,10 +9,13 @@ use crate::sync::service::StillConnected;
 use crate::sync::shared_vault::Stop;
 
 mod copy;
+mod there;
 
 pub use copy::CopyNumber;
 pub(super) use copy::CopyOnItsWay;
 pub(crate) use copy::{Copied, FirstSync, Made};
+pub(crate) use there::{FileAt, FileThere, Look, PutTogether, SameVault};
+pub use there::{NoLook, Version};
 
 /// How [`AppState::fetch_shared_vault`] ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

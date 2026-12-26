@@ -1044,6 +1044,8 @@ impl AppState {
         let payload = document.save_payload_for_database(merged);
         let known_icons = document.known_icons();
 
+        self.both_are_put_together(target);
+
         // Hold the per-path save slot for the whole of phase 1 so ordinary
         // saves queue behind the merge write instead of racing it on disk.
         self.mark_vault_session_unpersisted(session.vault);

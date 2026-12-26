@@ -27,10 +27,41 @@ pub fn tie_to_a_file_there(
     if let RefreshCheck::RemoteAhead { .. } = refresh_check(found, token)? {
         return Err(NotCopied::IsAnotherNow);
     }
+    // Each field by its name. One that says what both had in common the last time must
+    // not come along from the look: they have never been compared.
+    let SyncConfig {
+        schema_version,
+        provider,
+        account_id,
+        account_email,
+        site_id,
+        drive_id,
+        item_id,
+        last_etag: _,
+        local_path,
+        remote_url,
+        authenticated_at,
+        tenant,
+        remote_bookmark,
+        uploaded_local_revision: _,
+        only_mine: _,
+    } = found.clone();
     let tied = SyncConfig {
+        schema_version,
+        provider,
+        account_id,
+        account_email,
+        site_id,
+        drive_id,
+        item_id,
         last_etag: String::new(),
+        local_path,
+        remote_url,
+        authenticated_at,
+        tenant,
+        remote_bookmark,
         uploaded_local_revision: Some(String::new()),
-        ..found.clone()
+        only_mine: false,
     };
     let written = lock::held(lock::INTERACTIVE, || {
         // Another FerrisPass can have connected it meanwhile.

@@ -37,6 +37,7 @@ impl AppState {
         if entries.is_empty() {
             return;
         }
+        self.came_from_there(target, &entries);
         if self.is_active_vault(target) {
             sync_history::append_capped(&mut self.sync_history, entries);
         } else if let Some(parked) = self.parked.get_mut(target) {

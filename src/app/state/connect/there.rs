@@ -326,7 +326,9 @@ impl AppState {
         let Some(session) = self.vault_session_id_for(vault) else {
             return;
         };
-        self.hold_own_marks(vault, session);
+        if let Some(marked) = self.marked_entries(OpenVaultId(session)) {
+            self.keep_own_marks(vault, session, &marked);
+        }
         if let Some(key) = key
             && let Some(document) = self.document_mut_for_session(vault, session)
         {

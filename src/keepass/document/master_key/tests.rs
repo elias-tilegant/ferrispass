@@ -221,6 +221,10 @@ fn the_key_of_the_file_there_goes_once_that_has_the_one_of_the_vault() {
         let mut document = here.open(NEW).expect("it opens");
         assert_eq!(opens_with(&document), None);
         assert!(!document.the_cloud_may_have_an_old_key());
+        // Its own is no other one. Nobody has to try it twice.
+        document.the_file_there_has(document.key_with(NEW));
+        assert_eq!(document.keys_of_the_cloud_copy().len(), 1);
+        assert!(!document.the_cloud_may_have_an_old_key());
         document.the_file_there_has(document.key_with(OLD));
         assert_eq!(opens_with(&document), Some(1), "after its own");
         assert!(document.the_cloud_may_have_an_old_key());
