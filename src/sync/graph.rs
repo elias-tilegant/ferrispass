@@ -24,6 +24,7 @@ use crate::sync::http;
 use crate::sync::link::FileLink;
 
 pub mod new_file;
+pub mod who_else;
 
 const GRAPH_BASE: &str = "https://graph.microsoft.com/v1.0";
 
@@ -139,6 +140,9 @@ pub struct DriveItem {
     /// RFC3339 string from the server. We don't parse to chrono here - UI
     /// layer can do that on demand.
     pub last_modified: String,
+    /// It was shared. Not everything that somebody else gets to says so, see
+    /// [`who_else`].
+    pub is_shared: bool,
 }
 
 /// One `.kdbx` file the search endpoint returned. Carries everything the
@@ -374,7 +378,8 @@ pub fn get_item_metadata(
     token: &AccessToken,
 ) -> Result<DriveItem, GraphError> {
     let url = format!(
-        "{GRAPH_BASE}/drives/{drive_id}/items/{item_id}?$select=id,eTag,name,lastModifiedDateTime",
+        "{GRAPH_BASE}/drives/{drive_id}/items/{item_id}\
+         ?$select=id,eTag,name,lastModifiedDateTime,shared",
     );
     let body = http_get(&url, token)?;
     let resp: ItemResponse = parse_json(&body)?;
@@ -758,6 +763,7 @@ fn item_from_response(resp: ItemResponse) -> DriveItem {
         etag: resp.e_tag.unwrap_or_default(),
         name: resp.name.unwrap_or_default(),
         last_modified: resp.last_modified_date_time.unwrap_or_default(),
+        is_shared: resp.shared.is_some(),
     }
 }
 
@@ -855,6 +861,7 @@ struct ItemResponse {
     name: Option<String>,
     #[serde(rename = "lastModifiedDateTime")]
     last_modified_date_time: Option<String>,
+    shared: Option<Value>,
 }
 
 // ---------- search response models ----------

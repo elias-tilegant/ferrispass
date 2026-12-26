@@ -6,6 +6,7 @@ use super::may_only_read::Look;
 use super::merge_save::{MergeSave, MergeSaved, save_merge};
 use super::*;
 use crate::keepass::merge::ApplyError;
+use crate::sync::service::RefreshCheck;
 
 /// Whether a push that has come back may ask something: if it was allowed to,
 /// or if the request that waited for it is.
@@ -250,6 +251,7 @@ impl AppState {
         self.nobody_asks(session.vault, true, cx);
         self.apply_sync_status(target, SyncStatus::Synced { at, auto_merged }, cx);
         self.is_answered(target, cx);
+        self.ask_who_gets_to_it(target, cx);
     }
 
     /// Takes the question about the two from the screen.
@@ -448,20 +450,23 @@ impl AppState {
             let token = crate::sync::service::ensure_provider_ready(&task_config, token)?;
             if let Look::AtAllOfIt { .. } = look {
                 let there = crate::sync::service::download_remote(&task_config, &token)?;
-                return Ok((token, Some(there)));
+                return Ok((token, None, Some(there)));
             }
-            let pulled = match crate::sync::service::refresh_check(&task_config, &token)? {
-                crate::sync::service::RefreshCheck::Same => None,
-                crate::sync::service::RefreshCheck::RemoteAhead { remote_etag, .. }
+            let check = crate::sync::service::refresh_check(&task_config, &token)?;
+            let (RefreshCheck::Same { is_shared } | RefreshCheck::RemoteAhead { is_shared, .. }) =
+                check;
+            let pulled = match check {
+                RefreshCheck::Same { .. } => None,
+                RefreshCheck::RemoteAhead { remote_etag, .. }
                     if deferred.as_deref() == Some(remote_etag.as_str()) =>
                 {
                     None
                 }
-                crate::sync::service::RefreshCheck::RemoteAhead { .. } => {
+                RefreshCheck::RemoteAhead { .. } => {
                     Some(crate::sync::service::download_remote(&task_config, &token)?)
                 }
             };
-            Ok::<_, crate::sync::service::ServiceError>((token, pulled))
+            Ok::<_, crate::sync::service::ServiceError>((token, Some(is_shared), pulled))
         });
 
         let callback_path = target.to_path_buf();
@@ -481,13 +486,16 @@ impl AppState {
                 }
 
                 match result {
-                    Ok((fresh_token, pulled)) => {
+                    Ok((fresh_token, is_shared, pulled)) => {
                         // Keep-alive: persist the (possibly refreshed) token
                         // so the next tick rides on it and the inactivity
                         // window stays reset.
                         state.with_sync_binding_mut_for_session(&callback_path, session, |b| {
                             b.access_token = fresh_token
                         });
+                        if let Some(is_shared) = is_shared {
+                            state.sees_who_gets_to_it(&callback_path, session, is_shared, cx);
+                        }
                         let counts = state.a_look_worked(&callback_path, session);
                         // Only act on the pull result from a healthy resting
                         // state. If a manual sync moved us to Syncing, or a

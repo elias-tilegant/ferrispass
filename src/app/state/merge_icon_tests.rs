@@ -12,6 +12,7 @@ use crate::custom_icon::{decode, tests::png};
 use crate::domain::FaviconImage;
 use crate::keepass::KeePassRepository;
 use crate::sync::config::SyncProvider;
+use crate::sync::http::fake;
 use gpui::{Entity, TestAppContext};
 use keepass::config::{DatabaseConfig, KdfConfig};
 use keepass::db::{EntryId, fields};
@@ -32,6 +33,7 @@ struct Synced {
     database: Database,
     ours: EntryId,
     _dir: tempfile::TempDir,
+    _microsoft: fake::Serving,
 }
 
 fn key() -> DatabaseKey {
@@ -87,6 +89,7 @@ fn synced(cx: &mut TestAppContext) -> Synced {
             remote_bookmark: None,
             tenant: None,
             uploaded_local_revision: None,
+            only_mine: false,
         },
         access_token: AccessToken {
             access_token: "token-0".into(),
@@ -110,6 +113,8 @@ fn synced(cx: &mut TestAppContext) -> Synced {
         database,
         ours,
         _dir: dir,
+        // It is asked who else gets to the file.
+        _microsoft: fake::serve(|_| (404, String::new())),
     }
 }
 

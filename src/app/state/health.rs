@@ -23,7 +23,7 @@ use crate::domain::Strength;
 use crate::keepass::{
     EntryPast, HeldEntry, KnownStrength, PasswordStamp, PasswordToEstimate, SaveTrouble,
 };
-use crate::sync::config::{self as sync_config, SyncProvider};
+use crate::sync::config::{self as sync_config, SyncConfig, SyncProvider};
 use chrono::{NaiveDate, TimeZone, Utc};
 use gpui::{SharedString, Task};
 use keepass::db::EntryId;
@@ -76,9 +76,29 @@ pub(super) struct Health {
 struct Read {
     /// By the path of the vault, what its sync settings say and how often
     /// settings had been written by then ([`sync_config::writes`]).
-    shared: HashMap<PathBuf, (u64, bool)>,
+    readers: HashMap<PathBuf, (u64, Readers)>,
     /// Nobody else writes these, so they hold until this app writes new ones.
     notes: HashMap<PathBuf, VaultNotes>,
+}
+
+/// Who reads a vault.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Readers {
+    /// Its owner. It does not come from OneDrive or SharePoint.
+    Owner,
+    /// It does, and when Microsoft was asked last, only the owner got to it.
+    OnlyOwnerThen,
+    Others,
+}
+
+impl Readers {
+    fn of(config: &SyncConfig) -> Self {
+        match (config.provider, config.only_mine) {
+            (SyncProvider::ICloudDrive, _) => Self::Owner,
+            (SyncProvider::SharePoint, true) => Self::OnlyOwnerThen,
+            (SyncProvider::SharePoint, false) => Self::Others,
+        }
+    }
 }
 
 impl std::fmt::Debug for Health {
@@ -356,15 +376,28 @@ impl AppState {
             .map(|(_, path, document)| (path, document))
     }
 
-    /// Whether other people read the vault at `path`: it comes from
-    /// SharePoint. Nothing else says so today. A folder in iCloud Drive or a
-    /// disk in the network can be shared as well, and FerrisPass does not hear
-    /// of it.
-    ///
+    /// Whether other people read the vault at `path`: it comes from OneDrive or
+    /// SharePoint, and Microsoft has not said that nobody else gets to it (see
+    /// `only_mine.rs`). A folder in iCloud Drive or a disk in the network can be
+    /// shared as well, and FerrisPass does not hear of it.
+    pub fn is_shared(&self, path: &Path) -> bool {
+        self.readers(path) == Readers::Others
+    }
+
+    /// Whether what one person decides may go into the vault. Not by an answer
+    /// from before it was unlocked: it can have been shared since.
+    fn decides_alone(&self, path: &Path) -> bool {
+        match self.readers(path) {
+            Readers::Owner => true,
+            Readers::OnlyOwnerThen => self.knows_who_gets_to_it(path),
+            Readers::Others => false,
+        }
+    }
+
     /// While the connection is not there yet, the settings on disk answer. If
     /// they cannot be read, the vault counts as shared: then nothing is
     /// written into it that only one person decided.
-    pub fn is_shared(&self, path: &Path) -> bool {
+    fn readers(&self, path: &Path) -> Readers {
         let binding = if self.is_active_vault(path) {
             self.sync.as_ref()
         } else {
@@ -372,23 +405,26 @@ impl AppState {
             parked.and_then(|session| session.sync.as_ref())
         };
         if let Some(binding) = binding {
-            return binding.config.provider == SyncProvider::SharePoint;
+            return Readers::of(&binding.config);
         }
         let writes = sync_config::writes();
         let mut read = self.health.read.borrow_mut();
-        if let Some((then, shared)) = read.shared.get(path)
+        if let Some((then, readers)) = read.readers.get(path)
             && *then == writes
         {
-            return *shared;
+            return *readers;
         }
-        let shared = !known_to_have_no_sync_config(sync_config::config_path_for(path))
-            && match sync_config::load_unlocked(path) {
-                Ok(Some(config)) => config.provider == SyncProvider::SharePoint,
-                Ok(None) => false,
-                Err(_) => true,
-            };
-        read.shared.insert(path.to_path_buf(), (writes, shared));
-        shared
+        let readers = if known_to_have_no_sync_config(sync_config::config_path_for(path)) {
+            Readers::Owner
+        } else {
+            match sync_config::load_unlocked(path) {
+                Ok(Some(config)) => Readers::of(&config),
+                Ok(None) => Readers::Owner,
+                Err(_) => Readers::Others,
+            }
+        };
+        read.readers.insert(path.to_path_buf(), (writes, readers));
+        readers
     }
 
     fn notes_about(&self, path: &Path) -> Result<VaultNotes, NotesError> {
@@ -406,6 +442,33 @@ impl AppState {
         let mut read = self.health.read.borrow_mut();
         read.notes.insert(path.to_path_buf(), kept);
         Ok(())
+    }
+
+    /// The ids of the entries that are marked in the vault itself.
+    pub(super) fn marked_entries(&self, vault: OpenVaultId) -> Option<HashSet<String>> {
+        let (_, document) = self.open_document(vault)?;
+        let held = document.held_entries();
+        let marked = held.iter().filter(|held| held.left_out());
+        Some(marked.map(|held| held.entry.id.to_string()).collect())
+    }
+
+    /// A vault of one's own turns out to be shared. What its owner hid is marked in
+    /// it, which no longer hides anything, so this Mac takes it over.
+    pub(super) fn take_over_marks(&mut self, path: &Path, vault: VaultSessionId) {
+        let own = self.own_marks.remove(path);
+        let Some((_, own)) = own.filter(|(of, _)| *of == vault) else {
+            return;
+        };
+        let marked = self.marked_entries(OpenVaultId(vault)).unwrap_or_default();
+        // Best effort: otherwise the notices are there again, which hides nothing.
+        let Ok(mut notes) = self.notes_about(path) else {
+            return;
+        };
+        for id in own.intersection(&marked) {
+            notes.hidden.entry(id.clone()).or_insert(true);
+        }
+        let _ = self.keep_notes_about(path, notes);
+        self.health.changes += 1;
     }
 
     /// Whether a notice about the vault is hidden on this Mac and not in the
@@ -475,7 +538,9 @@ impl AppState {
                 let here = vault.notes.hidden.get(&held.entry.id).copied();
                 entries.push(EntryToCheck {
                     vault: at,
-                    hidden: here.unwrap_or_else(|| held.left_out()),
+                    // Who marked an entry in a shared vault did not decide for
+                    // the others, or it was not shared yet.
+                    hidden: here.unwrap_or_else(|| !vault.shared && held.left_out()),
                     held,
                 });
             }
@@ -622,7 +687,8 @@ impl AppState {
     ///
     /// In a vault of one's own the entry says so, in the field KeePass and
     /// KeePassXC have for it, and the vault is saved. For a vault other people
-    /// read it stays on this Mac: they decide for themselves.
+    /// read it stays on this Mac: they decide for themselves. So it does as long
+    /// as nobody knows whether they do.
     pub fn hide_notice(
         &mut self,
         key: &EntryInVault,
@@ -636,22 +702,29 @@ impl AppState {
         let left_out = held.ok_or(HideError::Gone)?.left_out();
         // This decides whether others get to see it, so the settings are read
         // now. Another program, the command line, may have written them.
-        self.health.read.borrow_mut().shared.remove(&path);
-        let shared = self.is_shared(&path);
+        self.health.read.borrow_mut().readers.remove(&path);
+        let decides_alone = self.decides_alone(&path);
+        let is_marked = left_out && !self.is_shared(&path);
         let mut notes = self.notes_about(&path)?;
         // What the entry says itself needs no note.
-        if shared && left_out != hidden {
+        if !decides_alone && is_marked != hidden {
             notes.hidden.insert(key.id.to_string(), hidden);
         } else {
             notes.hidden.remove(&*key.id);
         }
         // The notes come first: they can fail, and then nothing has changed.
         self.keep_notes_about(&path, notes)?;
-        if !shared {
+        if decides_alone {
             let document = self
                 .document_mut_for_session(&path, key.vault.0)
                 .ok_or(HideError::Gone)?;
             let changed = document.set_left_out(&key.id, hidden);
+            if let Some((_, own)) = self.own_marks.get_mut(&path) {
+                match hidden {
+                    true => own.insert(key.id.to_string()),
+                    false => own.remove(&*key.id),
+                };
+            }
             if changed.map_err(|_| HideError::Gone)? {
                 self.show_the_changed_entries();
                 self.request_save_for_session(path, key.vault.0, true, cx);
