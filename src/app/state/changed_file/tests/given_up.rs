@@ -6,8 +6,7 @@ use super::in_the_window::{THERE, about, window};
 #[cfg(target_os = "macos")]
 use super::since_the_last_sync::on_disk;
 use super::*;
-use crate::app::differences::Answered;
-#[cfg(target_os = "macos")]
+use crate::app::differences::{Answered, Other};
 use crate::keepass::merge::question::Both;
 
 /// Bank is answered here and Mail is not. By then `other` has both as they are
@@ -110,11 +109,148 @@ fn an_answer_stays_when_a_merge_with_the_file_is_given_up(cx: &mut TestAppContex
     }
 }
 
+/// As above, and another program has written the file as well. The save that
+/// follows takes that in, or asks about it, and what was answered about the
+/// cloud has nothing to do with either.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn an_answer_about_the_cloud_stays_when_the_file_is_merged(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "an_answer_about_the_cloud_stays_when_the_file_is_merged",
+    ) {
+        return;
+    }
+    for is_asked in [false, true] {
+        let app = window(cx);
+        let drive = tempfile::tempdir().expect("a folder for the cloud");
+        let file = app.open("work.kdbx", cx);
+        let cloud = app.connect(&file, drive.path(), cx);
+        app.sync_once(&file, "first", cx);
+        app.change_two(&file, &cloud, cx);
+        let of_a_third = answer_one(&app, &file, &cloud, cx);
+
+        app.state.update(cx, |state, cx| state.auto_sync_all(cx));
+        step_until(&app, cx, |state| {
+            state.remote_merges_in_flight.contains_key(&file.path)
+        });
+        let at = app.change_here(file.papers, "meanwhile", cx);
+        file.change(|theirs| {
+            add_entry(theirs, "Of another program");
+            if is_asked {
+                rename_user(theirs, file.papers, "another program", at);
+            }
+        });
+        cloud.write(&of_a_third);
+        cx.run_until_parked();
+        if is_asked {
+            assert_eq!(app.page(cx).expect("a question").other, Other::File);
+            app.decide(&about(file.papers), Side::Local, cx);
+            cx.run_until_parked();
+        }
+
+        assert!(titles(&file.saved()).contains("Of another program"));
+        is_asked_again(&app, &file, cx);
+        assert!(cloud.read() == of_a_third, "somebody has decided that");
+        app.lock(cx);
+    }
+}
+
+/// The other way round: the merge with the file can't be saved, and before the
+/// next try somebody is asked about the cloud. Nothing looks there as long as
+/// the file is another program's, so that one has to take back what it wrote.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn an_answer_about_the_file_stays_when_the_cloud_is_asked_about(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    if !run_in_own_home(
+        module_path!(),
+        "an_answer_about_the_file_stays_when_the_cloud_is_asked_about",
+    ) {
+        return;
+    }
+    let app = window(cx);
+    let folder = |mode| {
+        let mode = fs::Permissions::from_mode(mode);
+        fs::set_permissions(app.folder.path(), mode).expect("chmod");
+    };
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    let file = app.open("work.kdbx", cx);
+    let cloud = app.connect(&file, drive.path(), cx);
+    app.sync_once(&file, "first", cx);
+    let sent = file.read();
+    app.change_two(&file, &file, cx);
+    let of_a_third = answer_one(&app, &file, &file, cx);
+    let at = app.change_here(file.papers, "here", cx);
+    cloud.change(|theirs| rename_user(theirs, file.papers, "in the cloud", at));
+
+    let vault = app.vault(cx);
+    app.state.update(cx, |state, cx| state.save_on_request(cx));
+    step_until(&app, cx, |state| state.differences(vault).is_none());
+    folder(0o500);
+    cx.run_until_parked();
+    assert!(app.trouble(cx).is_some());
+    folder(0o700);
+    file.write(&sent);
+    app.state.update(cx, |state, cx| state.auto_sync_all(cx));
+    cx.run_until_parked();
+    let page = app.page(cx).expect("a question about the cloud");
+    assert!(matches!(page.other, Other::Cloud(_)));
+    file.write(&of_a_third);
+    app.save(cx);
+
+    assert_eq!(app.page(cx).expect("a question").other, Other::File);
+    is_asked_again(&app, &file, cx);
+    assert!(file.read() == of_a_third, "somebody has decided that");
+    app.lock(cx);
+}
+
+/// The other program takes back what it has written. The next save compares the
+/// two all the same, and what comes after that is a new question.
+#[cfg(unix)]
+#[gpui::test]
+fn what_was_asked_goes_when_the_file_is_as_before(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let app = window(cx);
+    let folder = |mode| {
+        let mode = fs::Permissions::from_mode(mode);
+        fs::set_permissions(app.folder.path(), mode).expect("chmod");
+    };
+    let file = app.open("work.kdbx", cx);
+    let before = file.read();
+    app.change_two(&file, &file, cx);
+    answer_one(&app, &file, &file, cx);
+    let vault = app.vault(cx);
+    app.state.update(cx, |state, cx| state.save_on_request(cx));
+    step_until(&app, cx, |state| state.differences(vault).is_none());
+    folder(0o500);
+    cx.run_until_parked();
+    folder(0o700);
+    file.write(&before);
+    app.save(cx);
+    app.is_saved(&file, cx);
+    assert_eq!(username(&file.saved(), file.bank).as_deref(), Some("ours"));
+    let is_left = app
+        .state
+        .read_with(cx, |state, _| state.is_a_question_settling());
+    assert!(!is_left);
+
+    let at = app.change_here(file.bank, "ours again", cx);
+    file.change(|theirs| rename_user(theirs, file.bank, "theirs", at));
+    app.save(cx);
+    assert_eq!(app.page(cx).expect("a question").open, 1);
+    assert_eq!(app.again(&about(file.bank), cx), Both::default());
+}
+
 #[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Debug)]
 enum End {
     Disconnected,
     Locked,
+    /// The vault leaves the list, and nothing has reached the cloud since.
+    Removed,
     /// The cloud has what it had before.
     TheSameAgain,
 }
@@ -131,9 +267,17 @@ fn what_was_asked_goes_with_the_copy_it_was_about(cx: &mut TestAppContext) {
     ) {
         return;
     }
-    for end in [End::Disconnected, End::Locked, End::TheSameAgain] {
+    for end in [
+        End::Disconnected,
+        End::Locked,
+        End::Removed,
+        End::TheSameAgain,
+    ] {
         let app = window(cx);
         let drive = tempfile::tempdir().expect("a folder for the cloud");
+        // Without another one a vault that is removed would be a lock.
+        app.open("another.kdbx", cx);
+        app.state.update(cx, |state, _| state.park_active());
         let file = app.open("work.kdbx", cx);
         let cloud = app.connect(&file, drive.path(), cx);
         app.sync_once(&file, "first", cx);
@@ -164,6 +308,15 @@ fn what_was_asked_goes_with_the_copy_it_was_about(cx: &mut TestAppContext) {
                     .update(cx, |state, _| state.forget_sync_relationship(&file.path));
             }
             End::Locked => app.lock(cx),
+            End::Removed => {
+                fs::rename(&cloud.path, cloud.path.with_extension("away")).expect("it moves");
+                cx.run_until_parked();
+                app.is_saved(&file, cx);
+                app.state.update(cx, |state, _| {
+                    assert!(state.is_a_question_settling(), "nothing has settled it");
+                    state.close_vault(&file.path);
+                });
+            }
             End::TheSameAgain => {
                 cloud.write(&before);
                 cx.run_until_parked();

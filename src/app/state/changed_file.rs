@@ -410,6 +410,7 @@ impl AppState {
         let save = MergeSave {
             target: merge.target.clone(),
             vault: merge.vault,
+            with_the_cloud: false,
             base_generation,
             sync_after: merge.sync_after,
             // It is merged again with the next try.

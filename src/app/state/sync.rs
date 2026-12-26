@@ -1010,6 +1010,7 @@ impl AppState {
         let merge = MergeSave {
             target: local_path.clone(),
             vault: session.vault,
+            with_the_cloud: true,
             base_generation,
             sync_after: true,
             // Nothing else brings the other side back before the next sync.

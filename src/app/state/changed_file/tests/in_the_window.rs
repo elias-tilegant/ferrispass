@@ -40,7 +40,7 @@ pub(super) fn window(cx: &mut TestAppContext) -> Bench {
 pub(super) struct Page {
     pub(super) open: usize,
     answers: Vec<Option<Side>>,
-    other: Other,
+    pub(super) other: Other,
     phase: Phase,
 }
 

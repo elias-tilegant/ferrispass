@@ -228,12 +228,6 @@ impl Held {
     }
 }
 
-/// Questions a merge settles without a person. Nothing shows them any more.
-struct Settling {
-    is_cloud: bool,
-    asked: Asked,
-}
-
 /// Everything about questions that wait for a person.
 #[derive(Default)]
 pub(super) struct Decisions {
@@ -244,10 +238,12 @@ pub(super) struct Decisions {
     /// Another window has led to the questions about this vault.
     wanted: Option<VaultSessionId>,
     held: HashMap<VaultSessionId, Held>,
-    /// Until the vault has that merge. It is given up if the vault changes
+    /// What a merge settles without a person, until the vault has that merge.
+    /// Nothing shows it any more. The merge is given up if the vault changes
     /// meanwhile or if it can't be saved, and then the next comparison has to
-    /// know what was asked and answered.
-    settling: HashMap<VaultSessionId, Settling>,
+    /// know what was asked and answered. One with the cloud (`true`) says
+    /// nothing about one with the file.
+    settling: HashMap<(VaultSessionId, bool), Asked>,
     settled: HashMap<VaultSessionId, Vec<Thing>>,
     /// The wishes whose time has come.
     ready: HashMap<VaultSessionId, (Thing, Then)>,
@@ -283,7 +279,7 @@ impl Decisions {
     pub(super) fn forget_vault(&mut self, vault: VaultSessionId) {
         self.wanted.take_if(|wanted| *wanted == vault);
         self.held.remove(&vault);
-        self.settling.remove(&vault);
+        self.settling.retain(|(it, _), _| *it != vault);
         self.settled.remove(&vault);
         self.ready.remove(&vault);
     }
@@ -307,9 +303,7 @@ impl Decisions {
         if let Some(held) = self.waits_for(vault, is_cloud) {
             return Some(&held.asked);
         }
-        let settling = self.settling.get(&vault);
-        let settling = settling.filter(|settling| settling.is_cloud == is_cloud);
-        settling.map(|settling| &settling.asked)
+        self.settling.get(&(vault, is_cloud))
     }
 
     /// The file has this state of the vault for good. If the answers are part
@@ -884,9 +878,8 @@ impl AppState {
         let (mut stamp, mut wish) = (None, None);
         self.decisions.ready.remove(&vault);
         let is_cloud = theirs.is_cloud();
-        let settling = &mut self.decisions.settling;
-        if let Some(before) = settling.remove(&vault).filter(|it| it.is_cloud == is_cloud) {
-            asked.follow(&before.asked, false);
+        if let Some(before) = self.decisions.settling.remove(&(vault, is_cloud)) {
+            asked.follow(&before, false);
         }
         let before = self.decisions.held.remove(&vault);
         if let Some(before) = before.filter(|it| it.theirs.is_cloud() == is_cloud) {
@@ -934,10 +927,7 @@ impl AppState {
         about_the_cloud: bool,
         cx: &mut Context<Self>,
     ) {
-        let settling = self.decisions.settling.get(&vault);
-        if settling.is_some_and(|settling| settling.is_cloud == about_the_cloud) {
-            self.decisions.settling.remove(&vault);
-        }
+        self.decisions.settling.remove(&(vault, about_the_cloud));
         if self.decisions.waits_for(vault, about_the_cloud).is_some() {
             self.decisions.held.remove(&vault);
             cx.notify();
@@ -955,18 +945,19 @@ impl AppState {
             return;
         }
         if let Some(held) = self.decisions.held.remove(&vault) {
-            let settling = Settling {
-                is_cloud: about_the_cloud,
-                asked: held.asked,
-            };
-            self.decisions.settling.insert(vault, settling);
+            let place = (vault, about_the_cloud);
+            self.decisions.settling.insert(place, held.asked);
             cx.notify();
         }
     }
 
     /// The vault has that merge now, and with it whatever has settled them.
-    pub(super) fn the_merge_is_in_the_vault(&mut self, vault: VaultSessionId) {
-        self.decisions.settling.remove(&vault);
+    pub(super) fn the_merge_is_in_the_vault(
+        &mut self,
+        vault: VaultSessionId,
+        about_the_cloud: bool,
+    ) {
+        self.decisions.settling.remove(&(vault, about_the_cloud));
     }
 
     /// The vault has no copy in the cloud any more, so nothing of that one may
@@ -976,10 +967,7 @@ impl AppState {
         if held.is_some_and(|held| held.theirs.is_cloud()) {
             self.decisions.held.remove(&vault);
         }
-        let settling = self.decisions.settling.get(&vault);
-        if settling.is_some_and(|settling| settling.is_cloud) {
-            self.decisions.settling.remove(&vault);
-        }
+        self.decisions.settling.remove(&(vault, true));
     }
 
     /// Whatever the file of this vault has now, it has for good. Returns
