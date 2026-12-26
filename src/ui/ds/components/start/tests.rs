@@ -431,7 +431,6 @@ fn the_ways_show_the_keyboard_focus(cx: &mut TestAppContext) {
     });
     // The ground has a color of its own for it.
     back.simulate_keystrokes("tab");
-    back.update(|window, cx| window.focus_next(cx));
     back.update(|window, cx| window.draw(cx).clear(cx));
     let bounds = back.debug_bounds(BACK).expect("the way back");
     let ring = back.debug_bounds("fp-focus-ring").expect("a ring");

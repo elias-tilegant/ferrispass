@@ -56,14 +56,9 @@ fn at(cx: &mut VisualTestContext, part: &'static str) -> Bounds<Pixels> {
         .unwrap_or_else(|| panic!("{part} is not drawn"))
 }
 
-/// Presses Tab. Nothing hears it while nothing has the focus, and then the
-/// first stop is taken as macOS would.
+/// Presses Tab. While nothing has the focus it goes to the first stop.
 fn tab(cx: &mut VisualTestContext) {
-    let nowhere = cx.update(|window, cx| window.focused(cx).is_none());
     cx.simulate_keystrokes("tab");
-    if nowhere {
-        cx.update(|window, cx| window.focus_next(cx));
-    }
     draw(cx);
 }
 

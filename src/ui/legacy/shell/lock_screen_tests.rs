@@ -690,6 +690,8 @@ fn a_wrong_password_shakes_the_field_once_and_the_third_adds_a_hint(cx: &mut Tes
         assert!(places.iter().any(|x| *x < -2.0), "and back: {places:?}");
         assert_eq!(places[11], 0.0, "it rests: {places:?}");
         assert!(asked[..11].iter().all(|asked| *asked > 0), "{asked:?}");
+        // The input still tells macOS where the last move has left its caret.
+        lock.next_frame(cx, Duration::from_millis(27));
         assert_eq!(
             lock.next_frame(cx, Duration::from_millis(27)),
             0,
@@ -744,6 +746,8 @@ fn with_reduce_motion_a_wrong_password_is_text_alone(cx: &mut TestAppContext) {
     );
     assert!(cx.read(|cx| lock.shell.read(cx).visit.shake.is_none()));
     let place = lock.bounds(cx, "fp-capsule-field");
+    // The input tells macOS where its caret is.
+    lock.next_frame(cx, Duration::from_millis(27));
     for _ in 0..12 {
         assert_eq!(lock.next_frame(cx, Duration::from_millis(27)), 0);
         assert_eq!(lock.bounds(cx, "fp-capsule-field"), place);
