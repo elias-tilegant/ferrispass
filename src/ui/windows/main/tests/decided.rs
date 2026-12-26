@@ -642,11 +642,12 @@ fn nothing_opens_somewhere_else(cx: &mut TestAppContext) {
     }
 }
 
-/// Both passwords show while somebody gives the last answer. Once the file has
-/// it nothing of them is left, wherever the window is by then, and nothing of
-/// them is back once somebody is.
+/// Both sides of a secret show while somebody gives the last answer. Once the
+/// file has it nothing of them is left, wherever the window is by then, and
+/// nothing of them is back once somebody is. No row is selected on the page
+/// then, since a row that is selected is a question.
 #[gpui::test]
-fn no_password_shows_once_all_is_decided(cx: &mut TestAppContext) {
+fn no_secret_shows_once_all_is_decided(cx: &mut TestAppContext) {
     type Goes = fn(&App, &mut TestAppContext);
     let ways: [(&str, Goes); 6] = [
         ("the page", |_, _| {}),
@@ -668,31 +669,53 @@ fn no_password_shows_once_all_is_decided(cx: &mut TestAppContext) {
             app.with(cx, |view, window, cx| view.open_security(window, cx));
         }),
     ];
-    for (way, goes) in ways {
+    let secrets = [
+        ("a password", asked_about::two_passwords(), What::Password),
+        (
+            "an own field",
+            asked_about::two_secrets(),
+            What::Own("PIN".into()),
+        ),
+    ];
+    let all = ways
+        .into_iter()
+        .flat_map(|way| secrets.clone().map(|secret| (way, secret)));
+    for ((way, goes), (secret, question, what)) in all {
+        let case = format!("{way}, {secret}");
         let mut cx = cx.new_app();
         let cx = &mut cx;
-        let question = asked_about::two_passwords();
         let app = asks(cx, vec![question.clone()]);
         let shows = |cx: &mut TestAppContext| {
             app.view.read_with(cx, |view, cx| {
                 let now = cx.background_executor().now();
                 let sides = [Side::Local, Side::Remote];
-                sides.map(|side| view.vm.shows_side(&What::Password, side, now))
+                sides.map(|side| view.vm.shows_side(&what, side, now))
+            })
+        };
+        // Whether the page is there, with nothing of them and no row selected.
+        let is_there = |cx: &mut TestAppContext| {
+            assert_eq!(shows(cx), [false; 2], "{case}");
+            assert!(app.at(cx, "fp-field-secret").is_none(), "{case}");
+            assert_eq!(app.page_says(cx), None, "{case}");
+            app.view.read_with(cx, |view, _| {
+                let is_apart = matches!(view.vm.apart(), Some(Apart::Differences(_)));
+                assert!(!is_apart || view.vm.selected().is_none(), "{case}");
+                is_apart
             })
         };
         for side in [Side::Local, Side::Remote] {
-            app.presses(cx, Press::Show(What::Password, side));
+            app.presses(cx, Press::Show(what.clone(), side));
         }
         app.has_to_decide(cx, answered(vec![question]));
-        assert_eq!(shows(cx), [true; 2], "{way}");
+        assert_eq!(shows(cx), [true; 2], "{case}");
         goes(&app, cx);
         app.made_up_is_saved(cx);
-        assert_eq!(shows(cx), [false; 2], "{way}");
-        assert!(app.at(cx, "fp-field-secret").is_none(), "{way}");
+        is_there(cx);
         app.keys(cx, "escape");
-        assert_eq!(shows(cx), [false; 2], "{way}");
-        assert!(app.at(cx, "fp-field-secret").is_none(), "{way}");
-        assert_eq!(app.page_says(cx), None, "{way}");
+        // It leads away from the page, and back to what it was open under. From
+        // another page nothing leads back to one that is over.
+        let leads_back = !["the page", "another page"].contains(&way);
+        assert_eq!(is_there(cx), leads_back, "{case}");
     }
 }
 

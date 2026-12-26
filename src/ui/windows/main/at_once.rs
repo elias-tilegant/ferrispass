@@ -116,7 +116,9 @@ impl MainView {
             })
         });
         if taken == 0 {
-            // The app took none of it, so the press was for nothing.
+            // The app took none of it, so the press was for nothing. What an
+            // earlier one led to goes with it, as on the page about one.
+            self.acted(window, cx);
             self.back_to_the_list(click, window, cx);
             return;
         }

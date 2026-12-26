@@ -522,7 +522,8 @@ proptest! {
     /// Whatever somebody does: the page is about the row that is selected, only
     /// what was asked for shows and no longer than it may, nothing goes on
     /// showing for another question, and there is no answer nobody has given.
-    /// Once the file has all answers nothing shows, wherever somebody is then.
+    /// Once the file has all answers nothing shows, wherever somebody is then,
+    /// and on that page no row is selected.
     #[test]
     fn a_page_is_about_its_row(turns in prop::collection::vec(a_turn(), 1..40)) {
         let (_, questions) = one_of_each();
@@ -642,6 +643,8 @@ proptest! {
             if back {
                 window.search("");
             }
+            let is_apart = matches!(window.vm.apart(), Some(Apart::Differences(_)));
+            prop_assert!(!is_apart || window.vm.selected().is_none());
             prop_assert!(window.vm.difference().is_none());
             prop_assert_eq!(window.shown_passwords(now), [false; 2]);
         }

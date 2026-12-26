@@ -312,10 +312,22 @@ fn an_answer_for_nothing_leaves_the_keyboard_in_the_list(cx: &mut TestAppContext
             ..MadeUp::new(one_of_each().1)
         },
     );
-    app.with(cx, |view, window, cx| view.ask_about_all(window, cx));
+    app.with(cx, |view, window, cx| {
+        view.ask_about_all(window, cx);
+        view.say("from an earlier press", cx);
+    });
     app.wait(cx, A_MOMENT);
     clicks(cx);
     assert!(app.asks_about_all(cx), "nothing is answered");
+    assert!(app.view.read_with(cx, |view, _| view.news.is_none()));
+
+    // Whoever came with Tab stays on the answer.
+    app.keys(cx, "tab tab");
+    let keyboard = |cx: &mut TestAppContext| app.with(cx, |_, window, cx| window.focused(cx));
+    let answer = keyboard(cx);
+    app.tap(cx, "space");
+    assert!(app.asks_about_all(cx) && app.answered(cx).is_empty());
+    assert!(keyboard(cx) == answer && !app.list_has_the_keys(cx));
 }
 
 /// A sync takes the last question away while the keyboard is on the page. It
