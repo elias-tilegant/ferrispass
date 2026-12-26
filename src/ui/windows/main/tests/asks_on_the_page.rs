@@ -320,7 +320,8 @@ fn a_question_under_a_long_reason_comes_into_view(cx: &mut TestAppContext) {
                     state.pretend_the_reason_is(SaveTrouble::OtherKey, cx);
                     cx.notify();
                 });
-                cx.run_until_parked();
+                // It has moved the buttons.
+                app.wait(cx, QUESTION_RESTS);
                 let signed_in = launches().len();
                 match asks {
                     Asks::ToDelete => app.keys(cx, "cmd-backspace"),

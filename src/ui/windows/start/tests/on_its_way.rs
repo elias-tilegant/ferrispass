@@ -93,6 +93,8 @@ fn the_main_window_goes_on_while_a_file_is_on_its_way(cx: &mut TestAppContext) {
         window.dispatch_action(Box::new(actions::OpenWhatsNew), cx);
     })
     .expect("the main window");
+    let page = VisualTestContext::from_window(main, cx).debug_bounds("fp-news");
+    assert!(page.is_some(), "and it does not have to end first");
     assert!(is_on_its_way(cx, &app));
 
     cx.run_until_parked();
@@ -124,6 +126,34 @@ fn the_lock_screen_goes_on_while_a_file_is_on_its_way(cx: &mut TestAppContext) {
         assert_eq!(state.current_vault_path(), Some(other));
     });
     assert!(is_on_its_way(cx, &app));
+}
+
+/// Somebody picks something in the main window that is no vault. That window
+/// goes on to the next one it knows, but not before the wait is over: the
+/// first start would not hear any more that the file did not come.
+#[gpui::test]
+fn a_file_that_does_not_come_is_said_whatever_was_picked(cx: &mut TestAppContext) {
+    let name = "Kommt nicht an";
+    let state = with_all_windows(cx);
+    let app = first_start(cx, state);
+    let known = home().join("Wäre an der Reihe.kdbx");
+    make_it_real(&known, "Wäre an der Reihe");
+    app.state.update(cx, |state, cx| {
+        state.remember_for_test(known.clone());
+        state.request_password(known, cx);
+    });
+    let main = open_main(cx);
+    waits_for_a_file(cx, &app, main, name);
+    app.state.update(cx, |state, cx| {
+        let picked = home().join("Einkaufszettel.txt");
+        state.fail_vault_selection(Some(picked), "This is no vault.", cx);
+    });
+    assert!(is_on_its_way(cx, &app));
+    let remote = home().join(format!("Drive {name}/{name}.kdbx"));
+    fs::remove_file(remote).unwrap();
+    cx.run_until_parked();
+    app.on(cx, Step::Open);
+    assert!(app.flow(cx, |flow| flow.file_trouble().is_some()));
 }
 
 /// Its lock screen would take the place of the form.

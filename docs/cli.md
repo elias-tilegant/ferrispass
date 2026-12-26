@@ -49,7 +49,7 @@ biometrics anyway, or `--no-touch-id` to rule them out.
 Automation must inherit a dedicated descriptor (3 or higher):
 
 ```sh
-ferrispass-cli --vault team.kdbx --master-password-fd 3 --format json vault info 3<password.pipe
+ferrispass-cli --vault home.kdbx --master-password-fd 3 --format json vault info 3<password.pipe
 ```
 
 `--touch-id` requires an existing FerrisPass enrollment. macOS account-password
@@ -60,7 +60,7 @@ the macOS account-password fallback explicitly:
 
 ```sh
 ferrispass-cli --touch-id --allow-device-passcode \
-  --vault team.kdbx vault info
+  --vault home.kdbx vault info
 ```
 
 Without `--allow-device-passcode`, cancelling or being unable to reach the
@@ -69,9 +69,9 @@ sensor fails closed. The CLI does not silently weaken a Touch ID-only request.
 ## Reading
 
 ```sh
-ferrispass-cli --vault team.kdbx entry search github
-ferrispass-cli --vault team.kdbx --format json entry get --id UUID
-ferrispass-cli --vault team.kdbx --format json entry secret --id UUID --field password --reveal
+ferrispass-cli --vault home.kdbx entry search github
+ferrispass-cli --vault home.kdbx --format json entry get --id UUID
+ferrispass-cli --vault home.kdbx --format json entry secret --id UUID --field password --reveal
 ```
 
 Normal entry output never includes passwords, TOTP values, OTP seeds, or values
@@ -89,7 +89,7 @@ no argument, no file and, unless you choose the `--env` fallback below, no
 environment variable:
 
 ```sh
-ferrispass-cli --vault team.kdbx --touch-id \
+ferrispass-cli --vault home.kdbx --touch-id \
   run --id UUID --secret-fd 3:custom:API_TOKEN -- node server.js
 ```
 
@@ -121,7 +121,7 @@ arguments are the `run` line:
   "mcpServers": {
     "tickets": {
       "command": "ferrispass-cli",
-      "args": ["--vault", "/Users/you/team.kdbx", "--touch-id",
+      "args": ["--vault", "/Users/you/home.kdbx", "--touch-id",
                "run", "--id", "UUID", "--secret-fd", "3:custom:API_TOKEN",
                "--", "node", "server.js"]
     }
@@ -143,7 +143,7 @@ A shell script reads it with `token=$(cat <&3)`, Python with `open(3).read()`.
 
 With Touch ID, the prompt says what `run` gives to which program:
 
-> Give node a custom field of entry 1b4e28ba-2fa1-11d2-883f-0016d3cca427 from team.kdbx
+> Give node a custom field of entry 1b4e28ba-2fa1-11d2-883f-0016d3cca427 from home.kdbx
 
 The program and the vault appear by their file names, and only when a name is
 1 to 40 characters from `A-Z a-z 0-9 . _ -`; otherwise as "a program" and "a
@@ -165,7 +165,7 @@ Some programs only take a secret from an environment variable. For those,
 `--env NAME=FIELD` is the explicit fallback:
 
 ```sh
-ferrispass-cli --vault team.kdbx --touch-id \
+ferrispass-cli --vault home.kdbx --touch-id \
   run --id UUID --env GITHUB_TOKEN=password -- gh repo list
 ```
 
@@ -205,7 +205,7 @@ replace their complete collection when present.
 
 ```sh
 printf '%s' '{"title":"Example","username":"alice"}' |
-  ferrispass-cli --vault team.kdbx entry create --group-id UUID
+  ferrispass-cli --vault home.kdbx entry create --group-id UUID
 ```
 
 Every mutation is a dry-run unless `--commit` is present. Committed writes use
@@ -220,7 +220,7 @@ command tree and stable option names.
 Launch an SAP system from an exact entry UUID:
 
 ```sh
-ferrispass-cli --vault team.kdbx launch sap --id UUID
+ferrispass-cli --vault home.kdbx launch sap --id UUID
 ```
 
 The SAP launcher uses the same backend and entry-field model as the GUI. The
@@ -251,9 +251,9 @@ conflicts. A second invocation with `--commit` repeats the checks and accepts
 the plan only if both revisions still match:
 
 ```sh
-ferrispass-cli --vault team.kdbx --format json sync status
-ferrispass-cli --vault team.kdbx --format json sync now
-ferrispass-cli --vault team.kdbx --format json sync now \
+ferrispass-cli --vault home.kdbx --format json sync status
+ferrispass-cli --vault home.kdbx --format json sync now
+ferrispass-cli --vault home.kdbx --format json sync now \
   --commit --plan-token 'v1:...'
 ```
 
@@ -279,9 +279,30 @@ printf '%s' '{"resolutions":[
     {"group_id":"UUID","keep":"local"}
   ],
   "metadata":"local"}' |
-  ferrispass-cli --vault team.kdbx --format json sync now \
+  ferrispass-cli --vault home.kdbx --format json sync now \
     --commit --plan-token 'v1:...'
 ```
+
+Two things are settled without an answer, so that a script does not stop at
+them. Where both copies have changed the password or another secret of an entry
+and both times are known, the later one is taken. An entry that one copy has
+changed and the other has deleted for good is kept, and so is a folder that was
+taken out of the trash in one copy and deleted in the other. The plan and the
+result list each of them under `settled`, with the UUID, the fields, the side
+that is kept, the reason, and whether the other version stays in the history
+of the entry:
+
+```json
+"settled":[{"entry_id":"UUID","fields":["Password"],"keep":"remote",
+  "reason":"changed in both copies, the later one is taken",
+  "other_in_history":true}]
+```
+
+The later one is not always the right one, because a clock can be wrong. A
+script that wants to decide passes `--ask-all` to both steps. These entries and
+folders are then among the conflicts and need an answer like any other. One
+that was deleted says in which copy, under `deleted`. Keeping that side puts it
+into the trash.
 
 A group or settings conflict discards the losing side outright. KDBX archives
 entry versions, not group or metadata versions, so there is nothing to keep

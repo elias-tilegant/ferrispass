@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use gpui::{Modifiers, MouseUpEvent, Point, TestAppContext, accesskit};
 
 use super::*;
+use crate::app::actions;
 use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::services::settings::{SettingsEvent, SettingsStore, keep_in_memory};
-use crate::app::{Overlay, actions};
 use crate::platform::finder::shown;
 use crate::ui::ds::components::main_window::heard::{self, Heard};
 use crate::ui::windows::main::tests::{App, consultant, new, open, open_locked, vault};
@@ -65,10 +65,15 @@ fn an_answer_lies_before_what_waits(cx: &mut TestAppContext) {
 #[gpui::test]
 fn what_came_behind_an_answer_is_read_out_after_it(cx: &mut TestAppContext) {
     let app = open(cx, vault(|_| {}));
-    another_screen(&app, cx);
-    leave(&app, cx, "unseen", About::Nothing);
-    answer(&app, cx);
-    app.close_dialog(cx);
+    // Both between two frames.
+    app.view.update(cx, |view, cx| {
+        view.state.update(cx, |state, cx| {
+            state.leave_notice("unseen", About::Nothing);
+            cx.notify();
+        });
+        view.say(ANSWER, cx);
+    });
+    cx.run_until_parked();
     assert_eq!(says(&app, cx).as_deref(), Some(ANSWER));
     press_the_cross(&app, cx);
     assert!(read_out(&app, cx, "unseen"));
@@ -122,6 +127,11 @@ fn an_answer_goes_with_its_vault(cx: &mut TestAppContext) {
     for (what, goes) in ways {
         answer(&app, cx);
         assert_eq!(says(&app, cx).as_deref(), Some(ANSWER), "{what}");
+        // The window can draw the lock screen before the view hears of it.
+        app.with(cx, |view, _, cx| {
+            let notices = view.host.notices.read(cx);
+            assert!(notices.first(LiesOn::Paper, cx).is_none(), "{what}");
+        });
         goes(&app, cx);
         let is_there = |cx: &mut TestAppContext| {
             let said = heard(&app, cx);
@@ -135,27 +145,21 @@ fn an_answer_goes_with_its_vault(cx: &mut TestAppContext) {
     }
 }
 
-/// One press can end an answer and give the next, with no frame in between. And
-/// another screen can have hidden the slip by then.
+/// One press can end an answer and give the next, with no frame in between.
 #[gpui::test]
 fn what_was_read_stays_read(cx: &mut TestAppContext) {
     let app = open(cx, vault(|_| {}));
     leave(&app, cx, "one", About::Nothing);
     assert!(read_out(&app, cx, "one"));
-    type Before = fn(&App, &mut TestAppContext);
-    let ways: [(&str, Before); 2] = [("another screen", another_screen), ("an answer", answer)];
-    for (what, before) in ways {
-        before(&app, cx);
-        app.with(cx, |view, window, cx| {
-            view.acted(window, cx);
-            view.say(ANSWER, cx);
-        });
-        app.close_dialog(cx);
-        assert_eq!(says(&app, cx).as_deref(), Some(ANSWER), "{what}");
-        press_the_cross(&app, cx);
-        assert_eq!(says(&app, cx).as_deref(), Some("one"), "{what}");
-        assert!(!read_out(&app, cx, "one"), "{what}");
-    }
+    answer(&app, cx);
+    app.with(cx, |view, window, cx| {
+        view.acted(window, cx);
+        view.say(ANSWER, cx);
+    });
+    assert_eq!(says(&app, cx).as_deref(), Some(ANSWER));
+    press_the_cross(&app, cx);
+    assert_eq!(says(&app, cx).as_deref(), Some("one"));
+    assert!(!read_out(&app, cx, "one"));
 }
 
 /// It can name something in the vault.
@@ -182,6 +186,21 @@ fn nothing_keeps_the_words_of_an_answer(cx: &mut TestAppContext) {
         ends(&app, cx);
         assert!(!is_kept(cx), "{what}");
     }
+}
+
+/// The keyboard was on the slip, and there is none any more.
+#[gpui::test]
+fn the_keyboard_has_a_place_after_an_answer(cx: &mut TestAppContext) {
+    let app = open(cx, vault(|_| {}));
+    answer(&app, cx);
+    tab_to_the_slip(&app, cx);
+    look(&app, cx);
+    app.keys(cx, "escape");
+    assert_eq!(says(&app, cx), None);
+    let on_the_button = |view: &mut MainView, window: &mut Window, _: &mut Context<_>| {
+        view.start_focus.is_focused(window)
+    };
+    assert!(app.with(cx, on_the_button));
 }
 
 /// What waited comes up in the same place.
@@ -219,14 +238,6 @@ fn a_press_on_an_answer_is_for_nothing_else(cx: &mut TestAppContext) {
 fn answer(app: &App, cx: &mut TestAppContext) {
     app.view.update(cx, |view, cx| view.say(ANSWER, cx));
     cx.run_until_parked();
-}
-
-/// It stands in the place of the vault, and has no slip.
-fn another_screen(app: &App, cx: &mut TestAppContext) {
-    app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::Conflict, cx));
-    cx.run_until_parked();
-    assert!(app.at(cx, "fp-slip").is_none());
 }
 
 fn leave(app: &App, cx: &mut TestAppContext, text: &'static str, about: About) {
@@ -349,19 +360,50 @@ fn it_lies_under_the_sheet(cx: &mut TestAppContext) {
     assert!(says(&app, cx).is_some(), "a click elsewhere closes nothing");
 }
 
-/// VoiceOver says one as it comes, and not again on another screen or while
-/// the window is drawn anew.
+/// VoiceOver says one as it comes, and not again on another screen, back on the
+/// first one or while the window is drawn anew.
 #[gpui::test]
 fn it_is_read_out_where_it_came(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     leave(&app, cx, "one", About::Nothing);
     leave(&app, cx, "two", About::Nothing);
     assert!(read_out(&app, cx, "one") && !read_out(&app, cx, "two"));
-    app.lock(cx);
-    assert_eq!(says(&app, cx).as_deref(), Some("one"), "still there");
-    assert!(!read_out(&app, cx, "one"));
+    type Goes = fn(&App, &mut TestAppContext);
+    let ways: [(&str, Goes); 3] = [
+        ("a lock", |app, cx| app.lock(cx)),
+        ("the vault again", |app, cx| {
+            app.unlock(cx, "Home", consultant());
+            app.lock_screen_is_gone(cx);
+        }),
+        ("another lock", |app, cx| app.lock(cx)),
+    ];
+    for (what, goes) in ways {
+        goes(&app, cx);
+        assert_eq!(says(&app, cx).as_deref(), Some("one"), "{what}");
+        assert!(!read_out(&app, cx, "one"), "{what}");
+    }
     press_the_cross(&app, cx);
     assert!(read_out(&app, cx, "two"), "it comes up here");
+}
+
+/// The window hears of it, and the lock screen is there before the next frame:
+/// nobody has heard it yet.
+#[gpui::test]
+fn what_no_frame_has_shown_is_read_out_after_a_lock(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    cx.update(|cx| {
+        app.state.update(cx, |state, _| {
+            state.leave_notice("one", About::Nothing);
+        });
+        let notices = app.view.read(cx).host.notices.clone();
+        let hears = app.window.update(cx, |_, window, cx| {
+            notices.update(cx, |notices, cx| notices.follow(LiesOn::Ground, window, cx));
+        });
+        hears.expect("the window");
+        lock_all(LockReason::Menu, cx);
+    });
+    cx.run_until_parked();
+    assert!(read_out(&app, cx, "one"));
 }
 
 /// It is the only word somebody gets of a copy, a disconnect or a lock that has

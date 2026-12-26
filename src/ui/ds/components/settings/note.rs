@@ -5,7 +5,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, accesskit::Live, div, px,
 };
 
-use super::super::main_window::{announced, spoken, wrapped};
+use super::super::main_window::{announced, prose, spoken};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
@@ -79,7 +79,7 @@ impl RenderOnce for RowText {
             .w_full()
             .text_style(TextStyle::Callout)
             .text_color(cx.ds().colors.text_secondary.hsla)
-            .child(wrapped(self.words))
+            .child(prose(self.words))
     }
 }
 
@@ -114,8 +114,8 @@ impl RenderOnce for RowNote {
             .flex_1()
             .min_w(px(0.))
             .gap(u(dimension::SPACE_2))
-            .child(wrapped(self.words).text_color(ink))
-            .children(self.then.map(wrapped));
+            .child(prose(self.words).text_color(ink))
+            .children(self.then.map(prose));
         let line = div()
             .id(self.id)
             .debug_selector(|| "fp-row-note".into())

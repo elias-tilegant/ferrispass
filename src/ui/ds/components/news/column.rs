@@ -2,14 +2,15 @@
 //! column that scrolls under it.
 
 use gpui::{
-    AnyElement, App, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, fill, linear_color_stop,
-    linear_gradient, prelude::FluentBuilder as _, px,
+    AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 
 use super::super::main_window::nodes::spoken;
-use super::super::main_window::{EntryShape, QuietVerb, fold, more_below};
+use super::super::main_window::{
+    EntryShape, GONE, QuietVerb, fold, fold_above, gone_above, more_below,
+};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -17,9 +18,6 @@ use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 /// The title zone of a page that stands alone in the window, in points. The
 /// lock screen has none, so nothing has to stay level with it.
 const ZONE_ALONE: f32 = 60.;
-
-/// The height of the fade at the upper edge, in points.
-const FADE: f32 = 20.;
 
 /// The page, as the main region of the window.
 #[derive(IntoElement)]
@@ -77,33 +75,6 @@ impl NewsColumn {
         self.children.extend(children);
         self
     }
-}
-
-/// What has scrolled under the title zone fades into `surface` there.
-fn fade_above(surface: Hsla, scroll: ScrollHandle) -> impl IntoElement {
-    let fade = linear_gradient(
-        180.,
-        linear_color_stop(surface, 0.),
-        linear_color_stop(surface.opacity(0.), 1.),
-    );
-    div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
-        .h(u(FADE))
-        .child(
-            canvas(
-                // Back at the top the offset may be -0, which is less than 0.
-                move |_, _, _| scroll.offset().y < px(-0.5),
-                move |bounds, is_scrolled, window, _| {
-                    if is_scrolled {
-                        window.paint_quad(fill(bounds, fade));
-                    }
-                },
-            )
-            .size_full(),
-        )
 }
 
 impl RenderOnce for NewsColumn {
@@ -169,7 +140,7 @@ impl RenderOnce for NewsColumn {
                 .flex_1()
                 .min_h(px(0.))
                 .child(body)
-                .child(fade_above(surface, scroll))
+                .child(fold_above(surface, GONE, move || gone_above(&scroll)))
                 .child(fold(surface, move || more_below(&below))),
         )
     }

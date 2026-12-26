@@ -434,6 +434,12 @@ impl VaultDocument {
         self.generation == self.in_file
     }
 
+    /// The state of the vault that the file has, as [`Self::generation`] calls
+    /// it.
+    pub(crate) fn state_in_file(&self) -> u64 {
+        self.in_file
+    }
+
     /// The file has been written with the vault as it was at `generation`.
     /// Only a save may say so. The vault can be in a state from before that by
     /// now, if an edit was given up while it was written.
@@ -657,7 +663,7 @@ impl VaultDocument {
             // without the edit in the same second.
             let version = without.time();
             if saved.times.last_modification <= version {
-                let after = Some(next_change_time(version));
+                let after = Some(next_change_time([version]));
                 saved.times.last_modification = after.max(saved.times.last_modification);
             }
         }

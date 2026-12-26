@@ -42,7 +42,7 @@ impl App {
         assert_eq!(self.apart(cx), Some(Apart::Security));
     }
 
-    pub(super) fn apart(&self, cx: &mut TestAppContext) -> Option<Apart> {
+    pub(in crate::ui::windows::main) fn apart(&self, cx: &mut TestAppContext) -> Option<Apart> {
         self.view.read_with(cx, |view, _| view.vm.apart())
     }
 
@@ -57,6 +57,7 @@ impl App {
                     format!("{}{}", row.title, if done { " +" } else { "" })
                 }
                 ListItem::Folder(row) => format!("{}/", row.name),
+                ListItem::Difference(row) => format!("{}: {}", row.line.name, row.line.what),
                 ListItem::End(end) => format!("> {}", end.words),
             };
             list.items.iter().map(line).collect()
@@ -257,12 +258,9 @@ fn escape_takes_one_step_back_at_a_time(cx: &mut TestAppContext) {
         (None, Some(Apart::Security))
     );
     app.keys(cx, "escape");
-    assert_eq!(
-        app.apart(cx),
-        Some(Apart::Security),
-        "there is no step left"
-    );
+    assert_eq!(app.apart(cx), None, "to the place it was opened from");
 
+    app.go_to_security(cx);
     app.pick(cx, "Mail");
     app.keys(cx, "cmd-f b a n k");
     assert_eq!(app.apart(cx), None, "a search goes through the vault");

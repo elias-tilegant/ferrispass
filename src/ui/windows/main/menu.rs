@@ -33,7 +33,7 @@ use crate::app::registry::CommandId;
 use crate::platform::key_repeat;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::Shortcut;
-use crate::ui::ds::components::main_window::{DRAWN_WHOLE, brought_into_view, rows_to_draw};
+use crate::ui::ds::components::main_window::{DRAWN_WHOLE, brought_into_view, prose, rows_to_draw};
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, tabular_figures, u};
@@ -178,6 +178,7 @@ impl MainView {
                     })
                     .collect();
             }
+            MenuKind::Entry if self.the_entry().is_none() => return Vec::new(),
             MenuKind::Entry => self.vm.more_commands(),
             MenuKind::Row => match &self.row_menu {
                 Some(menu) if menu.about == Subject::Accounts => {
@@ -620,6 +621,9 @@ impl MainView {
                 }
                 CommandId::VAULT_SIGN_IN => connect::open(About::SignInAgain, path.clone(), cx),
                 CommandId::VAULT_SYNC => window.dispatch_action(Box::new(SyncNow), cx),
+                CommandId::VAULT_SETTINGS => {
+                    settings::open(Some(Place::Vault(path.clone())), cx);
+                }
                 CommandId::APP_LOCK_ALL => window.dispatch_action(Box::new(LockVault), cx),
                 _ => {}
             },
@@ -900,7 +904,7 @@ fn list(
             .p(u(dimension::SPACE_8))
             .text_style(style)
             .text_color(colors.text_secondary.hsla)
-            .child(words)
+            .child(prose(words))
             .into_any_element()
     };
     let mut content: Vec<AnyElement> = Vec::new();

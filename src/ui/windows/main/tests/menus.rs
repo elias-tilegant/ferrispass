@@ -7,6 +7,7 @@ use super::*;
 use crate::app::actions::{DuplicateEntry, EditEntry, NewEntry, PerformAutoTypeForSelected};
 use crate::app::registry::CommandId;
 use crate::autotype::typer::fake::take_typed;
+use crate::i18n::{Language, shown_in};
 
 impl App {
     pub(super) fn open_menu(&self, cx: &mut TestAppContext, kind: MenuKind) {
@@ -237,6 +238,30 @@ fn a_click_in_a_menu_began_there(cx: &mut TestAppContext) {
         live.filter(|entry| entry.username == "NWEISS_TEST").count()
     });
     assert_eq!(twice, 2);
+}
+
+/// The title of the second one is in the language of the app.
+#[gpui::test]
+fn a_duplicate_says_so_in_its_title(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            new("Portal").login("nora", "pw-portal").add(root);
+        }),
+    );
+    for (language, title) in [
+        (Language::English, "Portal - Copy"),
+        (Language::German, "Portal - Kopie"),
+    ] {
+        app.pick(cx, "Portal");
+        shown_in::with(language, || app.dispatch(cx, &DuplicateEntry));
+        let titles = app.state.read_with(cx, |state, _| {
+            let vault = state.open_vault().expect("a vault");
+            let live = vault.snapshot().live_entries().into_iter();
+            live.map(|entry| entry.title.clone()).collect::<Vec<_>>()
+        });
+        assert!(titles.contains(&title.into()), "{titles:?}");
+    }
 }
 
 /// A sync gives a row other words and another meaning. The press that was on

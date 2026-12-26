@@ -36,12 +36,13 @@ use crate::app::{
 };
 use crate::i18n::fmt;
 use crate::keepass::limits::KdfCost;
-use crate::sync::config::SyncProvider;
+use crate::sync::config::{CloudPlace, SyncProvider};
 use crate::sync::icloud;
 use crate::sync::other::OtherSync;
-use crate::ui::vm::connect::{ICLOUD, ONEDRIVE, place_of};
+use crate::ui::vm::connect::{ICLOUD, ONEDRIVE};
 use crate::ui::vm::lock::cost_settings;
 use crate::ui::vm::panel::{display_untrusted, vault_name};
+use crate::ui::vm::save::sync_waits;
 use crate::{tp, tr};
 
 /// How often the changes of other devices can come, in seconds.
@@ -74,6 +75,10 @@ pub struct Facts {
     pub unsaved_behind_the_lock: bool,
     /// The main window asks about its file.
     pub asks_elsewhere: bool,
+    /// The main window has the page "Differences".
+    pub has_a_page: bool,
+    /// Something about it waits there.
+    pub decides: bool,
     pub stored: StoredForVault,
     /// Touch ID still has the master password from before the last change.
     pub touch_id_is_outdated: bool,
@@ -214,8 +219,9 @@ pub enum Act {
     SyncNow,
     /// The window that signs in again.
     SignIn,
-    /// The conflict in the main window: `AppState::sync_now_for_path`, with
-    /// this vault in front.
+    /// The questions in the main window, with this vault in front:
+    /// `AppState::show_differences`, or where the window has no page for them
+    /// the conflict that comes up with `AppState::sync_now_for_path`.
     LookAtVersions,
     /// Unfolds [`Facts::cost`].
     LookAtCost,
@@ -367,6 +373,8 @@ impl Facts {
             password_change: state.password_change(path),
             unsaved_behind_the_lock: state.holds_unsaved_changes_of(path),
             asks_elsewhere: state.asks_about_the_file(path),
+            has_a_page: state.asks_in_the_window(),
+            decides: state.has_to_decide(path),
             touch_id_is_outdated: state.touch_id_is_outdated(path),
             sensor: touch_id::has_sensor(state),
             place,
@@ -528,6 +536,8 @@ impl Facts {
             locked: self.open.is_none(),
             unsaved_behind_the_lock: self.unsaved_behind_the_lock,
             asks_elsewhere: self.asks_elsewhere,
+            has_a_page: self.has_a_page,
+            decides: self.decides,
             touch_id: self.stored.touch_id,
             touch_id_is_outdated: self.touch_id_is_outdated,
             sensor: self.sensor,
@@ -716,7 +726,7 @@ impl Facts {
             SyncStage::Waiting => (
                 tr!("main.sync.waiting"),
                 Sign::None,
-                vec![Some(tr!("save.sync_waits"))],
+                vec![Some(sync_waits(self.has_a_page))],
                 None,
             ),
             SyncStage::Failed(SyncFailure::Offline) => (
@@ -1069,7 +1079,7 @@ fn is_full_for_the_copy_of(vault: &Path) -> bool {
 fn is_in_onedrive(vault: &Path) -> bool {
     // Replaced as a whole, so nobody has to wait for the one who writes them.
     let settings = crate::sync::config::load_unlocked(vault).ok().flatten();
-    settings.is_some_and(|settings| place_of(&settings) == ONEDRIVE)
+    settings.is_some_and(|settings| settings.place() == CloudPlace::OneDrive)
 }
 
 fn file_name(path: &Path) -> SharedString {

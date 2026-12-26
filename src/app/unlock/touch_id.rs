@@ -13,7 +13,7 @@
 //!   Touch ID button or use its shortcut, and on its own when the screen
 //!   comes up. If macOS withdraws that automatic prompt, the lock screen
 //!   asks once more; that rule stays with the shell, in the `on_done` it
-//!   passes. Its prompt reads "Unlock <file name>": the screen is about one
+//!   passes. Its prompt names the file of the vault: the screen is about one
 //!   vault, and of several the prompt says which.
 //! - The quick access panel calls [`unlock_from_panel`], which takes a
 //!   [`Confirmed`] token, and only [`confirm`] makes one: for Return and for
@@ -251,7 +251,7 @@ fn run(
     let prompt = if origin == UnlockOrigin::Panel {
         tr!("quick.locked.touch_id_reason").to_string()
     } else {
-        format!("Unlock {}", file_name_for_prompt(&path))
+        tr!("lock.touch_id.reason", vault = file_name_for_prompt(&path)).to_string()
     };
     let options = RetrieveOptions {
         allow_device_passcode,
@@ -452,14 +452,13 @@ enum BiometricUnlockOutcome {
 }
 
 /// UI-friendly file name for the Touch ID prompt header. Strips the
-/// `.kdbx` suffix so the prompt reads "Unlock my-vault" rather than
-/// "Unlock my-vault.kdbx". Used only for human-facing strings - never
+/// `.kdbx` suffix, as the lock screen does. Used only for texts, never
 /// as a keychain account or any other security-relevant identifier.
 fn file_name_for_prompt(path: &std::path::Path) -> String {
     path.file_stem()
         .and_then(|s| s.to_str())
         .map(|s| s.to_string())
-        .unwrap_or_else(|| "vault".to_string())
+        .unwrap_or_else(|| tr!("main.place.unnamed_vault").to_string())
 }
 
 #[cfg(test)]

@@ -8,8 +8,10 @@
 //! follows from the height of the window alone: the middle where the largest
 //! state fits below it, else as far up as that state needs, and in a very
 //! low window the figure is smaller. With the fonts of the app every state
-//! fits into the smallest window at both text sizes. A state that needs more
-//! than that takes the space above the figure, and then the content scrolls.
+//! fits into the smallest window at both text sizes. A notice at the foot can
+//! take more than the figure gives, and then the title and the field stand
+//! closer below it. A state that needs more than that takes the space above
+//! the figure, and then the content scrolls, with a fade where it is cut.
 //!
 //! What is not about getting in stands in the strip at the bottom: the way
 //! back at the left, Touch ID for this vault at the right.
@@ -19,9 +21,9 @@
 //! tree, and one line says what is going on.
 
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    AnyElement, App, ClickEvent, Context, Div, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Role, ScrollHandle, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::InputContentType;
 
@@ -33,7 +35,7 @@ use crate::keepass::limits::{Argon2Variant, KdfCost};
 use crate::tr;
 use crate::ui::app_shell::{AppShell, LockScreen};
 use crate::ui::ds::ActiveTokens as _;
-use crate::ui::ds::components::main_window::GROUND_MARGIN;
+use crate::ui::ds::components::main_window::{GONE, GROUND_MARGIN, fold, fold_above, gone_above};
 use crate::ui::ds::components::{
     Button, CapsuleField, Ferris, LOCK_SCREEN_WIDTH, NoteTone, Switch, TextField, WakeUp,
     field_note, field_with_notes,
@@ -44,7 +46,7 @@ use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use crate::ui::vm::lock::{Ask, CostQuestion, KeyFile, PasswordField, Stage, Way};
 use crate::ui::widgets::interaction::Labelled as _;
 use crate::ui::widgets::secret_input::SecretInput;
-use crate::ui::windows::main::Laid;
+use crate::ui::windows::main::{Laid, STRIP};
 
 /// How wide the content is, in points at text size 13.
 const CONTENT_WIDTH: f32 = 440.0;
@@ -64,8 +66,14 @@ const RESTING_HEIGHT: f32 = 294.0;
 /// on, or with the key file field, and the space below it. Measured with the
 /// fonts of the app: 430, and 431 with large text, where lines are rounded.
 const TALLEST: f32 = 432.0;
-/// The least space above the figure.
+/// The least space between the figure and the edge of the window.
 const LEAST_ABOVE: f32 = dimension::SPACE_16;
+/// The space above the title and above what a state adds, and the least of
+/// each.
+const OVER_TITLE: [f32; 2] = [dimension::SPACE_24, dimension::SPACE_8];
+const OVER_ACTION: [f32; 2] = [dimension::SPACE_32, dimension::SPACE_12];
+/// Room for the ring of a field that stands last.
+const END: f32 = dimension::SPACE_16;
 /// The figure where the window is too low for the full one: two thirds.
 const SMALLEST_FIGURE: f32 = LOCK_SCREEN_WIDTH * 2.0 / 3.0;
 /// How wide the figure is, measured by its height.
@@ -78,7 +86,7 @@ pub fn render(
     cx: &mut Context<AppShell>,
 ) -> AnyElement {
     let notice = shell.notice_on_the_lock_screen(window, cx);
-    let place = place(notice.as_ref(), window);
+    let place = place(shell, notice.as_ref(), window);
     let figure = if screen.uncovered {
         Ferris::breathing("lock-ferris")
     } else {
@@ -106,15 +114,11 @@ pub fn render(
     };
     let content = content(&place, figure, heading)
         .child(action)
-        // Room for the ring of a field that stands last.
-        .child(div().flex_none().h(u(dimension::SPACE_16)))
         .id("lock-content")
-        .debug_selector(|| "lock-content".into())
-        .overflow_y_scroll()
-        .track_scroll(shell.lock_scroll());
+        .debug_selector(|| "lock-content".into());
     frame()
         .bg(cx.ds().colors.bg_window.hsla)
-        .child(content)
+        .child(scrolls(content, shell.lock_scroll(), window, cx))
         .child(footer)
         .children(notice.map(|notice| {
             div()
@@ -127,23 +131,34 @@ pub fn render(
 }
 
 /// The screen once the vault is open, for the moment in which it fades over
-/// the vault. A picture: it has no node, no button and no field.
+/// the vault. A picture: it has no node, no button and no field. It stands as
+/// far up as the screen before it, of which so much was `gone` above.
 pub fn leaving(
     wake_up: &WakeUp,
     vault: &SharedString,
+    gone: Pixels,
     shell: &AppShell,
     window: &Window,
     cx: &Context<AppShell>,
 ) -> AnyElement {
     let notice = shell.notice_on_the_lock_screen(window, cx);
-    let place = place(notice.as_ref(), window);
+    let place = place(shell, notice.as_ref(), window);
     let heading = wake_up.text(heading(title(cx), Some(name(vault, false, cx))), cx);
+    let content = content(&place, wake_up.figure(place.figure, cx), heading);
+    let ground = cx.ds().colors.bg_window.hsla;
+    let surface = wake_up.ground(ground, cx);
     let scene = frame()
-        .child(content(&place, wake_up.figure(place.figure, cx), heading))
+        .child(div().flex_none().h(u(bar_above(shell))))
+        .child(
+            its_place()
+                .overflow_hidden()
+                .child(content.mt(-gone))
+                .child(fold_above(surface, GONE, move || gone)),
+        )
         .child(strip())
         // The slip lies under the sheet by now.
         .children(notice.map(|notice| div().flex_none().h(notice.height())));
-    wake_up.over(cx.ds().colors.bg_window.hsla, scene, window, cx)
+    wake_up.over(ground, scene, window, cx)
 }
 
 /// The content above the strip.
@@ -151,35 +166,90 @@ pub(super) fn frame() -> Div {
     div().size_full().flex().flex_col()
 }
 
-/// Where the figure stands, in points at text size 13.
+/// What is left for the content between the bar and the strip.
+fn its_place() -> Div {
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+}
+
+/// The `content` with room for the ring at its end. Where it is higher than
+/// its place it scrolls, and a line at an edge fades there.
+pub(super) fn scrolls(
+    content: Stateful<Div>,
+    scroll: &ScrollHandle,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let surface = cx.ds().colors.bg_window.hsla;
+    let (above, below) = (scroll.clone(), scroll.clone());
+    // The layout puts it on a pixel of the screen, which can be a little more.
+    let end = u(END).to_pixels(window.rem_size()) + px(1.);
+    let is_cut = move || below.max_offset().y + below.offset().y > end;
+    its_place()
+        .child(
+            content
+                .child(div().flex_none().h(u(END)))
+                .overflow_y_scroll()
+                .track_scroll(scroll),
+        )
+        .child(fold_above(surface, GONE, move || gone_above(&above)))
+        .child(fold(surface, is_cut))
+}
+
+/// Where the figure and the title stand, in points at text size 13.
 pub(super) struct Place {
     above: f32,
+    least_above: f32,
     /// How wide the figure is.
     pub(super) figure: f32,
+    over_title: f32,
+    over_action: f32,
+}
+
+/// What a window without a title bar has in its place, above the screen.
+fn bar_above(shell: &AppShell) -> f32 {
+    if shell.has_the_new_window() {
+        STRIP
+    } else {
+        0.0
+    }
 }
 
 /// The place of the figure in this window, the same for every state. A notice
 /// at the foot takes its room from the window.
-pub(super) fn place(notice: Option<&Laid>, window: &Window) -> Place {
+pub(super) fn place(shell: &AppShell, notice: Option<&Laid>, window: &Window) -> Place {
     let height = window.viewport_size().height - notice.map_or(px(0.), Laid::height);
-    place_in(height / u(1.0).to_pixels(window.rem_size()))
+    let height = height / u(1.0).to_pixels(window.rem_size());
+    place_in(height, bar_above(shell))
 }
 
-/// The same for a window that is this high.
-fn place_in(height: f32) -> Place {
-    let middle = (height - RESTING_HEIGHT) / 2.0;
+/// The same for a window that is this high, below a bar of this height.
+fn place_in(height: f32, bar: f32) -> Place {
+    let middle = (height - RESTING_HEIGHT) / 2.0 - bar;
     // What is left above the figure when the largest state stands below it.
-    let room = height - FOOTER_HEIGHT - TALLEST;
-    let saved =
-        (LEAST_ABOVE - room).clamp(0.0, (LOCK_SCREEN_WIDTH - SMALLEST_FIGURE) / FIGURE_RATIO);
+    let room = height - bar - FOOTER_HEIGHT - TALLEST;
+    let least_above = (LEAST_ABOVE - bar).max(0.0);
+    let missing = (least_above - room).max(0.0);
+    let figure = missing.min((LOCK_SCREEN_WIDTH - SMALLEST_FIGURE) / FIGURE_RATIO);
+    let air = [OVER_TITLE, OVER_ACTION].map(|[most, least]| most - least);
+    let closer = ((missing - figure) / (air[0] + air[1])).min(1.0);
     Place {
-        above: middle.min(room + saved).max(LEAST_ABOVE),
-        figure: LOCK_SCREEN_WIDTH - saved * FIGURE_RATIO,
+        above: middle.min(room + figure).max(least_above),
+        least_above,
+        figure: LOCK_SCREEN_WIDTH - figure * FIGURE_RATIO,
+        over_title: OVER_TITLE[0] - closer * air[0],
+        over_action: OVER_ACTION[0] - closer * air[1],
     }
 }
 
 /// The figure and the heading in their place. What a state adds follows.
 pub(super) fn content(place: &Place, figure: impl IntoElement, heading: Div) -> Div {
+    let space = |high| div().flex_none().h(u(high));
     div()
         .flex()
         .flex_col()
@@ -188,9 +258,11 @@ pub(super) fn content(place: &Place, figure: impl IntoElement, heading: Div) -> 
         .w_full()
         .items_center()
         // Gives way first when a state needs more room than the window has.
-        .child(div().h(u(place.above)).min_h(u(LEAST_ABOVE)))
+        .child(div().h(u(place.above)).min_h(u(place.least_above)))
         .child(figure)
+        .child(space(place.over_title))
         .child(heading)
+        .child(space(place.over_action))
 }
 
 /// The title and the vault's name, as nodes. The name shows the path of its
@@ -236,7 +308,6 @@ fn name(vault: &SharedString, several: bool, cx: &Context<AppShell>) -> Div {
 
 fn heading(title: impl IntoElement, name: Option<impl IntoElement>) -> Div {
     column(CONTENT_WIDTH)
-        .pt(u(dimension::SPACE_24))
         .gap(u(dimension::SPACE_8))
         .child(title)
         .children(name)
@@ -255,7 +326,7 @@ fn column(width: f32) -> Div {
 
 /// What stands below the name.
 pub(super) fn action() -> Div {
-    column(CONTENT_WIDTH).pt(u(dimension::SPACE_32))
+    column(CONTENT_WIDTH)
 }
 
 /// One line where the button was.
@@ -544,7 +615,7 @@ fn another_vault(
 /// What there is to say, in the middle below the button. Two sentences begin
 /// at the same edge.
 pub(super) fn said_below(said: impl IntoIterator<Item = Said>, cx: &Context<AppShell>) -> Div {
-    column(FIELD_WIDTH).pt(u(dimension::SPACE_12)).child(
+    column(BUTTON_WIDTH).pt(u(dimension::SPACE_12)).child(
         div()
             .flex()
             .flex_col()
@@ -679,12 +750,101 @@ pub(crate) fn unlock_duration(cost: &KdfCost) -> String {
 
 #[cfg(test)]
 mod tests {
+    use gpui::TestAppContext;
+
     use super::*;
     use crate::app::unlock::failure::UnlockFailure;
+    use crate::ui::ds::components::probe;
+    use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
     use crate::ui::vm::lock::{
         Facts,
         tests::{ask, facts},
     };
+
+    /// The layout puts every part on a pixel of the screen, so the room at the
+    /// end can be a little higher than it says. There is a fade only over
+    /// something that is cut.
+    #[gpui::test]
+    fn the_fade_is_only_over_what_is_cut(cx: &mut TestAppContext) {
+        let looks = [TEXT_SIZE_STANDARD, TEXT_SIZE_LARGE]
+            .into_iter()
+            .flat_map(|text| [(text, 1.0), (text, 2.0)]);
+        for (text, scale) in looks {
+            let mut seen = [0; 2];
+            for step in 0..60 {
+                let parts = [33.3, 41.9].map(|high| high * text / TEXT_SIZE_STANDARD);
+                let high = parts.iter().sum::<f32>() - 15.0 + step as f32 * 0.5;
+                let scroll = ScrollHandle::new();
+                let cx = probe::window(cx, move |window, cx| {
+                    window.set_rem_size(px(text));
+                    let [first, last] = parts.map(|high| div().flex_none().h(px(high)));
+                    let content = div()
+                        .id("content")
+                        .child(first)
+                        .child(last.debug_selector(|| "last".into()));
+                    div()
+                        .flex()
+                        .flex_col()
+                        .h(px(high))
+                        .debug_selector(|| "all".into())
+                        .child(scrolls(content, &scroll, window, cx))
+                        .into_any_element()
+                });
+                cx.simulate_scale_factor_change(scale);
+                cx.run_until_parked();
+                let [last, all] = ["last", "all"].map(|it| cx.debug_bounds(it).expect(it));
+                let cut = f32::from(last.bottom() - all.bottom());
+                let fades = cx.update(|window, _| {
+                    let quads = window.painted_quads();
+                    let high = u(crate::ui::ds::components::main_window::FOLD);
+                    let high = f32::from(high.to_pixels(window.rem_size())) * scale;
+                    quads
+                        .iter()
+                        .any(|it| (it.bounds.size.height.0 - high).abs() < 1.0)
+                });
+                let about = format!("{cut} are cut of {high} at {text} points and {scale}");
+                if cut <= 0.0 {
+                    assert!(!fades, "{about}");
+                    seen[0] += 1;
+                } else if cut > 1.5 {
+                    assert!(fades, "{about}");
+                    seen[1] += 1;
+                }
+            }
+            assert!(seen.iter().all(|seen| *seen > 5), "{seen:?}");
+        }
+    }
+
+    /// The space above gives way first, then the figure, then the space below
+    /// it. The largest state fits until all of them are at their least. A bar
+    /// above the screen does not move the figure in the window.
+    #[test]
+    fn a_low_window_takes_the_space_in_turn() {
+        let fixed = TALLEST - LOCK_SCREEN_WIDTH / FIGURE_RATIO - OVER_TITLE[0] - OVER_ACTION[0];
+        let mut ways = [0; 4];
+        for (height, bar) in (300..900).flat_map(|height| [(height, 0.0), (height, STRIP)]) {
+            let place = place_in(height as f32, bar);
+            let is_low = place.above <= place.least_above;
+            let is_small = place.figure <= SMALLEST_FIGURE + 0.01;
+            let is_close = place.over_title <= OVER_TITLE[1] + 0.01;
+            if !is_low {
+                let stands = place_in(height as f32, 0.0).above;
+                assert!((bar + place.above - stands).abs() < 0.01, "{height}");
+            }
+            assert_eq!(is_close, place.over_action <= OVER_ACTION[1] + 0.01);
+            assert!(is_low || place.figure == LOCK_SCREEN_WIDTH, "{height}");
+            assert!(is_small || place.over_title == OVER_TITLE[0], "{height}");
+            assert!(is_small || place.over_action == OVER_ACTION[0], "{height}");
+            let space = place.above + place.over_title + place.over_action;
+            let needs = bar + space + place.figure / FIGURE_RATIO + fixed + FOOTER_HEIGHT;
+            assert!(
+                is_close || needs < height as f32 + 0.01,
+                "{height}: {needs}"
+            );
+            ways[usize::from(is_low) + usize::from(is_small) + usize::from(is_close)] += 1;
+        }
+        assert!(ways.iter().all(|heights| *heights > 9), "{ways:?}");
+    }
 
     /// Changes that were saved meanwhile are good news, so the sentence has
     /// neither the color nor the glyph of an error.

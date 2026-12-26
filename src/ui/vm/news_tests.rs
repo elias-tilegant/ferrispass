@@ -76,7 +76,7 @@ fn who_comes_from_0_9_reads_what_is_true_for_everybody() {
     let keys: Vec<_> = changed.iter().map(|it| it.keys.concat()).collect();
     assert_eq!(keys, ["⌘C", "⇧⌘C", "⌘D"]);
     assert_eq!(changed[1].keys.len(), 3, "each on a cap of its own");
-    assert_eq!(changed[1].says, "Shift Command C kopiert das Passwort.");
+    assert_eq!(changed[1].says, "Umschalt Command C kopiert das Passwort.");
     assert_eq!(changed.len(), 3, "nobody has read of groups in German");
     let names: Vec<_> = page
         .things

@@ -368,7 +368,11 @@ fn the_lock_screen_unlocks_through_the_shared_flow(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     assert_eq!(screen.vault.store.retrieves(), 1);
-    assert_eq!(screen.vault.store.prompts(), ["Unlock nordhafen"]);
+    assert_eq!(screen.vault.store.prompts(), ["unlock “nordhafen”"]);
+    let german = shown_in::with(Language::German, || {
+        tr!("lock.touch_id.reason", vault = "nordhafen")
+    });
+    assert_eq!(german.as_ref(), "„nordhafen“ entsperren");
     // The settings are the defaults here. Whether the prompt follows the
     // setting when it is changed is the next test.
     assert_eq!(
@@ -676,7 +680,7 @@ fn the_prompt_names_the_vault_without_its_extension() {
         file_name_for_prompt(Path::new("/Vaults/Nordhafen.kdbx")),
         "Nordhafen"
     );
-    assert_eq!(file_name_for_prompt(Path::new("/")), "vault");
+    assert_eq!(file_name_for_prompt(Path::new("/")), "Untitled vault");
 }
 
 /// Every trigger there is.

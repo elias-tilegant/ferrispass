@@ -29,7 +29,7 @@ use crate::update::UpdateStatus;
 pub(super) struct Opened {
     pub pane: Entity<NewsPane>,
     /// Where the keyboard was before.
-    came_from: Option<FocusHandle>,
+    pub came_from: Option<FocusHandle>,
 }
 
 impl MainView {
@@ -147,6 +147,7 @@ impl MainView {
             page.shown_buttons = Drawn::default();
             page.shown_advice = Drawn::default();
             page.shown_versions = Drawn::default();
+            page.shown_no_entry = Drawn::default();
         });
         self.list_pane
             .update(cx, |list, _| list.shown_undo = Drawn::default());

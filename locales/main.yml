@@ -177,6 +177,10 @@ main:
     running:
       en: Syncing…
       de: Gleicht ab …
+    # The answers of "Differences" are on their way to the file.
+    saving:
+      en: Saving…
+      de: Sichert …
     offline:
       en: Offline
       de: Offline
@@ -193,6 +197,10 @@ main:
     waiting:
       en: Syncs with the next save
       de: Abgleich beim Sichern
+    # Until somebody has decided under “Differences” what stays.
+    undecided:
+      en: Sync is waiting
+      de: Abgleich wartet
     not_saved:
       en: Not saved
       de: Nicht gesichert
@@ -452,6 +460,11 @@ main:
     untitled:
       en: Untitled
       de: Ohne Namen
+    # What an entry that was duplicated has after its title. It is saved with
+    # the entry.
+    copy:
+      en: "- Copy"
+      de: "- Kopie"
   action:
     # The system by its id and client, such as NHP 100, or by its title.
     sign_in:
@@ -514,8 +527,12 @@ main:
     trash_is_off:
       en: The trash of this vault is switched off.
       de: In diesem Tresor ist der Papierkorb ausgeschaltet.
-    # Said for a key that copies, shows, changes or types an entry in the
-    # trash. The buttons on its page work.
+    # Said for a key that copies, shows, changes or types an entry, while none
+    # is shown.
+    select_first:
+      en: Select an entry first.
+      de: Wähl erst einen Eintrag aus.
+    # The same for an entry in the trash. The buttons on its page work.
     restore_first:
       en: This entry is in the trash. Restore it first.
       de: Dieser Eintrag liegt im Papierkorb. Erst wiederherstellen.
@@ -640,8 +657,8 @@ main:
       en: What are you looking for?
       de: Wonach suchst du?
     fresh_hint:
-      en: Search with ⌘F or pick an entry from the list.
-      de: Such mit ⌘F oder wähl einen Eintrag aus der Liste.
+      en: Search with ⌘F or pick an entry.
+      de: Such mit ⌘F oder wähl einen Eintrag.
     today:
       en: Today
       de: Heute

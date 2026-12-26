@@ -25,15 +25,15 @@ use gpui::SharedString;
 
 use crate::app::start::join::{Code, Refusal};
 use crate::app::{AppState, VaultSync};
-use crate::sync::config::{SyncConfig, SyncProvider};
-use crate::sync::link::{FileLink, Keeper};
+use crate::sync::config::{CloudPlace, SyncConfig, SyncProvider};
+use crate::sync::link::FileLink;
 use crate::ui::ds::components::start::Leg;
-use crate::ui::vm::join::{self, WayOn, keeper_name, minutes_left, page_name};
+use crate::ui::vm::join::{self, WayOn, minutes_left, page_name};
 use crate::ui::vm::panel::{display_untrusted, web_url};
 use crate::{tp, tr};
 
-pub const ICLOUD: &str = "iCloud Drive";
-pub const ONEDRIVE: &str = "OneDrive";
+pub const ICLOUD: &str = CloudPlace::ICloudDrive.name();
+pub const ONEDRIVE: &str = CloudPlace::OneDrive.name();
 
 /// One page of the window.
 #[derive(Clone, PartialEq)]
@@ -385,6 +385,8 @@ pub struct Facts {
     /// The file itself is in iCloud Drive.
     pub in_icloud: bool,
     pub is_open: bool,
+    /// The main window has the page "Differences".
+    pub has_a_page: bool,
     pub has_password: bool,
     pub key_file: Option<PathBuf>,
     pub sync: Option<VaultSync>,
@@ -427,6 +429,7 @@ impl Facts {
             is_listed: state.known_vaults().iter().any(|it| it.path == vault),
             in_icloud: size.is_some() && crate::sync::icloud::is_icloud_item(vault),
             is_open: open.is_some(),
+            has_a_page: state.asks_in_the_window(),
             has_password: open.as_ref().is_none_or(|open| open.has_password),
             key_file: open.as_ref().and_then(|open| open.key_file.clone()),
             sync: open.and_then(|open| open.sync),
@@ -476,18 +479,6 @@ enum Needs {
     Password,
     Both,
     KeyFile,
-}
-
-/// "OneDrive" for a file in somebody's OneDrive, and "SharePoint" for one in a
-/// library.
-pub fn place_of(settings: &SyncConfig) -> SharedString {
-    match settings.provider {
-        SyncProvider::ICloudDrive => ICLOUD.into(),
-        SyncProvider::SharePoint => {
-            let link = FileLink::from_pasted(&settings.remote_url);
-            keeper_name(link.map_or(Keeper::SharePoint, |link| link.keeper()))
-        }
-    }
 }
 
 /// The page with a code, before the browser and while somebody is in it.

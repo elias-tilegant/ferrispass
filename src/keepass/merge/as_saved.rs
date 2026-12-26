@@ -1,53 +1,27 @@
-//! The open vault the way its file has it.
+//! An entry the way its file has it.
 
-use keepass::Database;
-use keepass::db::{Entry, Value};
+use keepass::db::Entry;
 
+use super::parts::is_kept;
 use crate::keepass::history::history_of;
 
 /// Without the fields that have nothing in them. A new entry has some, but whoever
-/// reads the file again doesn't find them, so next to a file they would look like
-/// something that was changed here.
-pub(crate) fn as_saved(mut open: Database) -> Database {
-    open.foreach_entry_mut(|mut entry| {
-        entry.fields.retain(|_, value| is_kept(value));
-        let Some(history) = &entry.history else {
-            return;
-        };
-        let versions = history.get_entries();
-        if versions.iter().all(is_as_saved) {
-            return;
-        }
-        let mut versions = versions.clone();
-        for version in &mut versions {
-            version.fields.retain(|_, value| is_kept(value));
-        }
-        entry.history = Some(history_of(versions));
-    });
-    open
-}
-
-fn is_as_saved(version: &Entry) -> bool {
-    version.fields.values().all(is_kept)
-}
-
-/// Blanks alone are nothing as well, unless the field is protected: then they are
-/// encrypted, and the file has something to read.
-fn is_kept(value: &Value<String>) -> bool {
-    let text = value.get();
-    let text = if value.is_protected() {
-        text
-    } else {
-        text.trim()
-    };
-    !text.is_empty()
+/// reads the file again doesn't find them.
+pub(crate) fn as_saved(open: &Entry) -> Entry {
+    let mut entry = open.clone();
+    entry.fields.retain(|_, value| is_kept(value));
+    if let Some(history) = &open.history {
+        let versions = history.get_entries().iter().map(as_saved);
+        entry.history = Some(history_of(versions.collect()));
+    }
+    entry
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use keepass::DatabaseKey;
     use keepass::db::fields;
+    use keepass::{Database, DatabaseKey};
 
     /// What it leaves out is just what the file does.
     #[test]
@@ -70,13 +44,14 @@ mod tests {
         let mut file = Vec::new();
         open.save(&mut file, key()).unwrap();
         let read = Database::open(&mut file.as_slice(), key()).unwrap();
-        let fields_of = |db: &Database| {
-            let entry = db.iter_all_entries().next().unwrap();
+        let fields_of = |entry: &Entry| {
             let earlier = entry.history.as_ref().unwrap().get_entries();
             (entry.fields.clone(), earlier[0].fields.clone())
         };
+        let open = open.iter_all_entries().next().unwrap();
+        let read = read.iter_all_entries().next().unwrap();
         assert!(fields_of(&open) != fields_of(&read));
-        let saved = as_saved(open);
+        let saved = as_saved(&open);
         assert!(fields_of(&saved) == fields_of(&read));
         assert_eq!(fields_of(&saved).0.len(), 3);
         assert_eq!(fields_of(&saved).1.len(), 3);

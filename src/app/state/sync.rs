@@ -5,11 +5,18 @@ use super::changed_file::all_picks;
 use super::may_only_read::Look;
 use super::merge_save::{MergeSave, MergeSaved, save_merge};
 use super::*;
+use crate::keepass::merge::ApplyError;
 
 /// Whether a push that has come back may ask something: if it was allowed to,
 /// or if the request that waited for it is.
 fn asks(interactive: bool, pending: Option<&QueuedSyncRequest>, session: SyncSession) -> bool {
     interactive || pending.is_some_and(|it| it.session == session && it.interactive)
+}
+
+/// What the log and the old window say about two copies that cannot be put
+/// together.
+pub(super) fn merge_blocked(error: &ApplyError) -> String {
+    format!("Merge blocked: {error}")
 }
 
 impl AppState {
@@ -100,6 +107,12 @@ impl AppState {
             self.try_restore_sync_binding(target.to_path_buf(), cx);
             return;
         };
+        // The file has another version of something, or it lacks the answers.
+        // The save after that sends the vault.
+        if self.decides_before_the_cloud(session.vault) {
+            self.apply_sync_status_for_session(target, session, SyncStatus::Waiting, cx);
+            return;
+        }
         let bytes_source = match published {
             Some(published) => BytesSource::Published(published),
             None => match self.current_bytes_reader_for_session(target, session.vault) {
@@ -234,6 +247,7 @@ impl AppState {
             return;
         }
         let at = chrono::Local::now();
+        self.nobody_asks(session.vault, true, cx);
         self.apply_sync_status(target, SyncStatus::Synced { at, auto_merged }, cx);
         self.is_answered(target, cx);
     }
@@ -344,7 +358,10 @@ impl AppState {
         // window of its own.
         let activity = self.sync_activity_for(target);
         let busy = activity == Some(SyncActivity::Busy);
-        if busy || matches!(self.overlay, Overlay::Conflict | Overlay::FileConflict) {
+        if busy
+            || self.decides_before_the_cloud(session.vault)
+            || matches!(self.overlay, Overlay::Conflict | Overlay::FileConflict)
+        {
             return;
         }
         // One auto-sync request per vault at a time. A stalled Graph call
@@ -368,10 +385,13 @@ impl AppState {
         // again only earns the same 412 and defers again, so the cheap checks
         // below decide instead: they push when this copy has moved, look when
         // the remote may have, and otherwise leave it alone until the user
-        // answers. Nor does it help to send the file again to somebody who
-        // does not take it.
+        // answers. Neither is a question: until then nothing is sent, and only
+        // another copy than the one it is about is worth a look. Nor does it help
+        // to send the file again to somebody who does not take it.
+        let is_questioned = self.questioned_revision(target).is_some();
         let only_looks = self.only_looks(target, session);
         if activity == Some(SyncActivity::Failed)
+            && !is_questioned
             && !self.deferred_conflicts.contains_key(target)
             && !only_looks
         {
@@ -393,9 +413,6 @@ impl AppState {
         // the pull check below would call that Synced. It happens whenever a
         // push was dropped: a lock during a save, a quit, a crash, a binding
         // that had not been restored yet. Push instead of checking.
-        // Not while a question stands: until then nothing is sent, and only
-        // another copy than the one it is about is worth a look.
-        let is_questioned = self.questioned_revision(target).is_some();
         if !is_questioned && !only_looks && self.is_ahead(target, &config) == Some(true) {
             self.sync_now_for_path_inner(target, session, false, None, cx);
             return;
@@ -483,16 +500,16 @@ impl AppState {
                         // so dropping the result here meant a remote that had
                         // moved was fetched and thrown away on every tick,
                         // and the user was never told there was more to it.
-                        let waiting_for_the_user =
-                            state.deferred_conflicts.contains_key(&callback_path)
-                                || state.questioned_revision(&callback_path).is_some();
-                        if !waiting_for_the_user && !counts {
+                        if !counts {
                             return;
                         }
+                        let waiting_for_the_user = state.waits_for_somebody(&callback_path);
                         match pulled {
                             // Nothing new, and a conflict is still waiting: it
                             // is not synced, whatever the keep-alive says.
-                            None if waiting_for_the_user => {}
+                            None if waiting_for_the_user => {
+                                state.waits_for_answers(&callback_path, session, cx);
+                            }
                             None => state.nothing_new_there(&callback_path, session, cx),
                             Some((remote_bytes, remote_etag)) => {
                                 // `interactive: false` - a background pull
@@ -637,10 +654,13 @@ impl AppState {
             VaultStatus::Open { path, .. } if path.as_path() == target
         );
 
+        if parsed.is_err() {
+            self.nobody_asks(session.vault, true, cx);
+        }
         match parsed {
             Ok((remote_db, key)) => {
                 self.note_copy_opened(target, session.vault, true);
-                if self.asks_about(session.vault) {
+                if self.asks_about(session.vault) || self.decides_before_the_cloud(session.vault) {
                     // The picks belong to the vault as it is, so the cloud
                     // waits. The save after the answer pushes, and meets what
                     // was read here once more.
@@ -650,7 +670,13 @@ impl AppState {
                 // It opened with a key this vault has given up. It has to get
                 // the new one, also if nothing else in it is missing.
                 let has_an_old_key = key > 0;
-                let report = crate::keepass::merge::diff(&local_db, &remote_db);
+                let known = self.known_about_the_cloud(session.vault);
+                let report = crate::keepass::merge::compare(&local_db, &remote_db, &known);
+                if self.asks_in_the_window() && report.needs_the_window() {
+                    let theirs = (remote_db, remote_etag);
+                    self.ask_about_the_cloud(target, session, theirs, report, known, cx);
+                    return;
+                }
 
                 let editing = matches!(
                     self.overlay,
@@ -687,11 +713,13 @@ impl AppState {
                     ) {
                         Ok(merged) => merged,
                         Err(error) => {
-                            let message = format!("Merge blocked: {error}");
+                            self.nobody_asks(session.vault, true, cx);
+                            let message = merge_blocked(&error);
                             self.fails_with(target, session, message, cx);
                             return;
                         }
                     };
+                    self.nobody_asks(session.vault, true, cx);
                     // The report knows nothing of a change here that lost. It is an
                     // earlier version now, and nobody else has that. But if nothing
                     // was changed here, it is one that the others have dropped.
@@ -877,7 +905,7 @@ impl AppState {
                 self.route_sync_status_for_session(
                     &target,
                     session,
-                    SyncStatus::Failed(format!("Merge blocked: {error}")),
+                    SyncStatus::Failed(merge_blocked(&error)),
                 );
                 self.overlay = Overlay::None;
                 cx.notify();
@@ -894,7 +922,10 @@ impl AppState {
             // New icons show as none for as long as the save takes, which
             // decodes them in the background and puts them in place.
             let icons = document.known_icons();
-            let answered = document.answered(merged.clone(), &state.remote_db, &state.picks, icons);
+            let answers = state.picks.answers(&state.report);
+            let known = crate::keepass::merge::Known::default();
+            let theirs = &state.remote_db;
+            let answered = document.answered(merged.clone(), theirs, &answers, &known, icons);
             self.replace_database_for_session(&target, session.vault, answered, cx);
             if let Some(answered) = self.document_generation_for_session(&target, session.vault) {
                 base_generation = answered;

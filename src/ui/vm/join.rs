@@ -19,6 +19,7 @@ use gpui::SharedString;
 use crate::app::start::join::{Code, Join, Page, Refusal};
 use crate::i18n::fmt;
 use crate::sync::auth;
+use crate::sync::config::CloudPlace;
 use crate::sync::graph::DriveItemHit;
 use crate::sync::link::Keeper;
 use crate::sync::shared_vault::{Account, RemotePlace, Stop, place_of};
@@ -74,10 +75,7 @@ pub fn link_page(join: &Join) -> LinkPage {
 }
 
 pub(super) fn keeper_name(keeper: Keeper) -> SharedString {
-    match keeper {
-        Keeper::SharePoint => "SharePoint".into(),
-        Keeper::OneDrive => "OneDrive".into(),
-    }
+    CloudPlace::from(keeper).name().into()
 }
 
 /// The sentence of the page before the browser.

@@ -4,7 +4,6 @@
 use gpui::{Bounds, Pixels, ScrollDelta, ScrollWheelEvent, point};
 
 use super::*;
-use crate::ui::ds::tokens::TEXT_SIZE_LARGE;
 
 fn bounds(cx: &mut VisualTestContext, what: &'static str) -> Bounds<Pixels> {
     // The frame that scrolls, and the one after it.
@@ -91,6 +90,99 @@ fn the_page_goes_only_to_what_has_the_keyboard(cx: &mut TestAppContext) {
         go_on(cx);
         assert!(is_in_view(cx, "button"), "words: {has_words}");
     }
+}
+
+/// What has no room is below, and a hand on the trackpad gets there: past
+/// everything a page is made of, alone and after something else.
+#[gpui::test]
+fn the_end_of_a_page_comes_into_view(cx: &mut TestAppContext) {
+    let long = "A sentence that somebody has to read, with a few more words. ".repeat(12);
+    for first in PARTS {
+        for then in PARTS.into_iter().map(Some).chain([None]) {
+            let long = long.clone();
+            let cx = low(cx, move |_, cx| {
+                let page = StartPage::new("Title").lead("A sentence.");
+                let page = with_a_tall_one(page, first, &long, cx);
+                match then {
+                    Some(then) => with_a_tall_one(page, then, &long, cx),
+                    None => page,
+                }
+            });
+            let about = format!("{first}, {then:?}");
+            assert!(!is_in_view(cx, "fp-start-end"), "{about}");
+            scroll(cx, -9000.);
+            assert!(is_in_view(cx, "fp-start-end"), "{about}");
+            // The page ends where its last part does, but for the air below a
+            // fact.
+            let mut part = |n| cx.debug_bounds(format!("fp-start-part-{n}").leak());
+            let last = (0..100).rev().find_map(&mut part).expect("a part");
+            let gap = bounds(cx, "fp-start-end").top() - last.bottom();
+            assert!(gap > px(-0.5) && gap < px(7.), "{about}: {gap:?}");
+        }
+    }
+}
+
+/// What a page can be made of.
+const PARTS: [&str; 6] = ["facts", "many facts", "steps", "choices", "doing", "hint"];
+
+/// `page` with one of them, higher than a low window.
+fn with_a_tall_one(page: StartPage, what: &str, long: &str, cx: &mut App) -> StartPage {
+    let numbered = |n: usize| -> SharedString { format!("Number {n}").into() };
+    let facts = || (0..12).fold(StartFacts::new(), |all, n| all.fact(numbered(n), "It is"));
+    match what {
+        "facts" => page.facts(facts()),
+        "many facts" => page.facts(facts().many()),
+        "steps" => page.steps((0..14).fold(Steps::new(), |all, n| all.step(numbered(n)))),
+        "choices" => {
+            let focus = cx.focus_handle();
+            let choices = Choices::new("Place", focus, Some(0), |_, _, _| {});
+            page.child((0..10).fold(choices, |all, n| {
+                all.choice(FpIcon::Mac, numbered(n), "Somewhere")
+            }))
+        }
+        "doing" => page.child(Doing::new((0..20).map(numbered), 3)),
+        _ => page.child(Hint::attention("hint", long.to_owned())),
+    }
+}
+
+/// The way back and the main action are not in what scrolls. Whoever goes
+/// there with the keyboard finds the page where it was.
+#[gpui::test]
+fn the_page_stays_when_the_keyboard_leaves_it(cx: &mut TestAppContext) {
+    let cx = probe::window(cx, |window, _| {
+        window.set_rem_size(px(TEXT_SIZE_STANDARD));
+        let page = StartPage::new("Title")
+            .child(button())
+            .child(part("between", 700.))
+            .action(go());
+        StartFrame::new(Stage::Low, page)
+            .back("Back", |_, _, _| {})
+            .into_any_element()
+    });
+    cx.simulate_resize(size(px(460.), px(400.)));
+    let ring_is_in = |cx: &mut VisualTestContext, part: &'static str| {
+        let part = bounds(cx, part);
+        part.contains(&bounds(cx, "fp-focus-ring").center())
+    };
+    let half_down = |cx: &mut VisualTestContext| {
+        scroll(cx, -9000.);
+        scroll(cx, 200.);
+        bounds(cx, "between").top()
+    };
+    go_on(cx);
+    assert!(ring_is_in(cx, "button"));
+    let before = half_down(cx);
+    cx.update(|window, cx| window.focus_prev(cx));
+    assert!(ring_is_in(cx, super::super::frame::BACK));
+    assert_eq!(bounds(cx, "between").top(), before, "back");
+
+    go_on(cx);
+    assert!(ring_is_in(cx, "button"));
+    assert!(is_in_view(cx, "button"), "the page goes along again");
+    let before = half_down(cx);
+    go_on(cx);
+    assert!(ring_is_in(cx, "fp-main-action"));
+    assert_eq!(bounds(cx, "between").top(), before, "the main action");
 }
 
 /// An arrow moves the choice and the keyboard stays where it was, in the

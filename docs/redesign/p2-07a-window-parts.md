@@ -97,6 +97,8 @@ A name written from right to left starts at the right and fades at the left.
 
 A control without a handler is no stop for Tab and has no hand for a pointer.
 
+`EntryColumn` goes where the keyboard goes, on the page of an entry, of an earlier version and of a question. The line that Tab or an arrow key leads to shows whole, clear of the fade at the top and of the fade or the held answers at the bottom. Of a line that is higher than the page it is the part with the keyboard. The ring says where that is, so a part of the page has to do nothing for it; one that is not drawn with `line` says `whole_line`. A click never scrolls the page, and neither does a second key on the same button. The form of an entry scrolls by itself and does the same for its fields.
+
 ## The editor
 
 The same axis. A field starts 11 before the axis, so a value stays where it is when somebody starts to edit. Tile, name, user and password do not move; `nothing_jumps_when_somebody_starts_to_edit` measures it.
@@ -133,6 +135,24 @@ After a roll the die in the password field shows another side, never the same tw
 A list hangs under the word or field that opened it, over everything beside it. The keyboard is on the list, which marks one row; the arrow keys and the pointer move the same mark. Return takes the row, Escape and a press outside close the list. A letter goes to the next row that starts with it, a digit takes the row that shows it.
 
 An entry cuts off what hangs out of it, so a list near its lower edge needs room. `HangRoom` gives it: the caller hands the same one to `EntryColumn::lists` and to the parts that have lists, and the entry scrolls as far as the list needs.
+
+## Two sides that differ
+
+For a page that asks which of two states stays. Both sides stand below each other on the axis, so that a value is compared line by line.
+
+| Part | For | Not for |
+|---|---|---|
+| `WhyAsked` | What differs, as a heading with a sign in the column of the labels, and in one or two sentences why somebody is asked | A message about one entry, for which there is `Notice` |
+| `FieldName` | The name of a field over its two sides, where more than one field differs | A page about one field: its heading says what it is |
+| `FieldLine::side`, `FieldLine::close` | One side: higher and with a larger value where a single field differs, lower and without a hairline where several do. `differs_from` draws a line under a secret from the first character that differs, and `description` says the same to VoiceOver | A value that is only read, for which there is `Facts` |
+| `Answers` with two `Answer`s | The question and its two answers, as large as each other to the pixel, with what becomes of the side nobody takes. None is chosen for somebody and none is copper. A chosen one has a strong edge and no check mark, since nothing is saved yet. Below each other where a label has no room | A question with a safe answer, such as the one before a production system |
+| `HeldBlock` with an `Edge` | The answers at the lower edge while the page is longer than the window. Scrolled to its end, the block is in its place, and nothing moves | A bar that is always there, for which there is `EditBar` |
+| `MoreBelow` | How much of what has to be read is hidden behind the block. A press leads there | The fade, which only says that something follows |
+| `Doubt` | What helps where somebody is not sure, with one verb | An answer |
+| `EitherWay` | The name of what holds whichever side is taken | A field that differs |
+| `ListFoot` | One sentence under the list about all that stands in it. It does not scroll | News, for which there is `ListHead` |
+
+`EntryShape::in_height` takes the height of the window as well. In one less than 640 high a page that asks has its small form, `EntryShape::brief`, as in a narrow entry: the answers have to show together with what they are about.
 
 ## Controls
 
@@ -183,7 +203,7 @@ A notice of another tone and what the reading view says is missing are read in t
 
 ## Tokens
 
-New in `design/tokens.json`: `ground.*`, `bg.entry`, `bg.entry.hover`, `entry.line`, `ground.mark.edge`, `ground.selected.focus`, `clipboard.thread.rest`, the sizes `height.list.head` (58), `height.tile.lg` (60) and `radius.tile.lg` (14), and the text styles `identifier`, `monogram.lg`, `monogram.md`, `letter.lg` and `letter`. `width.sidebar` is 224.
+New in `design/tokens.json`: `ground.*`, `bg.entry`, `bg.entry.hover`, `entry.line`, `ground.mark.edge`, `ground.selected.focus`, `clipboard.thread.rest`, the sizes `height.list.head` (58), `height.tile.lg` (60) and `radius.tile.lg` (14), and the text styles `secret.lg`, `identifier`, `monogram.lg`, `monogram.md`, `letter.lg` and `letter`. `width.sidebar` is 224.
 
 The vault colors changed in light, so that one value reaches 3:1 on paper and on the ground: teal, plum, moss and slate. With increased contrast they keep the darker values made for paper, and on the ground each dot gets a ring in `ground.text`.
 
@@ -219,6 +239,11 @@ Names, hosts and icons are made up. The lock button is the chest, `Chest`, whose
 | A line that is not for a secret keeps none | `another_line_keeps_no_secret` |
 | A line cannot be printed | `a_line_cannot_be_printed` |
 | A secure note is in the tree only for assistive technology | `the_tree_gets_a_secure_note_only_for_assistive_technology` |
+| Two answers are one as large as the other | `neither_answer_is_larger`, `long_labels_stand_below_each_other` |
+| The answers stay at the lower edge, cover what is behind them and say how much is hidden | `the_block_stays_at_the_lower_edge`, `the_block_covers_what_is_behind_it`, `what_is_hidden_is_counted` |
+| An arrow goes to the other answer and gives none | `an_arrow_answers_nothing` |
+| A side has its height, and its tools stay at the first line | `a_side_has_its_height`, `the_tools_of_a_side_stay_at_the_first_line` |
+| The line under what differs starts at the same character on both sides | `a_line_runs_under_what_differs`, `the_line_starts_at_its_digit` |
 | What each part says | `the_sidebar_reads_as_places`, `a_row_says_everything_in_one_name`, `the_head_says_title_notice_and_step`, `the_line_reads_as_a_list`, `the_bar_counts_and_asks` and others beside the parts |
 | What is read out by itself, how soon, and without the seconds | `a_copy_is_read_out_once_and_politely`, `a_copy_in_the_head_is_read_out_once`, `a_step_that_was_done_is_read_out`, `the_line_under_the_button_is_read_out_when_it_comes_up`, `the_bar_counts_and_asks`, `an_announcement_is_only_heard` |
 | A decoration has no node | `a_tile_says_nothing`, `a_mark_says_nothing`, `a_name_writes_no_node`, `the_head_says_its_name_and_what_is_new` |

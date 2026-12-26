@@ -13,12 +13,13 @@ use std::rc::Rc;
 use gpui::{
     AnyElement, App, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Role, ScrollHandle, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
+    StatefulInteractiveElement as _, Styled as _, Window, accesskit, div, point,
     prelude::FluentBuilder as _, px,
 };
 
 use super::super::main_window::control::inside_ring;
 use super::super::main_window::nodes::spoken;
+use super::super::main_window::{FOLD, GONE_ROWS, fold, fold_above, gone_above, more_below};
 use super::BLEED;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -254,6 +255,22 @@ impl VaultRows {
     }
 }
 
+/// Scrolls the list of vaults that `scroll` belongs to until row `n` is in view,
+/// clear of the fades at its edges. A row in view moves nothing.
+pub fn show_vault(scroll: &ScrollHandle, n: usize) {
+    let Some(row) = scroll.bounds_for_item(n) else {
+        return;
+    };
+    let (view, now) = (scroll.bounds(), scroll.offset());
+    // A row says how large a point is with the text as it is set.
+    let points = |points: f32| row.size.height * (points / VAULT_ROW);
+    let highest = view.bottom() - points(FOLD) - row.bottom();
+    let lowest = view.top() + points(GONE_ROWS) - row.top();
+    let next = now.y.min(highest).max(lowest);
+    let next = next.clamp(-scroll.max_offset().y, px(0.));
+    scroll.set_offset(point(now.x, next));
+}
+
 impl RenderOnce for VaultRows {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
@@ -316,16 +333,28 @@ impl RenderOnce for VaultRows {
                 }))
             })
             .collect();
-        spoken(div().id(self.id).role(Role::ListBox).aria_label(self.name))
+        let (above, below) = (self.scroll.clone(), self.scroll.clone());
+        let list = spoken(div().id(self.id).role(Role::ListBox).aria_label(self.name))
             .debug_selector(|| "fp-vault-rows".into())
-            // As high as its rows, and it scrolls where they do not fit.
+            .flex_initial()
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .children(rows);
+        // As high as its rows, and it scrolls where they do not fit.
+        div()
+            .relative()
             .flex_initial()
             .min_h(px(0.))
             .mx(u(-BLEED))
             .flex()
             .flex_col()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .children(rows)
+            .child(list)
+            .child(fold_above(colors.bg_entry.hsla, GONE_ROWS, move || {
+                gone_above(&above)
+            }))
+            .child(fold(colors.bg_entry.hsla, move || more_below(&below)))
     }
 }

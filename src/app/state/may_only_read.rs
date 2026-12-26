@@ -60,9 +60,16 @@ impl AppState {
     pub(super) fn takes_a_look(&self, target: &Path, session: SyncSession) -> bool {
         match self.sync_activity_for(target) {
             Some(SyncActivity::Resting) => true,
-            Some(SyncActivity::Failed) => self.only_looks(target, session),
+            Some(SyncActivity::Failed | SyncActivity::Waiting) => {
+                self.only_looks(target, session) || self.waits_for_somebody(target)
+            }
             _ => false,
         }
+    }
+
+    /// Whether the copy there raises a question that nobody has answered yet.
+    pub(super) fn waits_for_somebody(&self, target: &Path) -> bool {
+        self.deferred_conflicts.contains_key(target) || self.questioned_revision(target).is_some()
     }
 
     /// The account gets to the file. If it did not before, somebody has given it a

@@ -14,7 +14,6 @@ msg.consent_missing                  sync status and team onboarding
 msg.no_access_write                  sync status
 msg.concurrent_change                sync decisions
 msg.own_version_replaced             sync status
-msg.folder_no_history                sync decisions
 msg.team_password_changed            unlocking a team vault
 msg.protection_raised                unlocking
 msg.protection_lowered               unlocking

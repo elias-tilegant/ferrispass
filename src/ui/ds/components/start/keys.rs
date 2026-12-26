@@ -20,12 +20,10 @@ use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 const KEY: (f32, f32) = (76., 72.);
 /// As narrow as "Command" allows.
 const NARROW_KEY: f32 = 62.;
-const KEYS_BELOW: f32 = 44.;
 const CODE_KEY: (f32, f32) = (40., 56.);
 const CODE_GAP: f32 = 5.;
 /// The gap in the middle of a code, for the eye.
 const CODE_MIDDLE: f32 = 17.;
-const CODE_BELOW: f32 = 52.;
 const CODE_RADIUS: f32 = 10.;
 /// How far a key goes down, and how high it stands, in points.
 const THROW: f32 = 3.;
@@ -85,7 +83,6 @@ impl RenderOnce for BigKeys {
             .map(|(n, (sign, name))| key(n, sign, name, state, cx).flex_none());
         picture("start-keys", self.says)
             .debug_selector(|| "fp-big-keys".into())
-            .mb(u(KEYS_BELOW))
             .gap(u(dimension::SPACE_8))
             .children(keys)
     }
@@ -183,7 +180,6 @@ impl RenderOnce for BigChest {
             .flex_none()
             .items_center()
             .justify_center()
-            .mb(u(KEYS_BELOW))
             .w(u(KEY.0))
             .h(u(KEY.1))
             .rounded(px(dimension::RADIUS_LG))
@@ -268,7 +264,6 @@ impl RenderOnce for CodeKeys {
         });
         picture("start-code", says)
             .debug_selector(|| "fp-code-keys".into())
-            .mb(u(CODE_BELOW))
             .gap(u(CODE_GAP))
             .text_color(ink)
             .children(keys)

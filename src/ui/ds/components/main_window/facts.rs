@@ -368,6 +368,7 @@ pub struct NoteText {
     label: Option<SharedString>,
     paragraphs: Vec<SharedString>,
     assistive: bool,
+    close: bool,
 }
 
 impl NoteText {
@@ -399,7 +400,14 @@ impl NoteText {
             label,
             paragraphs: paragraphs(text),
             assistive: false,
+            close: false,
         }
+    }
+
+    /// Without a hairline: one of two sides under the name of their field.
+    pub fn close(mut self) -> Self {
+        self.close = true;
+        self
     }
 
     /// Whether assistive technology such as VoiceOver is running. Only then
@@ -473,9 +481,14 @@ impl RenderOnce for NoteText {
         line(
             shape,
             self.label.map(|words| label(shape, words)),
-            14.,
+            // The hairline takes one of the room.
+            if self.close { 13. } else { 14. },
             div().child(value),
-            Hairline::Above,
+            if self.close {
+                Hairline::None
+            } else {
+                Hairline::Above
+            },
             cx,
         )
     }

@@ -11,13 +11,15 @@
 
 use gpui::{
     AnyElement, App, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, canvas, div, prelude::FluentBuilder as _, px, relative,
+    Pixels, RenderOnce, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px, relative,
 };
 
+use super::super::in_view::{follow_the_ring, only_from_here, whole_line};
 use super::EntryShape;
 use super::drop_list::HangRoom;
-use super::fold::{fold, more_below};
+use super::fold::{GONE, fold_above, fold_under, gone_above, more_below};
+use super::held::Edge;
 use super::label::{LINES, LabelLines};
 use super::list_head::ZONE;
 use super::name::CutValue;
@@ -75,10 +77,14 @@ pub(in crate::ui::ds::components) fn label(
         .child(lines)
 }
 
+/// The room between a hairline and the label under it, where labels stand over
+/// their values, in points.
+pub(super) const UNDER_A_HAIRLINE: f32 = 10.;
+
 /// A label and its value on the axis. `before` is what [`label`] returns, or
 /// a tile or a glyph in its place. `top` is where the label starts below
 /// the top of the line, in points, so that its text stands level with the
-/// value beside it.
+/// value beside it. When Tab leads into it, all of it shows.
 pub(in crate::ui::ds::components) fn line(
     shape: EntryShape,
     before: Option<Div>,
@@ -90,14 +96,14 @@ pub(in crate::ui::ds::components) fn line(
     let colors = cx.ds().colors;
     let lined = hairline == Hairline::Above;
     if shape.stacked() {
-        return div()
+        let line = div()
             .flex()
             .flex_col()
             .w_full()
             .when(lined, |this| {
                 this.border_t_1()
                     .border_color(colors.entry_line.hsla)
-                    .pt(u(10.))
+                    .pt(u(UNDER_A_HAIRLINE))
             })
             .children(before.map(|before| {
                 div()
@@ -106,8 +112,9 @@ pub(in crate::ui::ds::components) fn line(
                     .child(before)
             }))
             .child(value.w_full());
+        return whole_line(line);
     }
-    div()
+    let line = div()
         .flex()
         .w_full()
         .gap(u(shape.gap()))
@@ -124,7 +131,8 @@ pub(in crate::ui::ds::components) fn line(
         )
         .child(value.flex_1().min_w(px(0.)).when(lined, |this| {
             this.border_t_1().border_color(colors.entry_line.hsla)
-        }))
+        }));
+    whole_line(line)
 }
 
 /// Two thirds for the main thing and the rest for a second one, as the first
@@ -174,7 +182,8 @@ pub(super) fn thirds(
 }
 
 /// The entry: a region with the verbs of the entry on top and everything else
-/// in a column that scrolls.
+/// in a column that scrolls. The column goes where the keyboard goes. While
+/// the entry is edited, the form does that.
 #[derive(IntoElement)]
 pub struct EntryColumn {
     id: ElementId,
@@ -184,6 +193,7 @@ pub struct EntryColumn {
     verbs: Vec<AnyElement>,
     scroll: Option<ScrollHandle>,
     lists: Option<HangRoom>,
+    edge: Option<Edge>,
     children: Vec<AnyElement>,
 }
 
@@ -201,6 +211,7 @@ impl EntryColumn {
             verbs: Vec::new(),
             scroll: None,
             lists: None,
+            edge: None,
             children: Vec::new(),
         }
     }
@@ -231,6 +242,13 @@ impl EntryColumn {
     /// below the entry brings it up under itself.
     pub fn lists(mut self, room: &HangRoom) -> Self {
         self.lists = Some(room.clone());
+        self
+    }
+
+    /// A [`HeldBlock`](super::HeldBlock) stands in the column. While it is at
+    /// the lower edge, the page fades over the block and not over the edge.
+    pub fn edge(mut self, edge: &Edge) -> Self {
+        self.edge = Some(edge.clone());
         self
     }
 
@@ -273,6 +291,15 @@ impl RenderOnce for EntryColumn {
                     .mr(u(-dimension::SPACE_6))
                     .children(self.verbs),
             });
+        let edge = self.edge;
+        let follows = (!edits).then(|| {
+            let edge = edge.clone();
+            let room = move |view| match &edge {
+                Some(edge) => edge.room(view),
+                None => (view, None),
+            };
+            follow_the_ring(self.id.clone(), scroll.clone(), room, window, cx)
+        });
         let more = self.lists.as_ref().map(|room| room.begin(&scroll));
         let holds = self.lists.clone();
         let last = self.lists.map(|room| {
@@ -305,10 +332,13 @@ impl RenderOnce for EntryColumn {
                                 dimension::SPACE_8
                             }))
                             .pb(u(dimension::SPACE_24))
+                            .child(only_from_here())
                             .children(self.children)
+                            .children(follows)
                             .children(last),
                     ),
             );
+        let above = scroll.clone();
         spoken(
             div()
                 .id(self.id)
@@ -329,17 +359,30 @@ impl RenderOnce for EntryColumn {
                 .min_h(px(0.))
                 .when(edits, |this| this.mt(u(-dimension::SPACE_8)))
                 .child(body)
-                .child(fold(colors.bg_entry.hsla, move || more_below(&scroll))),
+                .child(fold_above(colors.bg_entry.hsla, GONE, move || {
+                    gone_above(&above)
+                }))
+                .child(fold_under(colors.bg_entry.hsla, move || {
+                    let Some(edge) = &edge else {
+                        return more_below(&scroll).then_some(Pixels::MIN);
+                    };
+                    (more_below(&scroll) && !edge.holds()).then(|| edge.end())
+                })),
         )
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui::TestAppContext;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui::{Bounds, FocusHandle, Modifiers, TestAppContext, VisualTestContext, point};
 
     use super::super::super::probe;
     use super::super::drop_list::{Hangs, hang};
+    use super::super::fold::FOLD;
+    use super::super::{HeldBlock, QuietVerb};
     use super::*;
 
     /// A word with its list. As with the parts, that hangs once the entry is
@@ -357,6 +400,259 @@ mod tests {
             let list = self.is_open.then(hung);
             div().relative().h(px(900.)).children(list)
         }
+    }
+
+    /// The line that is higher than the page.
+    const HIGH: usize = 4;
+
+    const LINES: [&str; 12] = [
+        "line-0", "line-1", "line-2", "line-3", "line-4", "line-5", "line-6", "line-7", "line-8",
+        "line-9", "line-10", "line-11",
+    ];
+
+    /// A page of 400 in a window that has something else with a stop for Tab.
+    struct Long<'a> {
+        cx: &'a mut VisualTestContext,
+        scroll: ScrollHandle,
+        /// The stops of the lines, and the one before the page.
+        focus: Vec<FocusHandle>,
+        /// The lines have their verbs.
+        has_verbs: Rc<Cell<bool>>,
+    }
+
+    /// Ten lines, each with a verb at its end, then a verb that `held` puts
+    /// into a block at the lower edge, and one more.
+    fn long(cx: &mut TestAppContext, width: f32, held: bool) -> Long<'_> {
+        let focus: Vec<_> = (0..13).map(|_| cx.update(|cx| cx.focus_handle())).collect();
+        let scroll = ScrollHandle::new();
+        let has_verbs = Rc::new(Cell::new(true));
+        let (shown, stops, verbs) = (scroll.clone(), focus.clone(), has_verbs.clone());
+        let cx = probe::window(cx, move |_, cx| {
+            let shape = EntryShape::for_width(px(width), px(13.));
+            let edge = Edge::default();
+            let verb = |at: usize| {
+                let verb = QuietVerb::new(("verb", at), "Look");
+                verb.focus_handle(stops[at].clone()).on_click(|_, _, _| {})
+            };
+            let named = |at: usize, line: Div| line.debug_selector(move || format!("line-{at}"));
+            let mut entry = EntryColumn::new("entry", "Entry", shape)
+                .scroll(&shown)
+                .edge(&edge);
+            for at in 0..10 {
+                let verb = verbs.get().then(|| {
+                    let named = div().debug_selector(move || format!("verb-{at}"));
+                    named.child(verb(at))
+                });
+                let high = if at == HIGH { 900. } else { 70. };
+                let value = div().flex().h(px(high)).items_end().children(verb);
+                let name = Some(label(shape, "Name"));
+                let line = line(shape, name, 0., value, Hairline::Above, cx);
+                entry = entry.child(named(at, line));
+            }
+            let tenth = named(10, div().child(verb(10)));
+            entry = if held {
+                entry.child(HeldBlock::new(&edge, shape).child(tenth))
+            } else {
+                entry.child(tenth)
+            };
+            let entry = entry.child(named(11, div().child(verb(11))));
+            // At the lower edge, where the page would scroll for it.
+            let before = div().absolute().top(px(380.)).child(verb(12));
+            div()
+                .child(before)
+                .child(div().w(px(width)).h(px(400.)).child(entry))
+                .into_any_element()
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        Long {
+            cx,
+            scroll,
+            focus,
+            has_verbs,
+        }
+    }
+
+    impl Long<'_> {
+        fn draw(&mut self) {
+            for _ in 0..2 {
+                self.cx.update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                });
+            }
+        }
+
+        fn scroll_to(&mut self, y: Pixels) {
+            self.scroll.set_offset(point(px(0.), -y));
+            self.draw();
+        }
+
+        /// Puts the keyboard on a stop as a key does.
+        fn go_to(&mut self, stop: usize) {
+            self.cx.simulate_keystrokes("a");
+            let focus = self.focus[stop].clone();
+            self.cx.update(|window, cx| window.focus(&focus, cx));
+            self.draw();
+        }
+
+        fn is_at(&mut self, stop: usize) -> bool {
+            let focus = &self.focus[stop];
+            self.cx.update(|window, _| focus.is_focused(window))
+        }
+
+        #[track_caller]
+        fn at(&mut self, name: &'static str) -> Bounds<Pixels> {
+            self.cx.debug_bounds(name).expect("it is drawn")
+        }
+
+        /// The line can be read, clear of the fade and of a block at the lower
+        /// edge. Of the highest one it is what has the keyboard.
+        #[track_caller]
+        fn assert_it_shows(&mut self, line: usize, case: &str) {
+            let part = if line == HIGH {
+                "fp-focus-ring"
+            } else {
+                LINES[line]
+            };
+            let (part, last) = (self.at(part), self.at("line-9"));
+            let block = self.cx.debug_bounds("fp-held-block");
+            let view = self.scroll.bounds();
+            let fold = self.fold();
+            let end = match block {
+                // It is not in its place, right after the last line.
+                Some(block) if line < 10 && block.top() < last.bottom() - px(0.5) => {
+                    block.top() - fold
+                }
+                Some(_) if line == 10 => view.bottom(),
+                _ if more_below(&self.scroll) => view.bottom() - fold,
+                _ => view.bottom(),
+            };
+            // The block is in its place as soon as nothing is behind it.
+            let end = end.max(if line == 9 && block.is_some() {
+                last.bottom()
+            } else {
+                end
+            });
+            assert!(
+                part.top() >= view.top() && part.bottom() <= end + px(0.5),
+                "{case}, line {line}: {part:?} between {:?} and {end:?}",
+                view.top()
+            );
+        }
+
+        fn fold(&mut self) -> Pixels {
+            self.cx
+                .update(|window, _| u(FOLD).to_pixels(window.rem_size()))
+        }
+    }
+
+    /// Tab goes to nothing that cannot be seen, down and up again, and the
+    /// line it leads to shows whole. Whoever scrolls on is not taken back.
+    #[gpui::test]
+    fn the_entry_goes_where_the_keyboard_goes(cx: &mut TestAppContext) {
+        for (width, held) in [(628., false), (628., true), (300., false), (300., true)] {
+            let mut page = long(cx, width, held);
+            let case = format!("{width} wide, held: {held}");
+            page.go_to(0);
+            page.assert_it_shows(0, &case);
+            let down = (1..12).map(|at| (at, "tab"));
+            let up = (0..11).rev().map(|at| (at, "shift-tab"));
+            for (at, key) in down.chain(up) {
+                page.cx.simulate_keystrokes(key);
+                page.draw();
+                assert!(page.is_at(at), "{case}: {key} goes to line {at}");
+                page.assert_it_shows(at, &case);
+            }
+            assert!(page.scroll.max_offset().y > px(900.), "{case}: a long page");
+            page.scroll_to(px(300.));
+            assert_eq!(page.scroll.offset().y, px(-300.), "{case}");
+        }
+    }
+
+    /// The page goes no further than it has to. Before the block that is until
+    /// it stands in its place, and in it something is in view already.
+    #[gpui::test]
+    fn the_page_goes_no_further_than_it_has_to(cx: &mut TestAppContext) {
+        let mut page = long(cx, 628., true);
+        page.go_to(10);
+        assert_eq!(page.scroll.offset().y, px(0.));
+        page.go_to(9);
+        let (view, block) = (page.scroll.bounds(), page.at("fp-held-block"));
+        assert!((block.bottom() - view.bottom()).abs() < px(0.5));
+        assert!((block.top() - page.at("line-9").bottom()).abs() < px(0.5));
+        let mut page = long(cx, 628., false);
+        page.go_to(8);
+        let end = page.scroll.bounds().bottom() - page.fold();
+        // The ring of the verb at its end reaches a little further.
+        let line = page
+            .at("line-8")
+            .bottom()
+            .max(page.at("fp-focus-ring").bottom());
+        assert!((line - end).abs() < px(0.5));
+    }
+
+    /// The keyboard was in the block at the edge, and nothing had to scroll for
+    /// it. What stands after the block comes into view with one Tab, and the
+    /// block goes up with the page.
+    #[gpui::test]
+    fn the_page_goes_on_to_what_follows_the_block(cx: &mut TestAppContext) {
+        for (width, stop) in [(628., 10), (300., 10), (628., 0)] {
+            let mut page = long(cx, width, true);
+            page.go_to(stop);
+            assert_eq!(page.scroll.offset().y, px(0.), "it is held");
+            if stop == 10 {
+                page.cx.simulate_keystrokes("tab");
+                page.draw();
+            } else {
+                page.go_to(11);
+            }
+            assert!(page.is_at(11));
+            page.assert_it_shows(11, &format!("{width} wide, from line {stop}"));
+        }
+    }
+
+    /// The ring of something that is not on the page moves nothing on it.
+    #[gpui::test]
+    fn the_page_stays_for_what_is_beside_it(cx: &mut TestAppContext) {
+        let mut page = long(cx, 628., false);
+        page.go_to(12);
+        assert!(page.cx.debug_bounds("fp-focus-ring").is_some());
+        assert_eq!(page.scroll.offset().y, px(0.));
+    }
+
+    /// What gets the keyboard can be there only with the next frame.
+    #[gpui::test]
+    fn the_page_goes_to_what_comes_with_the_keyboard(cx: &mut TestAppContext) {
+        let mut page = long(cx, 628., false);
+        page.has_verbs.set(false);
+        page.go_to(8);
+        assert_eq!(page.scroll.offset().y, px(0.));
+        page.has_verbs.set(true);
+        page.draw();
+        page.assert_it_shows(8, "with its verb");
+    }
+
+    /// A click on something that is only half in view leaves the page where it
+    /// is, and so does the first key after it.
+    #[gpui::test]
+    fn a_click_never_scrolls_the_entry(cx: &mut TestAppContext) {
+        let mut page = long(cx, 628., false);
+        let end = page.scroll.bounds().bottom();
+        let by = page.at("verb-8").bottom() - end - px(6.);
+        page.scroll_to(by);
+        let before = page.scroll.offset();
+        let verb = page.at("verb-8");
+        assert!(verb.top() < end - px(6.) && verb.bottom() > end);
+        let half = point(verb.center().x, end - px(3.));
+        page.cx.simulate_click(half, Modifiers::default());
+        page.draw();
+        assert!(page.is_at(8), "the click gave it the keyboard");
+        assert_eq!(page.scroll.offset(), before);
+        page.cx.simulate_keystrokes("a");
+        page.draw();
+        assert!(page.cx.debug_bounds("fp-focus-ring").is_some());
+        assert_eq!(page.scroll.offset(), before);
     }
 
     /// Nothing scrolls under an open list: it would slide over the bar, away

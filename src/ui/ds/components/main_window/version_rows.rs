@@ -13,18 +13,17 @@ use std::rc::Rc;
 
 use gpui::{
     App, ClickEvent, Div, ElementId, FocusHandle, InteractiveElement as _, IntoElement,
-    KeyDownEvent, ParentElement as _, RenderOnce, Role, ScrollHandle, SharedString,
+    KeyDownEvent, ParentElement as _, RenderOnce, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Window, accesskit, div,
     prelude::FluentBuilder as _, px,
 };
 
 use super::super::button::voiceover_press;
-use super::super::settings::InView;
 use super::EntryShape;
 use super::axis::{Hairline, REACH, label, line};
 use super::control::{QuietVerb, inner_ring, keep_press};
-use super::name::wrapped;
 use super::nodes::spoken;
+use super::prose::prose;
 use super::sidebar::moved;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -76,20 +75,18 @@ pub struct VersionRows {
     rows: Vec<VersionRow>,
     stop: usize,
     left_out: Option<(SharedString, QuietVerb)>,
-    page: ScrollHandle,
     on_open: Option<OnOpen>,
     on_move: Option<OnMove>,
 }
 
 impl VersionRows {
     /// `name` is what VoiceOver calls the list. `heads` stand over the days
-    /// and over what was different, and `page` is what the list scrolls in.
+    /// and over what was different.
     pub fn new(
         id: impl Into<ElementId>,
         shape: EntryShape,
         name: impl Into<SharedString>,
         heads: [SharedString; 2],
-        page: &ScrollHandle,
     ) -> Self {
         Self {
             id: id.into(),
@@ -100,7 +97,6 @@ impl VersionRows {
             rows: Vec::new(),
             stop: 0,
             left_out: None,
-            page: page.clone(),
             on_open: None,
             on_move: None,
         }
@@ -235,7 +231,7 @@ impl RenderOnce for VersionRows {
                     words_of()
                         .when(!stacked, |this| this.child(time_room(now.time)))
                         .child(
-                            wrapped(now.what)
+                            prose(now.what)
                                 .debug_selector(|| "fp-version-now-what".into())
                                 .flex_1()
                                 .min_w(px(0.)),
@@ -280,11 +276,14 @@ impl RenderOnce for VersionRows {
                         this.child(time_room(row.time).text_color(colors.text_secondary.hsla))
                     })
                     .child(
-                        wrapped(row.what)
+                        prose(row.what)
                             .debug_selector(|| "fp-version-what".into())
                             .flex_1()
                             .min_w(px(0.))
-                            .line_clamp(2),
+                            // Three names and how many more, in the narrowest
+                            // window and the longer language.
+                            .line_clamp(3)
+                            .text_ellipsis(),
                     )
                     .child(
                         div().flex().flex_none().h(u(TEXT)).items_center().child(
@@ -309,7 +308,7 @@ impl RenderOnce for VersionRows {
                 let click = opens.clone();
                 let id = ElementId::from((self.id.clone(), number.to_string()));
                 let button = keep_press(
-                    body.id(id.clone())
+                    body.id(id)
                         .role(Role::ListItem)
                         .aria_label(row.says)
                         .aria_position_in_set(before + at + 1)
@@ -324,8 +323,7 @@ impl RenderOnce for VersionRows {
                     click(event, window, cx);
                 });
                 let day = is_new_day.then_some(day);
-                let drawn = in_line(day, div().child(spoken(button)), cx);
-                InView::new((id, "in view"), &self.page, drawn)
+                in_line(day, div().child(spoken(button)), cx)
             })
             .collect();
         let left_out = self.left_out.map(|(words, verb)| {
@@ -333,7 +331,7 @@ impl RenderOnce for VersionRows {
                 .debug_selector(|| "fp-versions-left-out".into())
                 .text_color(colors.text_secondary.hsla)
                 .gap(u(dimension::SPACE_12))
-                .child(wrapped(words).flex_1().min_w(px(0.)))
+                .child(prose(words).flex_1().min_w(px(0.)))
                 .child(
                     // The word of a verb ends at the edge and not its box,
                     // and the box does not make the row higher.
@@ -434,7 +432,6 @@ mod tests {
             .collect();
         let opened = Opened::default();
         let (handles, open) = (focus.clone(), opened.clone());
-        let page = ScrollHandle::new();
         let cx = probe::window(cx, move |window, _| {
             window.set_rem_size(px(points));
             let shape = EntryShape::for_width(px(width), px(points));
@@ -444,7 +441,6 @@ mod tests {
                 shape,
                 "Earlier versions",
                 ["As of".into(), "Changed after that".into()],
-                &page,
             )
             .now(now())
             .rows(rows(&handles))
@@ -519,7 +515,6 @@ mod tests {
     fn the_longest_time_says_where_the_words_start(cx: &mut TestAppContext) {
         let mut starts = |time: &'static str| {
             let focus = cx.update(|cx| cx.focus_handle());
-            let page = ScrollHandle::new();
             let cx = probe::window(cx, move |_, _| {
                 let mut row = rows(std::slice::from_ref(&focus)).remove(0);
                 row.time = Some(time.into());
@@ -528,7 +523,6 @@ mod tests {
                     EntryShape::default(),
                     "Earlier versions",
                     ["As of".into(), "Changed after that".into()],
-                    &page,
                 )
                 .now(now())
                 .rows([row])
@@ -561,6 +555,42 @@ mod tests {
             below.top(),
             "the hairline and no more"
         );
+    }
+
+    /// What was changed takes the lines it needs and is not cut at the side:
+    /// GPUI lets the rest of a text run out of the last line it may have.
+    #[gpui::test]
+    fn what_was_changed_is_not_cut(cx: &mut TestAppContext) {
+        const LONG: &str = "The name of a field that somebody has written with very many words, and every one of them is changed, and one more";
+        let lines = |cx: &mut TestAppContext, what: &'static str| {
+            let focus = cx.update(|cx| cx.focus_handle());
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(13.));
+                let row = VersionRow {
+                    number: 0,
+                    day: "Oct 21, 2025".into(),
+                    time: Some("10:51 AM".into()),
+                    what: what.into(),
+                    says: what.into(),
+                    focus: focus.clone(),
+                };
+                let shape = EntryShape::for_width(px(360.), px(13.));
+                let list = VersionRows::new(
+                    "versions",
+                    shape,
+                    "Earlier versions",
+                    ["As of".into(), "Changed after that".into()],
+                );
+                div()
+                    .w(px(325.))
+                    .child(list.rows(vec![row]))
+                    .into_any_element()
+            });
+            (at(cx, "fp-version-what").size.height / px(TEXT)).round()
+        };
+        assert_eq!(lines(cx, "Password"), 1.);
+        assert_eq!(lines(cx, "Password, User name, Notes and 1 more"), 3.);
+        assert_eq!(lines(cx, LONG), 3.);
     }
 
     #[gpui::test]
@@ -611,14 +641,12 @@ mod tests {
             .iter()
             .map(|_| cx.update(|cx| cx.focus_handle()))
             .collect();
-        let page = ScrollHandle::new();
         let said = heard::of(cx, move |_, _| {
             VersionRows::new(
                 "versions",
                 EntryShape::default(),
                 "Earlier versions",
                 ["As of".into(), "Changed after that".into()],
-                &page,
             )
             .now(now())
             .rows(rows(&focus))

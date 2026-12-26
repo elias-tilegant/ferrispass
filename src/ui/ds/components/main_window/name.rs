@@ -287,6 +287,15 @@ pub(super) fn fade_down(surface: Hsla) -> Background {
     )
 }
 
+/// The same from the top: `surface`, and nothing below.
+pub(super) fn fade_up(surface: Hsla) -> Background {
+    linear_gradient(
+        180.,
+        linear_color_stop(surface, 0.),
+        linear_color_stop(surface.opacity(0.), 1.),
+    )
+}
+
 /// The tooltip with all of `whole`.
 pub(in crate::ui::ds::components) fn tip(
     whole: SharedString,
@@ -807,14 +816,16 @@ impl Fitting {
 
     /// Asks for the room of the longest wording, so that something beside it
     /// that [`yields`] makes room. Without it the words take what is left.
-    pub fn asking(mut self) -> Self {
-        self.asks = Some(
-            div()
-                .flex_none()
-                .whitespace_nowrap()
-                .child(self.whole.text.clone())
-                .into_any_element(),
-        );
+    pub fn asking(self) -> Self {
+        let longest = self.whole.text.clone();
+        self.asking_for(longest)
+    }
+
+    /// Asks for the room of `words`, one of the wordings. A longer one is
+    /// there where more room is left.
+    pub fn asking_for(mut self, words: SharedString) -> Self {
+        let words = div().flex_none().whitespace_nowrap().child(words);
+        self.asks = Some(words.into_any_element());
         self
     }
 

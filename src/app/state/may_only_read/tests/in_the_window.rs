@@ -1,0 +1,341 @@
+//! The same with the page "Differences", where a question waits for as long as
+//! somebody likes. Meanwhile the copy it is about can go, and the answer has to be
+//! somewhere all the same.
+
+use super::*;
+use crate::app::state::differences::Answered;
+use crate::keepass::SaveTrouble;
+use crate::keepass::merge::question::{Question, Thing};
+
+/// Entry 01 is another one here and there, from the same second. The page has it. So
+/// can Entry 02 be.
+struct Asked {
+    all: All,
+    /// The file there before anybody has changed it.
+    old: Vec<u8>,
+    may_write: bool,
+}
+
+impl Asked {
+    fn new(may_write: bool, cx: &mut TestAppContext) -> Self {
+        let asked = Self::about(&["Entry 01"], may_write, cx);
+        asked.asks(cx);
+        asked
+    }
+
+    fn about(titles: &[&str], may_write: bool, cx: &mut TestAppContext) -> Self {
+        let all = All::new(3, cx);
+        let old = all.onedrive.file.borrow().clone();
+        let (reader, onedrive) = (&all.reader, &all.onedrive);
+        onedrive.may_write.set(may_write);
+        reader.act(cx, |state, _| state.ask_in_the_window());
+        onedrive.go_offline(true);
+        for title in titles {
+            reader.edit(title, "mine", cx);
+        }
+        onedrive.go_offline(false);
+        for title in titles {
+            let at = reader.database(cx, |db| {
+                let entry = db.entry(entry_called(db, title)).unwrap();
+                entry.times.last_modification
+            });
+            all.others(|db| {
+                let mut entry = db.entry_mut(entry_called(db, title)).unwrap();
+                entry.set_unprotected(fields::USERNAME, "theirs");
+                entry.times.last_modification = at;
+            });
+        }
+        reader.interval(cx);
+        Self {
+            all,
+            old,
+            may_write,
+        }
+    }
+
+    /// The page has the question, and the row leads there.
+    fn asks(&self, cx: &TestAppContext) {
+        assert_eq!(open_questions(&self.all.reader, cx), Some(1));
+        assert_eq!(self.stage(cx), SyncStage::Conflict);
+    }
+
+    fn stage(&self, cx: &TestAppContext) -> SyncStage {
+        self.all.reader.page(cx).stage
+    }
+
+    /// The question and the number an answer has to bring.
+    fn question(&self, cx: &TestAppContext) -> (Thing, u64) {
+        self.all.reader.state.read_with(cx, |state, _| {
+            let asked = state.differences(vault_of(state)).expect("a question");
+            (asked.questions()[0].thing.clone(), asked.stamp())
+        })
+    }
+
+    fn answer(
+        &self,
+        (thing, stamp): &(Thing, u64),
+        side: Side,
+        cx: &mut TestAppContext,
+    ) -> Answered {
+        let mut answered = Answered::Stale;
+        self.all.reader.act(cx, |state, cx| {
+            answered = state.answer_difference(vault_of(state), thing, side, *stamp, cx);
+        });
+        answered
+    }
+
+    /// What the vault and its file have for the entry.
+    fn here(&self, cx: &TestAppContext) -> [String; 2] {
+        let reader = &self.all.reader;
+        let file = fs::read(&reader.vault).expect("the file");
+        let file = Database::parse(&file, key()).expect("it opens");
+        [reader.username("Entry 01", cx), username(&file, "Entry 01")]
+    }
+
+    fn there(&self) -> String {
+        self.all.there(|db| username(db, "Entry 01"))
+    }
+}
+
+fn vault_of(state: &AppState) -> OpenVaultId {
+    OpenVaultId(state.active_vault_session_id.expect("a vault"))
+}
+
+fn open_questions(mac: &Mac, cx: &TestAppContext) -> Option<usize> {
+    mac.state.read_with(cx, |state, _| {
+        let asked = state.differences(vault_of(state));
+        asked.map(|asked| asked.open())
+    })
+}
+
+const SIDES: [(Side, &str); 2] = [(Side::Local, "mine"), (Side::Remote, "theirs")];
+
+/// Nobody gets to the file any more, or it is not there. The page keeps the
+/// question, the row says why nothing syncs, and both are as before once the file is
+/// back.
+#[gpui::test]
+fn a_question_stays_while_nobody_gets_to_the_file(cx: &mut TestAppContext) {
+    at_home!("a_question_stays_while_nobody_gets_to_the_file");
+    for (may_write, is_gone) in [(false, false), (false, true), (true, false), (true, true)] {
+        let case = format!("{may_write} {is_gone}");
+        let asked = Asked::new(may_write, cx);
+        let (reader, onedrive) = (&asked.all.reader, &asked.all.onedrive);
+        let (is_there, why) = match is_gone {
+            true => (&onedrive.is_there, SyncFailure::FileGone),
+            false => (&onedrive.may_read, SyncFailure::NoAccess),
+        };
+        is_there.set(false);
+        for _ in 0..3 {
+            reader.interval(cx);
+            assert_eq!(open_questions(reader, cx), Some(1), "{case}");
+        }
+        assert_eq!(asked.stage(cx), SyncStage::Failed(why), "{case}");
+        is_there.set(true);
+        onedrive.done();
+        for _ in 0..2 {
+            reader.interval(cx);
+            assert_eq!(onedrive.done(), [Done::Looked], "{case}");
+            asked.asks(cx);
+        }
+        end(reader);
+    }
+}
+
+/// An answer goes into the vault and its file, also if nobody takes it there. The row
+/// says that it is only here, and it goes up as soon as it can.
+#[gpui::test]
+fn an_answer_nobody_takes_stays_on_this_mac(cx: &mut TestAppContext) {
+    at_home!("an_answer_nobody_takes_stays_on_this_mac");
+    for (side, taken) in SIDES {
+        for why in [
+            SyncFailure::MayNotChange,
+            SyncFailure::NoAccess,
+            SyncFailure::FileGone,
+        ] {
+            let case = format!("{side:?} {why:?}");
+            let asked = Asked::new(why != SyncFailure::MayNotChange, cx);
+            let (reader, onedrive) = (&asked.all.reader, &asked.all.onedrive);
+            onedrive.may_read.set(why != SyncFailure::NoAccess);
+            onedrive.is_there.set(why != SyncFailure::FileGone);
+            let question = asked.question(cx);
+            let answered = asked.answer(&question, side, cx);
+            assert_eq!(answered, Answered::Saves, "{case}");
+            assert_eq!(asked.here(cx), [taken; 2], "{case}");
+            for _ in 0..3 {
+                assert_eq!(open_questions(reader, cx), None, "{case}");
+                assert_eq!(asked.stage(cx), SyncStage::Failed(why), "{case}");
+                assert!(reader.page(cx).ahead, "{case}");
+                reader.interval(cx);
+            }
+            assert_eq!(asked.there(), "theirs", "{case}");
+
+            onedrive.may_read.set(true);
+            onedrive.is_there.set(true);
+            onedrive.may_write.set(true);
+            match why {
+                SyncFailure::MayNotChange => reader.sync_now(cx),
+                _ => {
+                    reader.interval(cx);
+                    reader.interval(cx);
+                }
+            }
+            assert!(reader.is_up_to_date(cx), "{case}");
+            assert_eq!(open_questions(reader, cx), None, "{case}");
+            assert_eq!(asked.there(), taken, "{case}");
+            end(reader);
+        }
+    }
+}
+
+/// The copy that comes next cannot be opened. There is nothing to compare any more,
+/// so the page goes, and the row says what is wrong. An answer to what stood there
+/// does nothing. With a good copy it is asked again.
+#[gpui::test]
+fn a_question_goes_with_a_damaged_copy(cx: &mut TestAppContext) {
+    at_home!("a_question_goes_with_a_damaged_copy");
+    for may_write in [false, true] {
+        let asked = Asked::new(may_write, cx);
+        let (reader, onedrive) = (&asked.all.reader, &asked.all.onedrive);
+        let good = onedrive.file.borrow().clone();
+        let question = asked.question(cx);
+        onedrive.put(b"no vault".to_vec());
+        for _ in 0..2 {
+            reader.interval(cx);
+            assert_eq!(open_questions(reader, cx), None, "{may_write}");
+            let why = SyncStage::Failed(SyncFailure::Other);
+            assert_eq!(asked.stage(cx), why, "{may_write}");
+        }
+        let answered = asked.answer(&question, Side::Remote, cx);
+        assert_eq!(answered, Answered::Stale, "{may_write}");
+        assert_eq!(asked.here(cx), ["mine"; 2], "{may_write}");
+        onedrive.put(good);
+        reader.interval(cx);
+        asked.asks(cx);
+        let question = asked.question(cx);
+        let answered = asked.answer(&question, Side::Remote, cx);
+        assert_eq!(answered, Answered::Saves, "{may_write}");
+        assert_eq!(asked.here(cx), ["theirs"; 2], "{may_write}");
+        end(reader);
+    }
+}
+
+/// Somebody puts the copy back that was there before. It has nothing against the
+/// change here, so nobody is asked any more, and the change counts.
+#[gpui::test]
+fn a_question_goes_with_an_older_copy(cx: &mut TestAppContext) {
+    at_home!("a_question_goes_with_an_older_copy");
+    for may_write in [false, true] {
+        let asked = Asked::new(may_write, cx);
+        let (reader, onedrive) = (&asked.all.reader, &asked.all.onedrive);
+        let question = asked.question(cx);
+        onedrive.put(asked.old.clone());
+        for _ in 0..2 {
+            reader.interval(cx);
+            assert_eq!(open_questions(reader, cx), None, "{may_write}");
+            assert_eq!(reader.is_up_to_date(cx), asked.may_write);
+            assert_eq!(reader.keeps_something(cx), !asked.may_write);
+        }
+        let answered = asked.answer(&question, Side::Remote, cx);
+        assert_eq!(answered, Answered::Stale, "{may_write}");
+        assert_eq!(asked.here(cx), ["mine"; 2], "{may_write}");
+        assert_eq!(asked.there() == "mine", may_write);
+        end(reader);
+    }
+}
+
+/// A sync that waits for a save asks nobody anything. So nothing leads to a page
+/// with nothing on it.
+#[gpui::test]
+fn a_save_that_failed_is_no_question(cx: &mut TestAppContext) {
+    at_home!("a_save_that_failed_is_no_question");
+    let all = All::new(3, cx);
+    let reader = &all.reader;
+    reader.act(cx, |state, cx| {
+        state.ask_in_the_window();
+        let vault = state.active_vault_session_id.expect("a vault");
+        state.sync_status = SyncStatus::Syncing;
+        let trouble = SaveTrouble::Other;
+        state.save_failed(&reader.vault, vault, trouble, true, "disk".into(), cx);
+        assert!(matches!(state.sync_status, SyncStatus::Waiting));
+        assert!(!state.has_to_decide(&reader.vault));
+        assert!(!state.show_differences(&reader.vault, cx));
+    });
+    assert_eq!(reader.page(cx).stage, SyncStage::Waiting);
+    assert_eq!(open_questions(reader, cx), None);
+    end(reader);
+}
+
+/// Two questions, and one of them has its answer. That one waits for the other,
+/// whatever happens to the copy meanwhile: it stays, gets into the vault once nothing
+/// is asked any more, or is asked again.
+#[gpui::test]
+fn an_answer_that_waits_does_not_get_lost(cx: &mut TestAppContext) {
+    at_home!("an_answer_that_waits_does_not_get_lost");
+    let cases = ["no access", "gone", "settled", "damaged", "older"];
+    let cases = cases
+        .into_iter()
+        .flat_map(|what| SIDES.map(|side| (what, side)));
+    for (what, (side, taken)) in cases {
+        for may_write in [true, false] {
+            let case = format!("{what} {side:?} {may_write}");
+            let asked = Asked::about(&["Entry 01", "Entry 02"], may_write, cx);
+            let (reader, onedrive) = (&asked.all.reader, &asked.all.onedrive);
+            let good = onedrive.file.borrow().clone();
+            let (thing, stamp) = reader.state.read_with(cx, |state, _| {
+                let asked = state.differences(vault_of(state)).expect("two questions");
+                let second = |it: &&Question| it.name == "Entry 02";
+                let second = asked.questions().iter().find(second).unwrap();
+                (second.thing.clone(), asked.stamp())
+            });
+            let answered = asked.answer(&(thing, stamp), side, cx);
+            assert_eq!(answered, Answered::Marked { open: 1 }, "{case}");
+            match what {
+                "gone" => onedrive.is_there.set(false),
+                "damaged" => onedrive.put(b"no vault".to_vec()),
+                "older" => onedrive.put(asked.old.clone()),
+                _ => onedrive.may_read.set(false),
+            }
+            reader.interval(cx);
+            reader.interval(cx);
+            onedrive.is_there.set(true);
+            onedrive.may_read.set(true);
+            match what {
+                "damaged" => onedrive.put(good),
+                // The first one is there as it was before anybody changed it.
+                "settled" => asked.all.others(|db| {
+                    let old = Database::parse(&asked.old, key()).unwrap();
+                    let old = old.entry(entry_called(&old, "Entry 01")).unwrap();
+                    let mut entry = db.entry_mut(old.id()).unwrap();
+                    entry.fields.clone_from(&old.fields);
+                    entry.times.clone_from(&old.times);
+                }),
+                _ => {}
+            }
+            let open = match (what, side) {
+                ("damaged", _) => Some(2),
+                // Nobody has the version any more that was taken.
+                ("older", Side::Remote) => Some(1),
+                ("older" | "settled", _) => None,
+                _ => Some(1),
+            };
+            for _ in 0..2 {
+                reader.interval(cx);
+                assert_eq!(open_questions(reader, cx), open, "{case}");
+                let leads_there = asked.stage(cx) == SyncStage::Conflict;
+                assert_eq!(leads_there, open.is_some(), "{case}");
+            }
+            if open.is_none() {
+                assert_eq!(asked.here(cx), ["mine"; 2], "{case}");
+                assert_eq!(reader.username("Entry 02", cx), taken, "{case}");
+                assert_eq!(reader.is_up_to_date(cx), may_write, "{case}");
+                assert_eq!(reader.keeps_something(cx), !may_write, "{case}");
+                let there = asked.all.there(|db| username(db, "Entry 02"));
+                assert_eq!(
+                    there == taken,
+                    may_write || taken == "theirs" && what == "settled"
+                );
+            }
+            end(reader);
+        }
+    }
+}

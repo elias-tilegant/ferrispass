@@ -18,6 +18,9 @@
 //!    an open dialog, not while they type in an entry, not for a vault behind
 //!    another one, and never behind the lock. Until then the save counts as
 //!    failed.
+//!    The new main window has a page for such questions, so there the save ends
+//!    as failed at once and the question waits, see `differences`. A new master
+//!    password does not wait with it: that change has failed.
 //! 5. While the question is up, no other save of the vault runs and no sync
 //!    changes it. The answer goes into the vault first and into the file
 //!    second, so whatever happens next comes on top of it.
@@ -37,13 +40,17 @@
 //! What was read from the file goes away with the round, unless its question
 //! is on the screen. A vault behind the lock keeps nothing of it.
 
+use keepass::db::Entry;
+
 use super::merge_save::{MergeSave, MergeSaved, save_merge};
 use super::*;
-use crate::keepass::merge::{Resolutions, apply_picks, diff};
+use crate::keepass::merge::{Known, Resolutions, apply_picks, as_saved, can_be_merged, compare};
 use crate::keepass::{ChangedFile, SaveError, SaveReceipt, SaveTrouble, Unmergeable};
 
 /// How often one save starts over because the file has changed once more.
 const ROUNDS: u32 = 3;
+
+const BOTH_CHANGED: &str = "The file and this vault both changed the same thing.";
 
 /// A save on its way from a changed file to a merged one.
 struct FileMerge {
@@ -94,12 +101,20 @@ fn has_something_new(merged: &Database, vault: &Database) -> bool {
     merged.meta != vault.meta
         || merged.num_entries() != vault.num_entries()
         || merged.num_groups() != vault.num_groups()
-        || !merged
-            .iter_all_entries()
-            .all(|entry| vault.entry(entry.id()).is_some_and(|it| *it == *entry))
+        || !merged.iter_all_entries().all(|entry| {
+            vault
+                .entry(entry.id())
+                .is_some_and(|it| is_the_same(&it, &entry))
+        })
         || !merged
             .iter_all_groups()
             .all(|group| vault.group(group.id()).is_some_and(|it| *it == *group))
+}
+
+/// A new entry has fields with nothing in them until the vault is opened again.
+/// Those of the file have none, and that is not a change.
+fn is_the_same(one: &Entry, other: &Entry) -> bool {
+    one == other || as_saved(one) == as_saved(other)
 }
 
 impl AppState {
@@ -164,7 +179,10 @@ impl AppState {
         }
         let file = match file {
             Ok(file) => file,
-            Err(why) => return self.leave_the_file(merge, why.trouble, why.message, cx),
+            Err(why) => {
+                self.nobody_asks(merge.vault, false, cx);
+                return self.leave_the_file(merge, why.trouble, why.message, cx);
+            }
         };
         // Everything asked for until now is in the vault this merges.
         if let Some(queued) = self.saves_in_flight.get_mut(&merge.target)
@@ -180,8 +198,21 @@ impl AppState {
             return self.the_vault_is_gone(&merge, cx);
         };
         let base_generation = document.generation();
-        let ours = document.database_as_saved();
-        let report = diff(&ours, file.database());
+        let known = self.known_about_the_file(merge.vault);
+        let report = compare(document.database(), file.database(), &known);
+        if self.asks_in_the_window() && report.needs_the_window() {
+            if let Err(error) = can_be_merged(document.database(), file.database()) {
+                return self.merge_is_blocked(merge, &error, cx);
+            }
+            let vault = merge.vault;
+            let is_open = self.vault_session_is_current(&merge.target, vault);
+            self.leave_the_file(merge, SaveTrouble::BothChanged, BOTH_CHANGED.into(), cx);
+            if is_open {
+                let asked = (report, known, base_generation);
+                self.ask_about_the_file(vault, file, asked, cx);
+            }
+            return;
+        }
         let in_front = self.is_active_vault(&merge.target)
             && self.active_vault_session_id == Some(merge.vault);
         let plan = RemoteMergePlan::of(
@@ -191,16 +222,23 @@ impl AppState {
             self.overlay.is_active() || self.has_an_unsaved_form_of(merge.vault, cx),
         );
         if plan == RemoteMergePlan::AutoMerge {
-            let merged = apply_picks(&ours, file.database(), &Resolutions::default(), &report);
+            let merged = apply_picks(
+                document.database(),
+                file.database(),
+                &Resolutions::default(),
+                &report,
+            );
             match merged {
-                Ok(merged) => self.write_over_the_file(merge, &file, merged, base_generation, cx),
+                Ok(merged) => {
+                    self.nobody_asks(merge.vault, false, cx);
+                    self.write_over_the_file(merge, &file, merged, base_generation, cx);
+                }
                 Err(error) => self.merge_is_blocked(merge, &error, cx),
             }
             return;
         }
-        let message = "The file and this vault both changed the same thing.";
         if plan != RemoteMergePlan::Ask {
-            return self.leave_the_file(merge, SaveTrouble::BothChanged, message.into(), cx);
+            return self.leave_the_file(merge, SaveTrouble::BothChanged, BOTH_CHANGED.into(), cx);
         }
         let target = merge.target.clone();
         let vault = merge.vault;
@@ -214,7 +252,7 @@ impl AppState {
         }));
         self.overlay = Overlay::FileConflict;
         // A new master password waits for the answer.
-        self.count_as_failed(merge, SaveTrouble::BothChanged, message.into(), cx);
+        self.count_as_failed(merge, SaveTrouble::BothChanged, BOTH_CHANGED.into(), cx);
     }
 
     fn merge_is_blocked(
@@ -224,6 +262,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         let message = format!("Merge blocked: {error}");
+        self.nobody_asks(merge.vault, false, cx);
         self.leave_the_file(merge, SaveTrouble::ChangedElsewhere, message, cx);
     }
 
@@ -356,7 +395,7 @@ impl AppState {
             return self.the_vault_is_gone(&merge, cx);
         };
         // Whether the vault gets anything it didn't have.
-        let brings_something = has_something_new(&merged, &document.database_as_saved());
+        let brings_something = has_something_new(&merged, document.database());
         // FerrisPass never changes the cipher or the cost of a vault, so if
         // they differ, somebody has set them in the other program.
         merged.config = file.database().config.clone();
@@ -547,16 +586,14 @@ impl AppState {
             self.request_save_for_session(target, vault, true, cx);
             return;
         }
-        match apply_picks(
-            &document.database_as_saved(),
-            file.database(),
-            &picks,
-            &report,
-        ) {
+        match apply_picks(document.database(), file.database(), &picks, &report) {
             Ok(mut merged) => {
                 merged.config = file.database().config.clone();
                 let icons = document.known_icons_with(&file);
-                let merged = document.answered(merged, file.database(), &picks, icons);
+                let merged = {
+                    let answers = picks.answers(&report);
+                    document.answered(merged, file.database(), &answers, &Known::default(), icons)
+                };
                 self.replace_database_for_session(&target, vault, merged, cx);
                 self.request_save_over(target, vault, &file, cx);
             }

@@ -565,7 +565,7 @@ fn list(samples: &super::Samples, cx: &App) -> impl IntoElement {
         .child(
             ListHead::new("leaving", team())
                 .count(171)
-                .voice(Voice::Leads(words, Box::new(back))),
+                .voice(Voice::Leads([words.clone(), words], Box::new(back))),
         )
         .child(GroupHead::new(tr!("security.reason.guessable.name")))
         .child(

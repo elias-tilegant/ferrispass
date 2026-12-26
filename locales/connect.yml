@@ -191,7 +191,7 @@ connect:
       en: The file that is there already stays as it is. FerrisPass only keeps the new one the same as this Mac.
       de: Die Datei, die schon dort liegt, bleibt, wie sie ist. FerrisPass gleicht nur die neue mit diesem Mac ab.
     others:
-      en: Take this file there. Whatever is written to the other one does not arrive here.
+      en: Choose this file there. Whatever is written to the other one does not arrive here.
       de: Nehmen dort diese Datei. Was in die andere geschrieben wird, kommt hier nicht an.
   taken:
     title:
@@ -537,10 +537,10 @@ connect:
       de: Oder „%{title}“, wenn dort schon einer ist.
     take:
       in_a_folder:
-        en: In iCloud Drive, take the file “%{file}” from the folder “%{folder}”.
+        en: Choose the file “%{file}” in the folder “%{folder}” in iCloud Drive.
         de: Nimm in iCloud Drive aus dem Ordner „%{folder}“ die Datei „%{file}“.
       at_the_top:
-        en: In iCloud Drive, take the file “%{file}”.
+        en: Choose the file “%{file}” in iCloud Drive.
         de: Nimm in iCloud Drive die Datei „%{file}“.
     password:
       en: Type the same master password as here.
@@ -557,7 +557,7 @@ connect:
       en: Click “%{verb}” there too.
       de: Klick dort auch auf „%{verb}“.
     key_file_alone:
-      en: Click “%{verb}” and take that file. The vault has no password.
+      en: Click “%{verb}” and choose that file. The vault has no password.
       de: Klick auf „%{verb}“ und nimm diese Datei. Ein Passwort hat der Tresor nicht.
     link:
       en: Copy the link to the file here.

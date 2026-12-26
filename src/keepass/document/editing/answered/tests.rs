@@ -7,6 +7,7 @@ use super::super::{EditOutcome, Editing};
 use super::*;
 use crate::keepass::document::EntryDraft;
 use crate::keepass::history;
+use crate::keepass::merge::{apply_picks, diff};
 
 /// A password and when it was set, in seconds from the same start. `None` is
 /// a version without a time.
@@ -193,7 +194,10 @@ fn merge(vault: &VaultDocument, theirs: &VaultDocument, side: Side) -> (DecodedD
     let report = diff(ours, theirs);
     let picks = picks(&report, side);
     let merged = apply_picks(ours, theirs, &picks, &report).expect("a merge");
-    let merged = vault.answered(merged, theirs, &picks, vault.known_icons());
+    let merged = {
+        let (answers, icons) = (picks.answers(&report), vault.known_icons());
+        vault.answered(merged, theirs, &answers, &Default::default(), icons)
+    };
     (merged, report.needs_a_decision())
 }
 
@@ -237,10 +241,10 @@ fn a_sync_does_the_same_to_the_entry_without_the_edit() {
 }
 
 /// The other device has changed the entry in the very second of the last
-/// change in the file. With the edit there is no question, because that is
-/// newer, or says the same as theirs. Without it there would be one, and
-/// nobody was asked. So theirs stands, and ours is an earlier version if the
-/// vault keeps any.
+/// change in the file. With the edit there is no question, because that says
+/// the same as theirs, or somebody takes the edit. What there was before it is
+/// a question of its own, and nobody was asked that one. So theirs stands, and
+/// ours is an earlier version if the vault keeps any.
 #[test]
 fn what_nobody_was_asked_goes_to_the_other_side() {
     const THEIRS: &[State] = &[("older", Some(50)), ("theirs", Some(100))];
@@ -257,7 +261,7 @@ fn what_nobody_was_asked_goes_to_the_other_side() {
             };
             let (mut bench, mut editing, theirs_vault) = case.begins();
             let (merged, is_asked) = merge(&bench.doc, &theirs_vault, case.side);
-            assert!(!is_asked, "with the edit there is a question");
+            assert_eq!(is_asked, theirs[1].0 != "mine");
             bench.doc.replace_database(merged);
             let mut expected = vec![theirs[1].0, "old", "older"];
             if tries_again {
@@ -319,12 +323,13 @@ fn an_entry_that_is_gone_elsewhere_keeps_its_versions() {
 
 /// The entry was starred after the edit, so it was changed in the same second
 /// with the edit and without it, and theirs is of that second too. Somebody
-/// takes their own password, but nobody asks them about the one from before
-/// that. So once the edit is given up, theirs stands as after any question that
-/// nobody was asked.
+/// takes their own password, but the one from before that is theirs alone to
+/// change. So once the edit is given up, theirs stands, with the star. The
+/// other device has never had the two together, so what it had is an earlier
+/// version.
 #[test]
 fn an_answer_about_the_edit_is_none_about_the_entry_without_it() {
-    for (limit, versions) in [(10, &["old", "old"][..]), (0, &[])] {
+    for (limit, versions) in [(10, &["old", "old", "theirs"][..]), (0, &[])] {
         let case = Case {
             what: "",
             limit,
@@ -348,9 +353,91 @@ fn an_answer_about_the_edit_is_none_about_the_entry_without_it() {
         bench.doc.replace_database(merged);
         assert_eq!(bench.passwords().0, "mine");
         bench.give_up(&mut editing);
-        let (password, earlier) = bench.passwords();
+        let (password, mut earlier) = bench.passwords();
         assert_eq!(password, "theirs", "room for {limit}");
+        // Two of them are of one second.
+        earlier.sort_unstable();
         assert_eq!(earlier, versions);
+    }
+}
+
+/// Deleted for good elsewhere, and changed here since, before the edit. That
+/// question is the same one without the edit, and so is its answer.
+#[test]
+fn an_answer_about_a_deletion_is_one_without_the_edit_too() {
+    for (side, is_in_trash) in [(Side::Local, false), (Side::Remote, true)] {
+        let case = Case {
+            what: "",
+            limit: 10,
+            ours: &[("old", Some(100)), ("newer", Some(300))],
+            tries: &[("mine", 400)],
+            theirs: &[("old", Some(100))],
+            side,
+        };
+        let (mut bench, mut editing, mut theirs) = case.begins();
+        let entry = bench.entry.clone();
+        let id = bench.doc.entry_id(&entry).expect("the entry");
+        let at = theirs.held(&entry).expect("it").times.last_modification;
+        theirs.delete_entry_permanent(&entry).expect("it goes");
+        let at = at.map(|at| at + TimeDelta::seconds(100));
+        theirs.database.deleted_objects.insert(id.uuid(), at);
+
+        let known = Known::default();
+        let report = compare(&bench.doc.database, &theirs.database, &known);
+        let mut answers = Answers::default();
+        answers.give(Thing::Entry(id.uuid()), side);
+        let merged = apply(&bench.doc.database, &theirs.database, &answers, &report);
+        let merged = merged.expect("a merge");
+        let icons = bench.doc.known_icons();
+        let merged = bench
+            .doc
+            .answered(merged, &theirs.database, &answers, &known, icons);
+        bench.doc.replace_database(merged);
+        bench.give_up(&mut editing);
+        assert_eq!(bench.passwords().0, "newer", "{side:?}");
+        let held = bench.doc.held(&entry).expect("the entry");
+        assert_eq!(held.was_in_trash, is_in_trash, "{side:?}");
+    }
+}
+
+/// Deleted for good here after an edit, and changed elsewhere. Only an edit can
+/// be given up, and the deletion was none. So the answer about it stands: the
+/// entry is in the trash or where the other device has it, with their version.
+#[test]
+fn a_deletion_is_nothing_to_give_up() {
+    for (side, is_in_trash) in [(Side::Local, true), (Side::Remote, false)] {
+        let case = Case {
+            what: "",
+            limit: 10,
+            ours: &[("old", Some(100))],
+            tries: &[("mine", 200)],
+            theirs: &[("old", Some(100)), ("theirs", Some(300))],
+            side,
+        };
+        let (mut bench, mut editing, theirs) = case.begins();
+        let entry = bench.entry.clone();
+        let id = bench.doc.entry_id(&entry).expect("the entry").uuid();
+        bench.doc.delete_entry_permanent(&entry).expect("it goes");
+        let known = Known::default();
+        let report = compare(&bench.doc.database, &theirs.database, &known);
+        assert_eq!(report.questions().len(), 1);
+        let mut answers = Answers::default();
+        answers.give(Thing::Entry(id), side);
+        let merged = apply(&bench.doc.database, &theirs.database, &answers, &report);
+        let merged = merged.expect("a merge");
+        let icons = bench.doc.known_icons();
+        let merged = bench
+            .doc
+            .answered(merged, &theirs.database, &answers, &known, icons);
+        bench.doc.replace_database(merged);
+        let holds = |bench: &Bench| {
+            let held = bench.doc.held(&entry).expect("the entry");
+            (bench.passwords().0, held.was_in_trash)
+        };
+        assert_eq!(holds(&bench), ("theirs".to_string(), is_in_trash));
+        bench.give_up(&mut editing);
+        assert_eq!(holds(&bench), ("theirs".to_string(), is_in_trash));
+        assert!(bench.doc.unsaved.is_empty());
     }
 }
 
@@ -373,8 +460,8 @@ fn nothing_is_lost_if_a_merge_fails_without_the_edit() {
     const UNKNOWN: &[State] = &[("between", Some(250)), ("theirs", Some(300))];
     const THE_SAME: &[State] = &[("old", Some(100)), ("theirs", Some(200))];
     for (theirs, side, limit, expected) in [
-        (LATER, Side::Local, 10, ["theirs", "old"].as_slice()),
-        (UNKNOWN, Side::Local, 2, &["theirs", "between", "old"]),
+        (LATER, Side::Remote, 10, ["theirs", "old"].as_slice()),
+        (UNKNOWN, Side::Remote, 2, &["theirs", "between", "old"]),
         (THE_SAME, Side::Remote, 10, &["theirs", "old"]),
         (THE_SAME, Side::Local, 10, &["old", "theirs", "old"]),
     ] {
@@ -522,10 +609,10 @@ fn what_no_editor_shows_comes_from_the_other_side_too() {
     }
 }
 
-/// The entry went into the Trash in the very second it was changed elsewhere.
-/// No merge takes that, and nobody is asked. The edit has brought it back since,
-/// so the merge with it works and comes in. Without the edit the entry stays
-/// what it was, and theirs is an earlier version, also after another try.
+/// The entry went into the Trash in the very second it was changed elsewhere,
+/// and the edit has brought it back since. The merge with the edit comes in,
+/// also if the one without it should fail. Then the entry stays what it was
+/// without the edit, and theirs is an earlier version, also after another try.
 #[test]
 fn a_merge_that_only_fails_without_the_edit_comes_in() {
     let mut bench = bench();
@@ -564,26 +651,21 @@ fn a_merge_that_only_fails_without_the_edit_comes_in() {
         }
     }
     assert_eq!(bench.passwords().0, "mine");
-    let (merged, _) = merge(&bench.doc, &theirs, Side::Local);
-    assert!(
-        matches!(merged.without, Some(Err(_))),
-        "it works without it"
-    );
+    let merged = merge_alone(&bench.doc, &theirs, Side::Local);
     bench.doc.replace_database(merged);
     let has_theirs = |bench: &Bench, password: &str| {
         let (now, mut versions) = bench.passwords();
         versions.sort();
+        versions.dedup();
         assert_eq!(now, password);
-        assert_eq!(versions, ["in the file", "in the file", "theirs"]);
+        assert_eq!(versions, ["in the file", "theirs"]);
     };
     has_theirs(&bench, "mine");
     save_anyway(&mut bench, &mut editing, "again");
     has_theirs(&bench, "again");
 
     bench.give_up(&mut editing);
-    let (password, versions) = bench.passwords();
-    assert_eq!(password, "in the file");
-    assert_eq!(versions, ["theirs", "in the file"]);
+    has_theirs(&bench, "in the file");
     let id = bench.doc.entry_id(&entry).expect("the entry");
     let parent = bench
         .doc

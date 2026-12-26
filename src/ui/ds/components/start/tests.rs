@@ -16,14 +16,16 @@ use gpui::{
 use zeroize::Zeroizing;
 
 use super::super::main_window::nodes::heard::{Heard, names, of, press, read_out};
-use super::super::main_window::{EntryShape, MainAction, QuietVerb};
+use super::super::main_window::{EntryShape, GONE_ROWS, MainAction, QuietVerb};
 use super::super::{Switch, probe};
 use super::frame::Slide;
 use super::page::find;
 use super::*;
 use crate::ui::ds::icons::FpIcon;
-use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
+use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
+use crate::ui::ds::typography::TextStyle;
 
+mod gives_way;
 mod room;
 
 const WORDS: [&str; 5] = ["ofen", "kurve", "anker", "fahne", "tal"];
@@ -559,10 +561,12 @@ fn rows_and_lines_say_what_they_are(cx: &mut TestAppContext) {
             ))
             .child(WaitingLine::new("Waiting for you", "14 minutes left"))
             .child(
-                StartFacts::new()
-                    .fact("iCloud Drive\nDropbox", "Both show up in Finder.")
-                    .fact("Organization", "nordhafen.example")
-                    .attention("Not yours"),
+                StartPage::new("Title").facts(
+                    StartFacts::new()
+                        .fact("iCloud Drive\nDropbox", "Both show up in Finder.")
+                        .fact("Organization", "nordhafen.example")
+                        .attention("Not yours"),
+                ),
             )
             .into_any_element()
     });
@@ -579,7 +583,8 @@ fn rows_and_lines_say_what_they_are(cx: &mut TestAppContext) {
     ] {
         assert!(said.contains(&line), "{line:?} in {said:?}");
     }
-    assert_eq!(read_out(&heard), [("Waiting for you", Live::Polite)]);
+    let read = [("Waiting for you", Live::Polite), ("Title", Live::Polite)];
+    assert_eq!(read_out(&heard), read);
 }
 
 /// Nothing on a page leaves it: a long name is cut, a long sentence breaks.
@@ -634,7 +639,11 @@ fn long_names_stay_on_the_page(cx: &mut TestAppContext) {
 fn a_low_window_takes_the_air_away() {
     for (stage, least) in [
         (Stage::Low, 44.),
+        (Stage::Welcome, 198.),
+        (Stage::Slip, 198.),
         (Stage::High, 198.),
+        (Stage::Keys, 198.),
+        (Stage::Code, 198.),
         (Stage::Asleep, 194.),
         (Stage::Glad, 190.),
     ] {
@@ -704,6 +713,58 @@ fn a_held_file_takes_the_place_of_the_page(cx: &mut TestAppContext) {
     assert_eq!(values, ["Let go. Team.kdbx"], "{heard:?}");
 }
 
+/// In a step and in a fact the last word takes the one before it along. A name
+/// stays as somebody wrote it.
+#[gpui::test]
+fn the_last_word_of_a_step_and_of_a_fact_is_not_alone(cx: &mut TestAppContext) {
+    // Room for twelve letters. In tests each is as wide as 0.6 of the size.
+    let room = 12.1 * 0.6 * TextStyle::Body.size();
+    let lines = |cx: &mut TestAppContext, says: &'static str, of_a_step: bool| {
+        let (name, beside) = match of_a_step {
+            true => ("fp-step-0", 12. + 12.),
+            false => ("fp-start-fact-0", 96. + 16.),
+        };
+        let cx = probe::window(cx, move |window, _| {
+            window.set_rem_size(px(TEXT_SIZE_STANDARD));
+            let page = StartPage::new("Title");
+            let page = match of_a_step {
+                true => page.steps(Steps::new().step(says)),
+                false => page.facts(StartFacts::new().fact("Here", says)),
+            };
+            let sides = 2. * 32.;
+            div()
+                .w(px(sides + beside + room))
+                .child(page)
+                .into_any_element()
+        });
+        let height = cx.debug_bounds(name).expect(name).size.height;
+        (height / px(TextStyle::Body.line_height())).round()
+    };
+    let sentence = "Move 3 plants into their place.";
+    // Move | 3 plants | into | their place.
+    assert_eq!(lines(cx, sentence, true), 4.);
+    assert_eq!(lines(cx, sentence, false), 4.);
+    // Move 3 | plants into | their place
+    assert_eq!(lines(cx, "Move 3 plants into their place", false), 3.);
+}
+
+/// A name stands level with what it stands for, below a hairline too.
+#[gpui::test]
+fn a_name_is_level_with_its_fact(cx: &mut TestAppContext) {
+    let cx = probe::window(cx, |_, _| {
+        let facts = StartFacts::new().fact("Here", "One").fact("There", "Two");
+        let facts = facts.is_a_file().fact("Elsewhere", "Three");
+        StartPage::new("Title").facts(facts).into_any_element()
+    });
+    for n in 0..3 {
+        let [name, fact] = ["name", "says"].map(|part| {
+            let part = format!("fp-start-{part}-{n}").leak();
+            cx.debug_bounds(part).expect("a line").top()
+        });
+        assert_eq!(name, fact, "line {n}");
+    }
+}
+
 /// A name that is a part of another word is not what stands out.
 #[test]
 fn the_name_that_stands_out_is_the_quoted_one() {
@@ -720,6 +781,10 @@ fn the_name_that_stands_out_is_the_quoted_one() {
 /// Three rows that can have the keyboard, in a window with room for one.
 fn too_much(window: &mut Window, _: &mut App) -> AnyElement {
     window.set_rem_size(px(TEXT_SIZE_STANDARD));
+    StartFrame::new(Stage::Low, three_rows()).into_any_element()
+}
+
+fn three_rows() -> StartPage {
     let nothing = |_: &gpui::ClickEvent, _: &mut Window, _: &mut App| {};
     let rows = [("Show", "a"), ("Look", "b"), ("Hide", "c")].map(|(word, id)| {
         div()
@@ -733,11 +798,10 @@ fn too_much(window: &mut Window, _: &mut App) -> AnyElement {
                 QuietVerb::new(id, word).on_click(nothing),
             ))
     });
-    let page = StartPage::new("Title")
+    StartPage::new("Title")
         .lead("A sentence.")
         .children(rows)
-        .action(go());
-    StartFrame::new(Stage::Low, page).into_any_element()
+        .action(go())
 }
 
 /// What has no room between the title and the main action scrolls, and those
@@ -788,6 +852,65 @@ fn the_middle_of_a_page_scrolls(cx: &mut TestAppContext) {
     });
     assert!(at(cx, "row-c").top() > scrolled);
     assert_eq!(at(cx, "row-a").top(), first);
+}
+
+/// The line above says what went wrong while the keyboard is far below it, or
+/// just goes there. The page goes up to the line and stays. It follows the
+/// keyboard again once that goes on.
+#[gpui::test]
+fn what_went_wrong_above_stays_in_view(cx: &mut TestAppContext) {
+    for goes_there in [false, true] {
+        let wrong = Rc::new(Cell::new(false));
+        let is_wrong = wrong.clone();
+        let cx = probe::window(cx, move |window, _| {
+            window.set_rem_size(px(TEXT_SIZE_STANDARD));
+            let line = match is_wrong.get() {
+                true => Hint::danger("line", "It was not saved."),
+                false => Hint::known("line", FpIcon::Security, "Nothing is saved yet."),
+            };
+            StartFrame::new(Stage::Low, three_rows().line(line)).into_any_element()
+        });
+        cx.simulate_resize(size(px(460.), px(400.)));
+        let frames = |cx: &mut VisualTestContext, many| {
+            for _ in 0..many {
+                cx.update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                });
+            }
+        };
+        // Clear of the fade above.
+        let in_view = |cx: &mut VisualTestContext, what| {
+            let [middle, what] = ["fp-start-middle", what].map(|it| cx.debug_bounds(it).expect(it));
+            middle.top() + px(GONE_ROWS - 1.) <= what.top()
+                && what.bottom() <= middle.bottom() + px(1.)
+        };
+        cx.update(|window, cx| window.focus_next(cx));
+        frames(cx, 2);
+        cx.simulate_keystrokes("tab");
+        frames(cx, 2);
+        if !goes_there {
+            cx.simulate_keystrokes("tab");
+            frames(cx, 2);
+            assert!(in_view(cx, "fp-focus-ring"));
+            assert!(!in_view(cx, "fp-start-hint"), "the test needs them apart");
+        }
+
+        wrong.set(true);
+        if goes_there {
+            cx.simulate_keystrokes("tab");
+        }
+        // The first frame knows where the line is.
+        frames(cx, 1);
+        for n in 0..4 {
+            frames(cx, 1);
+            assert!(in_view(cx, "fp-start-hint"), "{goes_there}, frame {n}");
+        }
+        assert!(!in_view(cx, "fp-focus-ring"), "the test needs them apart");
+        cx.simulate_keystrokes("shift-tab");
+        frames(cx, 2);
+        assert!(in_view(cx, "fp-focus-ring"), "{goes_there}");
+    }
 }
 
 /// What went wrong stands at the end. It is in view as soon as it is there,
@@ -866,6 +989,24 @@ fn a_list_keeps_the_page_still(cx: &mut TestAppContext) {
         assert!(below.bottom() <= middle.bottom(), "at {height}");
         assert!(scroll.max_offset().y > px(0.));
         assert!(scroll.bounds().size.height >= px(3. * 46.), "at {height}");
+    }
+}
+
+/// "Organization" is longer than the names before it, and what they stand for
+/// begins at one edge all the same, in both text sizes.
+#[gpui::test]
+fn what_the_names_of_a_letter_stand_for_begins_at_one_edge(cx: &mut TestAppContext) {
+    for text_size in [TEXT_SIZE_STANDARD, TEXT_SIZE_LARGE] {
+        for names in [["Name", "Organization"], ["Name", "Kind"]] {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(text_size));
+                let facts = names.map(|name| (name.into(), "What it is".into()));
+                Letter::new("Title", "Text", facts).into_any_element()
+            });
+            let [first, second] = ["fp-letter-fact-0", "fp-letter-fact-1"]
+                .map(|fact| cx.debug_bounds(fact).expect("a fact").left());
+            assert_eq!(first, second, "{names:?} at {text_size}");
+        }
     }
 }
 

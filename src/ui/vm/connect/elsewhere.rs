@@ -9,9 +9,9 @@ use std::path::PathBuf;
 use gpui::SharedString;
 
 use super::copy::folder_in_icloud;
-use super::{Act, Block, Facts, ICLOUD, Leg, Needs, Page, Route, Stage, Step, file_name, place_of};
+use super::{Act, Block, Facts, ICLOUD, Leg, Needs, Page, Route, Stage, Step, file_name};
 use crate::app::{SyncQuestion, SyncStage};
-use crate::sync::config::SyncProvider;
+use crate::sync::config::{CloudPlace, SyncConfig};
 use crate::tr;
 use crate::ui::vm::panel::display_untrusted;
 
@@ -28,19 +28,18 @@ pub enum Place {
 /// window closes once neither is so.
 pub fn page(facts: &Facts) -> Page {
     let settings = facts.settings.as_ref();
-    let (place, name, says) = match settings.map(|settings| settings.provider) {
-        Some(SyncProvider::ICloudDrive) => (
+    let (place, name, says) = match settings.map(SyncConfig::place) {
+        Some(CloudPlace::ICloudDrive) => (
             Place::ICloudDrive(PathBuf::from(
                 settings.map_or("", |settings| &settings.remote_url),
             )),
             ICLOUD.into(),
             tr!("connect.elsewhere.text"),
         ),
-        Some(SyncProvider::SharePoint) => {
-            let name = settings.map(place_of).unwrap_or_default();
-            let is_own = name == super::ONEDRIVE;
+        Some(at) => {
+            let is_own = at == CloudPlace::OneDrive;
             let place = Place::Microsoft { is_own };
-            (place, name, tr!("connect.elsewhere.text"))
+            (place, at.name().into(), tr!("connect.elsewhere.text"))
         }
         None if facts.in_icloud => (
             Place::ICloudDrive(facts.file.clone()),

@@ -16,13 +16,16 @@ use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use chrono::{Local, NaiveDate};
+use chrono::{DateTime, Local, NaiveDate};
 use keepass::db::{CustomDataItem, Entry, GroupRef};
 use keepass::error::{DatabaseSaveError, LimitError};
 use keepass::{Database, DatabaseKey};
 use rand::{Rng as _, RngCore as _, SeedableRng as _, rngs::StdRng, seq::IndexedRandom as _};
+use uuid::Uuid;
 
-use super::merge::{Resolutions, Side, apply_picks, diff};
+use super::merge::{
+    Answers, ApplyError, Known, Open, Resolutions, Side, Thing, apply_picks, compare,
+};
 use super::repository::{parse_database_bytes, snapshot_from_database};
 use super::{
     BroughtBack, DecodedDatabase, EditOutcome, EntryDraft, KeePassRepository, SaveAbortHandle,
@@ -564,9 +567,71 @@ fn change_key_derivation(parameters: &mut Dictionary, rng: &mut StdRng) {
     }
 }
 
+/// A time of [`vault`], or one no calendar has.
+fn any_time(rng: &mut StdRng) -> i64 {
+    let odd = [i64::MIN, -1, 0, 1, 253_402_300_799, i64::MAX];
+    match rng.random_range(0..6) {
+        0 => *odd.choose(rng).expect("a time"),
+        // In the days its versions were made.
+        _ => 1_764_403_200 + 86_400 * rng.random_range(0..7) + rng.random_range(0..2),
+    }
+}
+
+/// What this app writes down about answers and deletions, as somebody else
+/// makes it up.
+fn invent_markers(vault: &mut Element, rng: &mut StdRng) {
+    let names = [
+        "took",
+        "against",
+        "folder-took",
+        "folder-against",
+        "kept",
+        "gone",
+        "version",
+        "moved",
+        "knew",
+        "places",
+        "answers",
+        "trash",
+        "with-folder",
+        "?",
+    ];
+    for _ in 0..rng.random_range(1..4) {
+        let mut places = Vec::new();
+        for place in 0..vault.count() {
+            if vault.at(place).is_some_and(|it| it.name == "CustomData") {
+                places.push(place);
+            }
+        }
+        let place = *places.choose(rng).expect("plugin data");
+        let many = *[1, 3, 300].choose(rng).expect("a number");
+        let words = *[1, 4, 2_000 / many].choose(rng).expect("a number");
+        for _ in 0..many {
+            let about = Uuid::from_u128(rng.random_range(0..0x25));
+            let kind = match rng.random_range(0..3) {
+                0 => "Answer".to_string(),
+                1 => "Stayed".to_string(),
+                _ => format!("Deleted.{about}"),
+            };
+            let mut text = String::new();
+            for _ in 0..words {
+                let name = names.choose(rng).expect("a name");
+                text += &format!("{name} {} ", any_time(rng));
+            }
+            let key = format!("FerrisPass.{kind}.{}", any_time(rng));
+            let item = format!("<Item><Key>{key}</Key><Value>{text}</Value></Item>");
+            let data = vault.at(place).expect("the plugin data");
+            data.children.push(Element::read(&item));
+        }
+    }
+}
+
 /// A file with a few changes anywhere in it.
 fn any_file(rng: &mut StdRng) -> Vec<u8> {
     let mut tree = vault();
+    if sometimes(rng) {
+        invent_markers(&mut tree, rng);
+    }
     for _ in 0..rng.random_range(0..4) {
         tree.change(rng);
     }
@@ -966,8 +1031,19 @@ fn open_use_merge_and_save(rng: &mut StdRng) {
 
 /// Merge two vaults, with any answers to the questions.
 fn merge(ours: &Database, theirs: &Database, rng: &mut StdRng) -> Option<Database> {
-    let report = diff(ours, theirs);
-    let mut picks = Resolutions::default();
+    let mut known = Known::default();
+    if rng.random() {
+        let together = DateTime::from_timestamp(any_time(rng), 0);
+        let open = Open {
+            content: rng.random(),
+            place: rng.random(),
+            deletion: rng.random(),
+        };
+        let about = Uuid::from_u128(rng.random_range(0..0x25));
+        let open = [Thing::Entry(about), Thing::Folder(about)].map(|thing| (thing, open));
+        known = Known::new(together.map(|time| time.naive_utc()), open);
+    }
+    let is_one_answered = rng.random();
     let mut side = || {
         if rng.random() {
             Side::Local
@@ -975,6 +1051,20 @@ fn merge(ours: &Database, theirs: &Database, rng: &mut StdRng) -> Option<Databas
             Side::Remote
         }
     };
+    if is_one_answered {
+        // Some answers wait, and by now each side holds what the other one had.
+        let before = compare(theirs, ours, &known);
+        let mut answers = Answers::default();
+        for question in before.questions() {
+            answers.give(question.thing.clone(), side());
+            if side() == Side::Local {
+                answers.take_back(&question.thing);
+            }
+        }
+        known.keep(&before, &answers);
+    }
+    let report = compare(ours, theirs, &known);
+    let mut picks = Resolutions::default();
     let mut rows = Vec::new();
     for conflict in &report.conflicts {
         picks.entries.insert(conflict.id.clone(), side());
@@ -989,7 +1079,10 @@ fn merge(ours: &Database, theirs: &Database, rng: &mut StdRng) -> Option<Databas
     for row in rows {
         assert!(!row.label.shown().is_empty(), "a question without a name");
     }
-    let merged = apply_picks(ours, theirs, &picks, &report).ok()?;
+    let merged = apply_picks(ours, theirs, &picks, &report);
+    let is_open = matches!(merged, Err(ApplyError::Unanswered { .. }));
+    assert!(!is_open, "something is asked for that nobody was asked");
+    let merged = merged.ok()?;
     snapshot_from_database(&merged);
     save(&merged);
     Some(merged)

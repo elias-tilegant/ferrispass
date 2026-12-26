@@ -5,8 +5,9 @@
 //! every border. The parts of the entry take an [`EntryShape`] and read their
 //! own measures off it; none of them looks at a width itself.
 
-use gpui::{Pixels, SharedString, Window, px};
+use gpui::{FontFeatures, Pixels, SharedString, Window, px};
 
+use super::prose::in_company;
 use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
 use crate::ui::ds::typography::{TextStyle, u};
 
@@ -34,6 +35,9 @@ const COLUMN_LEFT_MAX: f32 = 168.;
 /// With this much room on its left, in pixels, the column stands in a wide
 /// window: from 1440 on at the standard text size.
 const ROOMY: f32 = 100.;
+
+/// A window that is not this high is a low one, in points.
+const LOW: f32 = 640.;
 
 /// How wide the list is in a window `window` pixels wide: 308 at 900, 320
 /// from 912 to 1280, 400 from 1600 on.
@@ -105,6 +109,8 @@ pub struct EntryShape {
     left: Pixels,
     /// How wide the entry is, in points, where somebody measured it.
     width: Option<f32>,
+    /// Whether the window is a low one.
+    low: bool,
 }
 
 impl EntryShape {
@@ -125,6 +131,18 @@ impl EntryShape {
             step,
             left: px(spare.clamp(0., COLUMN_LEFT_MAX)),
             width: Some(points),
+            low: false,
+        }
+    }
+
+    /// The same in a window `height` pixels high. A page that asks something
+    /// has a smaller head in a low one, so that its answers show with what
+    /// they are about.
+    pub fn in_height(self, height: Pixels, text_size: Pixels) -> Self {
+        let scale = f32::from(text_size) / TEXT_SIZE_STANDARD;
+        Self {
+            low: f32::from(height) / scale < LOW,
+            ..self
         }
     }
 
@@ -165,6 +183,11 @@ impl EntryShape {
     /// Labels, gaps and wording of the narrow entry.
     pub fn narrow(self) -> bool {
         self.step >= EntryStep::Narrow
+    }
+
+    /// Whether a page that asks something is in its small form.
+    pub fn brief(self) -> bool {
+        self.low || self.narrow()
     }
 
     /// The label stands above its value.
@@ -222,6 +245,18 @@ impl EntryShape {
         (column - self.label() - self.gap()).max(0.)
     }
 
+    /// How wide each of two parts is that share the room of a value, `gap`
+    /// points apart, or the whole line in a narrow entry. Two that only share
+    /// their row can come out half a pixel apart.
+    pub(super) fn half(self, gap: f32, rem_size: Pixels) -> Option<Pixels> {
+        let points = |points: f32| u(points).to_pixels(rem_size);
+        let entry = points(self.width?);
+        let column = (entry - px(2. * self.margin())).min(points(COLUMN));
+        let labels = self.label() + self.gap();
+        let before = if self.narrow() { 0. } else { labels };
+        Some(((column - points(before + gap)) / 2.).max(px(0.)))
+    }
+
     /// The side of the large tile, in points, and its radius in pixels.
     pub(super) fn tile(self) -> (f32, f32) {
         if self.narrow() {
@@ -240,6 +275,17 @@ impl EntryShape {
         }
     }
 
+    /// The height of a line somebody decides about, in points.
+    pub(super) fn side_line(self) -> f32 {
+        if self.stacked() {
+            self.field_line()
+        } else if self.brief() {
+            44.
+        } else {
+            56.
+        }
+    }
+
     /// The height of a field line, in points.
     pub(super) fn field_line(self) -> f32 {
         if self.stacked() {
@@ -252,25 +298,33 @@ impl EntryShape {
     }
 }
 
-/// How many lines `words` take in a text that is `room` pixels wide.
+/// How many lines a sentence takes that is `room` pixels wide and set by
+/// [`prose`](super::prose::prose).
 pub(super) fn lines_in(
     words: &SharedString,
     style: TextStyle,
     room: Pixels,
     window: &Window,
 ) -> usize {
+    let words = in_company(words);
     let run = window.text_style().to_run(words.len());
     let size = u(style.size()).to_pixels(window.rem_size());
     let text = window.text_system();
-    let lines = text.shape_text(words.clone(), size, &[run], Some(room), None);
+    let lines = text.shape_text(words, size, &[run], Some(room), None);
     lines.map_or(1, |lines| {
         lines.iter().map(|it| it.wrap_boundaries().len() + 1).sum()
     })
 }
 
-/// How wide `words` are on one line.
-pub(super) fn width_in(words: &SharedString, style: TextStyle, window: &Window) -> Pixels {
-    let run = window.text_style().to_run(words.len());
+/// How wide `words` are on one line, with the `figures` they are drawn with.
+pub(super) fn width_in(
+    words: &SharedString,
+    style: TextStyle,
+    figures: FontFeatures,
+    window: &Window,
+) -> Pixels {
+    let mut run = window.text_style().to_run(words.len());
+    run.font.features = figures;
     let size = u(style.size()).to_pixels(window.rem_size());
     let text = window.text_system();
     text.shape_line(words.clone(), size, &[run], None).width
@@ -396,6 +450,34 @@ mod tests {
         assert!((room(628., 15.) - 360.).abs() < 1.);
         assert_eq!(EntryShape::of(EntryStep::Full).value_room(), 416.);
         assert_eq!(EntryShape::of(EntryStep::NoCopiedDots).value_room(), 336.);
+    }
+
+    /// A page that asks something is small in a narrow entry and in a low
+    /// window, which counts in points of the text as well. Nothing else about
+    /// the shape knows the height.
+    #[test]
+    fn a_low_window_has_the_small_form() {
+        let at = |width: f32, height: f32, text: f32| {
+            EntryShape::for_width(px(width), px(text)).in_height(px(height), px(text))
+        };
+        for (width, height, text, small) in [
+            (628., 760., 13., false),
+            (628., 640., 13., false),
+            (628., 639., 13., true),
+            (520., 760., 13., true),
+            (900., 730., 15., true),
+            (900., 740., 15., false),
+        ] {
+            let shape = at(width, height, text);
+            assert_eq!(shape.brief(), small, "{width} by {height} at {text}");
+            let plain = EntryShape::for_width(px(width), px(text));
+            assert_eq!(shape.step(), plain.step());
+            assert_eq!(shape.field_line(), plain.field_line());
+        }
+        assert_eq!(at(628., 760., 13.).side_line(), 56.);
+        assert_eq!(at(628., 600., 13.).side_line(), 44.);
+        assert_eq!(at(360., 600., 13.).side_line(), 44.);
+        assert_eq!(at(360., 600., 15.).side_line(), 32., "the label over it");
     }
 
     /// The windows of the design, from the smallest the app allows.

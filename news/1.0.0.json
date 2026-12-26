@@ -94,8 +94,8 @@
         "en": "Two Macs"
       },
       "text": {
-        "de": "Änderst du denselben Tresor an zwei Macs, kommt beides zusammen. Hast du an beiden dasselbe Passwort geändert, fragt FerrisPass, welches gilt.",
-        "en": "Change the same vault on two Macs and both come together. If you changed the same password on both, FerrisPass asks which one counts."
+        "de": "Änderst du denselben Tresor an zwei Macs, kommt beides zusammen. Hast du ein Passwort an beiden Macs geändert, steht links „Unterschiede“, und du entscheidest, welches gilt.",
+        "en": "Change the same vault on two Macs and both come together. If you changed a password on both Macs, “Differences” appears on the left, and you decide which one counts."
       }
     },
     {

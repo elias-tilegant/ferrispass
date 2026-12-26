@@ -20,6 +20,7 @@ use super::*;
 use crate::app::unlock::failure::UnlockFailure;
 use crate::app::{BiometricAttempt, VaultStatus};
 use crate::tr;
+use crate::ui::ds::components::main_window::gone_above;
 use crate::ui::ds::components::{BreathPhase, Ride, WakeUp};
 use crate::ui::ds::motion::{self, Input, Shake};
 use crate::ui::vm::lock::{Ask, CostOnScreen, Facts, Progress, Sensor, Stage, shown_name};
@@ -156,6 +157,8 @@ pub(super) struct LockVisit {
 pub(super) struct Leaving {
     pub(super) wake_up: WakeUp,
     pub(super) vault: SharedString,
+    /// How far somebody had scrolled down before.
+    pub(super) gone: gpui::Pixels,
     _end: Task<()>,
 }
 
@@ -450,6 +453,9 @@ impl AppShell {
                     view.update(cx, |view, cx| view.say(words, cx));
                 }
             }
+            // Whatever screen comes next begins at its top, the one of a lock
+            // that waits for a save as well.
+            self.lock_parts.scroll = ScrollHandle::new();
             if !self.is_covered(cx) {
                 window.focus(&self.focus_handle, cx);
             }
@@ -834,9 +840,14 @@ impl AppShell {
             return;
         };
         let end = cx.background_executor().timer(wake_up.takes());
+        // A finger can push past either end, which only the next frame would
+        // put right.
+        let scroll = &self.lock_parts.scroll;
+        let gone = gone_above(scroll).min(scroll.max_offset().y).max(px(0.));
         self.leaving = Some(Leaving {
             wake_up,
             vault: self.shown_vault_name(path, cx),
+            gone,
             _end: cx.spawn(async move |shell, cx| {
                 end.await;
                 let _ = shell.update(cx, |shell, cx| {

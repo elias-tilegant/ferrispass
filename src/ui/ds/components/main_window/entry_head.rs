@@ -17,18 +17,21 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
-    accesskit::Live, div, prelude::FluentBuilder as _, px, relative,
+    App, ClickEvent, ElementId, FontFeatures, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, accesskit::Live, div, prelude::FluentBuilder as _, px, relative,
 };
 
 use super::EntryShape;
+use super::asked::WhyAsked;
 use super::axis::{Hairline, label, line, thirds};
 use super::control::{Press, QuietVerb, Tool, VerbTone, outside_ring};
 use super::main_action::MainAction;
 use super::mark::VaultMark;
+use super::measure::width_in;
 use super::name::{CutValue, FadingName, seen, wrapped};
 use super::nodes::{announced, spoken};
+use super::prose::prose;
 use super::tile::EntryTile;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -65,6 +68,7 @@ pub struct EntryTitle {
     what: Option<(SharedString, bool)>,
     place: Option<SharedString>,
     who: Option<(VaultMark, SharedString)>,
+    small: bool,
 }
 
 impl EntryTitle {
@@ -82,7 +86,16 @@ impl EntryTitle {
             what: None,
             place: None,
             who: None,
+            small: false,
         }
+    }
+
+    /// With the tile of a row, a smaller title and nothing about who can see
+    /// the entry, for a page whose answers have to show with what they are
+    /// about.
+    pub fn small(mut self, small: bool) -> Self {
+        self.small = small;
+        self
     }
 
     /// What the entry is: "Login". Without it where the kind is not
@@ -125,10 +138,11 @@ fn is_long(title: &str) -> bool {
 }
 
 impl RenderOnce for EntryTitle {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
         let shape = self.shape;
-        let long = is_long(&self.title);
+        let small = self.small;
+        let long = is_long(&self.title) || small;
         let title = some(self.title).map(|title| {
             let (style, top) = if long {
                 // The first line stands level with the top of the tile.
@@ -159,47 +173,49 @@ impl RenderOnce for EntryTitle {
             .map(|(what, _)| what.clone())
             .chain(self.place.clone())
             .collect();
-        let has_place = self.place.is_some();
+        let parts = [
+            self.what.map(|(word, production)| {
+                wrapped(word).when(production, |this| {
+                    this.font_weight(TextStyle::Headline.weight())
+                        .text_color(colors.status_attention_text.hsla)
+                })
+            }),
+            self.place
+                .map(|place| wrapped(place).debug_selector(|| "fp-entry-place".into())),
+        ];
+        let style = if small {
+            TextStyle::Callout
+        } else {
+            TextStyle::Body
+        };
+        let sign = width_in(&DOT.into(), style, FontFeatures::default(), window);
+        let gap = 2. * u(SPACE).to_pixels(window.rem_size()) + sign;
         let what = (!says.is_empty()).then(|| {
             spoken(
                 div()
                     .id((self.id.clone(), "what"))
                     .debug_selector(|| "fp-entry-what".into())
                     .role(Role::Label)
-                    .aria_value(says.join(", "))
-                    .flex()
-                    .flex_wrap(),
+                    .aria_value(says.join(", ")),
             )
-            .when(long, |this| this.pt(u(dimension::SPACE_4)))
-            .text_style(TextStyle::Body)
+            .when(long && !small, |this| this.pt(u(dimension::SPACE_4)))
+            .text_style(style)
             .text_color(colors.text_secondary.hsla)
-            .children(self.what.map(|(word, production)| {
-                div()
-                    .flex()
-                    .min_w(px(0.))
-                    .gap(u(SPACE))
-                    .child(wrapped(word).min_w(px(0.)).when(production, |this| {
-                        this.font_weight(TextStyle::Headline.weight())
-                            .text_color(colors.status_attention_text.hsla)
-                    }))
-                    // The dot stays with what is before it, so that no line
-                    // starts with one.
-                    .when(has_place, |this| {
-                        this.pr(u(SPACE)).child(
-                            div()
-                                .debug_selector(|| "fp-entry-dot".into())
-                                .flex_none()
-                                .child(DOT),
-                        )
-                    })
-            }))
-            .children(self.place.map(|place| {
-                wrapped(place)
-                    .debug_selector(|| "fp-entry-place".into())
-                    .min_w(px(0.))
-            }))
+            // Each part has the room for the dot before it, which is beside the
+            // line for the first one of a line. So the dot is only between two.
+            .overflow_x_hidden()
+            .child(div().flex().flex_wrap().ml(-gap).children(
+                parts.into_iter().flatten().enumerate().map(|(n, part)| {
+                    div()
+                        .relative()
+                        .min_w(px(0.))
+                        .pl(gap)
+                        .when(n > 0, |this| this.child(dot(gap)))
+                        .child(part.min_w(px(0.)))
+                }),
+            ))
         });
-        let who = self.who.map(|(mark, words)| {
+        let who = self.who.filter(|_| !small).map(|(mark, words)| {
             spoken(
                 div()
                     .id((self.id, "who"))
@@ -221,7 +237,11 @@ impl RenderOnce for EntryTitle {
             .children(title)
             .children(what)
             .children(who);
-        let tile = self.tile.large(shape);
+        let tile = if small {
+            self.tile
+        } else {
+            self.tile.large(shape)
+        };
         if shape.stacked() {
             return div().flex().w_full().gap(u(14.)).child(tile).child(texts);
         }
@@ -234,6 +254,19 @@ impl RenderOnce for EntryTitle {
             cx,
         )
     }
+}
+
+/// The dot in the middle of the `gap` before a part of the line.
+fn dot(gap: Pixels) -> impl IntoElement {
+    div()
+        .debug_selector(|| "fp-entry-dot".into())
+        .absolute()
+        .top_0()
+        .left_0()
+        .w(gap)
+        .flex()
+        .justify_center()
+        .child(DOT)
 }
 
 /// How serious a notice is.
@@ -328,7 +361,7 @@ impl RenderOnce for Notice {
                     this.flex_1().min_w(relative(0.5))
                 }
             })
-            .child(self.sentence.clone());
+            .child(prose(self.sentence.clone()));
         // What failed cannot wait. The rest is found in its place under the
         // title, or somebody would hear it with every entry they open.
         let live = match self.tone {
@@ -571,6 +604,7 @@ impl RenderOnce for FirstStep {
 pub struct EntryTop {
     shape: EntryShape,
     title: EntryTitle,
+    asked: Option<WhyAsked>,
     notices: Vec<Notice>,
     first: Option<FirstStep>,
     action: Option<MainAction>,
@@ -581,10 +615,18 @@ impl EntryTop {
         Self {
             shape: title.shape,
             title,
+            asked: None,
             notices: Vec::new(),
             first: None,
             action: None,
         }
+    }
+
+    /// Somebody is asked about this entry, on another page. It stands above
+    /// the notices.
+    pub fn asked(mut self, asked: WhyAsked) -> Self {
+        self.asked = Some(asked);
+        self
     }
 
     /// A second one stands below the first.
@@ -608,14 +650,15 @@ impl EntryTop {
     fn rooms(&self) -> (f32, f32, f32) {
         let narrow = self.shape.narrow();
         let by = |wide: f32, tight: f32| if narrow { tight } else { wide };
-        let first = if !self.notices.is_empty() {
+        let says = !self.notices.is_empty() || self.asked.is_some();
+        let first = if says {
             dimension::SPACE_8
         } else {
             by(dimension::SPACE_20, 14.)
         };
         let action = if self.first.is_some() {
             by(dimension::SPACE_6, dimension::SPACE_4)
-        } else if !self.notices.is_empty() {
+        } else if says {
             14.
         } else {
             by(26., 18.)
@@ -627,12 +670,15 @@ impl EntryTop {
 impl RenderOnce for EntryTop {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (notice, first, action) = self.rooms();
+        let asked = self.asked.map(IntoElement::into_any_element);
+        let notices = self.notices.into_iter().map(IntoElement::into_any_element);
+        let notices = asked.into_iter().chain(notices);
         div()
             .flex()
             .flex_col()
             .w_full()
             .child(self.title)
-            .children(self.notices.into_iter().enumerate().map(|(at, part)| {
+            .children(notices.enumerate().map(|(at, part)| {
                 let room = if at == 0 { notice } else { dimension::SPACE_8 };
                 div().pt(u(room)).child(part)
             }))
@@ -819,6 +865,45 @@ mod tests {
         }
     }
 
+    /// The small head has the tile of a row and half the height, and says
+    /// nothing about who can see the entry. Its title stands level with the
+    /// top of the tile and on the axis like the large one.
+    #[gpui::test]
+    fn the_small_head_takes_half_the_room(cx: &mut TestAppContext) {
+        for (width, text) in [(628., 13.), (360., 13.), (628., 15.)] {
+            let mut heads = Vec::new();
+            for small in [false, true] {
+                let cx = probe::window(cx, move |window, _| {
+                    window.set_rem_size(px(text));
+                    let shape = EntryShape::for_width(px(width), px(text));
+                    let tile = EntryTile::new(FpIcon::TypeWeb);
+                    let title = EntryTitle::new("title", shape, tile, "Bookshop")
+                        .what("Web login")
+                        .place("Household")
+                        .who(VaultMark::own(), "Personal, only for you")
+                        .small(small);
+                    div()
+                        .debug_selector(|| "head".into())
+                        .w(px(width - 2. * shape.margin()))
+                        .child(title)
+                        .into_any_element()
+                });
+                assert_eq!(cx.debug_bounds("fp-entry-who").is_some(), !small);
+                let mut at = |name| cx.debug_bounds(name).expect("it is drawn");
+                let head = at("head");
+                heads.push((head, at("fp-entry-title"), at("fp-entry-tile")));
+            }
+            let [(large, title, tile), (small, small_title, small_tile)] = heads[..] else {
+                panic!("two heads");
+            };
+            let points = |points: f32| px(points * text / 13.);
+            assert!((small_tile.size.height - points(32.)).abs() < px(0.6));
+            assert!(small.size.height * 1.5 < large.size.height, "{width}");
+            assert_eq!(small_title.left(), title.left(), "{width} at {text}");
+            assert_eq!(small_tile.right(), tile.right(), "{width} at {text}");
+        }
+    }
+
     /// What is missing leaves no trace: no heading without letters, no dot
     /// after a place without a name, and nothing pulled over the top edge.
     #[gpui::test]
@@ -945,9 +1030,9 @@ mod tests {
     }
 
     /// Where the place has no room beside what the entry is, it stands on a
-    /// line of its own, and the dot stays behind on the first.
+    /// line of its own, and no line has the dot at one of its ends.
     #[gpui::test]
-    fn no_line_starts_with_the_dot(cx: &mut TestAppContext) {
+    fn the_dot_stands_only_between_two_parts(cx: &mut TestAppContext) {
         for word in ["Production system", "Entwicklungssystem", "Login"] {
             let mut wrapped = 0;
             for width in (90..420).step_by(15) {
@@ -966,11 +1051,13 @@ mod tests {
                 let line = cx.debug_bounds("fp-entry-what").expect("the line");
                 let dot = cx.debug_bounds("fp-entry-dot").expect("the dot");
                 let place = cx.debug_bounds("fp-entry-place").expect("the place");
-                assert!(dot.left() > line.left() + px(20.), "{word}, {width}");
-                if place.top() > dot.top() + px(4.) {
+                assert_eq!(dot.top(), place.top(), "{word}, {width}");
+                if place.top() > line.top() + px(4.) {
                     wrapped += 1;
                     assert_eq!(place.left(), line.left(), "{word}, {width}");
+                    assert!(dot.right() <= line.left(), "{word}, {width}: out of view");
                 } else {
+                    assert!(dot.left() > line.left() + px(20.), "{word}, {width}");
                     assert!(place.left() >= dot.right(), "{word}, {width}");
                 }
             }
