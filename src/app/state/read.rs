@@ -1,11 +1,10 @@
 //! What a window reads of the open vault without moving anything in it.
 //!
-//! The main window's new model (`ui::vm::main`) keeps a place, a search and
-//! a selection of its own, as the quick access panel does. It asks here for
+//! The main window's model (`ui::vm::main`) keeps a place, a search and a
+//! selection of its own, as the quick access panel does. It asks here for
 //! what it shows: the entries of any place and any search, the times of the
 //! entries, their earlier versions, and which vaults FerrisPass knows. No
-//! function here changes the state, so nothing it is asked for can move the
-//! list or the selection of the old window.
+//! function here changes the state.
 //!
 //! [`AppState::open_vault`] lends the open vault out rather than copying it.
 //! A copy of an entry holds the values of its protected fields in plain
@@ -279,10 +278,12 @@ impl AppState {
     }
 }
 
-/// The entries of `place`, or what `query` finds. Lends them out of the
-/// snapshot, where `entries_for_selection` of the old window copies them;
-/// `lists_what_the_old_window_lists` holds the two to the same entries in the
-/// same order for as long as both exist.
+/// The entries of `place`, or what `query` finds, lent out of the snapshot.
+///
+/// A folder has everything below it: the number beside it in the sidebar
+/// counts all of that too. The trash has the whole of its subtree, since a
+/// folder that was deleted takes its entries one level deeper. No other place
+/// and no search shows what is in the trash.
 fn entries_of<'a>(
     document: &'a VaultDocument,
     place: &LibrarySelection,

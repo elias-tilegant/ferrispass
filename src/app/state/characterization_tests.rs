@@ -267,7 +267,7 @@ fn unsaved_work_quarantines_instead_of_dropping(cx: &mut TestAppContext) {
                 "{case}: the vault does not wait for its save"
             );
             assert!(
-                state.vault_browser().is_none(),
+                state.open_vault().is_none(),
                 "{case}: the vault is still readable"
             );
             assert!(!state.has_any_unlocked(), "{case}");

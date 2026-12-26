@@ -17,7 +17,7 @@ use crate::keepass::limits::KdfCost;
 use crate::keepass::merge::{ConflictKind, ConflictReport, Side};
 use crate::keepass::{
     DecodedDatabase, Deleted, EditDone, EditOutcome, EntryDraft, KeyNumber, MutationError,
-    OpenedEntry, OtpDisplay, PublishedBytes, SavePayload, StrengthReport, VaultDocument,
+    OtpDisplay, PublishedBytes, SavePayload, VaultDocument,
 };
 use crate::sync::auth::{AccessToken, AuthError, DeviceCodeChallenge};
 use crate::sync::config::SyncConfig;
@@ -327,15 +327,8 @@ pub(crate) fn stalled_save_vaults() -> Vec<String> {
 #[derive(Debug)]
 pub struct AppState {
     vault: VaultStatus,
-    /// The entry the user last picked by hand, with the list it was picked
-    /// in; see `selection_is_explicit`. Cleared by a new or cleared search, a
-    /// new group or view, and a change of the active vault (`park_active`,
-    /// `begin_open`), so nothing carries over to another vault or session.
-    /// Edits, deletes and sync merges leave it set, but they rebuild the list,
-    /// so the choice no longer matches and stops counting.
-    explicit_selection: Option<select::ExplicitChoice>,
-    /// The entry the new main window was asked to show and has not shown yet.
-    /// It goes with the vault, like the choice above.
+    /// The entry the main window was asked to show and has not shown yet. It
+    /// goes with the vault, so that nothing carries over to another one.
     show_request: Option<String>,
     /// Whether the editor of the main window has something to lose
     /// (`removal.rs`).
@@ -818,7 +811,6 @@ impl Default for AppState {
         // this in `with_resume` via `default_store()`.
         Self {
             vault: VaultStatus::default(),
-            explicit_selection: None,
             show_request: None,
             unsaved_form: None,
             asked_news: None,
@@ -908,18 +900,13 @@ impl Drop for AppState {
 
 /// A vault that the user has unlocked at some point during this session
 /// but isn't currently looking at. Holds the full decrypted document plus
-/// every piece of per-vault UI state that would otherwise be lost on
-/// switch (selection, search, save lifecycle, sync binding). On switch-back
+/// what would otherwise be lost on switch (what was used, save lifecycle,
+/// sync binding). On switch-back
 /// it's drained into `VaultStatus::Open` byte-for-byte - no second KDF.
 #[derive(Debug)]
 pub struct ParkedSession {
     session_id: VaultSessionId,
     pub document: Box<VaultDocument>,
-    pub selection: LibrarySelection,
-    pub selected_entry_id: Option<String>,
-    pub search_query: String,
-    pub visible_entries: Rc<Vec<VaultEntry>>,
-    pub selected_strength: Option<StrengthReport>,
     pub last_used: HashMap<String, DateTime<Local>>,
     pub save_status: SaveStatus,
     pub sync: Option<SyncBinding>,
@@ -1182,18 +1169,6 @@ pub enum VaultStatus {
     Open {
         path: PathBuf,
         document: Box<VaultDocument>,
-        selection: LibrarySelection,
-        selected_entry_id: Option<String>,
-        search_query: String,
-        /// Pre-computed result of `entries_for_selection(selection, search_query)`,
-        /// rebuilt only when selection / search changes. Sharing via `Rc` makes
-        /// `vault_browser()` cheap on every render frame, which keeps scrolling
-        /// smooth on large vaults (3 500+ entries).
-        visible_entries: Rc<Vec<VaultEntry>>,
-        /// Real `zxcvbn` score for the currently-selected entry. Computed once
-        /// per selection change so the detail view can render an accurate bar
-        /// without paying the ~1-5 ms zxcvbn cost on every frame.
-        selected_strength: Option<StrengthReport>,
         /// In-memory access log: entry-id → wall-clock time of the last
         /// password/username copy. Drives the "Recently used" library
         /// filter. Intentionally session-scoped - closing the vault drops
@@ -1237,22 +1212,6 @@ impl LibrarySelection {
             LibrarySelection::Tag(name) => Some(name),
             _ => None,
         }
-    }
-
-    pub fn is_all_items(&self) -> bool {
-        matches!(self, LibrarySelection::AllItems)
-    }
-    pub fn is_favorites(&self) -> bool {
-        matches!(self, LibrarySelection::Favorites)
-    }
-    pub fn is_recently_used(&self) -> bool {
-        matches!(self, LibrarySelection::RecentlyUsed)
-    }
-    pub fn is_trash(&self) -> bool {
-        matches!(self, LibrarySelection::Trash)
-    }
-    pub fn is_totp_enabled(&self) -> bool {
-        matches!(self, LibrarySelection::TotpEnabled)
     }
 }
 
@@ -1350,108 +1309,6 @@ pub struct VaultSummary {
     pub auto_merged: Option<usize>,
 }
 
-#[derive(Clone, Debug)]
-pub struct VaultBrowserModel {
-    /// Cheap `Arc` clone of the current snapshot - held so renderers can read
-    /// the group tree, recently-used count, etc. without re-cloning.
-    pub snapshot: Arc<VaultSnapshot>,
-    pub selection: LibrarySelection,
-    pub selected_entry_id: Option<String>,
-    /// Currently-visible entries (after selection + search filter), shared by
-    /// `Rc` so the virtual list, scroll handler, and detail-pane all read from
-    /// the same allocation.
-    pub entries: Rc<Vec<VaultEntry>>,
-    pub selected_entry: Option<ShownEntry>,
-    pub selected_strength: Option<StrengthReport>,
-    pub search_query: String,
-    pub showing_search_results: bool,
-}
-
-/// An entry of the list that is shown. It shares the list: a copy of the entry
-/// in every frame, and for every click handler, can be hundreds of megabytes.
-#[derive(Clone, Debug)]
-pub struct ShownEntry {
-    entries: Rc<Vec<VaultEntry>>,
-    place: usize,
-}
-
-impl std::ops::Deref for ShownEntry {
-    type Target = VaultEntry;
-
-    fn deref(&self) -> &VaultEntry {
-        &self.entries[self.place]
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CopyValueKind {
-    Username,
-    Url,
-    Password,
-}
-
-fn entries_for_selection(
-    snapshot: &VaultSnapshot,
-    selection: &LibrarySelection,
-    search_query: &str,
-    last_used: &HashMap<String, DateTime<Local>>,
-) -> Vec<VaultEntry> {
-    let query = search_query.trim();
-
-    if !query.is_empty() {
-        use super::search::rank::{RankInput, rank};
-        return rank(RankInput::new(snapshot, query, last_used))
-            .into_iter()
-            .map(|ranked| ranked.entry.clone())
-            .collect();
-    }
-
-    match selection {
-        // Selecting a group includes everything below it - entries directly
-        // in the group *plus* every entry in any nested subgroup. Without
-        // this the entry-count chip in the sidebar (which is recursive,
-        // see `VaultGroup::entry_count`) and the visible list disagree:
-        // clicking "Personal" with a "Personal/Banking" subgroup would
-        // show "57" as the count but only the direct hits in the list.
-        // Matches KeePassXC's behaviour.
-        LibrarySelection::Group(id) => snapshot
-            .find_group(id)
-            .unwrap_or(&snapshot.root)
-            .live_entries_recursive()
-            .into_iter()
-            .cloned()
-            .collect(),
-        LibrarySelection::AllItems => snapshot.live_entries().into_iter().cloned().collect(),
-        LibrarySelection::Favorites => snapshot.entries_starred().into_iter().cloned().collect(),
-        LibrarySelection::RecentlyUsed => {
-            // Session-scoped: only entries the user has actually copied
-            // a password/username from since unlock. Newest first.
-            let mut entries: Vec<VaultEntry> = snapshot
-                .live_entries()
-                .into_iter()
-                .filter(|entry| last_used.contains_key(&entry.id))
-                .cloned()
-                .collect();
-            entries.sort_by(|a, b| last_used.get(&b.id).cmp(&last_used.get(&a.id)));
-            entries
-        }
-        // The whole bin subtree, not just its direct children: deleting a
-        // group nests its entries one level deeper, and they were unreachable
-        // from the UI entirely.
-        LibrarySelection::Trash => snapshot.trashed_entries().into_iter().cloned().collect(),
-        LibrarySelection::Tag(name) => snapshot
-            .entries_with_tag(name)
-            .into_iter()
-            .cloned()
-            .collect(),
-        LibrarySelection::TotpEnabled => snapshot.entries_with_otp().into_iter().cloned().collect(),
-    }
-}
-
-fn non_empty_copy(value: &str) -> Option<Zeroizing<String>> {
-    (!value.is_empty()).then(|| Zeroizing::new(value.to_string()))
-}
-
 fn file_name(path: &Path) -> String {
     path.file_name()
         .and_then(|name| name.to_str())
@@ -1531,9 +1388,6 @@ mod biometric_tests;
 
 #[cfg(test)]
 mod selection_tests;
-
-#[cfg(test)]
-mod search_tests;
 
 #[cfg(test)]
 mod merge_icon_tests;

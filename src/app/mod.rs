@@ -24,13 +24,13 @@ pub use state::differences;
 pub use state::read;
 pub use state::{
     About, AnotherConnects, AppState, BiometricAttempt, BiometricLaunch, ConflictState,
-    ConnectFlow, CopyValueKind, EditorDiscard, EditorSave, EditorState, EntryInVault,
-    FaviconDownloadStatus, FileState, HealthStamp, HideError, InTheWay, LibrarySelection, Notice,
-    OpenVaultId, Overlay, PasswordChange, PasswordRefused, PreviousCopy, RemovalRefused,
-    SaveStatus, ShownEntry, SignInAfterwards, StoredForVault, SyncActivity, SyncBinding,
-    SyncFailure, SyncNeeds, SyncOverview, SyncQuestion, SyncStage, SyncStatus, SyncTone,
-    SyncTrouble, TouchIdAfterwards, TouchIdRefused, UnlockPrompt, UnlockedVault, VaultBrowserModel,
-    VaultHealth, VaultIcons, VaultPasswords, VaultStatus, VaultSummary, VaultSync, VaultToCheck,
+    ConnectFlow, EditorDiscard, EditorSave, EditorState, EntryInVault, FaviconDownloadStatus,
+    FileState, HealthStamp, HideError, InTheWay, LibrarySelection, Notice, OpenVaultId, Overlay,
+    PasswordChange, PasswordRefused, PreviousCopy, RemovalRefused, SaveStatus, SignInAfterwards,
+    StoredForVault, SyncActivity, SyncBinding, SyncFailure, SyncNeeds, SyncOverview, SyncQuestion,
+    SyncStage, SyncStatus, SyncTone, SyncTrouble, TouchIdAfterwards, TouchIdRefused, UnlockPrompt,
+    UnlockedVault, VaultHealth, VaultIcons, VaultPasswords, VaultStatus, VaultSummary, VaultSync,
+    VaultToCheck,
 };
 pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 

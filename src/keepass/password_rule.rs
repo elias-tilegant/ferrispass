@@ -15,11 +15,13 @@ use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
-use super::password_gen::{DIGITS, LOWER, SYMBOLS, UPPER};
-
 #[cfg(test)]
 mod tests;
 
+const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
+const DIGITS: &[u8] = b"0123456789";
+const SYMBOLS: &[u8] = b"!@#$%^&*()-_=+[]{}<>?";
 /// For SAP GUI: its launch file has no way to write `&` and `=`.
 const SAP_SYMBOLS: &[u8] = b"!@#$%^*()-_+[]{}<>?";
 /// What a password for SAP must not begin with.

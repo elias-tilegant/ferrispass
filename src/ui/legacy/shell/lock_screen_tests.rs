@@ -2735,10 +2735,10 @@ mod good_night {
         point_somewhere(&lock, cx);
         lock.in_window(cx, |shell, window, cx| {
             shell.state.update(cx, |state, cx| {
-                let browser = state.vault_browser().expect("an open vault");
+                let root = state.document_for_test().snapshot().root.id.clone();
                 state
-                    .create_group(&browser.snapshot.root.id, "Later", cx)
-                    .expect("a new group, which is saved");
+                    .add_folder(&root, "Later", cx)
+                    .expect("a new folder, which is saved");
             });
             shell.click_lock_vault(&ClickEvent::Mouse(<_>::default()), window, cx);
             let state = shell.state.read(cx);

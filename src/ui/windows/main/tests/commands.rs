@@ -331,8 +331,7 @@ fn every_command_means_the_entry_that_is_shown(cx: &mut TestAppContext) {
             }
             // The view follows this, so the entry is picked afterwards.
             app.state.update(cx, |state, cx| {
-                state.select_library(Place::AllItems, cx);
-                state.select_entry(other.as_str(), cx);
+                state.show_entry(other.as_str(), cx);
             });
             cx.update(crate::app::services::clipboard::clear_owned);
             cx.run_until_parked();

@@ -921,11 +921,10 @@ fn a_new_sync_attempt_withdraws_the_remote_cost_question() {
 
     for next in [SyncStatus::Syncing, healthy] {
         state.route_sync_status(&vault, question());
-        assert!(state.remote_kdf_confirmation_for_active().is_some());
+        assert!(state.sync_question(&vault).is_some());
         state.remote_merges_in_flight.insert(vault.clone(), 7);
         state.route_sync_status(&vault, next);
         assert!(state.sync_question(&vault).is_none());
-        assert!(state.remote_kdf_confirmation_for_active().is_none());
         assert!(
             state.remote_merges_in_flight.is_empty(),
             "an older merge must not land in the middle of a new attempt \
@@ -1418,54 +1417,6 @@ fn a_healthy_status_ends_the_backoff_window() {
     );
 }
 
-/// `move_entry` deliberately leaves `selected_entry_id` pointing at an
-/// entry that is no longer visible, because `vault_browser` falls back to
-/// the first row. Anything reading the raw id disagreed with the panel:
-/// after dragging the selected entry into another group the panel showed
-/// one entry and the TOTP box showed a different entry's code.
-#[test]
-fn the_shown_entry_follows_the_list_not_a_stale_selection() {
-    let mut state = AppState::default();
-    let path = PathBuf::from("/tmp/shown.kdbx");
-    fresh_open(&mut state, path, "pw");
-
-    let visible = vec![
-        VaultEntry {
-            id: "visible".into(),
-            ..VaultEntry::default()
-        },
-        VaultEntry {
-            id: "also-visible".into(),
-            ..VaultEntry::default()
-        },
-    ];
-    let VaultStatus::Open {
-        selected_entry_id,
-        visible_entries,
-        ..
-    } = &mut state.vault
-    else {
-        unreachable!("just opened");
-    };
-    *visible_entries = Rc::new(visible);
-    *selected_entry_id = Some("also-visible".into());
-    assert_eq!(state.shown_entry_id(), Some("also-visible"));
-
-    let VaultStatus::Open {
-        selected_entry_id, ..
-    } = &mut state.vault
-    else {
-        unreachable!()
-    };
-    // The selection was moved out of the current group.
-    *selected_entry_id = Some("moved-away".into());
-    assert_eq!(
-        state.shown_entry_id(),
-        Some("visible"),
-        "falls back to the row the detail panel renders"
-    );
-}
-
 /// A save that has settled into `Failed` never completes on its own. The
 /// quit handler cannot borrow AppState, so it reads this signal to tell a
 /// running save from a stuck one and stop vetoing forever.
@@ -1544,7 +1495,7 @@ fn deferred_lock_waits_for_dirty_session_and_writer_slot() {
     assert!(!state.finish_deferred_lock_if_ready());
     assert!(!state.has_any_unlocked());
     assert!(state.unlocked_paths().is_empty());
-    assert!(state.vault_browser().is_none());
+    assert!(state.open_vault().is_none());
     assert!(state.database_clone_for(&path).is_none());
     assert!(state.snapshot_sync_inputs(&path).is_none());
     assert!(!state.vault_session_is_current(&path, session_id));
@@ -1579,7 +1530,7 @@ fn failed_save_keeps_deferred_lock_armed_but_inaccessible() {
     assert!(!state.finish_deferred_lock_if_ready());
     assert!(matches!(state.vault, VaultStatus::LockedPendingSave));
     assert!(!state.has_any_unlocked());
-    assert!(state.vault_browser().is_none());
+    assert!(state.open_vault().is_none());
     assert!(state.unlocked_paths().is_empty());
     assert!(state.lock_requested_after_save);
     assert!(state.unpersisted_vault_sessions.contains(&session_id));

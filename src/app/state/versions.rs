@@ -21,7 +21,7 @@ impl AppState {
         };
         let came = document.bring_back(entry_id, number, seen, lose_now)?;
         if came == BroughtBack::Done {
-            self.show_edited_entry(entry_id, &EditDone::default(), cx);
+            cx.notify();
             self.save_async(cx);
         }
         Ok(came)

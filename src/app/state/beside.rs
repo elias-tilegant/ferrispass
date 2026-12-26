@@ -6,7 +6,6 @@
 use gpui::Task;
 
 use super::connect::fetch;
-use super::open::FirstLook;
 use super::start::WayInto;
 use super::*;
 use crate::sync::service::{self, ServiceError};
@@ -51,20 +50,9 @@ impl AppState {
         if !self.has_any_unlocked() {
             self.unlocked_since = Some(started);
         }
-        let FirstLook {
-            selection,
-            selected_entry_id,
-            visible_entries,
-            selected_strength,
-        } = FirstLook::at(&document);
         let session = ParkedSession {
             session_id: VaultSessionId::next(),
             document: Box::new(document),
-            selection,
-            selected_entry_id,
-            search_query: String::new(),
-            visible_entries,
-            selected_strength,
             last_used: HashMap::new(),
             save_status: SaveStatus::default(),
             sync: None,
@@ -250,17 +238,12 @@ mod tests {
         let state = in_front(cx);
         state.update(cx, |state, cx| {
             state.open_overlay(Overlay::VaultSwitcher, cx);
-            state.set_search_query("bank", cx);
             let session = state.active_vault_session_id;
             assert!(state.unlock_behind(NEW.into(), document("b"), THEN, cx));
 
             assert_eq!(state.vault_on_screen(), (Some(FRONT.into()), true));
             assert_eq!(state.active_vault_session_id, session);
             assert_eq!(state.overlay(), &Overlay::VaultSwitcher);
-            let VaultStatus::Open { search_query, .. } = state.vault_status() else {
-                panic!("it is open");
-            };
-            assert_eq!(search_query, "bank");
             assert!(state.is_unlocked_path(Path::new(NEW)));
             assert_eq!(listed(state), [FRONT, NEW], "it still begins with that one");
 

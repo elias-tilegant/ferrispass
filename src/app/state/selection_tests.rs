@@ -1,8 +1,8 @@
-//! `entries_for_selection` decides what every list in the app shows.
-//! It had no coverage, and shipped for months returning deleted entries
-//! from All items, Favorites, the tag filters and the root group.
+//! What each place of the main window lists (`read::entries_of`). For months
+//! deleted entries stood in all entries, in the favorites, under the tags and
+//! in the folder at the top, and no test saw it.
 use super::*;
-use crate::domain::{VaultEntry, VaultGroup, VaultSnapshot};
+use crate::domain::VaultGroup;
 
 /// Every entry shares the "acme" token so a search query reaches all
 /// three and the filter is what decides the result, not the ranker.
@@ -49,12 +49,22 @@ fn snapshot() -> VaultSnapshot {
     }
 }
 
-fn ids(selection: &LibrarySelection) -> Vec<String> {
-    let last_used = HashMap::new();
-    entries_for_selection(&snapshot(), selection, "", &last_used)
-        .into_iter()
-        .map(|entry| entry.id)
-        .collect()
+/// The ids of the entries in `place`, or of those `query` finds, after the
+/// entries in `used` were used.
+fn listed(place: &LibrarySelection, query: &str, used: &[&str]) -> Vec<String> {
+    let mut state = AppState::default();
+    let document = VaultDocument::new(Database::new(), snapshot(), "pw".into(), None);
+    state.open_for_test(PathBuf::from("/nonexistent/places.kdbx"), document);
+    for id in used {
+        state.use_entry_for_test(id, Local::now());
+    }
+    let vault = state.open_vault().expect("open");
+    let entries = vault.entries_in(place, query).into_iter();
+    entries.map(|entry| entry.id.clone()).collect()
+}
+
+fn ids(place: &LibrarySelection) -> Vec<String> {
+    listed(place, "", &[])
 }
 
 #[test]
@@ -87,21 +97,14 @@ fn trash_lists_the_whole_bin_subtree() {
 
 #[test]
 fn search_does_not_reach_into_the_bin() {
-    let last_used = HashMap::new();
-    let hits = entries_for_selection(&snapshot(), &LibrarySelection::AllItems, "acme", &last_used);
-    let ids: Vec<&str> = hits.iter().map(|entry| entry.id.as_str()).collect();
-    assert_eq!(ids, vec!["keep"], "search is a live-only list");
+    let hits = listed(&LibrarySelection::AllItems, "acme", &[]);
+    assert_eq!(hits, ["keep"], "search is a live-only list");
 }
 
 #[test]
 fn recently_used_hides_a_deleted_entry_it_remembers() {
     // Copy the password, then delete the entry: the session log still
     // holds the id, but the row must not come back.
-    let mut last_used = HashMap::new();
-    last_used.insert("nested".to_string(), Local::now());
-    last_used.insert("keep".to_string(), Local::now());
-    let listed =
-        entries_for_selection(&snapshot(), &LibrarySelection::RecentlyUsed, "", &last_used);
-    let ids: Vec<&str> = listed.iter().map(|entry| entry.id.as_str()).collect();
-    assert_eq!(ids, vec!["keep"]);
+    let listed = listed(&LibrarySelection::RecentlyUsed, "", &["nested", "keep"]);
+    assert_eq!(listed, ["keep"]);
 }

@@ -84,7 +84,7 @@ const WAYS: [Way; 17] = [
     ("another entry, asked for elsewhere", |app, cx| {
         let other = app.id(cx, "Mailbox");
         app.state
-            .update(cx, |state, cx| state.select_entry(other.as_str(), cx));
+            .update(cx, |state, cx| state.show_entry(other.as_str(), cx));
         cx.run_until_parked();
     }),
     ("the entry is gone", |app, cx| {

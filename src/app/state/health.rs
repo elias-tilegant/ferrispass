@@ -653,30 +653,12 @@ impl AppState {
                 .ok_or(HideError::Gone)?;
             let changed = document.set_left_out(&key.id, hidden);
             if changed.map_err(|_| HideError::Gone)? {
-                self.show_the_changed_entries();
                 self.request_save_for_session(path, key.vault.0, true, cx);
             }
         }
         self.health.changes += 1;
         cx.notify();
         Ok(())
-    }
-
-    /// Builds the list of the window again from the vault on screen.
-    fn show_the_changed_entries(&mut self) {
-        if let VaultStatus::Open {
-            document,
-            selection,
-            search_query,
-            visible_entries,
-            last_used,
-            ..
-        } = &mut self.vault
-        {
-            let snapshot = document.snapshot();
-            let entries = entries_for_selection(snapshot, selection, search_query, last_used);
-            *visible_entries = Rc::new(entries);
-        }
     }
 
     /// Whether the changes of an open vault are in its file. `None` for a

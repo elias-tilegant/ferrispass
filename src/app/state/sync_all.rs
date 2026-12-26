@@ -541,7 +541,7 @@ mod tests {
                     SyncStatus::Question { .. }
                 ));
                 // A new sync would have withdrawn the question.
-                assert!(state.remote_kdf_confirmation_for_active().is_some());
+                assert!(state.sync_question(&path("one")).is_some());
             }
         });
     }

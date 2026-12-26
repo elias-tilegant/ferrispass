@@ -135,7 +135,6 @@ fn a_cost_nobody_allowed_is_a_question_with_the_numbers_of_both(cx: &mut TestApp
         assert_eq!(state.sync_activity(), SyncActivity::Waiting);
         let revision = state.questioned_revision(&app.path("one.kdbx"));
         assert_eq!(revision, Some("etag-1"));
-        assert_eq!(state.remote_kdf_confirmation_for_active(), Some(HEAVY));
     });
     // The older settings have no such numbers.
     let mut older = Database::new();
@@ -206,8 +205,6 @@ fn who_leaves_the_question_can_still_answer_it(cx: &mut TestAppContext) {
     assert!(allowed(cx).is_empty());
     app.state.update(cx, |state, _| {
         assert!(state.unpark(&one) || state.is_active_vault(&one));
-        // The old window asks once.
-        assert!(state.remote_kdf_confirmation_for_active().is_none());
     });
 
     for _ in 0..2 {

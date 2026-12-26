@@ -34,7 +34,7 @@ fn the_question_comes_to_the_top(cx: &mut TestAppContext) {
         ("another entry", |app, cx| {
             let alarm = app.id(cx, "Alarm");
             app.state.update(cx, |state, cx| {
-                state.select_entry(alarm.as_str().to_string(), cx);
+                state.show_entry(alarm.as_str(), cx);
             });
         }),
     ];

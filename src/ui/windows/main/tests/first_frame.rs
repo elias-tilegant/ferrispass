@@ -79,7 +79,7 @@ fn an_entry_can_be_used_from_the_first_frame_on(cx: &mut TestAppContext) {
         let vault = state.open_vault().expect("the vault");
         let entry = vault.entries_in(&Place::AllItems, "")[0].id.clone();
         wanted = Some(entry.clone());
-        state.select_entry(entry, cx);
+        assert!(state.show_entry(&entry, cx));
     });
     let shown = app.shown(cx).map(|entry| entry.as_str().to_owned());
     assert_eq!(shown, wanted);

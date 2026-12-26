@@ -213,7 +213,7 @@ fn whoever_leaves_is_asked_and_gets_there(cx: &mut TestAppContext) {
             |app, cx| {
                 let key = app.id(cx, "Alarm");
                 app.state.update(cx, |state, cx| {
-                    state.select_entry(key.as_str().to_string(), cx);
+                    state.show_entry(key.as_str(), cx);
                 });
                 cx.run_until_parked();
             },

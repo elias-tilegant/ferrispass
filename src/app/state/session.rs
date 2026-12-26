@@ -74,11 +74,6 @@ impl AppState {
         self.vault = VaultStatus::Open {
             path,
             document: Box::new(document),
-            selection: LibrarySelection::AllItems,
-            selected_entry_id: None,
-            search_query: String::new(),
-            visible_entries: Rc::new(Vec::new()),
-            selected_strength: None,
             last_used: HashMap::new(),
         };
         self.active_vault_session_id = Some(VaultSessionId::next());

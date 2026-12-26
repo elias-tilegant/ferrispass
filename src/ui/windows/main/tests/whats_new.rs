@@ -208,7 +208,7 @@ fn a_way_into_the_vault_closes_it(cx: &mut TestAppContext) {
         // A link that leads to an entry.
         &|cx| {
             app.state.update(cx, |state, cx| {
-                state.select_entry(id.as_str(), cx);
+                state.show_entry(id.as_str(), cx);
             });
             cx.run_until_parked();
         },

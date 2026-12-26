@@ -180,7 +180,6 @@ impl AppState {
         if !matches!(self.vault, VaultStatus::Open { .. }) {
             return;
         }
-        self.explicit_selection = None;
         self.show_request = None;
         self.drop_file_conflict();
         self.close_what_is_about_the_vault();
@@ -192,11 +191,6 @@ impl AppState {
         let VaultStatus::Open {
             path,
             document,
-            selection,
-            selected_entry_id,
-            search_query,
-            visible_entries,
-            selected_strength,
             last_used,
         } = prev
         else {
@@ -207,11 +201,6 @@ impl AppState {
         let session = ParkedSession {
             session_id,
             document,
-            selection,
-            selected_entry_id,
-            search_query,
-            visible_entries,
-            selected_strength,
             last_used,
             save_status: std::mem::take(&mut self.save_status),
             sync: self.sync.take(),
@@ -236,11 +225,6 @@ impl AppState {
         let ParkedSession {
             session_id,
             document,
-            selection,
-            selected_entry_id,
-            search_query,
-            visible_entries,
-            selected_strength,
             last_used,
             save_status,
             sync,
@@ -250,11 +234,6 @@ impl AppState {
         self.vault = VaultStatus::Open {
             path: path.to_path_buf(),
             document,
-            selection,
-            selected_entry_id,
-            search_query,
-            visible_entries,
-            selected_strength,
             last_used,
         };
         self.active_vault_session_id = Some(session_id);
@@ -704,9 +683,7 @@ impl AppState {
     }
 
     /// Install a merged database only in the session that initiated the save.
-    /// The existing document retains its cached key and shared storage state;
-    /// derived UI caches are rebuilt from the merged snapshot in the same
-    /// foreground update.
+    /// The existing document retains its cached key and shared storage state.
     pub(super) fn replace_database_for_session(
         &mut self,
         target: &Path,
@@ -715,30 +692,8 @@ impl AppState {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.active_vault_session_id == Some(session_id) && self.is_active_vault(target) {
-            if let VaultStatus::Open {
-                document,
-                selection,
-                selected_entry_id,
-                search_query,
-                visible_entries,
-                selected_strength,
-                last_used,
-                ..
-            } = &mut self.vault
-            {
+            if let VaultStatus::Open { document, .. } = &mut self.vault {
                 document.replace_database(merged);
-                let entries =
-                    entries_for_selection(document.snapshot(), selection, search_query, last_used);
-                if !entries
-                    .iter()
-                    .any(|entry| Some(entry.id.as_str()) == selected_entry_id.as_deref())
-                {
-                    *selected_entry_id = entries.first().map(|entry| entry.id.clone());
-                }
-                *selected_strength = selected_entry_id
-                    .as_deref()
-                    .and_then(|id| document.strength_for_entry(id));
-                *visible_entries = Rc::new(entries);
                 cx.notify();
                 return true;
             }
@@ -748,23 +703,6 @@ impl AppState {
             .filter(|parked| parked.session_id == session_id)
         {
             parked.document.replace_database(merged);
-            let entries = entries_for_selection(
-                parked.document.snapshot(),
-                &parked.selection,
-                &parked.search_query,
-                &parked.last_used,
-            );
-            if !entries
-                .iter()
-                .any(|entry| Some(entry.id.as_str()) == parked.selected_entry_id.as_deref())
-            {
-                parked.selected_entry_id = entries.first().map(|entry| entry.id.clone());
-            }
-            parked.selected_strength = parked
-                .selected_entry_id
-                .as_deref()
-                .and_then(|id| parked.document.strength_for_entry(id));
-            parked.visible_entries = Rc::new(entries);
             return true;
         } else if let Some(deferred) = self
             .deferred_lock_sessions

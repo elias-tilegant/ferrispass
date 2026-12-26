@@ -672,25 +672,15 @@ fn the_preview_reads_the_entry_of_the_hit_not_the_main_selection(cx: &mut TestAp
             entry("Bravo").user("panel-user").password("sp-panel-B"),
         ],
     );
-    let alpha = app.id(cx, "Alpha");
     let bravo = app.id(cx, "Bravo");
-    app.state.update(cx, |state, cx| {
-        state.select_library(LibrarySelection::Favorites, cx);
-        state.select_library(LibrarySelection::AllItems, cx);
-        state.select_entry(alpha.clone(), cx);
-    });
+    app.show_in_main(cx, "Alpha");
     let panel = app.open_panel(cx);
     type_into(cx, panel, "bravo");
     let shown = app.vm(cx).read_with(cx, |vm, _| vm.preview());
     assert_eq!(shown.map(|preview| preview.entry_id), Some(bravo));
     click(cx, panel, "fp-preview-password");
     assert_eq!(app.copied(), (1, Some("sp-panel-B".to_string())));
-    let main_selection = app.state.read_with(cx, |state, _| {
-        state
-            .vault_browser()
-            .and_then(|browser| browser.selected_entry_id)
-    });
-    assert_eq!(main_selection, Some(alpha), "the main window's selection");
+    assert_eq!(app.main_shows(cx).as_deref(), Some("Alpha"), "it stays");
 }
 
 /// Each card of the preview copies through the clipboard service with its
