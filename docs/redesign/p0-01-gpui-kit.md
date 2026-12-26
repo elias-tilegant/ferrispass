@@ -38,7 +38,7 @@ With Apple's toolchain 27 (Xcode 27 beta and the Command Line Tools 27 alike), t
 
 ## Supply chain
 
-How the check works is described in [release-process.md](../release-process.md#gpui-supply-chain-on-every-gpui-bump). The script is `scripts/verify-gpui-pre.sh`, and its final run exited with 0. In short:
+The script was `scripts/verify-gpui-pre.sh`, and its final run exited with 0. Since the move to GPUI 0.3.0 there is another check, described in [release-process.md](../release-process.md#gpui-supply-chain-on-every-gpui-bump). In short, the old one found:
 
 - All checksums match `Cargo.lock`. All 22 Zed crates point to zed@279fe07, and that commit is on Zed's `main`.
 - 19 crates are identical to the Zed source. Three carry patches from Longbridge's public republish script `script/bump-gpui.ts`:

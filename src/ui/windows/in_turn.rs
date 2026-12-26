@@ -1,5 +1,9 @@
 //! Windows open one after the other. GPUI makes a window a few turns after it
 //! was asked for. Whoever asks next waits for it here and finds it.
+//!
+//! The only thing work in here may `await` is a window it opens. That always
+//! ends, with the window or an error. Anything else would hold up every window
+//! after it, a dialog for as long as nobody answers.
 
 use std::pin::Pin;
 
