@@ -214,6 +214,26 @@ fn the_page_of_the_entry_is_where_it_was(cx: &mut TestAppContext) {
     assert_eq!((app.on_versions(cx), at(cx)), (None, before));
 }
 
+/// The arrows go through a list that is longer than the page, and the page
+/// comes along.
+#[gpui::test]
+fn the_list_goes_where_the_keyboard_goes(cx: &mut TestAppContext) {
+    let app = open(cx, with_versions());
+    app.the_sync_does(cx, keeps_many_versions);
+    app.open_the_list(cx);
+    app.with(cx, |view, window, cx| {
+        view.more_versions(&by_key(), window, cx);
+    });
+    let rows = app.list_len(cx);
+    assert!(rows > 20, "{rows} rows");
+    let down = std::iter::repeat_n("down", rows - 1);
+    let up = std::iter::repeat_n("up", rows - 1);
+    for (step, key) in down.chain(up).chain(["end", "home"]).enumerate() {
+        app.goes_on_with(cx, key);
+        app.assert_the_ring_shows(cx, None, &format!("step {step}, {key}"));
+    }
+}
+
 /// Escape takes back one thing at a time: a search that is being typed goes
 /// before the page.
 #[gpui::test]
@@ -532,7 +552,7 @@ fn the_form_leaves_a_copy_to_the_head_of_the_list(cx: &mut TestAppContext) {
     let app = open(cx, with_versions());
     let in_the_head = |cx: &mut TestAppContext| {
         app.view
-            .read_with(cx, |view, _| view.copy_elsewhere().is_some())
+            .read_with(cx, |view, cx| view.copy_elsewhere(cx).is_some())
     };
     app.pick(cx, "Bookshop");
     app.wait(cx, A_MOMENT);

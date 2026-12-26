@@ -9,7 +9,7 @@ use gpui::SharedString;
 
 use super::{
     Act, Block, Fact, Facts, Leg, Page, Route, Stage, blocked_page, code_page, expired_page,
-    place_of, try_again,
+    try_again,
 };
 use crate::app::connect::again::{Again, Page as At};
 use crate::app::{SyncFailure, SyncQuestion, SyncStage};
@@ -17,6 +17,7 @@ use crate::i18n::fmt;
 use crate::sync::config::SyncConfig;
 use crate::tr;
 use crate::ui::vm::panel::display_untrusted;
+use crate::ui::vm::save::sync_waits;
 use crate::ui::vm::settings::vault::when;
 
 /// What the window knows beside the steps.
@@ -40,7 +41,7 @@ pub fn page(again: &Again, facts: &Facts, shown: Shown, now: SystemTime) -> Page
 
 /// Where the copy is. None if nobody can read how the vault syncs.
 fn place(settings: Option<&SyncConfig>) -> Option<SharedString> {
-    settings.map(place_of)
+    settings.map(|settings| settings.place().name().into())
 }
 
 fn page_at(again: &Again, facts: &Facts, shown: Shown, now: SystemTime) -> Page {
@@ -206,7 +207,7 @@ fn done(settings: Option<&SyncConfig>, facts: &Facts, shown: Shown) -> Page {
         SyncStage::Ready => close(not_yet()),
         SyncStage::Waiting => close(not_yet().lead(tr!(
             "connect.again.worked.waiting",
-            then = tr!("save.sync_waits")
+            then = sync_waits(facts.has_a_page)
         ))),
         // Another try would only find the same again. The settings of the vault
         // say more about each of them, and what helps.

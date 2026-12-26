@@ -35,7 +35,7 @@ fn customers() -> VaultDocument {
 
 impl App {
     /// Puts the keyboard on a row of the sidebar and leaves it there.
-    fn keys_on(&self, cx: &mut TestAppContext, zone: Zone, name: &str) {
+    pub(super) fn keys_on(&self, cx: &mut TestAppContext, zone: Zone, name: &str) {
         self.keys(cx, "tab");
         self.place_row(cx, zone, name);
         self.with(cx, |view, window, cx| {

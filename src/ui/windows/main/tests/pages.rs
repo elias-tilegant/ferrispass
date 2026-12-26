@@ -219,8 +219,7 @@ fn the_list_has_the_keyboard_when_nothing_else_has(cx: &mut TestAppContext) {
     assert!(in_list(cx), "after a lock");
 }
 
-/// A dialog lies over the window. Only a screen of its own takes the place of
-/// the window, below the strip.
+/// A dialog lies over the window, and no key reaches what is under it.
 #[gpui::test]
 fn a_dialog_lies_over_the_window(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
@@ -230,12 +229,6 @@ fn a_dialog_lies_over_the_window(cx: &mut TestAppContext) {
     assert!(app.at(cx, "shell-strip").is_none());
     app.keys(cx, "cmd-backspace");
     assert_eq!(app.in_trash(cx, &key), Some(false), "no key below");
-    app.close_dialog(cx);
-    app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::Conflict, cx));
-    cx.run_until_parked();
-    assert!(app.at(cx, "fp-main-window").is_none());
-    assert!(app.at(cx, "shell-strip").is_some());
 }
 
 /// The window that opens without the switch is the old one: no view, none of
@@ -372,9 +365,9 @@ fn tab_rings_the_first_row_and_not_the_list(cx: &mut TestAppContext) {
     assert_eq!(ring(cx), None, "a vault that opens is calm");
 }
 
-/// The page says why the last save failed and has the button for another try.
-/// The keyboard is back in the list after a click on it, and what stands
-/// under the notice stays where it is.
+/// The page says why the last save failed and has the button for another try,
+/// once that has stood there for a moment. The keyboard is back in the list
+/// after a click on it, and what stands under the notice stays where it is.
 #[gpui::test]
 fn a_failed_save_is_tried_again_from_the_page(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
@@ -393,6 +386,9 @@ fn a_failed_save_is_tried_again_from_the_page(cx: &mut TestAppContext) {
     let [notice, action] = places(cx);
     // The button stands beside the first line of the notice.
     let verb = point(notice.right() - px(16.), notice.top() + px(14.));
+    app.click(cx, verb);
+    assert!(failure(cx).is_the_same_failure(&first), "it came just now");
+    app.wait(cx, QUESTION_RESTS);
     app.click(cx, verb);
     assert!(
         !failure(cx).is_the_same_failure(&first),

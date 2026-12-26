@@ -21,6 +21,7 @@ pub use recents::{RecentEntry, RecentsError};
 pub(crate) use search::match_groups;
 pub use settings::AppSettings;
 pub(crate) use state::Held;
+pub use state::differences;
 pub use state::read;
 pub use state::{
     About, AnotherConnects, AppState, BiometricAttempt, BiometricLaunch, ConflictState,

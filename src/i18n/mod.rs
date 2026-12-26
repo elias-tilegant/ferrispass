@@ -180,6 +180,10 @@ const CATALOGUES: &[(&str, &str)] = &[
     ("calendar.yml", include_str!("../../locales/calendar.yml")),
     ("common.yml", include_str!("../../locales/common.yml")),
     ("connect.yml", include_str!("../../locales/connect.yml")),
+    (
+        "differences.yml",
+        include_str!("../../locales/differences.yml"),
+    ),
     ("editor.yml", include_str!("../../locales/editor.yml")),
     ("glossary.yml", include_str!("../../locales/glossary.yml")),
     ("hud.yml", include_str!("../../locales/hud.yml")),

@@ -176,6 +176,8 @@ pub struct KnownVault {
     pub standing: VaultStanding,
     /// It is open, and its sync waits for somebody to sign in again.
     pub signed_out: bool,
+    /// It is open, and somebody has to decide which of two versions stays.
+    pub decides: bool,
 }
 
 impl AppState {
@@ -231,12 +233,14 @@ impl AppState {
                     self.sync_status_for(&path),
                     Some(SyncStatus::Reconnect { .. })
                 ),
+                decides: self.has_to_decide(&path),
                 path,
             })
             .chain(locked.into_iter().map(|path| KnownVault {
                 path,
                 standing: VaultStanding::Locked,
                 signed_out: false,
+                decides: false,
             }))
             .collect()
     }

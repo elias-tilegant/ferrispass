@@ -26,7 +26,7 @@ impl File {
 }
 
 /// The icon the entry titled `title` shows.
-fn icon(document: &VaultDocument, title: &str) -> Option<FaviconImage> {
+pub(super) fn icon(document: &VaultDocument, title: &str) -> Option<FaviconImage> {
     let entries = document.snapshot().live_entries();
     let entry = entries.into_iter().find(|entry| entry.title == title);
     entry.expect("the entry").favicon.image.clone()
@@ -100,6 +100,15 @@ fn an_answer_shows_its_icons_at_once(cx: &mut TestAppContext) {
     for side in [Side::Local, Side::Remote] {
         let file = app.open(&format!("{side:?}.kdbx"), cx);
         app.change_the_same_thing(&file, cx);
+        // An icon only one side has changed is not up to the answer.
+        app.state.update(cx, |state, _| {
+            let document = state.document_for_test();
+            let mut ours = document.database().clone();
+            let mut bank = ours.entry_mut(file.bank).expect("the entry");
+            bank.set_icon_builtin(1);
+            let ours = DecodedDatabase::new(ours, document.known_icons());
+            document.replace_database(ours);
+        });
         file.change(|theirs| {
             let mut bank = theirs.entry_mut(file.bank).expect("the entry");
             bank.set_icon_custom_new(png(32, 32));

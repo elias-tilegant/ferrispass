@@ -1,29 +1,32 @@
 //! The keys about an entry, while none is shown.
 
+use std::collections::BTreeSet;
+
+use gpui::KeyBinding;
+use gpui_component::input::Copy;
+
+use super::super::commands::{commands, is_a_key_of};
+use super::menu::MenuKind;
 use super::*;
-use crate::app::actions::{
-    CopyUrl, DuplicateEntry, EditEntry, MoveEntryToGroup, NewEntry, PerformAutoTypeForSelected,
-};
+use crate::app::actions::{DeleteEntry, NewEntry};
 use crate::autotype::typer::fake::take_typed;
 use crate::tr;
-use crate::ui::vm::main::{Apart, Place, SidebarItem};
+use crate::ui::vm::main::{Apart, Place, SidebarItem, Zone};
 
 type Does = fn(&App, &mut TestAppContext);
 
-const KEYS: [(&str, Does); 11] = [
-    ("copy the user", |app, cx| app.keys(cx, "cmd-c")),
-    ("copy the password", |app, cx| app.keys(cx, "cmd-shift-c")),
-    ("copy the code", |app, cx| app.keys(cx, "alt-cmd-c")),
-    ("copy the address", |app, cx| app.dispatch(cx, &CopyUrl)),
-    ("show the password", |app, cx| app.keys(cx, "cmd-y")),
-    ("star", |app, cx| app.keys(cx, "cmd-d")),
-    ("edit", |app, cx| app.keys(cx, "cmd-e")),
-    ("edit from the menu", |app, cx| app.dispatch(cx, &EditEntry)),
-    ("move", |app, cx| app.dispatch(cx, &MoveEntryToGroup)),
-    ("duplicate", |app, cx| app.dispatch(cx, &DuplicateEntry)),
-    ("type", |app, cx| {
-        app.dispatch(cx, &PerformAutoTypeForSelected);
-    }),
+/// What the menu bar has besides, moving an entry and duplicating it, has no
+/// key.
+const KEYS: [(&str, &str); 9] = [
+    ("copy the user", "cmd-c"),
+    ("copy the user as before", "cmd-shift-u"),
+    ("copy the password", "cmd-shift-c"),
+    ("copy the code", "alt-cmd-c"),
+    ("copy the address", "cmd-shift-l"),
+    ("show the password", "cmd-y"),
+    ("star", "cmd-d"),
+    ("edit", "cmd-e"),
+    ("type", "cmd-shift-t"),
 ];
 
 /// Two entries, none of them a favorite, and a folder with nothing in it.
@@ -59,7 +62,19 @@ fn said(app: &App, cx: &mut TestAppContext) -> Option<SharedString> {
     app.view.read_with(cx, |view, _| view.news.clone())
 }
 
-/// Silence would look like a key that is broken.
+impl App {
+    /// Whether the window uses the key up. macOS offers one that it does not to
+    /// the menu bar.
+    fn uses_up(&self, cx: &mut TestAppContext, key: &str) -> bool {
+        let key = Keystroke::parse(key).expect("a key");
+        let used = (self.window).update(cx, |_, window, cx| window.dispatch_keystroke(key, cx));
+        cx.run_until_parked();
+        used.expect("the window")
+    }
+}
+
+/// Silence would look like a key that is broken. The menu bar has nothing of it
+/// to choose.
 #[gpui::test]
 fn a_key_says_that_it_wants_an_entry(cx: &mut TestAppContext) {
     let app = open(cx, household());
@@ -83,9 +98,10 @@ fn a_key_says_that_it_wants_an_entry(cx: &mut TestAppContext) {
     for (page, go) in pages {
         go(&app, cx);
         assert_eq!(app.shown(cx), None, "{page}");
+        app.has(cx, &[], page);
         for (key, press) in KEYS {
             app.view.update(cx, |view, _| view.news = None);
-            press(&app, cx);
+            app.keys(cx, press);
             assert_eq!(said(&app, cx).as_ref(), Some(&why), "{page}: {key}");
             assert!(app.at(cx, "fp-list-voice").is_some(), "{page}: {key}");
         }
@@ -117,7 +133,7 @@ fn a_key_wants_an_entry_when_someone_leaves(cx: &mut TestAppContext) {
     let why = tr!("main.action.select_first");
     for (key, press) in KEYS {
         app.view.update(cx, |view, _| view.news = None);
-        press(&app, cx);
+        app.keys(cx, press);
         assert_eq!(said(&app, cx).as_ref(), Some(&why), "{key}");
         assert!(app.at(cx, "fp-list-voice").is_some(), "{key}");
     }
@@ -127,7 +143,7 @@ fn a_key_wants_an_entry_when_someone_leaves(cx: &mut TestAppContext) {
 /// the way.
 #[gpui::test]
 fn a_key_is_silent_where_something_else_is_shown(cx: &mut TestAppContext) {
-    let pages: [(&str, VaultDocument, Does); 6] = [
+    let pages: [(&str, VaultDocument, Does); 7] = [
         ("a vault without an entry", vault(|_| {}), |_, _| {}),
         ("a day to choose", household(), |app, cx| {
             AppState::share_for_test(&path("Club"));
@@ -151,6 +167,15 @@ fn a_key_is_silent_where_something_else_is_shown(cx: &mut TestAppContext) {
             cx.run_until_parked();
             assert!(app.news_pane(cx).is_some());
         }),
+        ("a difference", household(), |app, cx| {
+            let garden = app.id(cx, "Garden");
+            app.is_asked_about(cx, &garden);
+            app.with(cx, |view, window, cx| {
+                view.open_differences(None, window, cx);
+            });
+            let apart = app.view.read_with(cx, |view, _| view.vm.apart());
+            assert!(matches!(apart, Some(Apart::Differences(_))));
+        }),
         ("a form", household(), |app, cx| {
             app.dispatch(cx, &NewEntry);
             assert!(app.is_editing(cx));
@@ -165,7 +190,7 @@ fn a_key_is_silent_where_something_else_is_shown(cx: &mut TestAppContext) {
         go(&app, cx);
         app.wait(cx, QUESTION_RESTS);
         for (key, press) in KEYS {
-            press(&app, cx);
+            app.keys(cx, press);
             let said = said(&app, cx);
             assert_ne!(said.as_ref(), Some(&why), "{page}: {key}");
         }
@@ -183,13 +208,19 @@ fn a_key_that_was_on_its_way_says_nothing(cx: &mut TestAppContext) {
         change_entry(database, "Garden", |entry| entry.remove());
     });
     assert_eq!(app.shown(cx), None);
+    // In the search field the first one is a command of the window.
     let is_silent_for_a_moment = |cx: &mut TestAppContext| {
         app.wait(cx, QUESTION_RESTS - Duration::from_millis(1));
-        app.keys(cx, "cmd-c");
-        assert_eq!(said(&app, cx), None);
+        for key in ["cmd-c", "cmd-shift-c"] {
+            app.keys(cx, key);
+            assert_eq!(said(&app, cx), None, "{key}");
+        }
         app.wait(cx, Duration::from_millis(1));
-        app.keys(cx, "cmd-c");
-        assert!(said(&app, cx).is_some());
+        for key in ["cmd-c", "cmd-shift-c"] {
+            app.view.update(cx, |view, _| view.news = None);
+            app.keys(cx, key);
+            assert!(said(&app, cx).is_some(), "{key}");
+        }
     };
     is_silent_for_a_moment(cx);
 
@@ -250,10 +281,12 @@ fn a_folder_that_has_just_come_up_is_silent(cx: &mut TestAppContext) {
         view.news = None;
     });
     for (key, press) in KEYS {
-        press(&app, cx);
+        app.keys(cx, press);
         assert_eq!(said(&app, cx), None, "{key}");
     }
     app.wait(cx, QUESTION_RESTS);
+    assert!(!app.uses_up(cx, "cmd-d"), "a folder has no star");
+    assert_eq!(said(&app, cx), None);
     app.keys(cx, "cmd-e");
     assert_eq!(said(&app, cx), Some(tr!("main.folder.restore_first")));
 }
@@ -275,4 +308,111 @@ fn deleting_past_the_last_one_leaves_the_way_back(cx: &mut TestAppContext) {
         matches!(view.says(cx), Some(list::Says::TakesBack(_)))
     });
     assert!(offers);
+}
+
+/// Every command that is left out for want of an entry says so by its key, all
+/// but ⌘⌫, and none of the others does.
+#[gpui::test]
+fn what_is_left_out_is_what_says_it(cx: &mut TestAppContext) {
+    let app = open(cx, household());
+    app.lock_screen_is_gone(cx);
+    let of_the_window = |cx: &mut TestAppContext| {
+        let keys = |window: &mut Window, cx: &mut gpui::App| {
+            let (_, left_out) = commands(gpui::div(), &app.view, window, cx);
+            let bound: Vec<KeyBinding> = cx.key_bindings().borrow().bindings().cloned().collect();
+            let (mut says, mut offered) = (BTreeSet::new(), BTreeSet::new());
+            for binding in bound {
+                let [key] = binding.keystrokes() else {
+                    continue;
+                };
+                let key = key.inner();
+                if is_a_key_of(&left_out.for_want_of_an_entry, key, window, cx) {
+                    says.insert(key.unparse());
+                }
+                let action = binding.action();
+                // The Kit listens for ⌘C in every window, for selected text.
+                // Without any it lets the key go on.
+                if action.as_any().is::<Copy>() {
+                    continue;
+                }
+                let is_of_it = is_a_key_of(&[action.as_any().type_id()], key, window, cx);
+                if is_of_it && window.is_action_available(action, cx) {
+                    offered.insert(key.unparse());
+                }
+            }
+            (says, offered, left_out.has::<DeleteEntry>())
+        };
+        let window = app.window.update(cx, |_, window, cx| keys(window, cx));
+        window.expect("the window")
+    };
+    let expected: BTreeSet<_> = KEYS
+        .iter()
+        .map(|(_, key)| Keystroke::parse(key).expect("a key").unparse())
+        .collect();
+
+    let (says, offered, deletes) = of_the_window(cx);
+    assert_eq!(says, expected);
+    assert!(deletes, "it is left out as well");
+    assert!(offered.contains("cmd-f"), "the search is there");
+    let both: Vec<_> = says.intersection(&offered).collect();
+    assert!(both.is_empty(), "{both:?}");
+
+    // In the sidebar two of them are about no entry in any case.
+    app.keys_on(cx, Zone::Top, "Favorites");
+    let (says, ..) = of_the_window(cx);
+    let silent = ["cmd-d", "cmd-e"].map(|key| Keystroke::parse(key).expect("a key").unparse());
+    let left = expected.iter().filter(|key| !silent.contains(key));
+    let left: BTreeSet<_> = left.cloned().collect();
+    assert_eq!(says, left);
+
+    app.pick(cx, "Garden");
+    app.with(cx, |view, window, cx| view.take_focus(window, cx));
+    assert!(app.is_on_the_list(cx));
+    let (says, offered, deletes) = of_the_window(cx);
+    assert_eq!(says, BTreeSet::new());
+    let missing: Vec<_> = expected.difference(&offered).collect();
+    assert!(missing.is_empty() && !deletes, "{missing:?}");
+}
+
+/// macOS beeps for a key that is not used up and that the menu bar has gray.
+/// One that is held says it once, and its repeats do not beep either.
+#[gpui::test]
+fn a_key_that_says_it_is_used_up(cx: &mut TestAppContext) {
+    let app = open(cx, household());
+    app.wait(cx, QUESTION_RESTS);
+    for (key, press) in KEYS {
+        app.view.update(cx, |view, _| view.news = None);
+        assert!(app.uses_up(cx, press), "{key}");
+        assert!(said(&app, cx).is_some(), "{key}");
+        app.view.update(cx, |view, _| view.news = None);
+        key_repeat::fake::set_held(true);
+        let used_up = app.uses_up(cx, press);
+        key_repeat::fake::set_held(false);
+        assert!(used_up, "{key}, held");
+        assert_eq!(said(&app, cx), None, "{key}, held");
+    }
+    assert!(!app.uses_up(cx, "cmd-backspace"));
+    assert_eq!(said(&app, cx), None);
+}
+
+/// Where it says nothing, the key goes on as if nobody was there.
+#[gpui::test]
+fn a_silent_key_goes_on(cx: &mut TestAppContext) {
+    let app = open(cx, vault(|_| {}));
+    app.wait(cx, QUESTION_RESTS);
+    for (key, press) in KEYS {
+        assert!(!app.uses_up(cx, press), "{key}");
+        assert_eq!(said(&app, cx), None, "{key}");
+    }
+}
+
+/// It is a command like the others: a menu that is open goes.
+#[gpui::test]
+fn a_key_that_says_it_closes_a_menu(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.open_menu(cx, MenuKind::Kinds);
+    app.wait(cx, QUESTION_RESTS);
+    app.keys(cx, "cmd-shift-c");
+    assert!(!app.menu_is_open(cx));
+    assert_eq!(said(&app, cx), Some(tr!("main.action.select_first")));
 }

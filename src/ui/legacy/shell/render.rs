@@ -4,6 +4,7 @@
 use super::*;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::windows::input;
+use crate::ui::windows::main::LeftOut;
 
 impl AppShell {
     fn render_body(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -163,11 +164,11 @@ impl Render for AppShell {
         let hears_presses = (self.has_the_new_window())
             .then(|| crate::ui::windows::main::Notices::hears_presses(&self.notices));
         // The commands of the new view come first, on the same element.
-        let root = match self.shown_main_view(window, cx) {
-            Some(view) => crate::ui::windows::main::commands(div(), &view),
-            None => div().key_context(APP_CONTEXT),
+        let (root, left_out) = match self.shown_main_view(window, cx) {
+            Some(view) => crate::ui::windows::main::commands(div(), &view, window, cx),
+            None => (div().key_context(APP_CONTEXT), LeftOut::default()),
         };
-        Self::with_held_files(Self::with_commands(root, cx), cx)
+        Self::with_held_files(Self::with_commands(root, left_out, cx), cx)
             .track_focus(&self.focus_handle)
             .size_full()
             .relative()

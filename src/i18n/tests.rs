@@ -1816,7 +1816,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 37] = [
+const MEANT_ALIKE: [&[&str]; 46] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not. After a question it is "anyway".
@@ -1910,6 +1910,37 @@ const MEANT_ALIKE: [&[&str]; 37] = [
     &["save.next.changed_elsewhere", "save.next.other_key"],
     // The same news, with what follows from it.
     &["lock.not_saved", "save.quit_loses"],
+    // Whose value the page of an entry shows: one password, or all the details.
+    &[
+        "differences.entry.here.details",
+        "differences.entry.here.password",
+    ],
+    // Another password there, which somebody decides about, and one that a
+    // sign-in was refused with.
+    &["differences.entry.cloud.password", "main.action.refused"],
+    // What is in the file by now: another password, or another copy of the
+    // vault.
+    &["differences.entry.file.password", "save.why.second_name"],
+    // What nobody can know: which of two values is newer, which password works,
+    // and which ones were changed in a vault without earlier versions.
+    &[
+        "after_leave.step.entries.no_versions",
+        "differences.at_once.which_works",
+        "differences.why",
+    ],
+    // Deleted in the file, which is a question, or before it could be typed.
+    &["differences.entry.file.deleted", "typing.entry_gone"],
+    // Without a trash: what becomes of an entry, and why nothing goes there.
+    &["differences.fate", "refused.no_trash"],
+    // What becomes of one entry, and that each of many keeps its own.
+    &["differences.at_once.stays", "differences.fate"],
+    // How many entries, and which vault.
+    &[
+        "differences.at_once.about",
+        "vault_settings.connect.for_vault",
+    ],
+    // Which version stays is chosen in a question or decided on a page.
+    &["save.next.unlock_to_choose", "save.next.unlock_to_decide"],
     // First what is still so, then why. In each language something else begins
     // like it.
     &[
@@ -1955,11 +1986,14 @@ const SAME_OPENING: usize = 4;
 
 /// One message in several forms, of which a page shows the one that fits. To
 /// the rule they are one text, as the two forms of a plural are.
-const FORMS: [&str; 10] = [
+const FORMS: [&str; 13] = [
     "connect.again.safe",
     "connect.again.worked",
     "connect.elsewhere.take",
     "connect.plan.needs",
+    "differences.fate",
+    "differences.saved",
+    "differences.why",
     "quick.error.nothing_to_copy",
     "refused.top_level",
     "refused.trash",

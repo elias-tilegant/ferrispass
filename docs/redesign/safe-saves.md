@@ -83,7 +83,7 @@ KeePassXC, a cloud folder or a second Mac can write the file while its vault is 
 |---|---|
 | something else was changed than here, or added, moved or deleted | both are saved, and one sentence says that another program had changed the vault too |
 | the same thing was changed, at another time | the later change stands, the earlier one is an earlier version of the entry, as in a sync |
-| the same thing was changed, and nothing says which is newer: the same time, none, or one in the future | the conflict screen asks, with "Your version" and "In the file" |
+| the same thing was changed, and nothing says which is newer: the same time, none, or one in the future | the page "Differences" of the new main window asks, see [differences.md](differences.md); in the old one the conflict screen does, with "Your version" and "In the file" |
 | nothing that is new here | the vault is saved, and nothing is said |
 | another password or key file | nothing is written; the text says how to get to the new password |
 | damaged, half written or no vault | nothing is written; the timer looks again, since a cloud folder may still be writing |
@@ -194,8 +194,7 @@ How the file is encrypted is up to whoever changed it last. FerrisPass has no se
 - The icons of one vault share a fixed amount of work. If both sides together have more than that, some show as a letter, as in any vault with that many.
 - The texts around the rows on the conflict screen of the sync are English in both languages, like the rest of the old window.
 - A merge is refused if the vault has the same attachment stored twice, as duplicating an entry does. The library takes one copy for the other. It is the same for a sync and has to be solved there.
-- Converting a file with attachments from the older format in KeePassXC changes how they are protected and not the time of the entry. The save after it asks about each of these entries, and either answer is right.
-- Moving an entry counts as a change of the whole entry when two devices are merged, here and in KeePassXC. An older edit from the other device then loses to the later move and is kept as an earlier version of the entry. The library refuses a merge in which only the time of the move has changed, so this has to be solved there.
+- Moving an entry counts as a change of the whole entry in KeePassXC. If it merges two copies, an older edit from the other device loses to the later move and is kept as an earlier version. FerrisPass keeps both, see [differences.md](differences.md).
 - While macOS has not confirmed a written file, the warning before quitting says that the changes are not in the file. They are there, only not for certain.
 - For a failure without a better name, the sheet and the hover text of the status bar have the error of macOS in English.
 - A save that hangs on its first try holds up quitting, as before; only a repeated one does not.

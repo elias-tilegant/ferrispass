@@ -17,6 +17,7 @@ use gpui_component::input::InputState;
 use gpui_component::{VirtualListScrollHandle, v_virtual_list};
 
 use super::copy::{Copied, Face};
+use super::differences::own_picture;
 use super::menu::{MenuKind, hanging};
 use super::on_screen::Drawn;
 use super::{MainView, on, title};
@@ -28,16 +29,18 @@ use crate::app::settings::ListDensity;
 use crate::domain::FaviconImage;
 use crate::keepass::SaveTrouble;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::components::RowParts;
 use crate::ui::ds::components::main_window::{
     Announcement, ENTRY_ROW_GAP, EntryList, EntryRow, EntryTile, FOLD, GONE_ROWS, GROUP_HEAD,
-    GROUP_HEAD_STICKS, GroupHead, KindWord, ListHead, ListZone, QuietVerb, RowName, RowWord,
-    SearchCapsule, TileLetter, Tool, VaultMark, Voice, WindowThread, gone_above, list_width,
-    more_below,
+    GROUP_HEAD_STICKS, GroupHead, KindWord, ListFoot, ListHead, ListZone, QuietVerb, RowName,
+    RowWord, SearchCapsule, TileLetter, Tool, VaultMark, Voice, WindowThread, gone_above,
+    list_width, more_below,
 };
 use crate::ui::ds::components::security::ListEnd;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
 use crate::ui::ds::typography::u;
+use crate::ui::vm::main::differences::{Behind, DifferenceRow};
 use crate::ui::vm::main::{
     Apart, EndDoes, EntryKey, EntryRow as RowVm, FolderRow, ListEnd as EndVm, ListItem, ListKind,
     Narrow, Step,
@@ -74,7 +77,7 @@ impl MainView {
         if self.waits_for_code() {
             return Some(Says::WaitsForCode);
         }
-        if let Some((copied, face)) = self.copy_elsewhere()
+        if let Some((copied, face)) = self.copy_elsewhere(cx)
             && face != Face::Nothing
         {
             return Some(Says::Copied(copied, face));
@@ -85,6 +88,12 @@ impl MainView {
         // Where it went says the page, when it found nothing.
         let list = self.vm.list().filter(|list| !list.found_nothing())?;
         list.head.scope.as_ref().map(Says::Scope)
+    }
+
+    /// What is true for all rows of "Differences", which stands under them.
+    pub(super) fn what_waits(&self) -> Option<SharedString> {
+        let page = self.vm.differences()?;
+        page.waits(&self.vault_name())
     }
 
     /// In how many lines it says that.
@@ -101,10 +110,12 @@ impl MainView {
     /// Whether the head of the list or the page of the entry says that the
     /// last save failed. One place says it, and the foot of the sidebar does
     /// where neither can: a vault without an entry has no list, and the page
-    /// about a version stands in the place of both.
+    /// about a version stands in the place of both. "Differences" says only
+    /// what follows from it, and the foot names it all the same.
     pub(super) fn says_what_failed(&self, cx: &App) -> bool {
         self.vm.unsaved().is_some()
-            && !self.shows_news()
+            && !self.vm.question_is_why()
+            && self.list_is_on_screen()
             && (self.vm.unsaved_beside_the_page().is_none()
                 || !self.starts() && matches!(self.says(cx), Some(Says::NotSaved(_))))
     }
@@ -169,7 +180,7 @@ impl MainView {
             }
             Says::Scope(words) if matches!(self.vm.apart(), Some(Apart::Leaving(_))) => {
                 Voice::Leads(
-                    words.clone(),
+                    [words.clone(), words.clone()],
                     Box::new(
                         QuietVerb::new("main-back", tr!("after_leave.back"))
                             .keys("escape")
@@ -179,6 +190,17 @@ impl MainView {
                             })),
                     ),
                 )
+            }
+            Says::Scope(words) if self.vm.offers_all_at_once() => {
+                let list = self.vm.differences();
+                let short = list.map_or_else(|| words.clone(), |list| list.in_short.clone());
+                let verb = tr!("differences.at_once.verb");
+                let verb = QuietVerb::new("differences-at-once", verb)
+                    .chosen(self.asks_about_all())
+                    .on_click(on(this, |main, _: &ClickEvent, window, cx| {
+                        main.ask_about_all(window, cx)
+                    }));
+                Voice::Leads([words.clone(), short], Box::new(verb))
             }
             Says::Scope(words) => Voice::Words(words.clone()),
         })
@@ -250,7 +272,12 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         self.close_menu(window, cx);
-        self.pick(key, window, cx);
+        // There is nothing left to ask about it.
+        match self.vm.behind_a_decided_row(key) {
+            Some(Behind::Entry(entry)) => self.show_entry(&entry, window, cx),
+            Some(Behind::Folder(place)) => self.go_to(place, window, cx),
+            None => self.pick(key, window, cx),
+        }
         self.focus_list(window, cx);
         self.draw_rows(cx);
     }
@@ -501,7 +528,7 @@ impl Measured {
             .min(last);
         let name = self.items[..=at].iter().rev().find_map(|item| match item {
             ListItem::Head(name) => Some(name),
-            ListItem::Entry(_) | ListItem::Folder(_) | ListItem::End(_) => None,
+            _ => None,
         })?;
         let end = top + unit * GROUP_HEAD.0;
         let pushed = (at + 1..=last)
@@ -536,7 +563,6 @@ impl Measured {
             self.edges[at] - above,
             self.edges[at + 1 + ends] + px(FOLD * unit),
         );
-        let last = (self.edges[self.items.len()] + px(ROOM * unit) - view).max(px(0.));
         let wanted = if upper < top {
             upper
         } else if lower > top + view {
@@ -544,7 +570,9 @@ impl Measured {
             let least = lower - view;
             (0..at)
                 .map(|first| match self.items[first] {
-                    ListItem::Entry(_) | ListItem::Folder(_) if headed => {
+                    ListItem::Entry(_) | ListItem::Folder(_) | ListItem::Difference(_)
+                        if headed =>
+                    {
                         self.edges[first] - px(HIDES * unit)
                     }
                     _ => self.edges[first],
@@ -554,7 +582,13 @@ impl Measured {
         } else {
             top
         };
-        wanted.clamp(px(0.), last)
+        wanted.clamp(px(0.), self.last(view))
+    }
+
+    /// How far down a list of this height goes at most.
+    fn last(&self, view: Pixels) -> Pixels {
+        let room = px(ROOM * (self.text_size / TEXT_SIZE_STANDARD));
+        (self.edges[self.items.len()] + room - view).max(px(0.))
     }
 }
 
@@ -572,9 +606,14 @@ pub(super) struct RowsPane {
     measured: Option<Measured>,
     /// The selected row has to come into view with the next frame.
     wanted: bool,
+    /// The list of before comes back with the next frame, so far down.
+    back_at: Option<Pixels>,
     /// How high the head above is, and how much it grew since the last frame.
     head: Option<Pixels>,
     grown: Pixels,
+    /// The same for the sentence under the rows. Without one it is nothing.
+    foot: Pixels,
+    foot_grown: Pixels,
     /// The rows behind the entries, as far as the list has any.
     ends: Vec<End>,
     #[cfg(test)]
@@ -617,8 +656,11 @@ impl RowsPane {
             scroll: VirtualListScrollHandle::new(),
             measured: None,
             wanted: false,
+            back_at: None,
             head: None,
             grown: px(0.),
+            foot: px(0.),
+            foot_grown: px(0.),
             #[cfg(test)]
             built: Rc::default(),
         }
@@ -638,17 +680,37 @@ impl RowsPane {
         }
     }
 
+    /// The sentence under the rows has this height in the frame that is drawn
+    /// next. It takes its room from them at the lower edge.
+    pub fn foot_is(&mut self, height: Pixels) {
+        self.foot_grown += height - self.foot;
+        self.foot = height;
+    }
+
     /// Scrolls back to the top. What comes is another list, in which nothing
     /// was in view yet.
     pub fn begin_again(&mut self) {
-        self.wanted = false;
+        (self.wanted, self.back_at) = (false, None);
         self.measured = None;
         self.scroll.set_offset(point(px(0.), px(0.)));
+    }
+
+    /// How far down the list is.
+    pub fn top(&self) -> Pixels {
+        -self.scroll.offset().y
+    }
+
+    /// The list that was here before is here again, as far down as it was.
+    /// `moved`: another row is selected in it by now, and has to be in view.
+    pub fn come_back(&mut self, top: Pixels, moved: bool) {
+        self.begin_again();
+        (self.wanted, self.back_at) = (moved, Some(top));
     }
 
     /// The vault is gone, and what the rows said with it.
     pub fn forget(&mut self) {
         (self.head, self.grown) = (None, px(0.));
+        (self.foot, self.foot_grown) = (px(0.), px(0.));
         self.ends.clear();
         self.begin_again();
     }
@@ -698,6 +760,7 @@ impl RowsPane {
     fn follow_selection(&mut self, at: Option<usize>) {
         let before = self.scroll.bounds().size.height;
         let grown = std::mem::take(&mut self.grown);
+        let foot_grown = std::mem::take(&mut self.foot_grown);
         // Before the first frame nothing is known of the height.
         if before <= px(0.) {
             return;
@@ -705,10 +768,13 @@ impl RowsPane {
         let Some(measured) = &self.measured else {
             return;
         };
-        let (top, view) = (-self.scroll.offset().y, before - grown);
+        let (top, view) = (-self.scroll.offset().y, before - grown - foot_grown);
         let mut wanted = std::mem::take(&mut self.wanted);
         let mut to = top;
-        if grown != px(0.) {
+        if let Some(back) = self.back_at.take() {
+            // It was that far down under the head it has now.
+            to = back;
+        } else if grown != px(0.) || foot_grown != px(0.) {
             wanted |= at.is_some_and(|at| measured.shows(at, top, before));
             if top > px(0.) {
                 to = (top + grown).max(px(0.));
@@ -731,6 +797,7 @@ impl RowsPane {
         };
         let compact = measured.density == ListDensity::Compact;
         let main = main.read(cx);
+        let (mut is_meant, mut leads) = (false, true);
         let (key, drawn) = match measured.items.get(at) {
             Some(ListItem::Head(name)) => {
                 return GroupHead::new(name.clone())
@@ -742,6 +809,13 @@ impl RowsPane {
                 (&row.key, row_part(id, row, main.vault_name()))
             }
             Some(ListItem::Folder(row)) => (&row.key, folder_part(row, main.vault_name())),
+            Some(ListItem::Difference(row)) => {
+                is_meant = row.is_meant && main.asks_about_all();
+                // Once all is decided there is no question behind it any more.
+                leads = main.vm.all_decided().is_none()
+                    || main.vm.behind_a_decided_row(&row.key).is_some();
+                (&row.key, difference_part(row))
+            }
             // Its place. The row itself is drawn over it (`ends`).
             Some(ListItem::End(_)) | None => return div().into_any_element(),
         };
@@ -755,15 +829,17 @@ impl RowsPane {
         };
         let drawn = drawn
             .compact(compact)
-            .selected(main.marked_row() == Some(key))
+            .selected(is_meant || main.marked_row() == Some(key))
             .ringed(main.rings(key, window))
             .list_focused(main.list_has_focus(window, cx))
             .in_list(&main.list_focus)
             .place(measured.places[at], measured.count)
-            .on_click(on(&self.main, {
+            .when(leads, |drawn| {
                 let key = key.clone();
-                move |main, _, window, cx| main.click_row(&key, window, cx)
-            }))
+                drawn.on_click(on(&self.main, move |main, _, window, cx| {
+                    main.click_row(&key, window, cx);
+                }))
+            })
             .on_menu(on(&self.main, {
                 let key = key.clone();
                 move |main, at: &Point<Pixels>, window, cx| {
@@ -898,6 +974,7 @@ impl Render for RowsPane {
         let selected = main.marked_row().and_then(|key| list.position(key));
         let focus = main.list_focus.clone();
         let empty = list.keys().next().is_none();
+        let waits = main.what_waits();
         if let Some(measured) = measured {
             let was_at = main.marked_row().and_then(|key| self.seen_at(key));
             let is_at = selected.map(|at| measured.edges[at]);
@@ -924,15 +1001,17 @@ impl Render for RowsPane {
         )
         .pb(u(ROOM))
         .track_scroll(&self.scroll);
-        around.child(
-            EntryList::new("main-entries", tr!("main.region.entries"), focus)
-                .more(move || more_below(&follows))
-                .gone(move || gone_above(&above))
-                .sticky(head)
-                .empty(empty)
-                .child(rows)
-                .child(self.ends(measured)),
-        )
+        around
+            .child(
+                EntryList::new("main-entries", tr!("main.region.entries"), focus)
+                    .more(move || more_below(&follows))
+                    .gone(move || gone_above(&above))
+                    .sticky(head)
+                    .empty(empty)
+                    .child(rows)
+                    .child(self.ends(measured)),
+            )
+            .children(waits.map(|words| ListFoot::new("main-list-foot", words)))
     }
 }
 
@@ -951,6 +1030,35 @@ fn folder_part(row: &FolderRow, vault: SharedString) -> EntryRow {
     let holds = row.holds.words();
     let name = RowName::new(row.parts(&vault)).state(holds.clone());
     EntryRow::new(id, tile, row.name.clone(), name).second(holds)
+}
+
+/// The row of a thing two copies of the vault do not agree about: what differs
+/// under its name, and at the end which side somebody took.
+fn difference_part(row: &DifferenceRow) -> EntryRow {
+    let line = &row.line;
+    let name = RowName::new(RowParts::new(SharedString::default(), line.says.clone()));
+    let id = row_id("main-row", &row.key);
+    let drawn = EntryRow::new(id, difference_tile(row), line.name.clone(), name);
+    let drawn = drawn.second(line.what.clone()).done(row.is_saved);
+    match &line.from {
+        Some(from) => drawn.word(RowWord::From(from.clone())),
+        None => drawn,
+    }
+}
+
+/// The picture of an entry as everywhere, or that of a folder or the vault.
+pub(super) fn difference_tile(row: &DifferenceRow) -> EntryTile {
+    match (&row.picture, own_picture(&row.line.thing)) {
+        (_, Some(own)) => EntryTile::new(own),
+        (Some(of), None) => tile(
+            of.kind,
+            of.sid.as_ref(),
+            of.icon.clone(),
+            of.letter.clone(),
+            of.production,
+        ),
+        (None, None) => EntryTile::new(FpIcon::Key),
+    }
 }
 
 /// A row as the parts draw it, with what the model says of the entry.

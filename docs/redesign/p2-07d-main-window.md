@@ -172,6 +172,8 @@ A list with the keyboard and no selected row has no frame around itself. If Tab 
 
 The view adds a key context, `MainWindow`, beside the one of the app while a vault shows and nothing lies over it. Return and Escape are bound to the unlock screen for the whole app. Inside the new context they mean the entry and the way back. A button that has the focus keeps Return for itself: Return on "Cancel" does not sign in.
 
+The menu bar offers what these keys do at the moment, and the rest is gray. With no entry on the screen that is everything about an entry, from "Edit Entry" to the copies. While the keyboard is on a folder in the sidebar, "Edit Entry" and "Delete Entry" mean the folder. With a folder of the trash on the page they are the only two.
+
 Tab stays in a dialog that lies over the window, whatever has the focus when it opens. `tab_stays_in_the_dialog` tries every dialog in both directions.
 
 | Key | Does |
@@ -197,7 +199,7 @@ A vault can have its trash switched off. FerrisPass leaves that setting alone: �
 
 The keys that copy, show, change or type an entry do nothing to one in the trash, and the head of the list says that it has to be restored first. The buttons on its page work. A copy made there does not put the entry among the ones that were used.
 
-While no entry is shown, the same keys do nothing and the head of the list says to select one first. They stay silent where the page is about something else: a form, an earlier version, a folder, the page about a version and "When someone leaves". In a vault without an entry there is none to select.
+While no entry is shown, the menu bar offers none of this, and the keys do nothing but let the head of the list say to select one first. ⌘⌫ says nothing, because after the last entry the head of the list offers the way back. The keys stay silent where the page is about something else: a form, an earlier version, a folder, a difference between two copies, the page about a version and "When someone leaves". In a vault without an entry there is none to select.
 
 ⌘D is the star here. In the old window it duplicates, which has moved to the menu of the entry.
 
@@ -209,9 +211,13 @@ While no entry is shown, the same keys do nothing and the head of the list says 
 - A lock, or a change to another vault, takes along what was typed into the search, the messages, the menus and where the lists were scrolled to. `forget` names every field of the view, so a new one does not compile until somebody says whether it is about the vault. The place comes back with its vault as long as the app runs, a folder by its id. A tag does not, since its name is what somebody wrote.
 - A field nobody has marked as protected is hidden like a password when it is called one or looks like one: "API Key (Prod)", "Netzwerkschlüssel", a token of GitHub or Slack, a long number in hex. Hosts, numbers of customers and words stay readable. `a_key_is_hidden_and_a_host_a_number_and_a_word_are_not` has both lists.
 
+## To check on a Mac
+
+1. Press ⌘E and ⇧⌘C with nothing selected, and hold one of them down. The head of the list says to select an entry first, there is no beep, and both are gray in the menu bar.
+
 ## What it does not do yet
 
-These still have their old shape. A sync conflict and the question about a file that another program has changed take the place of the new window, below a strip as high as a title bar that moves the window. `the_new_window_draws_nothing_of_the_old_one` holds that nothing else of the old window shows.
+Nothing of the old window shows in the new one. `the_new_window_draws_nothing_of_the_old_one` holds that.
 
 A window that was saved smaller than 900 x 600, which the old one allows, opens at that size and in its place.
 
@@ -226,4 +232,4 @@ Neither window has these:
 Before it can replace the old window it also needs the old screens translated, since German is off until then. What a person can still see in English with the new window:
 
 - what some actions say when they fail (`src/app/state/`, `src/biometric/`, `src/sync/http.rs`)
-- a sync conflict and SharePoint (`src/ui/legacy/screens/`)
+- SharePoint (`src/ui/legacy/screens/`)

@@ -10,7 +10,7 @@ use crate::platform::secure_input::fake::FakeApi;
 use crate::ui::windows::panel::tests::{open_app_without_a_window, run_in_own_home};
 use ::keepass::DatabaseKey;
 use ::keepass::config::{DatabaseConfig, KdfConfig};
-use ::keepass::db::{Database, EntryId, Times, fields};
+use ::keepass::db::{Database, EntryId, fields};
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use gpui_base::test_support::ElementSnapshot;
 
@@ -103,12 +103,10 @@ impl Bench {
             .root_mut()
             .add_entry()
             .set_unprotected(fields::TITLE, "Theirs");
-        let mut entry = theirs.entry_mut(self.entry).expect("the entry");
         if same {
+            let mut entry = theirs.entry_mut(self.entry).expect("the entry");
             entry.set_unprotected(fields::USERNAME, "theirs");
             entry.times.last_modification = here;
-        } else {
-            entry.times.last_modification = Some(Times::epoch());
         }
         write(&self.path, &theirs);
     }

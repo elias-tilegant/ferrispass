@@ -381,8 +381,7 @@ impl VaultDocument {
         // would be there twice if the entry got its time with all it holds.
         let versions = entry.history.iter().flat_map(|it| it.get_entries());
         let times = versions.map(|version| version.times.last_modification);
-        let after_the_entry = next_change_time(entry.times.last_modification);
-        let changed_at = times.map(next_change_time).fold(after_the_entry, Ord::max);
+        let changed_at = next_change_time(times.chain([entry.times.last_modification]));
 
         if new_password {
             self.strengths.forget(id);

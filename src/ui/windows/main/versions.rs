@@ -216,8 +216,7 @@ impl MainView {
     }
 
     fn in_the_versions(&self, window: &Window) -> bool {
-        let around = window.context_stack();
-        around.iter().any(|context| context.contains(VERSIONS))
+        self.keys_were_in(VERSIONS, window)
     }
 
     /// The page is another one, and nobody here led to it: a sync changed the
@@ -542,7 +541,6 @@ impl On<'_> {
             self.shape,
             tr!("glossary.earlier_versions"),
             heads,
-            pane.scroll_handle(),
         )
         .now(NowRow {
             day: list.now.day.clone(),
