@@ -9,7 +9,8 @@ use crate::app::actions::OpenWhatsNew;
 use crate::app::with_shared_shell;
 use crate::app::{SaveStatus, VaultStatus};
 use crate::news::{Found, RUNS};
-use crate::ui::windows::main::tests::{App as Opened, consultant, open};
+use crate::tr;
+use crate::ui::windows::main::tests::{App as Opened, consultant, open, window_says};
 use crate::update::{UpdateStatus, fake};
 
 /// The app with everything locked, after an update from 0.9 and the first
@@ -104,6 +105,18 @@ fn what_was_withdrawn_takes_no_page_away(cx: &mut TestAppContext) {
     assert_eq!(app.overlay(cx), Overlay::News(About::Running));
     assert_eq!(greets(&app, cx), (false, true));
     assert!(title_has_the_keys(cx));
+}
+
+/// Nobody sees an answer behind the page, and later nobody knows what it was
+/// about. FerrisPass that does not quit also says so there.
+#[gpui::test]
+fn the_page_makes_room_for_an_answer(cx: &mut TestAppContext) {
+    let app = locked(cx);
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(is_there(&app, cx));
+    app.dispatch(cx, &CopyCode);
+    assert!(!is_there(&app, cx));
+    assert_eq!(window_says(cx), [Some(tr!("typing.unlock_first")), None]);
 }
 
 /// The lock screen fades over the vault, and the page is there below it: one
