@@ -357,7 +357,9 @@ impl AppState {
     /// while the pill says Synced. The cost is one upload per vault, once,
     /// after which the recorded revision answers properly.
     pub(super) fn local_is_ahead_of_the_cloud(target: &Path, config: &SyncConfig) -> bool {
-        let Some(uploaded) = config.uploaded_local_revision.as_deref() else {
+        let uploaded = config.uploaded_local_revision.as_deref();
+        // An empty name says that what is here was not sent.
+        let Some(uploaded) = uploaded.filter(|name| !name.is_empty()) else {
             return true;
         };
         // The file on disk, not the in-memory document: re-encrypting to

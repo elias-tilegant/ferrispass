@@ -98,6 +98,12 @@ fn more_than_there_is_never_all_that_is_there(cx: &mut TestAppContext) {
         assert!(reader.keeps_something(cx));
         reader.act(cx, AppState::save_async_local_only);
     }
+    // Nobody can say what is in the file just now. That does not send anything.
+    let mode = |mode| fs::set_permissions(&reader.vault, fs::Permissions::from_mode(mode));
+    mode(0o000).unwrap();
+    reader.interval(cx);
+    assert!(reader.keeps_something(cx));
+    mode(0o600).unwrap();
     onedrive.put(reader.database(cx, bytes_of));
     reader.interval(cx);
     assert!(reader.is_up_to_date(cx));
