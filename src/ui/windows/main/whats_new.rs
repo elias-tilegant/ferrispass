@@ -123,7 +123,7 @@ impl MainView {
         EntryShape::in_the_middle(entry_width(width, px(0.), sidebar), text_size)
     }
 
-    pub(super) fn shows_news(&self) -> bool {
+    pub(crate) fn shows_news(&self) -> bool {
         self.whats_new.is_some()
     }
 

@@ -6,8 +6,10 @@ use gpui::TestAppContext;
 
 use super::lock_tests::shell;
 use super::*;
+use crate::app::settings::ThemeChoice;
 use crate::tr;
 use crate::ui::ds::components::probe;
+use crate::ui::vm::settings::general::choose_theme;
 use crate::ui::vm::start::no_vault;
 use crate::ui::windows::hud;
 use crate::ui::windows::main::tests::{consultant, open, unsaved, window_says};
@@ -77,6 +79,11 @@ fn a_change_of_the_look_says_which_one_it_is(cx: &mut TestAppContext) {
             let words = format!("Appearance: {look}");
             assert_eq!(window_says(cx), [Some(words.into()), None]);
         }
+        // Chosen in the settings, so the words are no longer true.
+        cx.update(|cx| choose_theme(ThemeChoice::Dark, cx));
+        cx.run_until_parked();
+        assert_eq!(window_says(cx), [None, None]);
+        cx.update(|cx| choose_theme(ThemeChoice::System, cx));
     }
 }
 

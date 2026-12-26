@@ -2,7 +2,14 @@
 
 use super::*;
 use crate::app::About;
+use crate::app::settings::ThemeChoice;
 use crate::tr;
+use crate::ui::vm::settings::general::look_name;
+
+/// What the window says after a change of the look from its menu.
+pub(super) fn look_is_now(look: ThemeChoice) -> SharedString {
+    tr!("app_settings.look.now", look = look_name(look))
+}
 
 impl AppShell {
     pub fn settings<'a>(&self, cx: &'a App) -> &'a AppSettings {
@@ -30,7 +37,10 @@ impl AppShell {
             // Toggling auto-sync or changing its interval starts or cancels the
             // timer, and switching auto-type on or changing its shortcut
             // registers the shortcut.
-            SettingsEvent::Changed { .. } => {
+            SettingsEvent::Changed { before } => {
+                if before.theme != self.settings(cx).theme {
+                    self.says_no_longer(&look_is_now(before.theme), cx);
+                }
                 self.sync_auto_sync_task(cx);
                 self.sync_auto_type_listener(cx);
                 // They are written once more, and this may work.

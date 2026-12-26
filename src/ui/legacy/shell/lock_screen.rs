@@ -777,6 +777,15 @@ impl AppShell {
         cx.notify();
     }
 
+    /// `words` are no longer true. Something newer in their place stays.
+    pub(super) fn says_no_longer(&mut self, words: &SharedString, cx: &mut Context<Self>) {
+        if self.visit.answer.as_ref() == Some(words) {
+            self.visit.answer = None;
+            cx.notify();
+        }
+        (self.main_view).update(cx, |view, cx| view.says_no_longer(words, cx));
+    }
+
     /// What was answered last on this screen, for the one of a lock that waits.
     pub(crate) fn answer_on_the_lock_screen(&self) -> Option<SharedString> {
         self.visit.answer.clone()

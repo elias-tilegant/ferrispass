@@ -50,6 +50,12 @@ impl AppShell {
         });
     }
 
+    /// Whether the page is open in this window, over the lock screen or in the
+    /// view of a vault.
+    pub(super) fn shows_the_news(&self, cx: &App) -> bool {
+        matches!(self.lies_over(cx), Some(Overlay::News(_))) || self.main_view.read(cx).shows_news()
+    }
+
     /// Something in the app changed: somebody may have asked for the page
     /// elsewhere, a vault is open that it goes into, or it was closed.
     pub(super) fn news_follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {

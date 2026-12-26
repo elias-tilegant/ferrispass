@@ -1,13 +1,14 @@
 //! What runs the commands of the window.
 
+use super::secrets::look_is_now;
 use super::*;
 use crate::app::actions::run_in_the_main_window;
 use crate::app::start::purpose::Way;
 use crate::app::{SyncStatus, VaultStatus};
 use crate::platform::key_repeat;
 use crate::tr;
+use crate::ui::ds::ActiveTokens as _;
 use crate::ui::vm::lock::Stage;
-use crate::ui::vm::settings::general::look_name;
 use crate::ui::windows::connect;
 use crate::ui::windows::{about, settings};
 
@@ -361,11 +362,16 @@ impl AppShell {
     ) {
         // Rotates System, Light, Dark and remembers the choice. Two of the three
         // look the same, so the window says which one it is now.
+        let was_dark = cx.ds().mode.is_dark();
         let settings = self.settings(cx);
         let (next, text_size) = (settings.theme.next(), settings.text_size);
         crate::ui::ds::apply_choice(next, text_size, Some(window), cx);
         self.update_settings(|settings| settings.theme = next, cx);
-        self.tell(tr!("app_settings.look.now", look = look_name(next)), cx);
+        // Words would close the page somebody reads, for something they see.
+        let is_seen = cx.ds().mode.is_dark() != was_dark;
+        if !(is_seen && self.shows_the_news(cx)) {
+            self.tell(look_is_now(next), cx);
+        }
     }
 
     pub(super) fn on_action_save_vault(

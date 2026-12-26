@@ -119,6 +119,31 @@ fn the_page_makes_room_for_an_answer(cx: &mut TestAppContext) {
     assert_eq!(window_says(cx), [Some(tr!("typing.unlock_first")), None]);
 }
 
+/// Whoever makes the page dark goes on reading. Words come only where nothing
+/// can be seen, and what they said before is not there any more afterwards.
+#[gpui::test]
+fn a_look_that_can_be_seen_leaves_the_page(cx: &mut TestAppContext) {
+    cx.update(crate::app::services::settings::keep_in_memory);
+    let app = open(cx, consultant());
+    for is_locked in [false, true] {
+        if is_locked {
+            app.lock(cx);
+        }
+        // macOS is light in a test.
+        for (look, is_seen) in [("Light", false), ("Dark", true), ("System", true)] {
+            app.dispatch(cx, &OpenWhatsNew);
+            assert!(app.at(cx, "fp-news").is_some());
+            app.keys(cx, "cmd-shift-d");
+            let what = format!("{look}, locked: {is_locked}");
+            assert_eq!(app.at(cx, "fp-news").is_some(), is_seen, "{what}");
+            let words = (!is_seen).then(|| format!("Appearance: {look}").into());
+            assert_eq!(window_says(cx), [words, None], "{what}");
+        }
+        app.keys(cx, "escape");
+        assert_eq!(window_says(cx), [None, None]);
+    }
+}
+
 /// The lock screen fades over the vault, and the page is there below it: one
 /// that was open before the vault, and one somebody asks for meanwhile.
 #[gpui::test]
