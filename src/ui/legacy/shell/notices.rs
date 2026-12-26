@@ -14,8 +14,7 @@ impl AppShell {
     pub(super) fn show_what_is_to_be_said(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let merged = self.state.update(cx, |state, _| state.take_merged_files());
         let merged = (merged.into_iter()).map(|vault| crate::tr!("save.merged", vault = vault));
-        let answer = self.state.update(cx, |state, _| state.take_answer());
-        for words in answer.map(SharedString::from).into_iter().chain(merged) {
+        for words in merged {
             self.answer(words, cx);
         }
         self.notices_follow(window, cx);

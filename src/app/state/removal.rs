@@ -322,7 +322,6 @@ impl AppState {
             VaultStatus::AwaitingPassword { path, .. } | VaultStatus::Opening { path, .. } => {
                 Some(path)
             }
-            VaultStatus::Error { path, .. } => path.as_ref(),
             _ => None,
         };
         let was_asked_for = asked_for.is_some_and(|path| path == target);

@@ -1,6 +1,5 @@
-//! Locking: a failed vault selection, the deferred lock that waits for
-//! pending saves, quarantined sessions, and discarding unsaved work to
-//! lock now.
+//! Locking: the deferred lock that waits for pending saves, quarantined
+//! sessions, and discarding unsaved work to lock now.
 
 use super::*;
 
@@ -15,35 +14,6 @@ fn is_within(at: Option<std::time::SystemTime>, window: std::time::Duration) -> 
 }
 
 impl AppState {
-    pub fn fail_vault_selection(
-        &mut self,
-        path: Option<PathBuf>,
-        message: impl Into<String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.record_vault_selection_failure(path, message.into());
-        cx.notify();
-    }
-
-    pub(super) fn record_vault_selection_failure(
-        &mut self,
-        path: Option<PathBuf>,
-        message: String,
-    ) {
-        if matches!(
-            self.vault,
-            VaultStatus::Open { .. } | VaultStatus::LockedPendingSave
-        ) {
-            self.vault_selection_error = Some(message);
-            return;
-        }
-
-        self.active_vault_session_id = None;
-        self.vault_selection_error = None;
-        self.rotate_auto_type_context();
-        self.vault = VaultStatus::Error { message, path };
-    }
-
     pub(super) fn refresh_locked_pending_save_status(&mut self) {
         if !matches!(self.vault, VaultStatus::LockedPendingSave) {
             return;
@@ -180,9 +150,7 @@ impl AppState {
         // A run belonging to the vault being locked. Leaving it Running made
         // `start_favicon_download` early-return for the next vault opened.
         self.favicon_status = FaviconDownloadStatus::Idle;
-        // A stale "not a valid KDBX" message would otherwise come up later.
         // The notices stay: nobody has read them yet.
-        self.vault_selection_error = None;
         self.lock_has_ended();
         self.deferred_lock_since = None;
         // Global auto-lock semantics: any parked vault gets wiped too so

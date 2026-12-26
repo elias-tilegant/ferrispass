@@ -427,29 +427,6 @@ fn stale_save_result_cannot_mark_reopened_same_path_as_saved() {
 }
 
 #[test]
-fn invalid_vault_selection_does_not_replace_an_open_document() {
-    let mut state = AppState::default();
-    let open_path = PathBuf::from("/tmp/open.kdbx");
-    fresh_open(&mut state, open_path.clone(), "pw");
-    let session_id = state.active_vault_session_id.expect("session id");
-
-    state.record_vault_selection_failure(
-        Some(PathBuf::from("/tmp/not-a-vault.txt")),
-        "Selected file is not a .kdbx database.".into(),
-    );
-
-    assert!(matches!(
-        &state.vault,
-        VaultStatus::Open { path, .. } if path == &open_path
-    ));
-    assert_eq!(state.active_vault_session_id, Some(session_id));
-    assert_eq!(
-        state.take_pending_notice().as_deref(),
-        Some("Selected file is not a .kdbx database.")
-    );
-}
-
-#[test]
 fn queued_sync_replaces_all_old_state_for_a_reopened_session() {
     let old_session = VaultSessionId::next();
     let new_session = VaultSessionId::next();
@@ -1517,32 +1494,6 @@ fn an_unsaved_merge_stays_unless_the_vault_was_changed(cx: &mut gpui::TestAppCon
             assert_eq!(entries, 1, "{place}: the merge is gone");
         });
     }
-}
-
-#[test]
-fn invalid_selection_cannot_replace_locked_save_retry_state() {
-    let mut state = AppState::default();
-    let path = PathBuf::from("/tmp/retry-after-selection.kdbx");
-    fresh_open(&mut state, path.clone(), "pw");
-    let session_id = state.active_vault_session_id.expect("session id");
-    state.mark_vault_session_unpersisted(session_id);
-    state.set_save_status_for_session(&path, session_id, SaveStatus::Failed("disk full".into()));
-    state.lock_requested_after_save = true;
-    state.quarantine_sessions_for_deferred_lock();
-
-    state.record_vault_selection_failure(
-        Some(PathBuf::from("/tmp/not-a-vault.txt")),
-        "Selected file is not a .kdbx database.".into(),
-    );
-
-    assert!(matches!(state.vault, VaultStatus::LockedPendingSave));
-    assert!(state.lock_requested_after_save);
-    assert!(state.save_session_is_retained(&path, session_id));
-    assert!(state.save_payload_for_session(&path, session_id).is_some());
-    assert_eq!(
-        state.take_pending_notice().as_deref(),
-        Some("Selected file is not a .kdbx database.")
-    );
 }
 
 #[test]

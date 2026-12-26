@@ -74,7 +74,6 @@ const OLD_WINDOW: &[&str] = &[
     "src/app/state/merge_save.rs",
     "src/app/state/save.rs",
     "src/app/state/sync.rs",
-    "src/ui/legacy/shell/inputs.rs",
 ];
 
 /// Which characters of `source` nobody reads: attributes, tests, what `Debug`

@@ -346,10 +346,6 @@ pub struct AppState {
     /// boundary.
     auto_type_cancellation: CancellationToken,
     overlay: Overlay,
-    /// Last file-picker validation error. Kept separate from `VaultStatus` so
-    /// a bad selection can never replace an unlocked document and discard its
-    /// in-memory state.
-    vault_selection_error: Option<String>,
     notices: notices::Notices,
     /// Background-save lifecycle of the open vault. Drives the status indicator
     /// and gates retry / explicit-save UX.
@@ -738,7 +734,6 @@ impl Default for AppState {
             active_vault_session_id: None,
             auto_type_cancellation: CancellationToken::new(),
             overlay: Overlay::default(),
-            vault_selection_error: None,
             notices: notices::Notices::default(),
             save_status: SaveStatus::default(),
             sync: None,
@@ -1007,10 +1002,6 @@ pub enum VaultStatus {
     /// User access is already revoked, but one or more decrypted documents are
     /// retained privately until their latest local state is durable.
     LockedPendingSave,
-    Error {
-        message: String,
-        path: Option<PathBuf>,
-    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -186,10 +186,7 @@ impl AppState {
     /// on a share that no longer answers, and the frame that takes its
     /// contents off the screen must not wait for that.
     pub(crate) fn ask_again_after_lock(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        debug_assert!(matches!(
-            self.vault,
-            VaultStatus::Empty | VaultStatus::Error { .. }
-        ));
+        debug_assert!(matches!(self.vault, VaultStatus::Empty));
         self.wait_for_password(path, None, cx);
         // Before anything reads the new request.
         self.require_biometric_confirmation();
@@ -202,7 +199,6 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.rotate_auto_type_context();
-        self.vault_selection_error = None;
         self.vault_is_shown(&path);
         self.clear_pending_sync_unless(&path);
         // Already looking at an unlocked vault? Park it so the user can
@@ -235,7 +231,6 @@ impl AppState {
     /// the caller hasn't told us they wanted to do anything, so we don't
     /// disturb selection / search state.
     pub fn switch_to_unlocked(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
-        self.vault_selection_error = None;
         if let VaultStatus::Open { path: active, .. } = &self.vault
             && active.as_path() == path
         {
