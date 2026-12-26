@@ -26,6 +26,7 @@ use crate::{
     domain::{CustomField, VaultEntry, VaultGroup},
     keepass::{
         DecodedDatabase, EntryDraft, KeePassRepository, VaultDocument,
+        merge::has_something_new_for,
         repository::{open_error_text, parse_database_bytes},
     },
 };
@@ -1050,7 +1051,6 @@ fn execute_sync(
     let report = crate::keepass::merge::compare(document.database(), &remote, &known);
     let plan = sync_plan::Plan::of(&report, args.ask_all);
     let plan_token = sync_plan_token(&local_bytes, &remote_etag, &report, args.ask_all);
-    let needs_upload = report.has_local_contribution();
     let remote_changes = report.remote_only.len()
         + report
             .auto_resolved
@@ -1059,11 +1059,16 @@ fn execute_sync(
             .count();
     if !args.commit {
         let undecided = plan.is_undecided();
+        let would_upload = plan.has_questions() || {
+            let answers = crate::keepass::merge::Answers::default();
+            crate::keepass::merge::apply(document.database(), &remote, &answers, &report)
+                .is_ok_and(|merged| has_something_new_for(&merged, &remote))
+        };
         return Ok(json!({
             "status":if undecided {"conflict"} else {"ready"},
             "committed":false,
             "plan_token":plan_token,
-            "would_upload":needs_upload || plan.has_questions(),
+            "would_upload":would_upload,
             "remote_changes":remote_changes,
             "conflicts":plan.conflicts(),
             "group_conflicts":plan.group_conflicts(),
@@ -1094,6 +1099,9 @@ fn execute_sync(
     // over two in-memory databases, next to nothing beside the KDF this
     // command has already paid for.
     let needs_local_save = &merged != document.database();
+    // For the same reason. The report knows nothing of a change here that has
+    // lost by its time: it is an earlier version now, and nobody else has it.
+    let resolved_upload = plan.has_questions() || has_something_new_for(&merged, &remote);
     let upload_bytes = if needs_local_save {
         let receipt = document
             .save_payload_for_database(merged.clone())
@@ -1118,7 +1126,6 @@ fn execute_sync(
     let at = document.time_of_file(&file).map(|at| at.min(looked));
     config.last_exchange = crate::sync::config::LastExchange::at(at);
     config.uploaded_local_revision = Some(file);
-    let resolved_upload = needs_upload || plan.has_questions();
     // Nothing left to send to a relationship that has ended. Asked here so a
     // binding the user disconnected while the merge ran costs no transfer,
     // and asked again below, because only the second answer is adjacent to

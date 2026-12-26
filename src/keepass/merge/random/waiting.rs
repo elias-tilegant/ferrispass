@@ -30,10 +30,12 @@ enum Equal {
 /// The stories of the usual run.
 const USUAL: u64 = 160;
 /// How often each comes up in the usual run, and in the first 14,000 stories.
+/// The first two were 668 and 113 while a version that somebody took stood in
+/// the list where the answer is, if it is gone itself.
 const EQUAL: [(Equal, usize, usize); 3] = [
-    (Equal::TookEachOther, 10, 668),
-    (Equal::IsKept, 2, 113),
-    (Equal::IsInTheTrash, 1, 353),
+    (Equal::TookEachOther, 10, 675),
+    (Equal::IsKept, 2, 116),
+    (Equal::IsInTheTrash, 1, 352),
 ];
 static CASES: [Mutex<BTreeSet<u64>>; 3] = [const { Mutex::new(BTreeSet::new()) }; 3];
 /// How many answers have waited, how often one was looked at, and how often

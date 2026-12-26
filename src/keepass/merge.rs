@@ -560,6 +560,17 @@ fn side_by_side(local: &Database, remote: &Database, known: &Known) -> ConflictR
     }
 }
 
+/// Whether `merged`, which `remote` is already in, holds anything `remote` does
+/// not.
+///
+/// [`ConflictReport::has_local_contribution`] is about the copy from before the
+/// merge. It has to say yes to a folder that was renamed there, because it cannot
+/// tell from the name who has the new one. After the merge both have it.
+pub fn has_something_new_for(merged: &Database, remote: &Database) -> bool {
+    let left = compare(merged, remote, &Known::default());
+    left.has_local_contribution() || !left.questions().is_empty()
+}
+
 /// The database's own settings when the two copies disagree and no change
 /// time can rank them.
 ///
