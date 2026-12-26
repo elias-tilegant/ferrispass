@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use gpui::{
     App, Bounds, Canvas, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Path, PathBuilder, Pixels, RenderOnce, Role, SharedString, Stateful,
+    ParentElement as _, Path, PathBuilder, Pixels, Point, RenderOnce, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, canvas, div, point, px,
 };
 use zeroize::Zeroizing;
@@ -195,6 +195,33 @@ fn shown_code(code: &str, masked: bool) -> SharedString {
     }
 }
 
+/// How much of the code's time is left, from 0 to 1.
+fn share_left(remaining: Duration, period: Duration) -> f32 {
+    if period.is_zero() {
+        return 0.;
+    }
+    (remaining.as_secs_f32() / period.as_secs_f32()).clamp(0., 1.)
+}
+
+/// The arcs that draw `share` of the ring, from where to where, in turns
+/// clockwise from the top. None is longer than half a turn: one arc cannot
+/// close a circle.
+fn arcs(share: f32) -> Vec<(f32, f32)> {
+    [(0., share.min(0.5)), (0.5, share.min(1.))]
+        .into_iter()
+        .filter(|(from, to)| from < to)
+        .collect()
+}
+
+/// The point `turn` of a full turn clockwise from the top of a circle.
+fn on_circle(center: Point<Pixels>, radius: Pixels, turn: f32) -> Point<Pixels> {
+    let angle = turn * TAU;
+    point(
+        center.x + radius * angle.sin(),
+        center.y - radius * angle.cos(),
+    )
+}
+
 /// The paths of the ring in `bounds`, with their colors: the track, a full
 /// circle in `otp_track`, and over it the time left, clockwise from the top,
 /// in `otp_ring`, or in `otp_ring_warn` in the last five seconds. Both are
@@ -209,45 +236,28 @@ fn ring_paths(
     let side = bounds.size.width.min(bounds.size.height);
     let radius = (side - stroke) / 2.;
     let center = bounds.center();
-    // The point `turn` of a full turn clockwise from the top.
-    let at = |turn: f32| {
-        let angle = turn * TAU;
-        point(
-            center.x + radius * angle.sin(),
-            center.y - radius * angle.cos(),
-        )
-    };
-    let arc = |turn: f32| -> Option<Path> {
-        if turn <= 0. {
-            return None;
-        }
-        let radii = point(radius, radius);
+    let at = |turn: f32| on_circle(center, radius, turn);
+    let stroke_of = |share: f32| -> Option<Path> {
+        let arcs = arcs(share);
         let mut path = PathBuilder::stroke(stroke);
-        path.move_to(at(0.));
-        if turn >= 1. {
-            // One arc cannot close a circle; two halves do.
-            path.arc_to(radii, px(0.), false, true, at(0.5));
-            path.arc_to(radii, px(0.), false, true, at(0.));
-        } else {
-            path.arc_to(radii, px(0.), turn > 0.5, true, at(turn));
+        path.move_to(at(arcs.first()?.0));
+        for (_, to) in arcs {
+            // The short way round, clockwise.
+            path.arc_to(point(radius, radius), px(0.), false, true, at(to));
         }
         path.build().ok()
-    };
-    let left = if period.is_zero() {
-        0.
-    } else {
-        (remaining.as_secs_f32() / period.as_secs_f32()).clamp(0., 1.)
     };
     let running = if in_last_seconds(remaining) {
         colors.otp_ring_warn.hsla
     } else {
         colors.otp_ring.hsla
     };
-    let mut paths: Vec<(Path, Hsla)> = arc(1.)
+    let mut paths: Vec<(Path, Hsla)> = stroke_of(1.)
         .map(|track| (track, colors.otp_track.hsla))
         .into_iter()
         .collect();
-    paths.extend(arc(left).map(|time| (time, running)));
+    let left = share_left(remaining, period);
+    paths.extend(stroke_of(left).map(|time| (time, running)));
     paths
 }
 
@@ -459,12 +469,38 @@ mod tests {
         );
     }
 
+    /// What is drawn begins at the top, ends where the time left ends, and has
+    /// no gap: each arc begins where the one before it ended.
+    #[test]
+    fn the_arcs_cover_the_time_that_is_left() {
+        let seconds = [(0, 0.), (1, 1. / 30.), (6, 0.2), (15, 0.5), (16, 16. / 30.)];
+        let whole = [(29, 29. / 30.), (30, 1.), (45, 1.)];
+        for (seconds, share) in seconds.into_iter().chain(whole) {
+            let left = share_left(Duration::from_secs(seconds), PERIOD);
+            assert!((left - share).abs() < 1e-6, "{seconds} s: {left}");
+            let mut end = 0.;
+            for (from, to) in arcs(left) {
+                assert_eq!(from, end, "{seconds} s: a gap");
+                // Two points have two arcs between them. The short one is
+                // drawn, and it is the right one up to half a turn.
+                assert!(from < to && to - from <= 0.5, "{seconds} s: {from} {to}");
+                end = to;
+            }
+            assert_eq!(end, left, "{seconds} s");
+        }
+        assert_eq!(share_left(PERIOD, Duration::ZERO), 0.);
+        // The four quarters of a circle, clockwise from the top.
+        let center = point(px(10.), px(20.));
+        let quarters = [(0., -5.), (5., 0.), (0., 5.), (-5., 0.), (0., -5.)];
+        for (index, (x, y)) in quarters.into_iter().enumerate() {
+            let off = on_circle(center, px(5.), index as f32 / 4.) - center;
+            let far = (f32::from(off.x) - x).hypot(f32::from(off.y) - y);
+            assert!(far < 1e-4, "quarter {index}: {off:?}");
+        }
+    }
+
     /// The time left runs in `otp_ring`, and in `otp_ring_warn` below five
-    /// seconds, over the track in `otp_track`. The test reads the paths the
-    /// canvas paints, as `ring_paths` builds them, since the test platform
-    /// keeps the paths of a frame to itself: every point of both lies on the
-    /// ring, the track goes all the way round, and the time left covers as
-    /// much of the turn as is left, clockwise from the top.
+    /// seconds, over the track in `otp_track`.
     #[gpui::test]
     fn the_ring_warns_below_five_seconds(cx: &mut TestAppContext) {
         let colors = &LIGHT;
@@ -480,8 +516,6 @@ mod tests {
             assert_eq!(paths.len(), 2, "{millis} ms: the track and the time left");
             assert_eq!(paths[0].1, colors.otp_track.hsla, "{millis} ms: the track");
             assert_eq!(paths[1].1, running, "{millis} ms: the time left");
-            // SPIKE: a path of GPUI 0.3 keeps its points to itself. Where the
-            // arcs run needs another test, on the turns `ring_paths` works out.
         }
         assert_eq!(
             ring_paths(bounds, Duration::ZERO, PERIOD, colors).len(),
