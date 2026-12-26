@@ -82,9 +82,10 @@ struct Display {
     counted: u64,
     /// When that one ends, or has ended.
     counts_until: Option<Instant>,
+    /// What a window that is still to come will say. It takes the words as it
+    /// is made, so these are the newest until then.
+    coming: Option<(Run, Said)>,
     shown: Option<Shown>,
-    /// Counts the displays that were taken away, there or still to come.
-    away: usize,
 }
 
 struct Shown {
@@ -153,8 +154,14 @@ fn counts(run: Run, ends: Instant, cancellation: &CancellationToken, cx: &mut Ap
         return true;
     }
     let said = Said::Starts(left.as_secs() + u64::from(left.subsec_nanos() > 0));
-    let shown = cx.global::<Display>().shown.as_ref();
-    match shown.map(|shown| shown.view.clone()) {
+    let display = cx.global_mut::<Display>();
+    if let Some((_, words)) = &mut display.coming {
+        // One more would call this one off, and a window that takes longer than
+        // a tick would never come.
+        *words = said;
+        return true;
+    }
+    match display.shown.as_ref().map(|shown| shown.view.clone()) {
         Some(view) => {
             let _ = view.update(cx, |view, cx| {
                 if view.said != said {
@@ -228,7 +235,7 @@ pub fn counts_down(cx: &App) -> bool {
 /// how it ended.
 pub(crate) fn put_away(cx: &mut App) {
     let display = cx.default_global::<Display>();
-    display.away += 1;
+    display.coming = None;
     if let Some(shown) = display.shown.take() {
         remove(shown.window, cx);
     }
@@ -277,47 +284,44 @@ pub fn window_options(cx: &App) -> WindowOptions {
 
 fn show(run: Run, said: Said, cx: &mut App) {
     put_away(cx);
-    let away = cx.global::<Display>().away;
-    let is_wanted = move |cx: &mut App| cx.global::<Display>().away == away;
+    cx.global_mut::<Display>().coming = Some((run, said));
     in_turn(cx, async move |cx| {
-        if !cx.update(is_wanted) {
+        // It was called off, or a window that was on its way took the words.
+        if cx.update(|cx| cx.global::<Display>().coming.is_none()) {
             return;
         }
         let title = tr!("hud.window");
         let named = title.clone();
-        let made = std::rc::Rc::new(std::cell::OnceCell::new());
-        let put = made.clone();
         let options = cx.update(|cx| window_options(cx));
         let opened = cx.open_window(options, move |window, cx| {
+            let Some((run, said)) = cx.global_mut::<Display>().coming.take() else {
+                // Called off just now. It goes again unseen, below.
+                let nothing = cx.new(|_| gpui::EmptyView);
+                return cx.new(|cx| Root::new(nothing, window, cx));
+            };
             floating::name(window, &named);
             // The first picture is the one that is measured.
             window.set_rem_size(px(cx.ds().text_size));
             let view = cx.new(|_| HudView::new(run, said));
-            let _ = put.set(view.downgrade());
+            cx.global_mut::<Display>().shown = Some(Shown {
+                window: window.window_handle(),
+                view: view.downgrade(),
+            });
             cx.new(|cx| Root::new(view, window, cx))
         });
-        let (Ok(window), Some(view)) = (opened.await, made.get().cloned()) else {
+        let Ok(window) = opened.await else {
             return;
         };
         let window = AnyWindowHandle::from(window);
-        if !cx.update(is_wanted) {
-            return cx.update(|cx| remove(window, cx));
-        }
-        cx.update(|cx| {
-            cx.global_mut::<Display>().shown = Some(Shown {
-                window,
-                view: view.clone(),
-            });
-        });
         // AppKit is asked while the app is free.
-        let takes = cx.update(|cx| {
+        let shown = cx.update(|cx| {
             let shown = cx.global::<Display>().shown.as_ref();
-            let there = shown.is_some_and(|shown| shown.window == window);
-            let view = view.upgrade().filter(|_| there)?;
-            Some(view.read(cx).takes.get())
+            let view = shown.filter(|shown| shown.window == window)?.view.clone();
+            let takes = view.upgrade()?.read(cx).takes.get();
+            Some((view, takes))
         });
-        let Some(takes) = takes else {
-            return;
+        let Some((view, takes)) = shown else {
+            return cx.update(|cx| remove(window, cx));
         };
         let takes = takes.map(|side| f64::from(f32::from(side).ceil()));
         let there = floating::show(&title, takes, f64::from(ABOVE));
