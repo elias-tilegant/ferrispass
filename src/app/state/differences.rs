@@ -24,8 +24,8 @@
 //!    are in the file. If the question about it goes in any other way, so does
 //!    the wish.
 //! 6. Questions, answers and the other copy go with the lock and with the
-//!    vault, and those about the cloud with the connection. Nothing of it is
-//!    written down.
+//!    vault, and those about the cloud with the connection. Written down is only
+//!    which entries the cloud is asked about, by their ids.
 //!
 //! Only the new main window has a place for this, and says so with
 //! [`AppState::ask_in_the_window`]. Without that a question opens the conflict
@@ -238,6 +238,11 @@ pub(super) struct Decisions {
     /// Another window has led to the questions about this vault.
     wanted: Option<VaultSessionId>,
     held: HashMap<VaultSessionId, Held>,
+    /// What was asked and answered about the copy in the cloud (`true`) or
+    /// about the file, and is not in the vault. Nothing shows it now: a merge
+    /// may settle it and be given up again, or somebody is asked about the
+    /// other of the two first. The next comparison goes on from there.
+    still_known: HashMap<(VaultSessionId, bool), Asked>,
     settled: HashMap<VaultSessionId, Vec<Thing>>,
     /// The wishes whose time has come.
     ready: HashMap<VaultSessionId, (Thing, Then)>,
@@ -264,6 +269,7 @@ impl Decisions {
     pub(super) fn forget(&mut self) {
         self.wanted = None;
         self.held.clear();
+        self.still_known.clear();
         self.settled.clear();
         self.ready.clear();
         self.next_stamp();
@@ -272,6 +278,7 @@ impl Decisions {
     pub(super) fn forget_vault(&mut self, vault: VaultSessionId) {
         self.wanted.take_if(|wanted| *wanted == vault);
         self.held.remove(&vault);
+        self.still_known.retain(|(it, _), _| *it != vault);
         self.settled.remove(&vault);
         self.ready.remove(&vault);
     }
@@ -289,19 +296,27 @@ impl Decisions {
         (is_open && held.theirs.is_cloud() == is_cloud).then_some(held)
     }
 
+    /// What was asked about that copy and answered so far, also if a merge
+    /// settles it by now. None of it is in the vault yet.
+    fn asked_about(&self, vault: VaultSessionId, is_cloud: bool) -> Option<&Asked> {
+        if let Some(held) = self.waits_for(vault, is_cloud) {
+            return Some(&held.asked);
+        }
+        self.still_known.get(&(vault, is_cloud))
+    }
+
     /// The file has this state of the vault for good. If the answers are part
-    /// of it, everything is decided, and this returns `true`.
-    fn is_in_the_file(&mut self, vault: VaultSessionId, state: u64) -> bool {
-        let way = self.held.get(&vault).map(|held| held.way);
-        if !matches!(way, Some(Way::InTheVault(answered)) if answered <= state) {
-            return false;
+    /// of it, everything is decided, and this gives back what it was about.
+    fn is_in_the_file(&mut self, vault: VaultSessionId, state: u64) -> Option<Rc<Theirs>> {
+        let way = self.held.get(&vault)?.way;
+        if !matches!(way, Way::InTheVault(answered) if answered <= state) {
+            return None;
         }
-        if let Some(held) = self.held.remove(&vault) {
-            let things = held.asked.places.into_keys();
-            self.settled.entry(vault).or_default().extend(things);
-            self.ready.extend(held.wish.map(|wish| (vault, wish)));
-        }
-        true
+        let held = self.held.remove(&vault)?;
+        let things = held.asked.places.into_keys();
+        self.settled.entry(vault).or_default().extend(things);
+        self.ready.extend(held.wish.map(|wish| (vault, wish)));
+        Some(held.theirs)
     }
 }
 
@@ -580,7 +595,8 @@ impl AppState {
         }
     }
 
-    /// One more try for answers that did not get into the file.
+    /// One more try for answers that did not get into the file. If they are
+    /// there by now, another save would only take its time and be sent.
     pub fn retry_differences(&mut self, vault: OpenVaultId, cx: &mut Context<Self>) {
         let held = self.decisions.held.get(&vault.0);
         let waits = held.is_some_and(|held| matches!(held.way, Way::InTheVault(_)));
@@ -657,7 +673,10 @@ impl AppState {
             return false;
         };
         let theirs = Rc::clone(&held.theirs);
-        let known = held.asked.known_next();
+        let known = match theirs.is_cloud() {
+            true => self.known_about_the_cloud(&target, vault),
+            false => self.known_about_the_file(vault),
+        };
         let report = compare(document.database(), theirs.database(), &known);
         let asked = Asked::new(report, known, document.generation());
         self.hold(vault, theirs, asked, cx);
@@ -722,18 +741,54 @@ impl AppState {
         Ok(())
     }
 
+    /// Before a sync asks for the copy in the cloud, or sends the vault and may
+    /// get it back.
+    pub(super) fn looks_at_the_copy(&mut self, target: &Path, vault: VaultSessionId) {
+        let is_alone = !self.syncs_in_flight.contains_key(target)
+            && !self.auto_sync_in_flight.contains(target);
+        if let Some(document) = self.document_mut_for_session(target, vault) {
+            document.looks_at_the_copy(is_alone);
+        }
+    }
+
     /// What is known about a vault and its copy in the cloud, beyond what the
-    /// two say.
-    pub(super) fn known_about_the_cloud(&self, vault: VaultSessionId) -> Known {
-        let held = self.decisions.waits_for(vault, true);
-        held.map(|held| held.asked.known_next()).unwrap_or_default()
+    /// two say: when they were last the same, and what is asked by now.
+    pub(super) fn known_about_the_cloud(&self, target: &Path, vault: VaultSessionId) -> Known {
+        let document = self.document_for_session(target, vault);
+        let Some((document, binding)) = document.zip(self.sync_binding_for(target)) else {
+            return Known::default();
+        };
+        let known = document.known_since(
+            binding.config.uploaded_local_revision.as_deref(),
+            binding.config.last_exchange.time(),
+            &binding.config.last_exchange.in_question,
+        );
+        let Some(asked) = self.decisions.asked_about(vault, true) else {
+            return known;
+        };
+        let mut next = asked.known_next();
+        next.together = known.together;
+        next
+    }
+
+    /// Writes down what is open, for the next time FerrisPass runs. An answer
+    /// closes it only once the file has it.
+    pub(super) fn note_what_is_open(&mut self, target: &Path, session: SyncSession) {
+        let asked = self.decisions.asked_about(session.vault, true);
+        let open = asked.map(|asked| asked.known_next().in_writing());
+        let open = open.unwrap_or_default();
+        self.with_sync_binding_mut_for_session(target, session, |binding| {
+            binding.config.last_exchange.in_question = open;
+            // Best effort: without it more is settled by its time.
+            let _ = crate::sync::config::note_what_is_open(&binding.config);
+        });
     }
 
     /// The same for its file. When both were last the same nobody can say:
     /// another program has written it.
     pub(super) fn known_about_the_file(&self, vault: VaultSessionId) -> Known {
-        let held = self.decisions.waits_for(vault, false);
-        held.map(|held| held.asked.known_next()).unwrap_or_default()
+        let asked = self.decisions.asked_about(vault, false);
+        asked.map(Asked::known_next).unwrap_or_default()
     }
 
     /// Whether the cloud has to wait: somebody is asked about the file, or the
@@ -810,8 +865,9 @@ impl AppState {
     /// is still asked has its answer already, that was the last question.
     ///
     /// Nothing is taken over from questions about the other copy, also if both
-    /// hold the same. And whoever wanted to edit an entry has been interrupted:
-    /// the editor would open in the middle of the new question.
+    /// hold the same. Those come back after these, with what was answered. And
+    /// whoever wanted to edit an entry has been interrupted: the editor would
+    /// open in the middle of the new question.
     fn hold(
         &mut self,
         vault: VaultSessionId,
@@ -821,8 +877,18 @@ impl AppState {
     ) {
         let (mut stamp, mut wish) = (None, None);
         self.decisions.ready.remove(&vault);
-        let before = self.decisions.held.remove(&vault);
-        if let Some(before) = before.filter(|it| it.theirs.is_cloud() == theirs.is_cloud()) {
+        let is_cloud = theirs.is_cloud();
+        if let Some(before) = self.decisions.still_known.remove(&(vault, is_cloud)) {
+            asked.follow(&before, false);
+        }
+        let mut before = self.decisions.held.remove(&vault);
+        if let Some(other) = before.take_if(|it| it.theirs.is_cloud() != is_cloud)
+            && other.way == Way::Asking
+        {
+            let place = (vault, !is_cloud);
+            self.decisions.still_known.insert(place, other.asked);
+        }
+        if let Some(before) = before {
             asked.follow(&before.asked, before.way != Way::Asking);
             let is_like = before.way == Way::Asking && asked.is_like(&before.asked);
             stamp = is_like.then_some(before.stamp);
@@ -838,6 +904,10 @@ impl AppState {
             cx.notify();
         }
         let is_answered = asked.open() == 0;
+        let session = match &*theirs {
+            Theirs::Cloud { session, .. } => Some(*session),
+            Theirs::File(_) => None,
+        };
         let held = Held {
             theirs,
             asked,
@@ -846,25 +916,54 @@ impl AppState {
             wish,
         };
         self.decisions.held.insert(vault, held);
+        if let Some((target, session)) = self.path_for_vault_session(vault).zip(session) {
+            self.note_what_is_open(&target, session);
+        }
         if is_answered {
             self.save_the_answers(vault, cx);
         }
     }
 
     /// What was asked about the copy in the cloud, or about the file, has gone
-    /// without an answer: both have the same, a merge settles it, or something
-    /// lies there that can't be opened or merged. What somebody wanted to do
-    /// goes with it.
+    /// without an answer: both have the same, or something lies there that
+    /// can't be opened or merged. What somebody wanted to do goes with it.
     pub(super) fn nobody_asks(
         &mut self,
         vault: VaultSessionId,
         about_the_cloud: bool,
         cx: &mut Context<Self>,
     ) {
+        self.decisions.still_known.remove(&(vault, about_the_cloud));
         if self.decisions.waits_for(vault, about_the_cloud).is_some() {
             self.decisions.held.remove(&vault);
             cx.notify();
         }
+    }
+
+    /// The same because a merge settles it, which is on its way into the file.
+    pub(super) fn a_merge_settles_it(
+        &mut self,
+        vault: VaultSessionId,
+        about_the_cloud: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.decisions.waits_for(vault, about_the_cloud).is_none() {
+            return;
+        }
+        if let Some(held) = self.decisions.held.remove(&vault) {
+            let place = (vault, about_the_cloud);
+            self.decisions.still_known.insert(place, held.asked);
+            cx.notify();
+        }
+    }
+
+    /// The vault has that merge now, and with it whatever has settled them.
+    pub(super) fn the_merge_is_in_the_vault(
+        &mut self,
+        vault: VaultSessionId,
+        about_the_cloud: bool,
+    ) {
+        self.decisions.still_known.remove(&(vault, about_the_cloud));
     }
 
     /// The vault has no copy in the cloud any more, so nothing of that one may
@@ -874,15 +973,22 @@ impl AppState {
         if held.is_some_and(|held| held.theirs.is_cloud()) {
             self.decisions.held.remove(&vault);
         }
+        self.decisions.still_known.remove(&(vault, true));
     }
 
     /// Whatever the file of this vault has now, it has for good. Returns
     /// whether the answers have got there with it.
     pub(super) fn answers_are_saved(&mut self, vault: VaultSessionId) -> bool {
-        let target = self.path_for_vault_session(vault);
-        let document = target.and_then(|target| self.document_for_session(&target, vault));
+        let Some(target) = self.path_for_vault_session(vault) else {
+            return false;
+        };
+        let document = self.document_for_session(&target, vault);
         let state = document.map(VaultDocument::state_in_file);
-        state.is_some_and(|state| self.decisions.is_in_the_file(vault, state))
+        let theirs = state.and_then(|state| self.decisions.is_in_the_file(vault, state));
+        if let Some(Theirs::Cloud { session, .. }) = theirs.as_deref() {
+            self.note_what_is_open(&target, *session);
+        }
+        theirs.is_some()
     }
 }
 

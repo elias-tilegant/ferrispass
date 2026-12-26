@@ -5,6 +5,7 @@
 use super::answered::seconds;
 use super::common::told;
 use super::*;
+use crate::keepass::document::BroughtBack;
 
 /// "ours" at 5, "theirs" at 6.
 pub(super) fn two_passwords(limit: Option<isize>) -> (Database, Database, EntryId) {
@@ -452,6 +453,39 @@ fn an_answer_stands_with_the_entry_and_in_none_of_its_versions() {
     let seconds = |minute| at(minute).and_utc().timestamp();
     let text = format!("took {} against {}", seconds(5), seconds(6));
     assert!(told.contains(&text), "{told}");
+}
+
+/// It stays as well if somebody brings back one of the versions it was about,
+/// or the one before both. Both devices get what has come back, and nobody is
+/// asked again.
+#[test]
+fn an_answer_stays_if_an_earlier_version_comes_back() {
+    let (ours, theirs, id) = two_passwords(None);
+    let decided = answered_at(20, &ours, &theirs, Side::Local);
+    let markers = |db: &Database| {
+        let entry = db.entry(id).expect("it");
+        let mut keys: Vec<String> = entry.custom_data.keys().cloned().collect();
+        keys.retain(|key| key.starts_with("FerrisPass.Answer."));
+        keys
+    };
+    let password = |db: &Database| value(db, id, fields::PASSWORD);
+    let mut seen = Vec::new();
+    for number in [0, 1] {
+        let snapshot = VaultSnapshot::new(VaultGroup::default());
+        let mut document = VaultDocument::new(decided.clone(), snapshot, "pw".into(), None);
+        let list = document.versions(&id.to_string(), 2).expect("the versions");
+        let came = document.bring_back(&id.to_string(), number, list.seen, false);
+        assert_eq!(came.expect("the version"), BroughtBack::Done);
+        let back = document.database();
+        assert_eq!(markers(back), markers(&decided));
+        assert_eq!(markers(back).len(), 1);
+        for other in [&ours, &theirs] {
+            let merged = without_a_word(other, back, id);
+            assert_eq!(password(&merged), password(back));
+        }
+        seen.push(password(back));
+    }
+    assert_eq!(seen, ["theirs", "first"]);
 }
 
 /// Two folders. The answer holds against any clock and is asked about again only

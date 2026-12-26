@@ -63,6 +63,7 @@ mod random;
 mod rows;
 #[cfg(test)]
 mod rules;
+mod trial;
 mod waiting;
 pub mod words;
 
@@ -264,7 +265,9 @@ impl Resolutions {
                 Thing::Folder(id) => self.groups.get(&id.to_string()).copied(),
                 Thing::Setting(_) => self.metadata,
             };
-            if let Some(side) = question.who_has_it().or_else(picked) {
+            if let Some(side) = question.who_has_it() {
+                answers.settle(question.thing.clone(), side);
+            } else if let Some(side) = picked() {
                 answers.give(question.thing.clone(), side);
             }
         }
@@ -442,7 +445,7 @@ pub fn compare(local: &Database, remote: &Database, known: &Known) -> ConflictRe
     if known.waiting.is_empty() {
         return report;
     }
-    waiting::hold_the_answers([local, remote], known, report)
+    waiting::hold_the_answers([local, remote], known, report, trial::copies)
 }
 
 fn side_by_side(local: &Database, remote: &Database, known: &Known) -> ConflictReport {
@@ -555,6 +558,17 @@ fn side_by_side(local: &Database, remote: &Database, known: &Known) -> ConflictR
         questions,
         plan,
     }
+}
+
+/// Whether `merged`, which `remote` is already in, holds anything `remote` does
+/// not.
+///
+/// [`ConflictReport::has_local_contribution`] is about the copy from before the
+/// merge. It has to say yes to a folder that was renamed there, because it cannot
+/// tell from the name who has the new one. After the merge both have it.
+pub fn has_something_new_for(merged: &Database, remote: &Database) -> bool {
+    let left = compare(merged, remote, &Known::default());
+    left.has_local_contribution() || !left.questions().is_empty()
 }
 
 /// The database's own settings when the two copies disagree and no change
@@ -1368,10 +1382,14 @@ fn history_divergence(local: &Database, remote: &Database) -> HistoryDivergence 
     let (local_cap, remote_cap) = (limits(local), limits(remote));
     let mut divergence = HistoryDivergence::default();
     let (mut our_contents, mut their_contents) = (Contents::default(), Contents::default());
+    let mut same = history::SameNumbers::default();
     for local_entry in local.iter_all_entries() {
         let Some(remote_entry) = remote.entry(local_entry.id()) else {
             continue;
         };
+        if same.are_equal(&local_entry, &remote_entry) {
+            continue;
+        }
         let local_versions = history_versions(&local_entry, &mut our_contents);
         let remote_versions = history_versions(&remote_entry, &mut their_contents);
         divergence.local_ahead |=
@@ -9704,6 +9722,8 @@ mod tests {
         ours.entry_mut(id).expect("entry").set_icon_none();
         let mut theirs = ours.clone();
         theirs.custom_icon_mut(picture).expect("picture").data = vec![2];
+        let report = diff(&ours, &theirs);
+        assert!(report.local_history_ahead && report.remote_history_ahead);
         let mut seen = Vec::new();
         for (local, remote) in [(&ours, &theirs), (&theirs, &ours)] {
             let merged = merged_with(local, remote, Side::Local);

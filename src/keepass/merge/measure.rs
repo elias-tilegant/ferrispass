@@ -9,6 +9,8 @@ use keepass::db::{
     CustomDataItem, CustomDataValue, Database, Entry, EntryId, History, Times, Value, fields,
 };
 
+use crate::keepass::history;
+
 use super::{Answers, Known, Resolutions, Side, apply, apply_picks, compare, diff};
 
 const ENTRIES: usize = 5_000;
@@ -51,6 +53,8 @@ fn vault(start: NaiveDateTime) -> (Database, Vec<EntryId>) {
         }
         ids.push(entry.id());
     }
+    // As a file is read.
+    history::put_in_order(&mut db);
     (db, ids)
 }
 
@@ -105,8 +109,8 @@ fn a_large_vault_is_merged() {
     }
 }
 
-/// Comparing it while an answer waits puts the two copies together each time,
-/// and twice if somebody has decided something else meanwhile.
+/// Comparing it while an answer waits puts a part of the two copies together
+/// each time, and twice if somebody has decided something else meanwhile.
 #[test]
 #[ignore = "a measurement, for a release build"]
 fn a_large_vault_is_compared_while_an_answer_waits() {

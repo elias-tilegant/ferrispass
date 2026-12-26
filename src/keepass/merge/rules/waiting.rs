@@ -112,6 +112,31 @@ fn another_answer_does_not_go_over_one_that_waits() {
     }
 }
 
+/// The same with a picture and an attachment. Both have a number that says
+/// something in one vault only.
+#[test]
+fn a_picture_and_an_attachment_somebody_has_taken_are_not_replaced() {
+    let (mut base, id) = vault();
+    let another = Value::unprotected(vec![0]);
+    base.root_mut()
+        .add_entry()
+        .add_attachment("other.pem", another);
+    let [ours, theirs] = [1, 2].map(|content| {
+        let mut db = base.clone();
+        let mut entry = db.entry_mut(id).expect("the entry");
+        entry.set_icon_custom_new(vec![content]);
+        entry.add_attachment("key.pem", Value::unprotected(vec![content]));
+        entry.times.last_modification = Some(at(5));
+        db
+    });
+    let thing = Thing::Entry(id.uuid());
+    let waiting = Waiting::answer(&ours, &theirs, &thing, Side::Local);
+    let there = answered_at(30, &theirs, &ours, Side::Local);
+    let report = compare(&ours, &there, &waiting.known);
+    let question = about(&report, &thing).expect("the question");
+    assert_eq!(whats(&question), [What::Attachments, What::Icon]);
+}
+
 /// A Mac that asks nobody has put the two together by the time. Nothing has
 /// changed since the answer, so that one counts.
 #[test]
@@ -623,6 +648,34 @@ fn what_was_to_go_does_not_stay_for_its_new_name() {
     assert!(question.deleted.is_some());
 }
 
+/// Somebody lets a folder go that was moved here. It was in the trash since, and
+/// came out again. There it was deleted once more by somebody who knew all of
+/// that. Only an entry that was added here after it would keep the folder.
+#[test]
+fn what_was_to_go_does_not_stay_for_a_new_entry() {
+    let (mut base, _) = vault();
+    let home = new_folder(&mut base, "Home");
+    let (work, bin) = (folder(&base, "Work"), trash(&base));
+    let thing = Thing::Folder(work.uuid());
+    let (mut here, mut gone) = (base.clone(), base);
+    relocate_folder(&mut here, work, 5, home);
+    delete_folder_for_good(&mut gone, work, 8);
+    let mut waiting = Waiting::answer(&here, &gone, &thing, Side::Remote);
+    relocate_folder(&mut here, work, 10, bin);
+    waiting.look(&here, &gone, None);
+    relocate_folder(&mut here, work, 20, home);
+    let mut there = here.clone();
+    delete_folder_for_good(&mut there, work, 30);
+    assert!(waiting.again(&here, &there).is_none(), "it goes");
+
+    let mut folder = here.group_mut(work).expect("the folder");
+    let mut new = folder.add_entry();
+    new.times.last_modification = Some(at(35));
+    new.times.location_changed = Some(at(35));
+    assert!(!is_asked(&here, &there, &thing));
+    assert!(waiting.again(&here, &there).is_some());
+}
+
 /// The copy that has deleted it does not say so any more. Then it would simply
 /// come back.
 #[test]
@@ -736,6 +789,74 @@ fn what_was_moved_into_a_folder_that_can_go_is_asked_about() {
         assert_eq!(report.questions().len(), asked.len());
         assert!(asked.iter().all(|one| about(&report, one).is_some()));
     }
+}
+
+/// Somebody keeps an entry. There it is in another folder by now, and that one
+/// was moved on both sides in one second: there into the trash, or here into a
+/// folder that can go. Whoever is asked about a folder sees that, but not that
+/// the entry is in it.
+#[test]
+fn what_is_in_a_folder_that_is_asked_about_is_asked_about_too() {
+    let (mut base, id) = vault();
+    let [home, office] = ["Home", "Office"].map(|name| new_folder(&mut base, name));
+    let (work, bin) = (folder(&base, "Work"), trash(&base));
+    let thing = Thing::Entry(id.uuid());
+    let (mut ours, mut gone) = (base.clone(), base);
+    set(&mut ours, id, 5, fields::PASSWORD, "ours");
+    delete_for_good(&mut gone, id, 8);
+    let waiting = Waiting::answer(&ours, &gone, &thing, Side::Local);
+    for is_in_trash in [true, false] {
+        let (mut here, mut there) = (ours.clone(), ours.clone());
+        relocate_folder(&mut here, home, 20, office);
+        relocate_folder(&mut there, home, 20, if is_in_trash { bin } else { work });
+        relocate(&mut there, id, 30, home);
+        let mut asked = vec![home];
+        if !is_in_trash {
+            delete_folder_for_good(&mut there, office, 10);
+            relocate_folder(&mut here, office, 25, work);
+            asked.push(office);
+        }
+        let asked = asked.iter().map(|id| Thing::Folder(id.uuid()));
+        let asked: Vec<Thing> = asked.collect();
+        let before = compare(&here, &there, &Known::default());
+        assert_eq!(before.questions().len(), asked.len());
+
+        let report = compare(&here, &there, &waiting.known);
+        assert!(asked.iter().all(|one| about(&report, one).is_some()));
+        let question = about(&report, &thing).expect("the question");
+        assert_eq!(whats(&question), [What::Folder]);
+    }
+}
+
+/// Somebody keeps an entry, and it was moved on both sides in one second. Here
+/// it is in a new folder in one that can go. There it is in a folder that is
+/// going to be in the same new one, and only that has not been asked about.
+#[test]
+fn both_ways_to_a_folder_that_can_go_are_looked_at() {
+    let (mut base, id) = vault();
+    let [home, office] = ["Home", "Office"].map(|name| new_folder(&mut base, name));
+    let work = folder(&base, "Work");
+    let thing = Thing::Entry(id.uuid());
+    let (mut ours, mut gone) = (base.clone(), base);
+    set(&mut ours, id, 5, fields::PASSWORD, "ours");
+    delete_for_good(&mut gone, id, 8);
+    let waiting = Waiting::answer(&ours, &gone, &thing, Side::Local);
+    let (mut here, mut there) = (ours.clone(), ours);
+    delete_folder_for_good(&mut there, home, 10);
+    relocate(&mut there, id, 20, office);
+    let inner = new_folder(&mut here, "Inner");
+    relocate_folder(&mut here, inner, 15, home);
+    relocate(&mut here, id, 20, inner);
+    relocate_folder(&mut here, home, 25, work);
+    relocate_folder(&mut here, office, 30, inner);
+    let [home, office] = [home, office].map(|id| Thing::Folder(id.uuid()));
+    for thing in [&thing, &home] {
+        assert!(is_asked(&here, &there, thing));
+    }
+    assert!(!is_asked(&here, &there, &office));
+
+    let report = compare(&here, &there, &waiting.known);
+    assert!(about(&report, &office).is_some());
 }
 
 /// As long as the question is the same, it is asked because it is open and not

@@ -120,6 +120,7 @@ impl AppState {
             },
         };
         let local_path = target.to_path_buf();
+        self.looks_at_the_copy(target, session.vault);
         self.syncs_in_flight
             .insert(local_path.clone(), QueuedSync::new(session));
 
@@ -237,6 +238,9 @@ impl AppState {
         }
         let at = chrono::Local::now();
         self.nobody_asks(session.vault, true, cx);
+        // Also if the cloud has got back the very copy from before: then the
+        // settings do not say that this was another exchange.
+        self.note_what_is_open(target, session);
         self.apply_sync_status(target, SyncStatus::Synced { at, auto_merged }, cx);
         // Only the vault in front has one.
         if self.is_active_vault(target) && self.overlay == Overlay::Conflict {
@@ -340,6 +344,8 @@ impl AppState {
         // be jarring.
         let activity = self.sync_activity_for(target);
         let busy = activity == Some(SyncActivity::Busy);
+        // While somebody is asked about the file, what the cloud has would be
+        // fetched and decrypted only to wait for the answer.
         if busy
             || self.decides_before_the_cloud(session.vault)
             || matches!(
@@ -402,6 +408,7 @@ impl AppState {
             return;
         }
 
+        self.looks_at_the_copy(target, session.vault);
         self.auto_sync_in_flight.insert(target.to_path_buf());
         let task_config = config;
         let sign_ins = self.sign_ins;
@@ -560,6 +567,9 @@ impl AppState {
             return;
         };
         self.their_change_comes(target, cx);
+        if let Some(document) = self.document_mut_for_session(target, session.vault) {
+            document.has_the_copy(&remote_etag);
+        }
 
         let Some(keys) = self.keys_of_the_cloud_copy(target, session.vault) else {
             // Vault was locked between issuing the upload and the 412
@@ -649,7 +659,7 @@ impl AppState {
                 // It opened with a key this vault has given up. It has to get
                 // the new one, also if nothing else in it is missing.
                 let has_an_old_key = key > 0;
-                let known = self.known_about_the_cloud(session.vault);
+                let known = self.known_about_the_cloud(target, session.vault);
                 let report = crate::keepass::merge::compare(&local_db, &remote_db, &known);
                 if self.asks_in_the_window() && report.needs_the_window() {
                     let theirs = (remote_db, remote_etag);
@@ -701,7 +711,7 @@ impl AppState {
                             return;
                         }
                     };
-                    self.nobody_asks(session.vault, true, cx);
+                    self.a_merge_settles_it(session.vault, true, cx);
                     self.commit_merged_for(
                         target,
                         session,
@@ -899,7 +909,7 @@ impl AppState {
             // decodes them in the background and puts them in place.
             let icons = document.known_icons();
             let answers = state.picks.answers(&state.report);
-            let known = crate::keepass::merge::Known::default();
+            let known = self.known_about_the_cloud(&target, session.vault);
             let theirs = &state.remote_db;
             let answered = document.answered(merged.clone(), theirs, &answers, &known, icons);
             self.replace_database_for_session(&target, session.vault, answered, cx);
@@ -1000,6 +1010,7 @@ impl AppState {
         let merge = MergeSave {
             target: local_path.clone(),
             vault: session.vault,
+            with_the_cloud: true,
             base_generation,
             sync_after: true,
             // Nothing else brings the other side back before the next sync.
@@ -1126,6 +1137,9 @@ impl AppState {
                         }
                         MergeSaved::InTheFile { receipt, installed } => {
                             if installed {
+                                // Not only once the cloud has it, which can
+                                // take until FerrisPass runs again.
+                                state.note_what_is_open(&callback_path, session);
                                 state.append_sync_history_for(&callback_path, history_entries);
                             }
                             (installed, Some(receipt))
@@ -1226,6 +1240,7 @@ impl AppState {
                     return None;
                 }
                 let inputs = state.snapshot_sync_inputs(&callback_path)?;
+                state.looks_at_the_copy(&callback_path, session.vault);
                 state
                     .syncs_in_flight
                     .insert(callback_path.clone(), QueuedSync::new(session));
