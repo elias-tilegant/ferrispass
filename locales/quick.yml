@@ -223,6 +223,10 @@ quick:
     needs_main_window:
       en: You can unlock it in the main window.
       de: Entsperren kannst du im Hauptfenster.
+    # The same below `title_of_one`, which has named the main window.
+    unlock_there:
+      en: You can unlock it there.
+      de: Dort kannst du ihn entsperren.
     open_app:
       en: Open FerrisPass
       de: FerrisPass öffnen

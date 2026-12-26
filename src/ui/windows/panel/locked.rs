@@ -315,6 +315,8 @@ pub(super) fn sentence(look: &Look) -> SharedString {
             None if look.dots > 0 => tr!("quick.locked.search_waits"),
             None => tr!("quick.locked.typed_ahead"),
         },
+        // The title has named the main window then.
+        Kind::NeedsMainWindow if look.another_is_open => tr!("quick.locked.unlock_there"),
         Kind::NeedsMainWindow => tr!("quick.locked.needs_main_window"),
         Kind::NotSetUp => tr!("quick.locked.set_up_first"),
         Kind::FileMissing(_) => tr!("quick.locked.file_missing"),

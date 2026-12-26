@@ -1205,6 +1205,50 @@ fn the_title_is_about_one_vault_while_another_is_open(cx: &mut TestAppContext) {
     assert!(panel_is_open(cx));
 }
 
+/// "There" is the main window, so it stands below the title that names it and
+/// nowhere else. No page names it twice.
+#[test]
+fn there_is_said_below_the_main_window_only() {
+    let touch_id = |device_password| Kind::TouchId { device_password };
+    let kinds = [
+        touch_id(false),
+        touch_id(true),
+        Kind::NeedsMainWindow,
+        Kind::NotSetUp,
+        Kind::FileMissing(PathBuf::from("/Volumes/x/team-beratung.kdbx")),
+        Kind::Unlocking,
+    ];
+    let notices = [None, Some(Notice::Failed), Some(Notice::Expired)];
+    for (language, window) in [
+        (Language::English, "main window"),
+        (Language::German, "Hauptfenster"),
+    ] {
+        shown_in::with(language, || {
+            let mut there = 0;
+            for (at, kind) in kinds.iter().enumerate() {
+                for case in 0..24 {
+                    let look = Look {
+                        kind: kind.clone(),
+                        dots: 3 * (case & 1),
+                        asks: case & 2 != 0,
+                        reads: false,
+                        notice: notices[case / 8],
+                        hint: None,
+                        another_is_open: case & 4 != 0,
+                    };
+                    let said = described(&look);
+                    assert!(said.matches(window).count() <= 1, "{at}, {case}");
+                    if sentence(&look) == tr!("quick.locked.unlock_there") {
+                        assert_eq!(title(&look), tr!("quick.locked.title_of_one"));
+                        there += 1;
+                    }
+                }
+            }
+            assert_eq!(there, 12, "without Touch ID and with another one open");
+        });
+    }
+}
+
 /// Whether there is one vault or several, the page counts none. While all are
 /// locked it has the words of the lock screen.
 #[test]
@@ -1233,6 +1277,7 @@ fn the_locked_panel_does_not_count_the_vaults() {
                 tr!("quick.locked.unlocking"),
                 tr!("quick.locked.touch_id_reason"),
                 tr!("quick.locked.needs_main_window"),
+                tr!("quick.locked.unlock_there"),
                 tr!("quick.locked.file_missing"),
             ];
             for words in words {
