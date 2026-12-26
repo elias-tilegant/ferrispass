@@ -3,8 +3,8 @@
 
 use super::*;
 use crate::app::actions::{
-    CopyUrl, CopyUsernameFormerKey, DuplicateEntry, MainPrimary, MoveEntryToGroup, NewEntry,
-    PerformAutoTypeForSelected,
+    CopyUrl, CopyUsernameFormerKey, DuplicateEntry, EditEntry, MainPrimary, MoveEntryToGroup,
+    NewEntry, OpenWhatsNew, PerformAutoTypeForSelected,
 };
 use crate::autotype::typer::fake::take_typed;
 use crate::tp;
@@ -268,6 +268,25 @@ fn a_press_that_types_nothing_ends_the_countdown_before_it(cx: &mut TestAppConte
             }
         }
     }
+}
+
+/// The form and the page about a version have the place of the entry. What
+/// nobody sees is not typed, whoever asks for it.
+#[gpui::test]
+fn only_an_entry_on_the_screen_can_be_typed(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.pick(cx, "NHQ 100");
+    let types = |cx: &mut TestAppContext| {
+        let entry = app.view.read_with(cx, |view, _| view.entry_to_type());
+        entry.is_some()
+    };
+    assert!(types(cx));
+    app.dispatch(cx, &EditEntry);
+    assert!(app.is_editing(cx) && !types(cx));
+    app.leave_the_editor(cx);
+    assert!(types(cx));
+    app.dispatch(cx, &OpenWhatsNew);
+    assert!(!types(cx));
 }
 
 /// "FerrisPass starts typing in 3 seconds" stands where every answer does, and

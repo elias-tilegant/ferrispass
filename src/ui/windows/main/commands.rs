@@ -754,10 +754,12 @@ impl MainView {
         }
     }
 
-    /// The entry such a command is about.
+    /// The entry such a command is about. Behind the form or the page about a
+    /// version there is none.
     pub(crate) fn entry_to_type(&self) -> Option<String> {
         let page = self.vm.page().and_then(Page::entry)?;
-        (!page.in_trash).then(|| page.key.as_str().to_string())
+        let types = self.page_is_on_screen() && !page.in_trash;
+        types.then(|| page.key.as_str().to_string())
     }
 
     /// What a new entry begins with: what was searched for without a match,
