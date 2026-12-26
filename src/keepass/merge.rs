@@ -1370,10 +1370,14 @@ fn history_divergence(local: &Database, remote: &Database) -> HistoryDivergence 
     let (local_cap, remote_cap) = (limits(local), limits(remote));
     let mut divergence = HistoryDivergence::default();
     let (mut our_contents, mut their_contents) = (Contents::default(), Contents::default());
+    let mut same = history::SameNumbers::default();
     for local_entry in local.iter_all_entries() {
         let Some(remote_entry) = remote.entry(local_entry.id()) else {
             continue;
         };
+        if same.are_equal(&local_entry, &remote_entry) {
+            continue;
+        }
         let local_versions = history_versions(&local_entry, &mut our_contents);
         let remote_versions = history_versions(&remote_entry, &mut their_contents);
         divergence.local_ahead |=
@@ -9706,6 +9710,8 @@ mod tests {
         ours.entry_mut(id).expect("entry").set_icon_none();
         let mut theirs = ours.clone();
         theirs.custom_icon_mut(picture).expect("picture").data = vec![2];
+        let report = diff(&ours, &theirs);
+        assert!(report.local_history_ahead && report.remote_history_ahead);
         let mut seen = Vec::new();
         for (local, remote) in [(&ours, &theirs), (&theirs, &ours)] {
             let merged = merged_with(local, remote, Side::Local);
