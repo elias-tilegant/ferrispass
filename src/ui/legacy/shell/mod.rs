@@ -103,9 +103,16 @@ pub struct CustomFieldDraftInputs {
     _subscriptions: [Subscription; 2],
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Set by the tests that are still about the old window. The app does not
+    /// open it any more.
+    pub(crate) static OLD_SHAPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub struct AppShell {
     state: Entity<AppState>,
-    /// The vault in its new shape, while the switch for it is on.
+    /// What shows an open vault. Only a test about the old window has none.
     main_view: Option<Entity<MainView>>,
     /// A file from the Finder is over the window.
     held_file: Option<HeldFile>,
@@ -612,32 +619,6 @@ impl AppShell {
             crate::ui::windows::input::follow(window, cx),
         ];
 
-        // Sweep launch payloads orphaned by a previous crash. We only
-        // touch files older than 60 s - short enough that a near-miss
-        // (us starting the moment a previous instance dropped a
-        // payload) doesn't kill it, long enough that anything from a
-        // previous session that didn't shut down cleanly is gone.
-        crate::launch::sweeper::sweep_stale(std::time::Duration::from_secs(60));
-        // …and once more after the grace window has fully elapsed. A
-        // crash followed by an immediate relaunch (the typical user
-        // reaction) leaves the orphaned payload younger than 60 s, so
-        // the startup sweep above spares it - and without this second
-        // pass nothing would ever delete the cleartext file for the
-        // rest of the session. At +120 s (2× the maximum launch TTL)
-        // every survivor from a previous run is unambiguously stale,
-        // while this session's own pending launches are still protected
-        // by the 60 s age check. Unlocks re-sweep too (see
-        // `AppState::finish_open_attempt`); this timer covers sessions
-        // that resume without an unlock.
-        let resweep_delay = cx
-            .background_executor()
-            .timer(std::time::Duration::from_secs(120));
-        cx.background_spawn(async move {
-            resweep_delay.await;
-            crate::launch::sweeper::sweep_stale(std::time::Duration::from_secs(60));
-        })
-        .detach();
-
         let mut shell = Self {
             state,
             main_view: None,
@@ -702,7 +683,11 @@ impl AppShell {
             window_handle: window.window_handle(),
             _subscriptions,
         };
-        if crate::ui::windows::main::new_main_window() {
+        #[cfg(test)]
+        let shows_vaults = !OLD_SHAPE.get();
+        #[cfg(not(test))]
+        let shows_vaults = true;
+        if shows_vaults {
             shell.use_new_main_view(window, cx);
         }
         // Bring up the global shortcuts the settings ask for: the quick

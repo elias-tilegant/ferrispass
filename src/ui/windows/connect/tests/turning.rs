@@ -8,6 +8,7 @@ use crate::app::differences::made_up::MadeUp;
 use crate::app::{OpenVaultId, SyncQuestion, SyncStatus, VaultStatus};
 use crate::keepass::limits::{Argon2Variant, KdfCost};
 use crate::ui::vm::main::tests::differences::two_passwords;
+use crate::ui::windows::main::tests::unsaved;
 
 /// Stops as soon as the window has turned to `next`.
 fn until(next: At, cx: &mut TestAppContext) {
@@ -278,9 +279,6 @@ fn two_versions_lead_to_the_questions(cx: &mut TestAppContext) {
     assert_eq!(page(cx).acts(), [Act::MainWindow, Act::Done]);
     click(cx, "fp-main-action");
     assert_eq!(handle(cx), None);
-    let wanted = app
-        .state
-        .update(cx, |state, _| state.take_wanted_differences());
-    assert!(wanted, "the main window goes there");
+    assert!(unsaved::is_at_the_questions(cx));
     app.end();
 }

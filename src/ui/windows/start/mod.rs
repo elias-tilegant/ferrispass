@@ -68,6 +68,8 @@ mod window;
 use existing::Lock;
 use secret_keys::SecretKeys;
 use slots::Slots;
+#[cfg(test)]
+pub(crate) use window::ComesWithTheApp;
 pub(crate) use window::{
     closed, cover, fit_with_title, handle, is_in_front_of_the_main_one, is_wanted, open,
     open_another, open_file, open_the_main_window, options_over_the_window_in_front,

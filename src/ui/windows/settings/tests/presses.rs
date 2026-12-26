@@ -407,8 +407,7 @@ fn an_order_from_elsewhere_stays(cx: &mut TestAppContext) {
 fn a_refusal_goes_with_its_reason(cx: &mut TestAppContext) {
     let app = bench(cx);
     app.unlock(cx, "Work");
-    cx.dispatch_action(app.main, actions::NewEntry);
-    cx.run_until_parked();
+    unsaved::begin(cx, app.main);
     app.open(cx, vault("Work"));
     press_on(cx, &Stop::Act(vault_vm::Act::Remove));
     press(cx, "tab");
@@ -418,8 +417,13 @@ fn a_refusal_goes_with_its_reason(cx: &mut TestAppContext) {
     app.state.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
     assert!(says(cx, &refused), "it is still so");
-    app.state.update(cx, |state, cx| state.close_overlay(cx));
-    cx.run_until_parked();
+    unsaved::leave(cx, app.main);
+    for window in [app.main, handle(cx)] {
+        window
+            .update(cx, |_, window, _| window.activate_window())
+            .expect("the window");
+        cx.run_until_parked();
+    }
     assert!(!says(cx, &refused));
 }
 

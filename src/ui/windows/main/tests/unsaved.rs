@@ -8,7 +8,7 @@ use crate::app::with_shared_shell;
 /// The view of the main window.
 pub(crate) fn view(cx: &mut TestAppContext) -> Entity<MainView> {
     let view = cx.update(|cx| with_shared_shell(cx, |shell, _| shell.main_view_for_test()));
-    view.flatten().expect("the main window in its new shape")
+    view.flatten().expect("the view of the main window")
 }
 
 /// Somebody begins a new entry and types its name. What waits in the
@@ -33,6 +33,30 @@ pub(crate) fn is_there(cx: &mut TestAppContext) -> bool {
 /// Whether the main window asks what to do with it.
 pub(crate) fn is_asked_about(cx: &mut TestAppContext) -> bool {
     view(cx).read_with(cx, |view, _| view.asks_to_save())
+}
+
+/// The password in the form, if one is open.
+pub(crate) fn password(cx: &mut TestAppContext) -> Option<String> {
+    view(cx).read_with(cx, |view, _| view.password_in_the_form())
+}
+
+/// Whether the main window shows what is to be decided about its vault.
+pub(crate) fn is_at_the_questions(cx: &mut TestAppContext) -> bool {
+    view(cx).read_with(cx, |view, _| view.vm.differences().is_some())
+}
+
+/// Whether a copy in the main window waits for the next one-time code.
+pub(crate) fn waits_for_code(cx: &mut TestAppContext) -> bool {
+    view(cx).read_with(cx, |view, _| view.waits_for_code())
+}
+
+/// Closes the form, whatever is in it.
+pub(crate) fn leave(cx: &mut TestAppContext, main: AnyWindowHandle) {
+    cx.simulate_keystrokes(main, "escape");
+    cx.run_until_parked();
+    if is_there(cx) {
+        give_up(cx, main);
+    }
 }
 
 /// The answer "Discard".

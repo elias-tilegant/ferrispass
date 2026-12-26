@@ -460,6 +460,23 @@ fn a_lock_by_itself_does_not_ask(cx: &mut TestAppContext) {
     });
 }
 
+/// A command in the same moment as such a lock has nothing to wait for: the
+/// form goes with the vault.
+#[gpui::test]
+fn nothing_is_held_back_once_the_vault_is_locked(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let view = app.view.clone();
+    let held = cx.update(|cx| {
+        lock_all(LockReason::Idle, cx);
+        view.update(cx, |view, cx| view.holds_back(|_| {}, cx))
+    });
+    assert!(!held);
+    cx.run_until_parked();
+    assert!(!app.is_editing(cx) && !app.asks_to_save(cx));
+}
+
 /// Typing into the search does not leave the form, and Escape there belongs to
 /// the search.
 #[gpui::test]

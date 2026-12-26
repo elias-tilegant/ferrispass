@@ -22,7 +22,7 @@ use gpui_component::WindowExt as _;
 use super::parts::{action_bar, rows_of, search_group};
 use super::*;
 use crate::app::actions::{
-    self, ClosePanel, MinimizeWindow, NewEntry, PanelMoveDown, PanelMoveUp, PanelSelect,
+    self, ClosePanel, MinimizeWindow, PanelMoveDown, PanelMoveUp, PanelSelect,
 };
 use crate::app::registry::CommandId;
 use crate::app::services::activity;
@@ -42,6 +42,7 @@ use crate::ui::ds::components::{
     BarNotice, BarStatus, CopyThread, SearchGroup, ThreadState, probe,
 };
 use crate::ui::vm::panel::{BarModel, BarNote, PanelVm, PressedBy};
+use crate::ui::windows::main::tests::unsaved;
 
 /// The vault the tests open. Its folder does not exist, so nothing is ever
 /// written there.
@@ -228,6 +229,11 @@ fn start_app(
 }
 
 impl Harness {
+    /// Whether the main window has a form open.
+    pub(crate) fn is_editing(&self, cx: &mut TestAppContext) -> bool {
+        unsaved::view(cx).read_with(cx, |view, _| view.is_editing())
+    }
+
     /// The id of the entry titled `title`.
     pub(crate) fn id(&self, cx: &mut TestAppContext, title: &str) -> String {
         self.state.read_with(cx, |state, _| {
@@ -1995,7 +2001,7 @@ fn escape_clears_the_search_before_it_closes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn quit_and_notifications_from_the_panel_go_to_the_main_window(cx: &mut TestAppContext) {
+fn quit_from_the_panel_goes_to_the_main_window(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
     cx.update(|cx| {
         crate::platform::secure_input::fake::install(
@@ -2003,20 +2009,11 @@ fn quit_and_notifications_from_the_panel_go_to_the_main_window(cx: &mut TestAppC
             crate::platform::secure_input::fake::FakeApi::new(),
         )
     });
-    let notices = |cx: &mut TestAppContext, window: AnyWindowHandle| {
-        window
-            .update(cx, |_, window, cx| window.notifications(cx).len())
-            .expect("the window")
-    };
 
-    // An unsaved entry in the main window holds Quit back with a notice.
-    cx.dispatch_action(app.main, NewEntry);
-    cx.run_until_parked();
-    cx.simulate_input(app.main, "Bank");
-    cx.run_until_parked();
+    // An unsaved entry in the main window holds Quit back with a question.
+    unsaved::begin(cx, app.main);
     let panel = app.open_panel(cx);
     activate(cx, panel);
-    let main_before = notices(cx, app.main);
     actions::stored_geometry::take();
 
     cx.update(actions::quit_from_anywhere);
@@ -2026,16 +2023,12 @@ fn quit_and_notifications_from_the_panel_go_to_the_main_window(cx: &mut TestAppC
         [app.main],
         "Quit from the panel stored the main window's geometry, and only that"
     );
-    assert_eq!(
-        notices(cx, app.main),
-        main_before + 1,
-        "the notice went to the main window"
-    );
+    assert!(unsaved::is_asked_about(cx));
     let is_in_front = |cx: &mut TestAppContext, window: AnyWindowHandle| {
         window.update(cx, |_, window, _| window.is_window_active())
     };
     assert_eq!(is_in_front(cx, app.main).ok(), Some(true));
-    assert!(!panel_is_open(cx), "it covers the notice");
+    assert!(!panel_is_open(cx), "it covers the question");
 
     // Without a main window nothing happens to it, and nothing panics.
     app.open_panel(cx);
@@ -2052,36 +2045,21 @@ fn quit_and_notifications_from_the_panel_go_to_the_main_window(cx: &mut TestAppC
 
 /// Cmd+W and Cmd+Q pressed in the main window reach the main window. GPUI
 /// runs the app's handlers while the window the keys came from is busy
-/// dispatching them. An unsaved entry holds both back with a notice, so the
+/// dispatching them. An unsaved entry holds both back with a question, so the
 /// app is neither hidden nor quit.
 #[gpui::test]
 fn close_window_and_quit_reach_the_main_window_from_inside_it(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
-    let notices = |cx: &mut TestAppContext| {
-        app.main
-            .update(cx, |_, window, cx| window.notifications(cx).len())
-            .expect("the main window")
-    };
-    cx.dispatch_action(app.main, NewEntry);
-    cx.run_until_parked();
-    cx.simulate_input(app.main, "Bank");
-    cx.run_until_parked();
+    unsaved::begin(cx, app.main);
     activate(cx, app.main);
-    let before = notices(cx);
     actions::stored_geometry::take();
 
     cx.simulate_keystrokes(app.main, "cmd-w");
     cx.run_until_parked();
-    assert_eq!(
-        notices(cx),
-        before + 1,
-        "Cmd+W in the main window did not reach it"
-    );
+    assert!(unsaved::is_asked_about(cx), "Cmd+W did not reach it");
     assert!(app.vault_is_open(cx));
+    unsaved::keep(cx, app.main);
 
-    // Typing asks again before the next close.
-    cx.simulate_input(app.main, "s");
-    cx.run_until_parked();
     cx.simulate_keystrokes(app.main, "cmd-q");
     cx.run_until_parked();
     assert_eq!(
@@ -2089,11 +2067,7 @@ fn close_window_and_quit_reach_the_main_window_from_inside_it(cx: &mut TestAppCo
         [app.main],
         "Cmd+Q in the main window did not store its geometry"
     );
-    assert_eq!(
-        notices(cx),
-        before + 2,
-        "Cmd+Q in the main window did not reach it"
-    );
+    assert!(unsaved::is_asked_about(cx), "Cmd+Q did not reach it");
 }
 
 /// Cmd+M pressed in the main window reaches the main window, which goes to the
@@ -3542,20 +3516,12 @@ fn the_hint_stays_dismissed_when_the_settings_write_fails(cx: &mut TestAppContex
     let dir = crate::sync::config::app_support_dir().unwrap();
     assert!(dir.starts_with(std::env::var_os("HOME").unwrap()));
     std::fs::create_dir_all(dir.join("settings.json.tmp")).unwrap();
-    let notices = |cx: &mut TestAppContext| {
-        app.main
-            .update(cx, |_, window, cx| window.notifications(cx).len())
-            .unwrap()
+    let slip = |cx: &mut TestAppContext| {
+        let [_, slip] = crate::ui::windows::main::tests::window_says(cx);
+        slip
     };
-    let before = notices(cx);
-    let handle = open_with_overflow_hint(cx, app.state);
-    assert_eq!(notices(cx), before, "the implicit save should stay quiet");
-    assert_eq!(
-        handle
-            .update(cx, |_, window, cx| window.notifications(cx).len())
-            .unwrap(),
-        0
-    );
+    open_with_overflow_hint(cx, app.state);
+    assert_eq!(slip(cx), None, "the implicit save should stay quiet");
     assert!(shown(cx));
     assert!(!crate::app::settings::load().notch_hint_shown);
     quick_key(cx);
@@ -3573,7 +3539,7 @@ fn the_hint_stays_dismissed_when_the_settings_write_fails(cx: &mut TestAppContex
         });
     });
     cx.run_until_parked();
-    assert_eq!(notices(cx), before + 1);
+    assert_eq!(slip(cx), Some(tr!("notice.settings_not_saved")));
     assert!(shown(cx));
 }
 

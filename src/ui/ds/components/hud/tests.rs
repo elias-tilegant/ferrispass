@@ -1,8 +1,10 @@
 use gpui::accesskit::Live;
 use gpui::{AnyElement, Bounds, Pixels, TestAppContext, VisualTestContext};
 
+#[cfg(debug_assertions)]
+use super::super::copper;
 use super::super::main_window::nodes::heard;
-use super::super::{copper, probe};
+use super::super::probe;
 use super::*;
 use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
 
@@ -116,6 +118,7 @@ fn it_says_all_of_it(cx: &mut TestAppContext) {
 }
 
 /// Nothing in it asks for anything.
+#[cfg(debug_assertions)]
 #[gpui::test]
 fn nothing_in_it_is_copper(cx: &mut TestAppContext) {
     at_both_sizes(

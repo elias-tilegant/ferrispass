@@ -6,9 +6,8 @@ use super::*;
 use crate::app::VaultStatus;
 use crate::app::services::clipboard::ClipboardService;
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
-use crate::domain::{VaultGroup, VaultSnapshot};
-use crate::keepass::VaultDocument;
 use crate::platform::secure_input::fake::FakeApi;
+use crate::ui::windows::main::tests::{consultant, unsaved};
 use gpui::{TestAppContext, VisualTestContext, WindowHandle};
 use gpui_component::Root;
 
@@ -37,6 +36,8 @@ fn typing_the_password(cx: &mut TestAppContext) -> Harness {
         state.request_password(PathBuf::from(VAULT), cx);
         state
     });
+    // The settings find it by that.
+    cx.update(|cx| crate::app::share_state_for_test(cx, state.clone()));
     let mut shell = None;
     let window = cx.add_window(|window, cx| {
         let view = cx.new(|cx| AppShell::new(state.clone(), window, cx));
@@ -84,12 +85,8 @@ fn unlock(cx: &mut TestAppContext, harness: &Harness) {
     harness.state.update(cx, |state, cx| {
         state.open_for_test(
             PathBuf::from(VAULT),
-            VaultDocument::new(
-                ::keepass::db::Database::new(),
-                VaultSnapshot::new(VaultGroup::default()),
-                "pw".to_string(),
-                None,
-            ),
+            // One without an entry has no search field.
+            consultant(),
         );
         cx.notify();
     });
@@ -124,19 +121,13 @@ fn cmd_f_and_settings_work_right_after_a_password_unlock(cx: &mut TestAppContext
     unlock(cx, &harness);
 
     press(cx, &harness, "cmd-f");
-    let shell = harness.shell.clone();
-    let searching = AnyWindowHandle::from(harness.window)
-        .update(cx, |_, window, cx| {
-            let field = shell.read(cx).search_input.clone();
-            field.read(cx).focus_handle(cx).is_focused(window)
-        })
-        .unwrap();
-    assert!(searching, "Cmd+F did not reach the search field");
+    cx.simulate_input(harness.window.into(), "nord");
+    let view = unsaved::view(cx);
+    let searched = view.read_with(cx, |view, cx| view.typed_into_the_search(cx));
+    assert_eq!(searched, "nord", "Cmd+F did not reach the search field");
 
     press(cx, &harness, "cmd-,");
-    harness.state.read_with(cx, |state, _| {
-        assert!(matches!(state.overlay(), Overlay::Settings));
-    });
+    assert!(crate::ui::windows::settings::tests::is_open(cx));
 }
 
 /// The same with the title field of the entry editor.
@@ -144,16 +135,11 @@ fn cmd_f_and_settings_work_right_after_a_password_unlock(cx: &mut TestAppContext
 fn cmd_l_locks_after_the_editor_closed_under_the_cursor(cx: &mut TestAppContext) {
     let harness = typing_the_password(cx);
     unlock(cx, &harness);
-    cx.dispatch_action(harness.window.into(), NewEntry);
+    // Nothing is answered while the lock screen still fades.
+    cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
-    harness.state.read_with(cx, |state, _| {
-        assert!(matches!(state.overlay(), Overlay::AddEntry));
-    });
-
-    harness
-        .state
-        .update(cx, |state, cx| state.close_overlay(cx));
-    cx.run_until_parked();
+    unsaved::begin(cx, harness.window.into());
+    unsaved::leave(cx, harness.window.into());
     press(cx, &harness, "cmd-l");
 
     assert!(!is_open(cx, &harness), "Cmd+L did not lock the vault");
@@ -162,7 +148,7 @@ fn cmd_l_locks_after_the_editor_closed_under_the_cursor(cx: &mut TestAppContext)
 /// Restoring the focus must not bring it back into a window that is behind
 /// another app, or put the cursor into a field.
 #[gpui::test]
-fn the_restored_focus_is_the_shell_and_not_a_field(cx: &mut TestAppContext) {
+fn the_restored_focus_is_in_the_window_and_not_in_a_field(cx: &mut TestAppContext) {
     let harness = typing_the_password(cx);
     VisualTestContext::from_window(harness.window.into(), cx).deactivate_window();
     unlock(cx, &harness);
@@ -171,7 +157,9 @@ fn the_restored_focus_is_the_shell_and_not_a_field(cx: &mut TestAppContext) {
     AnyWindowHandle::from(harness.window)
         .update(cx, |_, window, cx| {
             assert!(!window.is_window_active());
-            assert!(shell.read(cx).focus_handle.is_focused(window));
+            let focused = window.focused(cx).expect("something has the focus");
+            assert!(shell.read(cx).focus_handle.contains(&focused, window));
+            assert!(!window.has_focused_input(cx), "it is a field");
         })
         .unwrap();
 }

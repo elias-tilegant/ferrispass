@@ -1,6 +1,6 @@
 # The pages of the first start
 
-The window that comes up while FerrisPass knows no vault. It draws what [first-start.md](first-start.md) decides. For now it is behind the switch of the new main window: a debug build with `FERRISPASS_NEW_WINDOW=1` shows it, and a release build keeps the old welcome.
+The window that comes up while FerrisPass knows no vault. It draws what [first-start.md](first-start.md) decides.
 
 ## The window
 
