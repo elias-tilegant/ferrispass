@@ -236,7 +236,7 @@ impl SettingsView {
             .state
             .update(cx, |state, cx| state.disconnect_sync_for(path, cx));
         if done.is_err() {
-            self.refused = Some(Refused::Disconnect(path.to_path_buf()));
+            self.refused = Some(Refused::Disconnect);
         }
         cx.notify();
     }

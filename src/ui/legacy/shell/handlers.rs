@@ -292,10 +292,7 @@ impl AppShell {
 
         match self.state.read(cx).sync_activity() {
             SyncActivity::Inactive
-                if matches!(
-                    self.state.read(cx).sync_status(),
-                    SyncStatus::Reconnect { .. }
-                ) =>
+                if matches!(self.state.read(cx).sync_status(), SyncStatus::Reconnect) =>
             {
                 self.sign_in_again(cx);
             }
@@ -415,7 +412,7 @@ impl AppShell {
     /// Does what the default button of the sheet does.
     fn take_save_advice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let advice = self.state.read(cx).save_advice();
-        let action = advice.and_then(|(trouble, _)| crate::ui::vm::save::action(trouble));
+        let action = advice.and_then(|why| crate::ui::vm::save::action(why.trouble));
         match action {
             Some(_) => self.on_action_save_vault(&SaveVault, window, cx),
             None => self.close_save_advice(cx),

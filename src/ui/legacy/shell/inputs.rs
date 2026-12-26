@@ -206,17 +206,6 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !is_kdbx_path(&path) {
-            self.state.update(cx, |state, cx| {
-                state.fail_vault_selection(
-                    Some(path),
-                    "Selected file is not a .kdbx database.",
-                    cx,
-                );
-            });
-            return;
-        }
-
         self.clear_typed_password(window, cx);
         // The lock screen puts the caret into the password field, if that is
         // the way into this vault.

@@ -216,13 +216,9 @@ fn the_sheet_says_all_of_it(cx: &mut TestAppContext) {
     app.press_help(cx);
     for trouble in vm::save::tests::ALL {
         app.pretend(trouble, cx);
-        let message = "the words of the system";
-        let message = app.state.update(cx, |state, _| {
-            let (_, exactly) = state.save_advice().expect("it failed");
-            assert_ne!(exactly, message);
-            exactly.to_string()
+        let sheet = app.state.read_with(cx, |state, _| {
+            vm::save::sheet(state.save_advice().expect("it failed"))
         });
-        let sheet = vm::save::sheet(trouble, &message);
         let read: Vec<String> = app
             .snapshots(cx)
             .iter()

@@ -11,7 +11,7 @@ use crate::ui::vm::main::{EndSign, SidebarItem};
 use crate::ui::windows::connect::{About, shown_for_test};
 use crate::ui::windows::panel::tests::run_in_own_home;
 
-pub(super) const OUT: SyncStatus = SyncStatus::Reconnect { detail: None };
+pub(super) const OUT: SyncStatus = SyncStatus::Reconnect;
 
 /// "Work" is shown and "Home" lies behind it. Both are signed out.
 pub(super) fn both_signed_out(cx: &mut TestAppContext) -> App {

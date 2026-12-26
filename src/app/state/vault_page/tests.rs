@@ -279,7 +279,7 @@ fn why_it_failed_lasts_as_long_as_the_failure(cx: &mut TestAppContext) {
         state.apply_sync_status(&path, gone, cx);
         state.apply_sync_status(&path, SyncStatus::Syncing, cx);
         assert_eq!(stage(state), SyncStage::Running);
-        state.apply_sync_status(&path, SyncStatus::Failed("Merge blocked".into()), cx);
+        state.apply_sync_status(&path, SyncStatus::Failed(SyncFailure::Other), cx);
         assert_eq!(stage(state), SyncStage::Failed(SyncFailure::Other));
 
         // A sign-in that is over is no failure but something to do.
@@ -292,7 +292,8 @@ fn why_it_failed_lasts_as_long_as_the_failure(cx: &mut TestAppContext) {
         state.sync = None;
         let offline = network(NetworkErrorKind::Connect);
         state.apply_sync_binding_restore(&path, session, Err(offline));
-        assert_eq!(state.sync_failures.get(&path), Some(&SyncFailure::Offline));
+        let offline = SyncFailure::Offline;
+        assert!(matches!(state.sync_status, SyncStatus::Failed(why) if why == offline));
     });
 }
 
@@ -320,7 +321,7 @@ fn a_sync_that_waits_for_an_answer_is_a_decision(cx: &mut TestAppContext) {
         let vault = OpenVaultId(state.active_vault_session_id.expect("an open vault"));
         state.make_up(vault, MadeUp::new(vec![two_passwords()]));
         assert_eq!(stage(state), SyncStage::Conflict);
-        state.apply_sync_status(&path, SyncStatus::Failed("no network".into()), cx);
-        assert_eq!(stage(state), SyncStage::Failed(SyncFailure::Other));
+        state.apply_sync_status(&path, SyncStatus::Failed(SyncFailure::Offline), cx);
+        assert_eq!(stage(state), SyncStage::Failed(SyncFailure::Offline));
     });
 }

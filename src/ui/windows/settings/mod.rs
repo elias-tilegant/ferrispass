@@ -309,7 +309,7 @@ enum Refused {
     /// The password for the vault is still in the keychain.
     TouchIdOff(PathBuf),
     /// Another vault is being connected.
-    Disconnect(PathBuf),
+    Disconnect,
     Remove(PathBuf, RemovalRefused),
 }
 
@@ -318,7 +318,7 @@ impl Refused {
     fn stop(&self) -> Stop {
         match self {
             Self::TouchIdOff(vault) => Stop::TouchId(vault.clone()),
-            Self::Disconnect(_) => Stop::Act(vault_vm::Act::Disconnect),
+            Self::Disconnect => Stop::Act(vault_vm::Act::Disconnect),
             Self::Remove(..) => Stop::Act(vault_vm::Act::Remove),
         }
     }
@@ -326,7 +326,7 @@ impl Refused {
     fn words(&self) -> SharedString {
         match self {
             Self::TouchIdOff(_) => touch_id::not_turned_off(),
-            Self::Disconnect(_) => vault_vm::another_connects(),
+            Self::Disconnect => vault_vm::another_connects(),
             Self::Remove(_, why) => vault_vm::not_removed(*why),
         }
     }
@@ -336,7 +336,7 @@ impl Refused {
             Self::TouchIdOff(vault) | Self::Remove(vault, RemovalRefused::TouchIdStays) => {
                 state.uses_touch_id(vault)
             }
-            Self::Disconnect(vault) => state.connects_another(vault),
+            Self::Disconnect => state.connects_another(),
             Self::Remove(vault, why) => state.what_holds_up_removal(vault, cx) == Some(*why),
         }
     }
