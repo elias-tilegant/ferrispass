@@ -1028,7 +1028,7 @@ fn a_damaged_file_is_not_a_missing_permission(cx: &mut TestAppContext) {
     onedrive.put(whole);
     reader.interval(cx);
     assert!(reader.keeps_something(cx));
-    assert!(says(cx).contains("may only read"));
+    assert_eq!(says(cx), crate::tr!("vault_settings.sync.only_here"));
 }
 
 /// Another vault is being connected, and somebody takes minutes for it. The others

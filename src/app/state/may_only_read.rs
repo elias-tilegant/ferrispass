@@ -195,11 +195,10 @@ impl AppState {
         if self.sync_failures.get(target) == Some(&SyncFailure::MayNotChange) {
             return;
         }
-        let status = "This account may only read the file in the cloud. \
-                      Your changes stay on this Mac.";
+        let status = crate::tr!("vault_settings.sync.only_here").to_string();
         self.sync_failures
             .insert(target.to_path_buf(), SyncFailure::MayNotChange);
-        self.apply_sync_status_for_session(target, session, SyncStatus::Failed(status.into()), cx);
+        self.apply_sync_status_for_session(target, session, SyncStatus::Failed(status), cx);
     }
 }
 
