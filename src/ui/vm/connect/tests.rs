@@ -8,6 +8,7 @@ use chrono::TimeZone as _;
 use super::*;
 use crate::app::connect::again::{Again, Page as AgainPage, tests as again_steps};
 use crate::app::connect::copy::{Cloud, FirstCopy, Page as CopyPage, tests as copy_steps};
+use crate::app::connect::there::tests as there_steps;
 use crate::app::{SyncFailure, SyncQuestion, SyncStage};
 use crate::i18n::shown_in::with;
 use crate::i18n::{Language, fmt};
@@ -514,6 +515,43 @@ fn changes_are_called_safe_only_once_they_are_saved() {
             said.dedup();
             assert_eq!(said, expected, "case {n}");
         }
+    }
+}
+
+/// Nobody hears that the vault works as always while its changes do not get into the
+/// file. What was not changed stands there all the same.
+#[test]
+fn a_vault_works_as_always_only_if_it_can_be_saved() {
+    let steps = again_steps::every_page("n.weiss@nordhafen.example");
+    let copies = copy_steps::every_page("Haus");
+    let files = there_steps::every_page(Cloud::OneDrive, true, "Haus");
+    let shown = super::there::Shown::default();
+    let every_page = |facts: &Facts| -> [Vec<Page>; 3] {
+        let of_a_file = |it| super::there::page(it, facts, &shown, None);
+        [
+            steps.iter().map(|it| of_again(it, facts)).collect(),
+            copies.iter().map(|it| of_a_copy(it, facts)).collect(),
+            files.iter().map(of_a_file).collect(),
+        ]
+    };
+    let count = |is_saved: bool, says: &str| {
+        let facts = Facts {
+            has_the_last_save: is_saved,
+            ..facts()
+        };
+        let pages = german(|| every_page(&facts).map(|all| all.iter().map(texts).collect()));
+        pages.map(|all: Vec<_>| all.iter().filter(|page| page.has(says)).count())
+    };
+    let works = "Dein Tresor funktioniert wie immer.";
+    let not_signed_in = "Die Anmeldung wurde nicht übernommen.";
+    let nothing_changed = "Geändert wurde nichts.";
+    for (n, says) in [not_signed_in, nothing_changed, nothing_changed]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(count(true, &format!("{says} {works}"))[n] > 0, "{n}");
+        assert_eq!(count(true, says)[n], count(false, says)[n], "{n}");
+        assert_eq!(count(false, works)[n], 0, "{n}");
     }
 }
 

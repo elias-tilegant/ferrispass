@@ -80,8 +80,10 @@ pub(super) fn page(late: Late, facts: &Facts, by_itself: bool) -> Page {
             (tr!("connect.late.text", then = then), Act::TryAgain)
         }
     };
-    let here = Fact::new(tr!("connect.here"), tr!("connect.late.here"));
-    let here = facts.has_the_last_save.then_some(here);
+    let here = facts.has_the_last_save.then(|| {
+        let says = format!("{} {}", tr!("connect.works"), tr!("connect.late.here"));
+        Fact::new(tr!("connect.here"), says.into())
+    });
     let page = Page::new(late.stage, tr!("connect.late.title"))
         .lead(text)
         .block(Block::Facts(here.into_iter().chain([late.file]).collect()))

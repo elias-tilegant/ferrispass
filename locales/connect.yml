@@ -511,6 +511,11 @@ connect:
     close:
       en: Done
       de: Fertig
+  # Before `late.here` and after `offline.here` or `failed.sign_in`. Left out while a
+  # save has failed.
+  works:
+    en: Your vault works as always.
+    de: Dein Tresor funktioniert wie immer.
   # The copy is there, and the first sync has not worked.
   late:
     title:
@@ -523,8 +528,8 @@ connect:
       en: FerrisPass tries again by itself.
       de: FerrisPass versucht es von selbst wieder.
     here:
-      en: Your vault works as always. What you change is in the file on this Mac.
-      de: Dein Tresor funktioniert wie immer. Was du änderst, steht in der Datei auf diesem Mac.
+      en: What you change is in the file on this Mac.
+      de: Was du änderst, steht in der Datei auf diesem Mac.
     later:
       en: Later
       de: Später
@@ -601,8 +606,8 @@ connect:
       en: Check your connection and try again.
       de: Prüf deine Verbindung und versuch es noch einmal.
     here:
-      en: Nothing has been changed. Your vault works as always.
-      de: Geändert wurde nichts. Dein Tresor funktioniert wie immer.
+      en: Nothing has been changed.
+      de: Geändert wurde nichts.
     # After the next sentence, once somebody has signed in.
     signed_in:
       en: You stay signed in while this window is open.
@@ -615,8 +620,8 @@ connect:
       en: That did not work
       de: Das hat nicht geklappt
     sign_in:
-      en: The sign-in has not been saved. Your vault works as always.
-      de: Die Anmeldung wurde nicht übernommen. Dein Tresor funktioniert wie immer.
+      en: The sign-in has not been saved.
+      de: Die Anmeldung wurde nicht übernommen.
   # The last part was sent, and no answer came. Or a copy that is not wanted
   # any more could not be removed.
   maybe_there:

@@ -528,6 +528,15 @@ impl Facts {
     }
 }
 
+/// `says` what did not happen. The vault works as always then, unless its changes do
+/// not get into the file.
+fn and_it_works(says: SharedString, facts: &Facts) -> SharedString {
+    match facts.has_the_last_save {
+        true => format!("{says} {}", tr!("connect.works")).into(),
+        false => says,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Needs {
     Password,

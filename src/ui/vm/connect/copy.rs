@@ -10,7 +10,7 @@ use super::elsewhere::{self, Place};
 use super::late::{self, Late};
 use super::{
     Act, Block, Fact, Facts, ICLOUD, Leg, Needs, ONEDRIVE, Page, Route, Stage, Step, Way,
-    blocked_page, code_page, expired_page, file_name, try_again, wait_page,
+    and_it_works, blocked_page, code_page, expired_page, file_name, try_again, wait_page,
 };
 use crate::app::connect::copy::{Cloud, FirstCopy, Page as At};
 use crate::i18n::{current_language, fmt};
@@ -74,7 +74,7 @@ fn page_at(copy: &FirstCopy, facts: &Facts, shown: Shown, now: SystemTime) -> Pa
         At::NoRoom => no_room(copy, facts),
         At::FolderTaken => folder_taken(),
         At::NoAccess if !in_icloud => no_access(copy),
-        At::Offline if !in_icloud => offline(copy),
+        At::Offline if !in_icloud => offline(copy, facts),
         At::NoAccess | At::Offline | At::Failed => failed(copy),
         At::MayBeThere => may_be_there(copy),
     }
@@ -357,13 +357,16 @@ fn no_access(copy: &FirstCopy) -> Page {
     page.other(Act::TryAgain, tr!("join.looking.again"))
 }
 
-fn offline(copy: &FirstCopy) -> Page {
+fn offline(copy: &FirstCopy, facts: &Facts) -> Page {
     let sync = Fact::new(
         tr!("vault_settings.section.sync"),
         tr!("connect.offline.not_set_up"),
     );
     let facts = vec![
-        Fact::new(tr!("connect.here"), tr!("connect.offline.here")),
+        Fact::new(
+            tr!("connect.here"),
+            and_it_works(tr!("connect.offline.here"), facts),
+        ),
         match copy.account() {
             Some(_) => sync.second(tr!("connect.offline.signed_in")),
             None => sync,

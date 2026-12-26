@@ -8,8 +8,8 @@ use std::time::SystemTime;
 use gpui::SharedString;
 
 use super::{
-    Act, Block, Fact, Facts, Leg, Page, Route, Stage, blocked_page, code_page, expired_page,
-    try_again,
+    Act, Block, Fact, Facts, Leg, Page, Route, Stage, and_it_works, blocked_page, code_page,
+    expired_page, try_again,
 };
 use crate::app::connect::again::{Again, Page as At};
 use crate::app::{SyncFailure, SyncQuestion, SyncStage};
@@ -83,7 +83,7 @@ fn page_at(again: &Again, facts: &Facts, shown: Shown, now: SystemTime) -> Page 
             .main(Act::Done, tr!("connect.done.close")),
         At::Failed => {
             let page = cut(settings, tr!("connect.failed.title"));
-            try_again(page.lead(tr!("connect.failed.sign_in")))
+            try_again(page.lead(and_it_works(tr!("connect.failed.sign_in"), facts)))
         }
         At::Done => done(settings, facts, shown),
     }

@@ -11,7 +11,8 @@ use gpui::SharedString;
 
 use super::late::{self, Late};
 use super::{
-    Act, Block, Fact, Facts, ICLOUD, Leg, Needs, ONEDRIVE, Page, Route, Stage, Way, try_again,
+    Act, Block, Fact, Facts, ICLOUD, Leg, Needs, ONEDRIVE, Page, Route, Stage, Way, and_it_works,
+    try_again,
 };
 use crate::app::connect::copy::Cloud;
 use crate::app::connect::there::{Check, NotThis, Page as At, Sides, There};
@@ -71,7 +72,7 @@ fn page_at(
         At::Same => same(there, facts, shown),
         At::DoesNotOpen => closed(there, facts, shown),
         At::NotThis => not_this(there, facts, shown),
-        At::Stopped => stopped(there, shown),
+        At::Stopped => stopped(there, facts, shown),
         At::Joining => joining(there, shown),
         At::Decide => decide(there, shown),
         At::Done => done(there, facts, shown, synced_at),
@@ -376,7 +377,7 @@ fn ways_on(there: &There, shown: &Shown) -> Vec<Way> {
         .collect()
 }
 
-fn stopped(there: &There, shown: &Shown) -> Page {
+fn stopped(there: &There, facts: &Facts, shown: &Shown) -> Page {
     let is_microsoft = there.cloud() == Cloud::OneDrive;
     let (title, text) = match there.stop() {
         Some(Stop::NoVault) => (
@@ -401,7 +402,8 @@ fn stopped(there: &There, shown: &Shown) -> Page {
             tr!("connect.already.stopped.text"),
         ),
     };
-    let here = Fact::new(tr!("connect.here"), tr!("connect.offline.here"));
+    let here = and_it_works(tr!("connect.offline.here"), facts);
+    let here = Fact::new(tr!("connect.here"), here);
     let page = cut(there, shown, title)
         .lead(text)
         .block(Block::Facts(vec![here, the_file(there, shown)]));
