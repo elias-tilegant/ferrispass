@@ -49,6 +49,15 @@ fn all_tell_that_they_go_on_but(these: &[&str]) {
     assert_eq!(WITHOUT_A_SIGN.take(), these);
 }
 
+/// The sheet slides to where the page needs it. On the way it has the room of the
+/// page before, and that is not what somebody reads.
+fn comes_to_rest(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+}
+
 /// The page has its title and its main action, whatever is between them.
 #[track_caller]
 fn has_room(cx: &mut TestAppContext, what: &str) {
@@ -56,7 +65,7 @@ fn has_room(cx: &mut TestAppContext, what: &str) {
         cx.update(|cx| ds::apply_choice(ThemeChoice::Light, text, None, cx));
         let mut cx = see(cx);
         cx.simulate_resize(size(px(width), px(height)));
-        cx.run_until_parked();
+        comes_to_rest(&mut cx);
         let about = format!("{what} in a window of {width} by {height}");
         if goes_on::is_not_to_be_seen(&mut cx) {
             WITHOUT_A_SIGN.with_borrow_mut(|pages| {
@@ -170,17 +179,11 @@ fn every_page_of_a_copy_has_room(cx: &mut TestAppContext) {
         }
     });
     all_tell_that_they_go_on_but(&[
-        "Done ICloudDrive, key file false in a window of 460 by 530",
-        "Plan ICloudDrive, key file false in a window of 460 by 530",
         "Plan ICloudDrive, key file false in a window of 531 by 530",
         "Plan ICloudDrive, key file true in a window of 531 by 530",
-        "Done ICloudDrive, key file true in a window of 460 by 580",
-        "Done ICloudDrive, key file true in a window of 531 by 669",
+        "Plan ICloudDrive, key file false in a window of 460 by 530",
         "MayBeThere OneDrive, key file false in a window of 531 by 530",
         "MayBeThere OneDrive, key file true in a window of 531 by 530",
-        "Done OneDrive, key file false in a window of 460 by 580",
-        "Done OneDrive, key file false in a window of 531 by 669",
-        "Done OneDrive, key file false in a window of 460 by 530",
     ]);
     app.end();
 }
@@ -253,9 +256,8 @@ fn the_steps_for_another_mac_have_room(cx: &mut TestAppContext) {
     in_both_languages(|| looks_at(&mut cx.clone(), "another Mac"));
     all_tell_that_they_go_on_but(&[
         "another Mac, key file false in a window of 531 by 530",
+        "another Mac, key file true in a window of 531 by 530",
         "another Mac, key file false in a window of 460 by 530",
-        "another Mac, key file true in a window of 460 by 580",
-        "another Mac, key file true in a window of 531 by 669",
     ]);
     app.end();
 }

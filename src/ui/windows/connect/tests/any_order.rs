@@ -9,7 +9,7 @@ use gpui_component::Root;
 use rand::rngs::StdRng;
 use rand::{Rng as _, SeedableRng as _};
 
-use super::there::{is_held, is_there, keeps_the_keys, typed};
+use super::there::{is_held, is_there, keeps_the_keys, meets_the_file, typed};
 use super::*;
 use crate::sync::config::SyncProvider;
 
@@ -48,6 +48,8 @@ fn whatever_is_pressed_the_window_keeps_its_promises() {
     }
     let drive = icloud_drive().join("FerrisPass");
     let mut reached = std::collections::BTreeSet::new();
+    // The rounds with a file that was there, and those that tied it.
+    let (mut met, mut tied) = (0, 0);
     for seed in 0..SEEDS {
         let mut random = StdRng::seed_from_u64(seed);
         let cx = &mut TestAppContext::single();
@@ -75,6 +77,9 @@ fn whatever_is_pressed_the_window_keeps_its_promises() {
             (file, before)
         });
         opened(cx);
+        if was_there.is_some() {
+            meets_the_file(cx);
+        }
         let mut done: Vec<String> = Vec::new();
         for _ in 0..STEPS {
             let mut is_locked = false;
@@ -171,11 +176,9 @@ fn whatever_is_pressed_the_window_keeps_its_promises() {
             .settings()
             .filter(|it| it.provider == SyncProvider::ICloudDrive)
             .map(|it| PathBuf::from(it.remote_url));
-        let is_tied_to_it = |file: &PathBuf| {
-            in_the_drive
-                .as_ref()
-                .is_some_and(|tied| tied.ends_with(file))
-        };
+        let real = |file: &PathBuf| fs::canonicalize(file).unwrap();
+        let is_tied_to_it =
+            |file: &PathBuf| (in_the_drive.as_ref()).is_some_and(|tied| real(tied) == real(file));
         let expected = match &was_there {
             Some((file, _)) if is_tied_to_it(file) => 1,
             Some(_) => 1 + usize::from(in_the_drive.is_some()),
@@ -185,11 +188,14 @@ fn whatever_is_pressed_the_window_keeps_its_promises() {
         if let Some((file, before)) = &was_there {
             let is_as_before = fs::read(file).unwrap() == *before;
             assert!(is_as_before || is_tied_to_it(file), "{seed}: {done:?}");
+            met += 1;
+            tied += usize::from(is_tied_to_it(file));
         }
         app.end();
         cx.quit();
     }
     // Often enough for what the test is about.
+    assert!(met == 10 && tied >= 4, "met {met}, tied {tied}");
     for page in [
         "Copy(Where)",
         "Copy(SignIn)",
