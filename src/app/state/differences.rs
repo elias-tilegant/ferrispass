@@ -729,10 +729,7 @@ impl AppState {
             {
                 // It always has to go out: somebody has just decided.
                 let revision = revision.clone();
-                let rows = Vec::new();
-                self.commit_merged_for(
-                    target, *session, merged, revision, 0, true, rows, state, cx,
-                );
+                self.commit_merged_for(target, *session, merged, revision, 0, true, state, cx);
             }
             _ => self.request_save_for_session(target.to_path_buf(), vault, true, cx),
         }

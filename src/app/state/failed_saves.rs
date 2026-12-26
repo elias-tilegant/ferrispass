@@ -710,17 +710,7 @@ mod tests {
         let generation = state.document_generation_for_session(path, session);
         let generation = generation.expect("the vault");
         let etag = "etag-1".to_string();
-        state.commit_merged_for(
-            path,
-            owner,
-            merged,
-            etag,
-            0,
-            true,
-            Vec::new(),
-            generation,
-            cx,
-        );
+        state.commit_merged_for(path, owner, merged, etag, 0, true, generation, cx);
     }
 
     /// The merge is in the file, and only macOS's word is missing. That is no

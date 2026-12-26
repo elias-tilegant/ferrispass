@@ -625,15 +625,6 @@ impl AppState {
                 // entries only we have, or a divergence our side won.
                 // Whether it does is certain only once both are merged.
                 let may_need_upload = report.has_local_contribution();
-                // Snapshot the change list now, but defer the actual append until the
-                // local save phase inside commit_merged_for has
-                // succeeded. That way a save/reload failure doesn't
-                // leave phantom rows in the activity log.
-                let history_entries = sync_history::entries_from_report(
-                    &report,
-                    &crate::keepass::merge::Resolutions::default(),
-                    chrono::Local::now(),
-                );
                 let answers = Answers::default();
                 let merged = match apply(&local_db, &remote_db, &answers, &report) {
                     Ok(merged) => merged,
@@ -669,7 +660,6 @@ impl AppState {
                     remote_etag,
                     auto_merged_count,
                     needs_upload,
-                    history_entries,
                     base_generation,
                     cx,
                 );
@@ -704,13 +694,6 @@ impl AppState {
     /// `auto_merged` is the count surfaced in the "Synced · N merged" badge -
     /// non-zero only on the silent-merge path.
     ///
-    /// `history_entries` are the pre-computed activity-log rows for this
-    /// merge. They're appended to the target vault's history only after
-    /// the local save + reload succeeds (phase 1) - so a save failure
-    /// can't leave phantom rows referencing changes that never
-    /// actually committed. A merge the user settled has none left here: the
-    /// vault took it, and its rows, when they did.
-    ///
     /// `base_generation` is the document's mutation generation at the time
     /// `merged` was computed. The UI stays fully interactive while the
     /// ~500 ms merge save runs, so the user can edit the live document in
@@ -729,7 +712,6 @@ impl AppState {
         remote_etag: String,
         auto_merged: usize,
         needs_upload: bool,
-        history_entries: Vec<SyncHistoryEntry>,
         base_generation: u64,
         cx: &mut Context<Self>,
     ) {
@@ -820,10 +802,7 @@ impl AppState {
                     }
                     let ended = state.finish_merge_save(merge, merged, result, cx);
                     let (installed, receipt) = match ended {
-                        MergeSaved::NotSaved { message, installed } => {
-                            if installed {
-                                state.append_sync_history_for(&callback_path, history_entries);
-                            }
+                        MergeSaved::NotSaved { message } => {
                             state.apply_sync_status_for_session(
                                 &callback_path,
                                 session,
@@ -871,9 +850,6 @@ impl AppState {
                             return None;
                         }
                         MergeSaved::Unconfirmed { message, installed } => {
-                            if installed {
-                                state.append_sync_history_for(&callback_path, history_entries);
-                            }
                             state.apply_sync_status_for_session(
                                 &callback_path,
                                 session,
@@ -887,7 +863,6 @@ impl AppState {
                                 // Not only once the cloud has it, which can
                                 // take until FerrisPass runs again.
                                 state.note_what_is_open(&callback_path, session);
-                                state.append_sync_history_for(&callback_path, history_entries);
                             }
                             (installed, Some(receipt))
                         }

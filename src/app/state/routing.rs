@@ -203,7 +203,6 @@ impl AppState {
             save_status: std::mem::take(&mut self.save_status),
             sync: self.sync.take(),
             sync_status: std::mem::take(&mut self.sync_status),
-            sync_history: std::mem::take(&mut self.sync_history),
         };
         // Refresh order - if this vault was parked before (shouldn't be,
         // but defend), move it to the tail.
@@ -227,7 +226,6 @@ impl AppState {
             save_status,
             sync,
             sync_status,
-            sync_history,
         } = session;
         self.vault = VaultStatus::Open {
             path: path.to_path_buf(),
@@ -238,7 +236,6 @@ impl AppState {
         self.save_status = save_status;
         self.sync = sync;
         self.sync_status = sync_status;
-        self.sync_history = sync_history;
         true
     }
 

@@ -79,7 +79,6 @@ const OLD_WINDOW: &[&str] = &[
     "src/app/state/present.rs",
     "src/app/state/save.rs",
     "src/app/state/sync.rs",
-    "src/app/sync_history.rs",
     "src/app/time.rs",
     "src/ui/legacy/shell/inputs.rs",
 ];

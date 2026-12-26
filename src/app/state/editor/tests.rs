@@ -474,7 +474,6 @@ fn a_merge_brings_the_edit_into_the_file(cx: &mut TestAppContext) {
             "etag-1".to_string(),
             0,
             true,
-            Vec::new(),
             generation.expect("the vault"),
             cx,
         );

@@ -127,7 +127,6 @@ impl AppState {
         self.merged_files.clear();
         self.sync = None;
         self.sync_status = SyncStatus::Disconnected;
-        self.sync_history.clear();
         self.connect_operations.advance();
         self.no_copy_begins_any_more();
         self.connect_flow = None;
@@ -188,10 +187,6 @@ impl AppState {
         self.vault_selection_error = None;
         self.lock_has_ended();
         self.deferred_lock_since = None;
-        // Clear with the rest of the session secrets - entry titles in
-        // the history would otherwise outlive the unlocked DB they came
-        // from, which contradicts the rest of the lock contract.
-        self.sync_history.clear();
         // Global auto-lock semantics: any parked vault gets wiped too so
         // a single idle timeout sweeps every decrypted session at once.
         self.parked.clear();

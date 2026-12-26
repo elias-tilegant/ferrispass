@@ -13,7 +13,6 @@ pub mod settings;
 pub mod shortcuts;
 pub mod start;
 mod state;
-pub mod sync_history;
 pub(crate) mod time;
 pub mod unlock;
 
@@ -32,7 +31,6 @@ pub use state::{
     UnlockedVault, VaultHealth, VaultIcons, VaultPasswords, VaultStatus, VaultSummary, VaultSync,
     VaultToCheck,
 };
-pub use sync_history::{SyncChangeKind, SyncHistoryEntry};
 
 use crate::ui::AppShell;
 use crate::ui::ds::ActiveTokens as _;

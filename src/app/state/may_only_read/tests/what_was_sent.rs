@@ -156,7 +156,7 @@ fn a_sync_does_not_wait_for_a_save_that_failed(cx: &mut TestAppContext) {
         let before = state.document_generation_for_session(&reader.vault, session.vault);
         let before = before.unwrap().wrapping_sub(1);
         let (vault, there) = (&reader.vault, onedrive.etag());
-        state.commit_merged_for(vault, session, merged, there, 0, true, vec![], before, cx);
+        state.commit_merged_for(vault, session, merged, there, 0, true, before, cx);
     });
     assert_eq!(reader.page(cx).stage, SyncStage::Waiting);
     // Nor for one that owes nobody anything by now. And nothing is fetched to be

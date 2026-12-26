@@ -302,15 +302,11 @@ impl AppState {
     /// had one.
     pub(super) fn unbind(&mut self, target: &Path) -> bool {
         self.forget_sync_relationship(target);
-        // The history is tied to the sync. Without it the events are about
-        // something that no longer exists.
         let binding = if self.is_active_vault(target) {
             self.sync_status = SyncStatus::Disconnected;
-            self.sync_history.clear();
             self.sync.take()
         } else if let Some(parked) = self.parked.get_mut(target) {
             parked.sync_status = SyncStatus::Disconnected;
-            parked.sync_history.clear();
             parked.sync.take()
         } else {
             None

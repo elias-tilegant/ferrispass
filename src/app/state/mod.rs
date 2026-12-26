@@ -5,7 +5,6 @@ use crate::app::confirmed::Confirmed;
 use crate::app::recents::{self, RecentEntry};
 use crate::app::start::flow::Contents;
 use crate::app::start::made_here::MadeHere;
-use crate::app::sync_history::{self, SyncHistoryEntry};
 use crate::app::unlock::failure::UnlockFailure;
 use crate::autotype::CancellationToken;
 use crate::biometric::{
@@ -376,13 +375,6 @@ pub struct AppState {
     /// starts or fails. Nothing in it comes from inside a vault, so a lock
     /// leaves it.
     last_synced: HashMap<PathBuf, DateTime<Local>>,
-    /// Session-scoped log of entries that flowed in from remote (silent
-    /// merges + user-resolved conflicts). Surfaced as the "Recent
-    /// activity" list in Settings → Sync. Cleared on lock and on sync
-    /// disconnect; capped at `sync_history::MAX_SYNC_HISTORY`. Not
-    /// persisted - entry titles are sensitive, see the module-level
-    /// note on `app::sync_history` for the reasoning.
-    sync_history: Vec<SyncHistoryEntry>,
     /// Active during the multi-step Connect overlay (provider pick → URL →
     /// device code → download). `None` when overlay isn't Connect.
     connect_flow: Option<ConnectFlow>,
@@ -770,7 +762,6 @@ impl Default for AppState {
             sign_ins: 0,
             sync_status: SyncStatus::default(),
             last_synced: HashMap::new(),
-            sync_history: Vec::new(),
             connect_flow: None,
             connect_operations: ConnectOperationGate::default(),
             connecting: None,
@@ -857,10 +848,6 @@ pub struct ParkedSession {
     pub save_status: SaveStatus,
     pub sync: Option<SyncBinding>,
     pub sync_status: SyncStatus,
-    /// Per-vault sync activity log. Mirrors `AppState::sync_history`
-    /// across park/unpark so each vault keeps the events that
-    /// happened while it was active.
-    pub sync_history: Vec<SyncHistoryEntry>,
 }
 
 /// Minimal save-only state kept after a lock request. UI-derived caches and

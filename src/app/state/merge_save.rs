@@ -40,7 +40,6 @@ pub(super) enum MergeSaved {
     Overtaken,
     NotSaved {
         message: String,
-        installed: bool,
     },
 }
 
@@ -95,7 +94,7 @@ impl AppState {
                 let message = error.to_string();
                 let trouble = error.trouble();
                 self.save_failed(&target, vault, trouble, sync_after, message.clone(), cx);
-                return MergeSaved::NotSaved { message, installed };
+                return MergeSaved::NotSaved { message };
             }
         };
         // The merge was made from it, whatever was typed since.
