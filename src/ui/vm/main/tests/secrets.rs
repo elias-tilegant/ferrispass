@@ -980,7 +980,7 @@ fn full_of_secrets() -> VaultDocument {
                 .url(&format!("https://nora:12/{}@host.example", mark(32)))
                 .add(werk);
             new("Shell")
-                .url(&format!("ssh://root:{}#x@host.example", mark(33)))
+                .url(&format!("ssh://root:{}#x@host.example", mark(28)))
                 .add(werk);
         });
     });
@@ -1005,18 +1005,15 @@ fn full_of_secrets() -> VaultDocument {
     document
 }
 
-const MARKS: std::ops::RangeInclusive<usize> = 1..=33;
+const MARKS: std::ops::RangeInclusive<usize> = 1..=32;
 
 /// Takes the window through everything it can show and gives each state to
 /// `look`.
 fn tour(mut look: impl FnMut(&MainWindowVm, &str)) {
     let mut window = open(full_of_secrets());
-    window.state.set_status_for_test(
-        SaveStatus::Failed(mark(27)),
-        SyncStatus::Reconnect {
-            detail: Some(mark(28)),
-        },
-    );
+    window
+        .state
+        .set_status_for_test(SaveStatus::Failed(mark(27)), SyncStatus::Reconnect);
     window.around.typing = true;
     window.refresh();
     look(&window.vm, "opened");

@@ -5,7 +5,7 @@ use gpui::MouseButton;
 use super::*;
 use crate::app::connect::again;
 use crate::app::differences::made_up::MadeUp;
-use crate::app::{OpenVaultId, SyncQuestion, SyncStatus, VaultStatus};
+use crate::app::{OpenVaultId, SyncFailure, SyncQuestion, SyncStatus, VaultStatus};
 use crate::keepass::limits::{Argon2Variant, KdfCost};
 use crate::ui::vm::main::tests::differences::two_passwords;
 use crate::ui::windows::main::tests::unsaved;
@@ -123,7 +123,7 @@ fn a_digit_waits_only_for_what_came_by_itself(cx: &mut TestAppContext) {
 fn another_main_button_is_another_page(cx: &mut TestAppContext) {
     let app = haus("turning-button", cx);
     ask_for(About::SignInAgain, app.vault(), cx);
-    ends_with(SyncStatus::Failed("Nobody answers".into()), &app, cx);
+    ends_with(SyncStatus::Failed(SyncFailure::Offline), &app, cx);
     shows_again(AgainPage::Done, cx);
     let does = |cx: &mut TestAppContext| page(cx).main.and_then(|main| main.act);
     assert_eq!(does(cx), Some(Act::TryAgain));

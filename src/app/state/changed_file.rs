@@ -374,7 +374,7 @@ impl AppState {
         let push = sync_after || brings_something;
         save.sync_after = push;
         match self.finish_merge_save(save, merged, result, cx) {
-            MergeSaved::NotSaved { .. } | MergeSaved::Unconfirmed { .. } => {
+            MergeSaved::NotSaved | MergeSaved::Unconfirmed { .. } => {
                 // As after any other save: what was asked for meanwhile gets
                 // a try of its own. It may be what helps.
                 if let Some(session) = queued.and_then(|it| it.pending_session) {

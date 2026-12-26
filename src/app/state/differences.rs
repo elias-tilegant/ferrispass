@@ -638,13 +638,14 @@ impl AppState {
         };
         // The next save or sync compares again, and somebody can answer
         // something else then.
-        let message = merge_blocked(&error);
         match &*held.theirs {
             Theirs::Cloud { session, .. } => {
-                self.fails_with(&target, *session, message, cx);
+                let status = SyncStatus::Failed(SyncFailure::Other);
+                self.apply_sync_status_for_session(&target, *session, status, cx);
             }
             Theirs::File(_) => {
                 let trouble = SaveTrouble::ChangedElsewhere;
+                let message = merge_blocked(&error);
                 self.save_failed(&target, vault, trouble, false, message, cx);
             }
         }
@@ -813,7 +814,6 @@ impl AppState {
     ) {
         let has_failed = matches!(self.sync_status_for(target), Some(SyncStatus::Failed(_)));
         if has_failed && self.revision_in_question(target).is_some() {
-            self.sync_failures.remove(target);
             self.apply_sync_status_for_session(target, session, SyncStatus::Waiting, cx);
         }
     }
@@ -841,9 +841,10 @@ impl AppState {
         let Some((document, binding)) = document.zip(binding) else {
             return;
         };
-        if let Err(error) = can_be_merged(document.database(), &theirs) {
+        if can_be_merged(document.database(), &theirs).is_err() {
+            let status = SyncStatus::Failed(SyncFailure::Other);
             self.nobody_asks(session.vault, true, cx);
-            self.fails_with(target, session, merge_blocked(&error), cx);
+            self.apply_sync_status_for_session(target, session, status, cx);
             return;
         }
         let asked = Asked::new(report, known, document.generation());

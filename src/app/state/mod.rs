@@ -63,7 +63,6 @@ mod news;
 mod notices;
 mod only_mine;
 mod open;
-mod present;
 pub mod read;
 mod removal;
 mod routing;
@@ -532,9 +531,6 @@ pub struct AppState {
     /// racy status writes. We insert before spawning and remove on
     /// completion; the auto-sync tick skips any path already present.
     auto_sync_in_flight: HashSet<PathBuf>,
-    /// Why the sync of a vault is `Failed`, for the page of the vault. Goes
-    /// with that status.
-    sync_failures: HashMap<PathBuf, SyncFailure>,
     /// The vaults whose last upload was refused because the account may not change
     /// the file there. See [`may_only_read`].
     may_only_read: HashMap<PathBuf, SyncSession>,
@@ -792,7 +788,6 @@ impl Default for AppState {
             biometric_answered: None,
             biometric_failure: None,
             auto_sync_in_flight: HashSet::new(),
-            sync_failures: HashMap::new(),
             may_only_read: HashMap::new(),
             who_gets_to_it: HashMap::new(),
             gone_once: HashMap::new(),
@@ -885,7 +880,7 @@ impl SyncActivity {
             SyncStatus::Failed(_) | SyncStatus::Waiting => SyncActivity::Failed,
             SyncStatus::Question { .. } => SyncActivity::Waiting,
             SyncStatus::Synced { .. } | SyncStatus::Idle => SyncActivity::Resting,
-            SyncStatus::Disconnected | SyncStatus::Reconnect { .. } => SyncActivity::Inactive,
+            SyncStatus::Disconnected | SyncStatus::Reconnect => SyncActivity::Inactive,
         }
     }
 }
@@ -905,7 +900,8 @@ struct PendingSync {
     binding: SyncBinding,
 }
 
-/// How the sync of a vault stands.
+/// How the sync of a vault stands. What a person reads about it is made of
+/// this in `ui::vm`, so there are no words in it.
 #[derive(Clone, Debug, Default)]
 pub enum SyncStatus {
     /// No sync configured for this vault, or no vault open.
@@ -936,18 +932,16 @@ pub enum SyncStatus {
         revision: String,
     },
     /// Last operation failed. Caller (UI) decides whether to retry.
-    Failed(String),
+    Failed(SyncFailure),
     /// Nothing failed: the sync goes on with the next save of the vault. It
     /// found something new in the cloud while the person is asked about the
     /// vault's file, or something that was saved here can't be sent because
     /// another program has written the file since. The next check in the
     /// background tries it too.
     Waiting,
-    /// Refresh token is gone or revoked - user must re-run Connect. The
-    /// optional `detail` carries the Azure `AADSTS…` reason (from
-    /// `AuthError::InvalidGrant`) so the reconnect screen can tell the
-    /// user *why* their sign-in expired instead of a generic message.
-    Reconnect { detail: Option<String> },
+    /// The sign-in has expired or was revoked. The sync goes on once somebody
+    /// has signed in again.
+    Reconnect,
 }
 
 /// Lifecycle of the explicit "Download favicons" action. Surfaced in the
@@ -1092,91 +1086,12 @@ pub struct UnlockPrompt {
     pub kdf_confirmation: Option<KdfCost>,
 }
 
-/// Health tone for the sidebar header's status dot. Derived from the live
-/// `SyncStatus` (not from `is_open`) so the header agrees with the bottom
-/// sync chip and the Settings → Sync card instead of always showing a
-/// green "Synced" the moment a vault is open.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum SyncTone {
-    /// Synced / idle - everything's good (green).
-    Synced,
-    /// An operation is in flight (connecting / restoring / syncing) (blue).
-    Connecting,
-    /// Needs the user's attention: sign-in expired, last sync failed, or a
-    /// conflict is awaiting resolution (orange).
-    Attention,
-    /// The sync goes on by itself with the next save (muted).
-    Waiting,
-    /// No cloud sync for this vault, or no vault open - local-only (muted).
-    #[default]
-    Neutral,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VaultSummary {
-    pub title: String,
-    pub subtitle: String,
-    pub status: String,
-    pub entries: usize,
-    pub groups: usize,
-    pub is_open: bool,
-    pub is_busy: bool,
-    /// Health tone for the header status dot, derived from `SyncStatus`.
-    /// `Neutral` for non-open / local-only vaults.
-    pub sync_tone: SyncTone,
-    /// Provider name from the active SyncBinding. `None` when the open vault
-    /// is local-only.
-    pub provider: Option<String>,
-    /// Human-readable last-synced indicator (e.g. "just now", "2m ago",
-    /// "Failed", "Connecting…"). Derived from `SyncStatus`. Compact form
-    /// ("16s ago" not "16 seconds ago") so the sidebar pill can fit
-    /// provider + time + an optional merge badge on one line.
-    pub synced_at: Option<String>,
-    /// Number of entries the most recent sync silently merged from
-    /// remote (`remote_only` adds + timestamp-resolved divergences).
-    /// `Some(n)` only when `synced_at` is also `Some` and the count is
-    /// non-zero. Rendered next to `synced_at` as a `[+N]` chip.
-    pub auto_merged: Option<usize>,
-}
-
 fn file_name(path: &Path) -> String {
     path.file_name()
         .and_then(|name| name.to_str())
         .map_or_else(|| path.display().to_string(), ToString::to_string)
 }
 
-/// Map `SyncStatus` to a short, user-facing string for the header / status pill.
-/// `None` means "no sync indicator at all" - used when the vault is local-only.
-fn sync_status_label(status: &SyncStatus) -> Option<String> {
-    use chrono::Local;
-    match status {
-        SyncStatus::Disconnected => None,
-        // Bound to a provider, but nothing has been checked against the
-        // server yet this session. Saying "Synced" here promised a round trip
-        // that never happened.
-        SyncStatus::Idle => Some("Connected".into()),
-        SyncStatus::Connecting => Some("Connecting…".into()),
-        SyncStatus::Restoring => Some("Connecting…".into()),
-        SyncStatus::Syncing => Some("Syncing…".into()),
-        // Compact time only - the merge count rides as a separate
-        // `auto_merged` badge in `VaultSummary`, rendered next to this
-        // string by the sidebar pill. Keeping them separate stops the
-        // pill from overflowing in narrow sidebars and lets the badge
-        // be styled independently.
-        SyncStatus::Synced { at, .. } => Some(crate::app::time::relative_time_label_short(
-            *at,
-            Local::now(),
-        )),
-        SyncStatus::Failed(_) | SyncStatus::Question { .. } => Some("Sync failed".into()),
-        SyncStatus::Waiting => Some(crate::tr!("main.sync.waiting").to_string()),
-        SyncStatus::Reconnect { .. } => Some("Sign-in expired".into()),
-    }
-}
-
-/// Map a `SyncStatus` to the header dot's health tone. Keeps the sidebar
-/// header in lockstep with `sync_status_label` (which produces the text):
-/// green when healthy, blue while working, orange when the user needs to
-/// act, muted when there's no sync at all.
 /// Whether there is known to be no sync config for this vault, asked
 /// cheaply enough for the UI thread.
 ///
@@ -1189,20 +1104,6 @@ fn known_to_have_no_sync_config(
     config_path: Result<PathBuf, crate::sync::config::ConfigError>,
 ) -> bool {
     config_path.is_ok_and(|config| matches!(config.try_exists(), Ok(false)))
-}
-
-fn sync_status_tone(status: &SyncStatus) -> SyncTone {
-    match status {
-        SyncStatus::Idle | SyncStatus::Synced { .. } => SyncTone::Synced,
-        SyncStatus::Connecting | SyncStatus::Restoring | SyncStatus::Syncing => {
-            SyncTone::Connecting
-        }
-        SyncStatus::Reconnect { .. } | SyncStatus::Failed(_) | SyncStatus::Question { .. } => {
-            SyncTone::Attention
-        }
-        SyncStatus::Waiting => SyncTone::Waiting,
-        SyncStatus::Disconnected => SyncTone::Neutral,
-    }
 }
 
 #[cfg(test)]

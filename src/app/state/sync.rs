@@ -7,7 +7,7 @@ use super::*;
 use crate::keepass::merge::{Answers, ApplyError, apply};
 use crate::sync::service::RefreshCheck;
 
-/// What the log and the old window say about two copies that cannot be put
+/// What stands behind a save about two copies that cannot be put
 /// together.
 pub(super) fn merge_blocked(error: &ApplyError) -> String {
     format!("Merge blocked: {error}")
@@ -311,7 +311,7 @@ impl AppState {
     /// Quiet by design. Transient failures (offline, a brief Graph blip)
     /// leave the current status untouched rather than flapping the UI to
     /// `Failed` on every tick. A terminal `InvalidGrant` does flip to
-    /// `Reconnect` (with the Azure reason) so the user discovers an expired
+    /// `Reconnect` so the user discovers an expired
     /// sign-in while the app is open - early enough to fix it before it
     /// blocks a real save.
     pub(super) fn auto_sync_for_path(&mut self, target: &Path, cx: &mut Context<Self>) {
@@ -480,11 +480,11 @@ impl AppState {
                     Err(error) if state.was_refused_before(&error, sign_ins) => {
                         state.auto_sync_for_path(&callback_path, cx);
                     }
-                    Err(ServiceError::Auth(AuthError::InvalidGrant(detail))) => {
+                    Err(ServiceError::Auth(AuthError::InvalidGrant(_))) => {
                         state.apply_sync_status_for_session(
                             &callback_path,
                             session,
-                            SyncStatus::Reconnect { detail },
+                            SyncStatus::Reconnect,
                             cx,
                         );
                     }
@@ -628,9 +628,14 @@ impl AppState {
                 let answers = Answers::default();
                 let merged = match apply(&local_db, &remote_db, &answers, &report) {
                     Ok(merged) => merged,
-                    Err(error) => {
+                    Err(_) => {
                         self.nobody_asks(session.vault, true, cx);
-                        self.fails_with(target, session, merge_blocked(&error), cx);
+                        self.apply_sync_status_for_session(
+                            target,
+                            session,
+                            SyncStatus::Failed(SyncFailure::Other),
+                            cx,
+                        );
                         return;
                     }
                 };
@@ -674,14 +679,13 @@ impl AppState {
                 };
                 self.apply_sync_status_for_session(target, session, question, cx);
             }
-            Err(error) => {
-                // The question above is asked for a key that does not fit and
-                // for nothing else. A file that is damaged or has too much in
-                // it is just that: blaming the master password would send
-                // people looking for a password that does not exist.
-                let error = crate::keepass::repository::open_error_text(&error);
-                let message = format!("Cannot read the remote vault: {error}");
-                self.fails_with(target, session, message, cx);
+            // The question above is asked for a key that does not fit and for
+            // nothing else. A file that is damaged or has too much in it is just
+            // that: blaming the master password would send people looking for a
+            // password that does not exist.
+            Err(_) => {
+                let failed = SyncStatus::Failed(SyncFailure::Other);
+                self.apply_sync_status_for_session(target, session, failed, cx);
             }
         }
     }
@@ -802,11 +806,11 @@ impl AppState {
                     }
                     let ended = state.finish_merge_save(merge, merged, result, cx);
                     let (installed, receipt) = match ended {
-                        MergeSaved::NotSaved { message } => {
+                        MergeSaved::NotSaved => {
                             state.apply_sync_status_for_session(
                                 &callback_path,
                                 session,
-                                SyncStatus::Failed(message),
+                                SyncStatus::Failed(SyncFailure::Other),
                                 cx,
                             );
                             if let Some(pending_session) = queued.pending_session {
@@ -849,11 +853,11 @@ impl AppState {
                             }
                             return None;
                         }
-                        MergeSaved::Unconfirmed { message, installed } => {
+                        MergeSaved::Unconfirmed { installed } => {
                             state.apply_sync_status_for_session(
                                 &callback_path,
                                 session,
-                                SyncStatus::Failed(message),
+                                SyncStatus::Failed(SyncFailure::Other),
                                 cx,
                             );
                             (installed, None)
@@ -1051,9 +1055,8 @@ impl AppState {
                     }
                     Err(e) => {
                         // A refresh token that died mid-merge must surface as
-                        // Reconnect (with the Azure reason), same as the plain
-                        // sync paths - otherwise the user loses the one-click
-                        // reconnect affordance and just sees a generic failure.
+                        // Reconnect, same as the plain sync paths - otherwise
+                        // nothing leads to signing in again.
                         let status = state.note_sync_failure(&callback_path, e);
                         state.apply_sync_status_for_session(&callback_path, session, status, cx);
                     }

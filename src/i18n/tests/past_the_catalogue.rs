@@ -70,14 +70,10 @@ const NOT_FOR_PEOPLE: &str = r"(?x)
 /// Files of the old window. They go with it, and with them the entry here: one
 /// that has nothing more to find fails the test.
 const OLD_WINDOW: &[&str] = &[
-    "src/app/state/binding.rs",
     "src/app/state/changed_file.rs",
     "src/app/state/merge_save.rs",
-    "src/app/state/mod.rs",
-    "src/app/state/present.rs",
     "src/app/state/save.rs",
     "src/app/state/sync.rs",
-    "src/app/time.rs",
     "src/ui/legacy/shell/inputs.rs",
 ];
 

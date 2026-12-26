@@ -230,7 +230,7 @@ impl AppState {
                 // The settings are there. A locked vault finds them later and
                 // says the same.
                 self.copies.retain(|copy| copy.number != number);
-                self.route_sync_status(&vault, SyncStatus::Reconnect { detail: None });
+                self.route_sync_status(&vault, SyncStatus::Reconnect);
                 Copied::Not(why)
             }
             Err(why) => {

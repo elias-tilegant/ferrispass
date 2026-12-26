@@ -117,7 +117,7 @@ impl AppState {
     /// What only the user can do before `vault` syncs again.
     fn waits_for(&self, vault: &UnlockedVault) -> Option<Wait> {
         match vault.status {
-            SyncStatus::Reconnect { .. } => Some(Wait::SignIn),
+            SyncStatus::Reconnect => Some(Wait::SignIn),
             status if self.sync_waits_for_answers(vault.path, status) => Some(Wait::Answers),
             SyncStatus::Waiting => Some(Wait::Save),
             // The cost comes first. Until it is allowed, nobody can look at
@@ -345,13 +345,10 @@ mod tests {
             for (status, trouble) in [
                 (SyncStatus::Syncing, None),
                 (
-                    SyncStatus::Failed("no network".into()),
+                    SyncStatus::Failed(SyncFailure::Offline),
                     Some(SyncTrouble::Failed),
                 ),
-                (
-                    SyncStatus::Reconnect { detail: None },
-                    Some(SyncTrouble::Waits),
-                ),
+                (SyncStatus::Reconnect, Some(SyncTrouble::Waits)),
             ] {
                 state.apply_sync_status(&path("one"), status, cx);
                 let expected = SyncOverview {
@@ -368,7 +365,7 @@ mod tests {
             // Next to a vault that waits, one that failed is not the news.
             state.park_active();
             open(state, "two");
-            state.sync_for_test(&path("two"), SyncStatus::Failed("no network".into()), cx);
+            state.sync_for_test(&path("two"), SyncStatus::Failed(SyncFailure::Offline), cx);
             assert_eq!(state.sync_overview().trouble, Some(SyncTrouble::Waits));
         });
     }
@@ -393,7 +390,7 @@ mod tests {
 
             // A sign-in that could not be restored is one of a vault that
             // syncs, also while another vault is being connected.
-            state.sync_status = SyncStatus::Failed("no network".into());
+            state.sync_status = SyncStatus::Failed(SyncFailure::Offline);
             assert!(state.sync_overview().syncs);
             state.connect_flow = Some(ConnectFlow::Failed);
             assert!(state.sync_overview().syncs);
@@ -422,8 +419,8 @@ mod tests {
         heard.set(0);
         for status in [
             synced(0).0,
-            SyncStatus::Failed("no network".into()),
-            SyncStatus::Reconnect { detail: None },
+            SyncStatus::Failed(SyncFailure::Offline),
+            SyncStatus::Reconnect,
         ] {
             heard.set(0);
             state.update(cx, |state, cx| {
@@ -466,7 +463,7 @@ mod tests {
                     .unlocked()
                     .all(|vault| matches!(vault.status, SyncStatus::Failed(_)))
             );
-            let expired = || SyncStatus::Reconnect { detail: None };
+            let expired = || SyncStatus::Reconnect;
             state.apply_sync_status(&path("one"), expired(), cx);
             // The vault in view can sync, so the parked one can wait.
             assert_eq!(state.sync_every_vault_now(cx), SyncNeeds::Nothing);
@@ -518,10 +515,6 @@ mod tests {
             // `Inactive` would send the button to the settings.
             assert!(matches!(state.sync_activity(), SyncActivity::Failed));
             assert_eq!(state.sync_overview().trouble, Some(SyncTrouble::Waits));
-            let summary = state.summary();
-            assert_eq!(summary.sync_tone, SyncTone::Waiting);
-            let word = crate::tr!("main.sync.waiting").to_string();
-            assert_eq!(summary.synced_at, Some(word));
             assert_eq!(state.sync_every_vault_now(cx), SyncNeeds::Window);
             assert!(matches!(status_of(state, "one"), SyncStatus::Syncing));
         });
@@ -563,7 +556,7 @@ mod tests {
                 open(state, "one");
                 state.sync_for_test(&path("one"), SyncStatus::Idle, cx);
                 asks_about_a_password(state, &path("one"), cx);
-                let failed = SyncStatus::Failed("no network".into());
+                let failed = SyncStatus::Failed(SyncFailure::Offline);
                 state.apply_sync_status(&path("one"), failed, cx);
                 if !is_in_view {
                     state.park_active();
@@ -628,10 +621,6 @@ mod tests {
     fn sync_now_restores_the_sign_in_of_a_parked_vault(cx: &mut TestAppContext) {
         let path = path("not-restored");
         let state = cx.new(|_| AppState::default());
-        let failed = |state: &AppState| match status_of(state, "not-restored") {
-            SyncStatus::Failed(message) => message.clone(),
-            status => panic!("{status:?}"),
-        };
         // Without a bookmark the restore fails, before it reaches anything.
         let config =
             SyncConfig::new_icloud(path.clone(), path.clone(), String::new(), String::new());
@@ -643,7 +632,7 @@ mod tests {
         crate::sync::config::save(&config).unwrap();
         state.update(cx, |state, cx| {
             open(state, "not-restored");
-            state.sync_status = SyncStatus::Failed("no network".into());
+            state.sync_status = SyncStatus::Failed(SyncFailure::Offline);
             state.park_active();
             open(state, "two");
             assert!(state.sync_overview().syncs);
@@ -657,8 +646,9 @@ mod tests {
         cx.run_until_parked();
         crate::sync::config::delete(&path).unwrap();
         state.update(cx, |state, _| {
-            let message = failed(state);
-            assert!(message.contains("bookmark"), "{message}");
+            let status = status_of(state, "not-restored");
+            let failed = matches!(status, SyncStatus::Failed(SyncFailure::Other));
+            assert!(failed, "{status:?}");
             // The sync itself waits for the sign-in.
             let push = state.take_push_awaiting_restore(&path);
             assert!(push.is_some_and(|push| push.bytes.is_none()));
@@ -679,7 +669,7 @@ mod tests {
         });
         state.update(cx, |state, cx| {
             open(state, "one");
-            state.sync_status = SyncStatus::Failed("no network".into());
+            state.sync_status = SyncStatus::Failed(SyncFailure::Offline);
             state.park_active();
             assert_eq!(state.sync_every_vault_now(cx), SyncNeeds::Nothing);
             assert_eq!(state.sync_overview(), SyncOverview::default());

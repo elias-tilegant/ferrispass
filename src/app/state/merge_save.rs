@@ -32,15 +32,12 @@ pub(super) enum MergeSaved {
     },
     /// In the file, and macOS did not confirm it.
     Unconfirmed {
-        message: String,
         installed: bool,
     },
     /// The vault was changed or locked away in the meantime. The file has the
     /// merge, and the vault doesn't.
     Overtaken,
-    NotSaved {
-        message: String,
-    },
+    NotSaved,
 }
 
 /// The part that runs in the background: decodes the icons that came with the
@@ -93,8 +90,8 @@ impl AppState {
                 }
                 let message = error.to_string();
                 let trouble = error.trouble();
-                self.save_failed(&target, vault, trouble, sync_after, message.clone(), cx);
-                return MergeSaved::NotSaved { message };
+                self.save_failed(&target, vault, trouble, sync_after, message, cx);
+                return MergeSaved::NotSaved;
             }
         };
         // The merge was made from it, whatever was typed since.
@@ -119,8 +116,8 @@ impl AppState {
         }
         if let Some(error) = receipt.durability_error() {
             let message = format!("Merge was written, but directory sync failed: {error}");
-            self.save_unconfirmed(&target, vault, generation, sync_after, message.clone(), cx);
-            return MergeSaved::Unconfirmed { message, installed };
+            self.save_unconfirmed(&target, vault, generation, sync_after, message, cx);
+            return MergeSaved::Unconfirmed { installed };
         }
         if installed {
             self.note_saved_state(vault, generation);

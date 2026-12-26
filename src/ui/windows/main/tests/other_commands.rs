@@ -56,7 +56,7 @@ fn a_press_for_sign_in_does_nothing_else(cx: &mut TestAppContext) {
     // The press was there before anything was drawn again.
     for by_number in [true, false] {
         app.state.update(cx, |state, cx| {
-            let out = SyncStatus::Reconnect { detail: None };
+            let out = SyncStatus::Reconnect;
             state.set_status_for_test(SaveStatus::Idle, out);
             cx.notify();
         });
@@ -321,7 +321,7 @@ fn a_long_list_of_accounts_keeps_its_question(cx: &mut TestAppContext) {
         app.unlock(cx, &name, consultant());
         belongs_to(&name, Some(&format!("person-{number}")));
         app.state.update(cx, |state, cx| {
-            let out = SyncStatus::Reconnect { detail: None };
+            let out = SyncStatus::Reconnect;
             state.set_status_for_test(SaveStatus::Idle, out);
             cx.notify();
         });

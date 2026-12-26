@@ -106,8 +106,9 @@ fn entries(file: &File, password: &str) -> usize {
 fn wanted_to_send(app: &Bench, cx: &TestAppContext) -> bool {
     app.state
         .read_with(cx, |state, _| match state.sync_status() {
-            SyncStatus::Failed(error) => {
-                assert!(error.contains("bookmark"), "{error}");
+            // Without a bookmark it ends before it reaches anything.
+            SyncStatus::Failed(why) => {
+                assert_eq!(*why, SyncFailure::Other);
                 true
             }
             SyncStatus::Synced { .. } => false,
@@ -719,8 +720,8 @@ fn no_first_copy_leaves_no_old_key(cx: &mut TestAppContext) {
     for (cancelled, was_there, before) in [
         (true, false, SyncStatus::Disconnected),
         (false, false, SyncStatus::Disconnected),
-        (true, false, SyncStatus::Failed("no".into())),
-        (false, false, SyncStatus::Failed("no".into())),
+        (true, false, SyncStatus::Failed(SyncFailure::Other)),
+        (false, false, SyncStatus::Failed(SyncFailure::Other)),
         (true, true, SyncStatus::Disconnected),
     ] {
         let app = bench(cx);

@@ -37,7 +37,7 @@ fn a_question_about_the_file_holds_the_sync(cx: &mut TestAppContext) {
     let had_ended = [
         SyncStatus::Idle,
         SyncStatus::Synced { at, auto_merged },
-        SyncStatus::Failed("no network".into()),
+        SyncStatus::Failed(SyncFailure::Offline),
         SyncStatus::Question {
             about: SyncQuestion::OtherPassword,
             revision: "another".into(),

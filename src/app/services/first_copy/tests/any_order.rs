@@ -128,7 +128,7 @@ impl Somebody {
         self.app.state.read_with(cx, |state, _| {
             matches!(
                 state.sync_status_for_test(&self.app.vault()),
-                SyncStatus::Restoring | SyncStatus::Reconnect { .. }
+                SyncStatus::Restoring | SyncStatus::Reconnect
             )
         })
     }

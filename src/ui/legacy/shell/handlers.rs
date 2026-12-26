@@ -292,10 +292,7 @@ impl AppShell {
 
         match self.state.read(cx).sync_activity() {
             SyncActivity::Inactive
-                if matches!(
-                    self.state.read(cx).sync_status(),
-                    SyncStatus::Reconnect { .. }
-                ) =>
+                if matches!(self.state.read(cx).sync_status(), SyncStatus::Reconnect) =>
             {
                 self.sign_in_again(cx);
             }

@@ -361,9 +361,6 @@ impl AppState {
         ) {
             self.remote_merges_in_flight.remove(target);
         }
-        if !matches!(status, SyncStatus::Failed(_)) {
-            self.sync_failures.remove(target);
-        }
         if self.is_active_vault(target) {
             self.sync_status = status;
             true

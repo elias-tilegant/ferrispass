@@ -1017,26 +1017,16 @@ fn a_damaged_file_is_not_a_missing_permission(cx: &mut TestAppContext) {
     let (reader, onedrive) = (&all.reader, &all.onedrive);
     reader.add("Mine", cx);
     assert!(reader.keeps_something(cx));
-    let says = |cx: &TestAppContext| {
-        reader.state.read_with(cx, |state, _| {
-            let SyncStatus::Failed(says) = state.sync_status() else {
-                panic!("it cannot send it");
-            };
-            says.clone()
-        })
-    };
     let whole = onedrive.file.borrow().clone();
     onedrive.put(b"no vault".to_vec());
     for _ in 0..2 {
         reader.interval(cx);
         let another = SyncStage::Failed(SyncFailure::Other);
         assert_eq!(reader.page(cx).stage, another);
-        assert!(says(cx).starts_with("Cannot read the remote vault"));
     }
     onedrive.put(whole);
     reader.interval(cx);
     assert!(reader.keeps_something(cx));
-    assert_eq!(says(cx), crate::tr!("vault_settings.sync.only_here"));
 }
 
 /// Another vault is being connected, and somebody takes minutes for it. The others

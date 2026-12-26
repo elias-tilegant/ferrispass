@@ -35,7 +35,7 @@ fn mine_behind_another(cx: &mut TestAppContext) -> Entity<AppState> {
     state.update(cx, |state, _| {
         open(state, path("Mine"));
         open(state, path("Other"));
-        state.sync_status = SyncStatus::Failed("no network".into());
+        state.sync_status = SyncStatus::Failed(SyncFailure::Offline);
     });
     state
 }
@@ -73,7 +73,7 @@ fn made(vault: PathBuf) -> Result<Option<(SyncBinding, KeyNumber)>, NotCopied> {
 
 const CONNECTING: &str = "Connecting";
 const DISCONNECTED: &str = "Disconnected";
-const FAILED: &str = "Failed(\"no network\")";
+const FAILED: &str = "Failed(Offline)";
 
 /// Whoever goes on to something else does not wait for the vault any more that
 /// is on its way here. A first copy is not a part of that.
@@ -468,7 +468,7 @@ fn a_new_sign_in_arrives_in_the_vault(cx: &mut TestAppContext) {
     };
     state.update(cx, |state, cx| {
         open(state, vault.clone());
-        state.sync_status = SyncStatus::Reconnect { detail: None };
+        state.sync_status = SyncStatus::Reconnect;
         let (settings, token) = service::sign_in_again(old, token).expect("it is stored");
         state.signed_in_again(settings, token, cx);
     });
@@ -532,7 +532,7 @@ fn a_new_sign_in_is_good_for_every_vault_of_the_account(cx: &mut TestAppContext)
     let mine = settings("mine", "one-for-all");
     // Of the same account, and not open.
     settings("closed", "one-for-all");
-    let needed = || SyncStatus::Reconnect { detail: None };
+    let needed = || SyncStatus::Reconnect;
     let state = cx.new(|_| AppState::default());
     state.update(cx, |state, cx| {
         for (name, account, status, is_bound) in [
@@ -575,7 +575,7 @@ fn a_new_sign_in_is_good_for_every_vault_of_the_account(cx: &mut TestAppContext)
         }
         assert_eq!(status("syncs"), "Idle");
         assert_eq!(status("connects"), CONNECTING);
-        assert_eq!(status("another"), "Reconnect { detail: None }");
+        assert_eq!(status("another"), "Reconnect");
         assert!(state.sync_status_for(&vault("closed")).is_none());
         assert!(state.is_active_vault(&vault("another")), "still in front");
     });
@@ -597,7 +597,7 @@ fn a_new_sign_in_is_only_good_for_the_file_it_was_for(cx: &mut TestAppContext) {
         remote_bookmark: None,
         ..sign_in(path("Mine"))
     };
-    let failed = SyncStatus::Failed("no network".into());
+    let failed = SyncStatus::Failed(SyncFailure::Offline);
     let has_failed = format!("{failed:?}");
     for (expected, next) in [
         (DISCONNECTED, None),
@@ -608,7 +608,7 @@ fn a_new_sign_in_is_only_good_for_the_file_it_was_for(cx: &mut TestAppContext) {
         let state = mine_behind_another(cx);
         state.update(cx, |state, cx| {
             bind(state, file("before"));
-            state.route_sync_status(&path("Mine"), SyncStatus::Reconnect { detail: None });
+            state.route_sync_status(&path("Mine"), SyncStatus::Reconnect);
             assert!(state.unbind(&path("Mine")));
             if expected == CONNECTING {
                 publish(state, path("Mine"));
@@ -696,7 +696,7 @@ fn a_new_sign_in_is_known_to_a_vault_that_does_not_wait_for_it(cx: &mut TestAppC
 #[gpui::test]
 fn a_new_sign_in_tries_again_what_has_failed(cx: &mut TestAppContext) {
     let vault = Synced::new("failed-before");
-    let failed = SyncStatus::Failed("no network".into());
+    let failed = SyncStatus::Failed(SyncFailure::Offline);
     for (before, expected) in [(failed, "Synced"), (SyncStatus::Waiting, "Waiting")] {
         let state = vault.open(before, cx);
         state.update(cx, |state, cx| {

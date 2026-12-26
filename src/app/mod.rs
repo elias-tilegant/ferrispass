@@ -27,9 +27,8 @@ pub use state::{
     HealthStamp, HideError, InTheWay, LibrarySelection, Notice, OpenVaultId, Overlay,
     PasswordChange, PasswordRefused, PreviousCopy, RemovalRefused, SaveStatus, SignInAfterwards,
     StoredForVault, SyncActivity, SyncBinding, SyncFailure, SyncNeeds, SyncOverview, SyncQuestion,
-    SyncStage, SyncStatus, SyncTone, SyncTrouble, TouchIdAfterwards, TouchIdRefused, UnlockPrompt,
-    UnlockedVault, VaultHealth, VaultIcons, VaultPasswords, VaultStatus, VaultSummary, VaultSync,
-    VaultToCheck,
+    SyncStage, SyncStatus, SyncTrouble, TouchIdAfterwards, TouchIdRefused, UnlockPrompt,
+    UnlockedVault, VaultHealth, VaultIcons, VaultPasswords, VaultStatus, VaultSync, VaultToCheck,
 };
 
 use crate::ui::AppShell;

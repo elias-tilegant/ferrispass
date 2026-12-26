@@ -54,7 +54,7 @@ impl AppState {
     /// file sent to a place that does not take it.
     pub(super) fn only_looks(&self, target: &Path, session: SyncSession) -> bool {
         let is_shut = matches!(
-            self.sync_failures.get(target),
+            self.sync_failure_of(target),
             Some(SyncFailure::NoAccess | SyncFailure::FileGone)
         );
         is_shut || self.may_only_read(target, session)
@@ -87,12 +87,14 @@ impl AppState {
     pub(super) fn a_look_worked(&mut self, target: &Path, session: SyncSession) -> bool {
         let counts = self.takes_a_look(target, session);
         self.gone_once.remove(target);
-        let was = self.sync_failures.get(target).copied();
+        let was = self.sync_failure_of(target);
         if was == Some(SyncFailure::NoAccess) {
             self.may_only_read.remove(target);
         }
         if matches!(was, Some(SyncFailure::NoAccess | SyncFailure::FileGone)) {
-            self.sync_failures.remove(target);
+            // It failed all the same, and what comes of the look says how it is.
+            let failed = SyncStatus::Failed(SyncFailure::Other);
+            self.route_sync_status_for_session(target, session, failed);
         }
         counts
     }
@@ -171,7 +173,7 @@ impl AppState {
     fn next_look_says_it(&mut self, target: &Path, session: SyncSession, cx: &mut Context<Self>) {
         let still_holds = match self.sync_activity_for(target) {
             Some(SyncActivity::Failed) => {
-                self.sync_failures.get(target) == Some(&SyncFailure::MayNotChange)
+                self.sync_failure_of(target) == Some(SyncFailure::MayNotChange)
             }
             activity => activity != Some(SyncActivity::Busy),
         };
@@ -238,29 +240,20 @@ impl AppState {
         (now == own).then_some(own)
     }
 
-    /// The sync has failed, and only `message` knows why. That takes the place of
-    /// the reason from before.
-    pub(super) fn fails_with(
-        &mut self,
-        target: &Path,
-        session: SyncSession,
-        message: String,
-        cx: &mut Context<Self>,
-    ) {
-        if self.sync_session_is_current(target, session) {
-            self.sync_failures.remove(target);
+    /// Why the sync of a vault has failed, if it has.
+    fn sync_failure_of(&self, target: &Path) -> Option<SyncFailure> {
+        match self.sync_status_for(target) {
+            Some(SyncStatus::Failed(why)) => Some(*why),
+            _ => None,
         }
-        self.apply_sync_status_for_session(target, session, SyncStatus::Failed(message), cx);
     }
 
     fn keeps_its_changes(&mut self, target: &Path, session: SyncSession, cx: &mut Context<Self>) {
-        if self.sync_failures.get(target) == Some(&SyncFailure::MayNotChange) {
+        if self.sync_failure_of(target) == Some(SyncFailure::MayNotChange) {
             return;
         }
-        let status = crate::tr!("vault_settings.sync.only_here").to_string();
-        self.sync_failures
-            .insert(target.to_path_buf(), SyncFailure::MayNotChange);
-        self.apply_sync_status_for_session(target, session, SyncStatus::Failed(status), cx);
+        let failed = SyncStatus::Failed(SyncFailure::MayNotChange);
+        self.apply_sync_status_for_session(target, session, failed, cx);
     }
 }
 

@@ -63,16 +63,6 @@ impl NetworkErrorKind {
             Self::Other
         }
     }
-
-    /// The one sentence worth showing a user for this kind. Kept here so
-    /// every surface that reports a network failure says the same thing.
-    pub fn hint(self) -> &'static str {
-        match self {
-            Self::Connect => "Could not reach the server. Check your network, VPN or proxy.",
-            Self::Timeout => "The server did not answer in time. Check your network, then retry.",
-            Self::Other => "The request did not go through. Check your network, then retry.",
-        }
-    }
 }
 
 #[derive(Debug, thiserror::Error)]

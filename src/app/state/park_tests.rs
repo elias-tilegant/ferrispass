@@ -687,11 +687,11 @@ fn a_save_during_a_pending_restore_still_reaches_the_cloud_path() {
     assert!(state.save_should_reach_the_cloud(&path));
 
     // A failed restore is the same situation, one tick later.
-    state.sync_status = SyncStatus::Failed("network".into());
+    state.sync_status = SyncStatus::Failed(SyncFailure::Offline);
     assert!(state.save_should_reach_the_cloud(&path));
 
     // An expired sign-in needs the user before anything can be sent.
-    state.sync_status = SyncStatus::Reconnect { detail: None };
+    state.sync_status = SyncStatus::Reconnect;
     assert!(!state.save_should_reach_the_cloud(&path));
 
     // And with a binding it is the ordinary case.
@@ -1172,7 +1172,7 @@ fn a_healthy_status_ends_the_backoff_window() {
     assert!(!state.sync_is_backing_off(&path));
 
     state.record_sync_throttle(&path, Some(Duration::from_secs(600)));
-    state.route_sync_status(&path, SyncStatus::Failed("still broken".into()));
+    state.route_sync_status(&path, SyncStatus::Failed(SyncFailure::Other));
     assert!(
         state.sync_is_backing_off(&path),
         "another failure must not reset the window"
@@ -1733,9 +1733,9 @@ fn a_damaged_file_in_the_cloud_is_not_another_password(cx: &mut gpui::TestAppCon
                 assert_eq!(*about, SyncQuestion::OtherPassword);
                 assert!(is_another_password, "the file is damaged");
             }
-            SyncStatus::Failed(message) => {
-                assert!(!is_another_password, "{message}");
-                assert!(message.contains("is damaged"), "{message}");
+            SyncStatus::Failed(why) => {
+                assert!(!is_another_password, "the password is another one");
+                assert_eq!(*why, SyncFailure::Other);
             }
             status => panic!("the file does not open: {status:?}"),
         });
