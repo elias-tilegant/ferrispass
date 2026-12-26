@@ -114,8 +114,10 @@ pub fn fits_one_line(secret: &str) -> bool {
 /// have the whole host: `https://example.com` with `nora` below it must not
 /// lead to `example.comnora`. Behind the host nobody can tell, and there the
 /// lines come together.
-fn unwrapped(lines: &str) -> Option<Zeroizing<String>> {
-    let lines: Vec<_> = lines.lines().map(str::trim).collect();
+fn unwrapped(text: &str) -> Option<Zeroizing<String>> {
+    // These two are one end and no empty line.
+    let text = Zeroizing::new(text.trim().replace("\r\n", "\n"));
+    let lines: Vec<_> = text.split(ends_a_line).map(str::trim).collect();
     let is_a_part = |line: &&str| !line.is_empty() && !line.contains(char::is_whitespace);
     let (scheme, rest) = lines.first()?.split_once("://")?;
     // Mails put a link in these brackets.
@@ -124,7 +126,10 @@ fn unwrapped(lines: &str) -> Option<Zeroizing<String>> {
         && scheme
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
-    let has_the_host = rest.contains(['/', '?', '#']);
+    // Browsers skip every slash before the host, and take a backslash for one.
+    // It ends no host for certain: `smb://CORP\nora@files.example` has a login.
+    let host = rest.trim_start_matches(['/', '\\']);
+    let has_the_host = host.find(['/', '?', '#']).is_some_and(|end| end > 0);
     let link = Zeroizing::new(lines.concat());
     let is_one = link.matches("://").count() == 1;
     (is_scheme && has_the_host && is_one && lines.iter().all(is_a_part)).then_some(link)
@@ -134,7 +139,7 @@ impl OneLine {
     fn takes(self, text: &str) -> Result<Zeroizing<String>, MoreThanOne> {
         let line = text.trim_matches(ends_a_part);
         if self == Self::Link
-            && let Some(link) = unwrapped(line)
+            && let Some(link) = unwrapped(text)
         {
             return Ok(link);
         }
@@ -243,6 +248,13 @@ mod tests {
             ("https://a.example#\nhome", "https://a.example#home"),
             ("ssh+git://a.example/re\npo", "ssh+git://a.example/repo"),
             ("<https://a.example/lo\ngin>", "<https://a.example/login>"),
+            ("https:///a.example/lo\ngin", "https:///a.example/login"),
+            // Mail and Notes have a line end of their own.
+            ("https://a.example/lo\u{2028}gin", "https://a.example/login"),
+            ("https://a.example/lo\rgin", "https://a.example/login"),
+            ("https://a.example/lo\ngin\n ", "https://a.example/login"),
+            ("https://a.example/lo\ngin\n \n", "https://a.example/login"),
+            (" \nhttps://a.example/lo\ngin", "https://a.example/login"),
             // Nobody can tell this name from the rest of a link.
             (
                 "https://a.example/login\nnora",
@@ -252,9 +264,27 @@ mod tests {
             ("https://a.example\nnora", "https://a.example nora"),
             ("https://a.exam\nple/login", "https://a.exam ple/login"),
             ("https:\n//a.example/b", "https: //a.example/b"),
+            // A slash before the host does not end it.
+            ("https:///a.example\nnora", "https:///a.example nora"),
+            (
+                "https:///a.example\nnora@c.example",
+                "https:///a.example nora@c.example",
+            ),
+            ("https:///\na.example", "https:/// a.example"),
+            ("https://\\/a.example\nnora", "https://\\/a.example nora"),
+            ("https:///?go=\nnora", "https:///?go= nora"),
+            (
+                "https://a.example\\\nnora@c.example/d",
+                "https://a.example\\ nora@c.example/d",
+            ),
             // Nothing that is wrapped has these.
             ("https://a.example/b\tnora", "https://a.example/b nora"),
             ("https://a.example/b\n\nnora", "https://a.example/b nora"),
+            (
+                "https://a.example/b\u{2028}\nnora",
+                "https://a.example/b nora",
+            ),
+            ("https://a.example/b\r\r\nnora", "https://a.example/b nora"),
             (
                 "https://a.example/b\nNora Weiss",
                 "https://a.example/b Nora Weiss",
