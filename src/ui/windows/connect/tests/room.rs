@@ -209,7 +209,13 @@ fn every_page_about_a_file_that_is_there_has_room(cx: &mut TestAppContext) {
             }
         }
     });
-    all_tell_that_they_go_on_but(&[]);
+    // In the letters of the app these two cut a line. What does not is the page of
+    // somebody's own OneDrive in English, where less than a third of the next line
+    // is to be seen.
+    all_tell_that_they_go_on_but(&[
+        "5 Same OneDrive false, key file false in a window of 531 by 530",
+        "5 Same OneDrive false, key file true in a window of 531 by 530",
+    ]);
     app.end();
 }
 

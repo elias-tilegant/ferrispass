@@ -25,7 +25,8 @@ use crate::ui::widgets::secret_input::{Secret, SecretInput};
 /// the last one.
 const BETWEEN: f32 = 12.;
 const BELOW_FACTS: f32 = 3.;
-/// A way has air of its own below its words.
+/// A way has air of its own below its words, and in the lowest window more of it
+/// would hide what follows.
 const BELOW_WAYS: f32 = 0.;
 /// Between a line and the button, on top of the 8 that every page has there.
 const BELOW_A_LINE: f32 = 4.;
