@@ -432,6 +432,35 @@ fn a_search_keeps_the_wish(cx: &mut TestAppContext) {
     assert!(app.why_it_asks(cx).starts_with("Decide this first."));
 }
 
+/// "Later" stands where "Edit" was. The second half of a double click on that
+/// takes nothing back. Escape does not wait.
+#[gpui::test]
+fn a_double_click_on_edit_goes_one_step(cx: &mut TestAppContext) {
+    let (app, _folder) = both_changed(cx);
+    app.lock_screen_is_gone(cx);
+    app.meets_the_other_change(cx);
+    let entry = app.pick(cx, "Mailbox");
+    app.wait(cx, A_MOMENT);
+    app.keys(cx, "cmd-e");
+    assert!(app.why_it_asks(cx).starts_with("Decide this first."));
+    app.keys(cx, "escape");
+    assert_eq!((app.apart(cx), app.shown(cx)), (None, Some(entry.clone())));
+
+    app.wait(cx, A_MOMENT);
+    app.with(cx, |view, window, cx| {
+        view.edit_focus.clone().focus(window, cx)
+    });
+    app.tap(cx, "space");
+    assert!(app.why_it_asks(cx).starts_with("Decide this first."));
+    let later = app.at(cx, "fp-quiet-verb").expect("“Later”").center();
+    app.wait(cx, Duration::from_millis(200));
+    app.click(cx, later);
+    assert!(app.why_it_asks(cx).starts_with("Decide this first."));
+    app.wait(cx, QUESTION_RESTS);
+    app.click(cx, later);
+    assert_eq!((app.apart(cx), app.shown(cx)), (None, Some(entry)));
+}
+
 /// The form does not open under a dialog. It is there once that closes.
 #[gpui::test]
 fn the_form_waits_for_the_dialog(cx: &mut TestAppContext) {

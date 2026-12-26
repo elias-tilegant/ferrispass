@@ -65,7 +65,7 @@ impl MainView {
         // a form would take what they type.
         let at_the_page = self.vm.apart() == Some(Apart::Differences(vault));
         let is_here = at_the_page && self.page_is_on_screen();
-        let covered = self.covered;
+        let covered = self.is_covered(cx);
         let (things, ready) = self.state.update(cx, |state, _| {
             // It waits until nothing lies over the window.
             let ready = (!covered).then(|| state.take_ready(vault)).flatten();

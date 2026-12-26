@@ -428,7 +428,6 @@ impl MainView {
             let undecided = entry.and_then(|page| page.undecided.as_ref());
             if let Some(thing) = undecided.map(|undecided| undecided.thing.clone()) {
                 main.open_differences(Some(&thing), window, cx);
-                main.another_page_came(click);
             }
         });
     }

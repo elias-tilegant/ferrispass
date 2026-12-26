@@ -131,6 +131,8 @@ impl MainView {
                 .update(cx, |state, cx| state.look_at_differences(vault, cx));
             main.goes_apart(|vm| vm.go_to_differences(vault, at.as_ref()), window, cx);
             main.bring_the_row_into_view(window, cx);
+            // Whatever was clicked, "Later" can be under the mouse now.
+            main.noticed.rests.for_another_page();
         };
         self.close_menu(window, cx);
         self.leave_then(opens, window, cx);
