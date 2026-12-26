@@ -418,6 +418,45 @@ impl Lock {
         asked
     }
 
+    /// Which of the two titles are drawn, on the screen or on the picture of it
+    /// that fades.
+    fn drawn_title(&self, cx: &mut TestAppContext) -> Vec<&'static str> {
+        self.draw(cx);
+        let titles = [
+            ("lock-title FerrisPass is locked", "FerrisPass is locked"),
+            ("lock-title This vault is locked", "This vault is locked"),
+        ];
+        let drawn = titles
+            .into_iter()
+            .filter(|(selector, _)| self.bounds(cx, selector).is_some());
+        drawn.map(|(_, words)| words).collect()
+    }
+
+    /// The title in the tree that VoiceOver gets, as a heading.
+    fn spoken_title(&self, cx: &mut TestAppContext) -> Option<String> {
+        self.draw(cx);
+        let tree = self
+            .view(cx)
+            .update(|window, _| window.debug_a11y_tree_json());
+        let tree: serde_json::Value =
+            serde_json::from_str(&tree.expect("VoiceOver is on")).expect("a tree");
+        let nodes = tree["nodes"].as_object().expect("its nodes");
+        let title = nodes.values().find(|node| {
+            let id = node["element_id"].as_str();
+            id.is_some_and(|id| id.contains("lock-title"))
+        })?;
+        assert_eq!(title["aria"]["role"], "Heading");
+        let words = title["aria"]["label"].as_str();
+        Some(words.expect("its name").to_string())
+    }
+
+    fn draw(&self, cx: &mut TestAppContext) {
+        self.view(cx).update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+    }
+
     /// The vault's file has been read, and the screen asks about its cost.
     fn ask_about_cost(&self, cx: &mut TestAppContext) {
         self.state.update(cx, |state, cx| {
@@ -982,42 +1021,40 @@ fn another_vault_begins_with_its_own_way_in(cx: &mut TestAppContext) {
 
 /// FerrisPass is not locked while another vault is open. The screen speaks of
 /// the one it is for then, whose name stands below, and says the same while it
-/// fades.
+/// fades. The vault that has just been unlocked is not another one: a screen
+/// that spoke of all of FerrisPass still does while it fades.
 #[gpui::test]
 fn the_title_is_about_one_vault_while_another_is_open(cx: &mut TestAppContext) {
     if !in_a_home_of_its_own("the_title_is_about_one_vault_while_another_is_open") {
         return;
     }
+    const ALL: &str = "FerrisPass is locked";
+    const ONE: &str = "This vault is locked";
     app(cx);
     let lock = lock(cx, TouchId::NoSensor, true);
-    let says = |cx: &mut TestAppContext| {
-        lock.in_window(cx, |shell, window, cx| {
-            shell.lock_screen(window, cx).map(|screen| screen.title)
-        })
-    };
-    let (all, one) = ("FerrisPass is locked", "This vault is locked");
-    assert_eq!(says(cx).as_deref(), Some(all));
-    lock.send(cx, "pw", Input::Keyboard);
+    lock.view(cx).simulate_accessibility_activation();
+    let fades = |cx: &TestAppContext| cx.read(|cx| lock.shell.read(cx).leaving.is_some());
+    let says = |cx: &mut TestAppContext| (lock.drawn_title(cx), lock.spoken_title(cx), fades(cx));
+    let (all, one) = (Some(ALL.to_string()), Some(ONE.to_string()));
+    assert_eq!(says(cx), (vec![ALL], all.clone(), false));
+    lock.send(cx, "pw", Input::Pointer);
     assert!(lock.is_open(cx));
+    assert_eq!(says(cx), (vec![ALL], None, true), "a picture has no node");
 
     let other = lock.path.with_file_name("other.kdbx");
     write_vault(&other);
     lock.state
         .update(cx, |state, cx| state.request_password(other, cx));
     cx.run_until_parked();
-    assert_eq!(says(cx).as_deref(), Some(one));
+    assert_eq!(says(cx), (vec![ONE], one, false));
     lock.send(cx, "pw", Input::Pointer);
-    let leaves = cx.read(|cx| {
-        let leaving = lock.shell.read(cx).leaving.as_ref();
-        leaving.map(|leaving| leaving.title.clone())
-    });
-    assert_eq!(leaves.as_deref(), Some(one));
+    assert_eq!(says(cx), (vec![ONE], None, true));
 
     lock.state.update(cx, |state, cx| {
         let _ = state.lock_vault(cx);
     });
     cx.run_until_parked();
-    assert_eq!(says(cx).as_deref(), Some(all));
+    assert_eq!(says(cx), (vec![ALL], all, false));
 }
 
 #[gpui::test]

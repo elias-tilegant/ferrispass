@@ -287,6 +287,7 @@ pub(super) fn spoken_heading(
 
 fn title(words: SharedString, cx: &Context<AppShell>) -> Div {
     div()
+        .debug_selector(|| format!("lock-title {words}"))
         .text_style(TextStyle::Display)
         .text_color(cx.ds().colors.text_primary.hsla)
         .child(words)
