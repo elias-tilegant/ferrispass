@@ -1,6 +1,6 @@
 # Connecting a vault
 
-How a vault that is open on this Mac gets a copy somewhere else, how somebody signs in again for one that has a copy, and how another Mac gets to it. One window does all three. It opens in a debug build with `FERRISPASS_NEW_WINDOW=1`, together with the new main window. The old window makes copies in iCloud Drive only, and it goes the same way under it.
+How a vault that is open on this Mac gets a copy somewhere else, how somebody signs in again for one that has a copy, and how another Mac gets to it. One window does all three.
 
 ## The window
 

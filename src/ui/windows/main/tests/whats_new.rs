@@ -50,7 +50,7 @@ impl App {
         shows
     }
 
-    fn line(&self, cx: &mut TestAppContext) -> Option<String> {
+    pub(super) fn line(&self, cx: &mut TestAppContext) -> Option<String> {
         self.view.read_with(cx, |view, _| {
             let line = view.vm.sidebar().expect("the sidebar").news.as_ref()?;
             Some(line.words().to_string())
@@ -1380,11 +1380,7 @@ fn the_old_dialog_does_not_open_by_itself(cx: &mut TestAppContext) {
         let info = fake::info("1.0.0");
         state.open_overlay(Overlay::WhatsNew { info }, cx);
     });
-    app.window
-        .update(cx, |_, window, cx| {
-            crate::app::with_shared_shell(cx, |shell, cx| shell.use_new_main_view(window, cx))
-        })
-        .expect("the window");
+    cx.run_until_parked();
     assert_eq!(app.overlay(cx), Overlay::None);
 }
 

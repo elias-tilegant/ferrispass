@@ -1,6 +1,4 @@
-//! The settings in a window of their own. It opens while the switch for the
-//! new main window is on; without it the settings are the dialog of the old
-//! one.
+//! The settings, in a window of their own.
 //!
 //! ```text
 //! SettingsView                       the window's root: which page, what is unfolded
@@ -75,7 +73,7 @@ use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
 use crate::ui::ds::typography::u;
 pub use crate::ui::vm::settings::Page;
 use crate::ui::vm::settings::{self as vm, Choice, Note, Tone, touch_id, vault as vault_vm};
-use crate::ui::windows::main::{buttons_at, moves_the_window, new_main_window, titlebar};
+use crate::ui::windows::main::{buttons_at, moves_the_window, titlebar};
 use crate::ui::windows::name::WindowName;
 use crate::ui::windows::{connect, input, start};
 
@@ -110,20 +108,10 @@ struct SettingsWindow {
 
 impl Global for SettingsWindow {}
 
-/// Opens the settings as a window, if the main window is the new one, and
-/// returns whether it is. The old one shows its dialog.
-pub fn open_beside_the_new_window(place: Option<Place>, cx: &mut App) -> bool {
-    let new = new_main_window();
-    if new {
-        open(place, cx);
-    }
-    new
-}
-
-/// The same on the page of the vault in the main window.
-pub fn open_for_the_vault_in_front(cx: &mut App) -> bool {
+/// Opens the settings on the page of the vault in the main window.
+pub fn open_for_the_vault_in_front(cx: &mut App) {
     let vault = crate::app::with_shared_state(cx, |state, _| vault_in_front(state));
-    open_beside_the_new_window(vault.flatten(), cx)
+    open(vault.flatten(), cx);
 }
 
 pub(crate) fn vault_in_front(state: &AppState) -> Option<Place> {

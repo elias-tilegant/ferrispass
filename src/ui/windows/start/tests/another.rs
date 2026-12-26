@@ -27,7 +27,6 @@ pub(super) fn main_with_a_vault(cx: &mut TestAppContext) -> Main {
     cx.update(|cx| {
         secure_input::fake::install(cx, FakeApi::new());
         cx.set_global(Prepared);
-        actions::bind_settings_keys(cx);
     });
     main
 }

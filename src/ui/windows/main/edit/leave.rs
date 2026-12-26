@@ -182,7 +182,11 @@ impl MainView {
         then: impl FnOnce(&mut App) + 'static,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.has_unsaved_entry(cx) {
+        // A lock takes the form with it, but only at the end of the update that
+        // locks. A command in the same one would still find it, and has nothing
+        // to wait for.
+        let (_, is_open) = self.state.read(cx).vault_on_screen();
+        if !is_open || !self.has_unsaved_entry(cx) {
             return false;
         }
         let window = self.window;

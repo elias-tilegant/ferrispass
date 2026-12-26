@@ -83,10 +83,10 @@ use gpui_component::input::{Copy as FieldCopy, Cut as FieldCut, InputEvent, Inpu
 use zeroize::Zeroizing;
 
 use crate::app::actions::{
-    ClosePanel, GeneratePassword, NewEntry, OpenSettings, PANEL_ACTIONS_KEYS, PANEL_CONTEXT,
-    PanelActions, PanelCopyAddress, PanelCopyCode, PanelCopyPassword, PanelCopyUsername,
-    PanelGeneratePassword, PanelLockAll, PanelMoveDown, PanelMoveUp, PanelNewEntry,
-    PanelOpenAddress, PanelPrimary, PanelSelect, PanelSettings, PanelShowInApp,
+    ClosePanel, GeneratePassword, NewEntry, PANEL_ACTIONS_KEYS, PANEL_CONTEXT, PanelActions,
+    PanelCopyAddress, PanelCopyCode, PanelCopyPassword, PanelCopyUsername, PanelGeneratePassword,
+    PanelLockAll, PanelMoveDown, PanelMoveUp, PanelNewEntry, PanelOpenAddress, PanelPrimary,
+    PanelSelect, PanelSettings, PanelShowInApp,
 };
 use crate::app::kinds::{KEY_CVV, KEY_NUMBER, KEY_PIN, KEY_SSID};
 use crate::app::registry::{self, CommandId};
@@ -698,11 +698,8 @@ impl PanelView {
     }
 
     fn settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if settings::open_beside_the_new_window(None, cx) {
-            self.close(window, cx);
-        } else {
-            self.show_in_app(InApp::Opening(Box::new(OpenSettings)), window, cx);
-        }
+        settings::open(None, cx);
+        self.close(window, cx);
     }
 
     /// Cmd+N while a vault is open: the main window, with a new entry.

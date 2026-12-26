@@ -2,7 +2,7 @@
 
 An entry is edited where it is read: the form stands in the place of the page, in the same column, with the list beside it. It is the first editor of FerrisPass that knows every kind of entry, says how many changes there are and takes each of them back.
 
-It comes with the new main window, so it is in debug builds only, see [p2-07d-main-window.md](p2-07d-main-window.md). The old window keeps its dialog until it goes. From the new one the dialog cannot be reached any more.
+It is a part of the [main window](p2-07d-main-window.md).
 
 ## Who does what
 

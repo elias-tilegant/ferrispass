@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::VaultStatus;
 use crate::app::services::incoming;
+use crate::ui::windows::main::tests::unsaved;
 use crate::ui::windows::panel::tests::{entry, open_app, open_app_without_a_window};
 use gpui::{ExternalPaths, FileDropEvent, TestAppContext, VisualTestContext, point};
 
@@ -46,16 +47,11 @@ fn it_brings_the_window_with_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_entry_that_is_not_saved_goes_first(cx: &mut TestAppContext) {
     let app = open_app(cx, &[entry("Work")]);
-    cx.dispatch_action(app.main, NewEntry);
-    cx.run_until_parked();
-    cx.simulate_input(app.main, "Bank");
-    cx.run_until_parked();
+    unsaved::begin(cx, app.main);
     cx.update(|cx| incoming::open(PathBuf::from(FILE), cx));
     cx.run_until_parked();
     assert!(!asks_for(&app.state, FILE, cx));
-    // The second time somebody means it.
-    cx.update(|cx| incoming::open(PathBuf::from(FILE), cx));
-    cx.run_until_parked();
+    unsaved::give_up(cx, app.main);
     assert!(asks_for(&app.state, FILE, cx));
 }
 
