@@ -65,7 +65,8 @@ jobs:
         run: cargo fmt --all --check
 
       # One build script asks cargo for crates that our Cargo.lock does not
-      # name, so they are fetched here, held by the checksums it ships.
+      # name, so they are fetched here, held by the checksums it ships. On every
+      # run: the cache above keeps the crates of our own lock only.
       - name: Fetch the crates
         run: |
           scripts/fetch-crates.sh
