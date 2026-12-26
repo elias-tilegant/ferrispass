@@ -31,6 +31,15 @@ mod only_mine;
 mod story;
 mod what_was_sent;
 
+impl AppState {
+    /// An upload of the vault at `path` was refused, because the account may only
+    /// read the file.
+    pub(crate) fn may_only_read_for_test(&mut self, path: &Path) {
+        let session = self.sync_session_for(path).expect("an open vault");
+        self.may_only_read.insert(path.to_path_buf(), session);
+    }
+}
+
 /// The accounts. Only the first one may not write.
 const READER: &str = "reader";
 const WRITER: &str = "writer";
@@ -313,11 +322,7 @@ impl Mac {
                 panic!("it is locked");
             };
             let entry = entry_called(document.database(), title).to_string();
-            let opened = document.open_entry(&entry).expect("it is there");
-            let mut mine = opened.fields().clone();
-            change(&mut mine);
-            let saved = state.save_entry_edit(&opened, &mine, None, None, cx);
-            assert!(matches!(saved, Ok(EditOutcome::Done(_))));
+            state.edit_for_test(&entry, change, cx);
         });
     }
 
@@ -983,67 +988,22 @@ fn a_question_waits_and_its_answer_stays_here(cx: &mut TestAppContext) {
             false => Done::Overtaken,
         };
         assert_eq!(done, [sent, Done::Fetched]);
-        let overlay =
-            |cx: &TestAppContext| (reader.state).read_with(cx, |state, _| state.overlay().clone());
-        assert_eq!(overlay(cx), Overlay::Conflict);
-        reader.act(cx, AppState::apply_conflict_resolution);
+        assert_eq!(reader.page(cx).stage, SyncStage::Conflict);
+        reader.act(cx, |state, cx| {
+            assert_eq!(state.answer_all_for_test(Side::Local, cx), 1);
+        });
         // The reader who was told first that it may not write is not refused twice.
         let done = onedrive.done();
         match asks_who_first {
             true => assert_eq!(done, []),
             false => assert_eq!(done, [Done::Refused, Done::Fetched]),
         }
-        assert_eq!(overlay(cx), Overlay::None);
         assert!(reader.keeps_something(cx));
         assert_eq!(reader.username("Entry 01", cx), "mine");
         assert!(reader.has("Theirs", cx));
         reader.interval(cx);
         assert_eq!(onedrive.done(), [Done::Looked], "it is not asked again");
         assert!(reader.keeps_something(cx));
-        end(reader);
-    }
-}
-
-/// The access ends for a while, or the file is not there, and a question waits. It
-/// comes back with the file.
-#[gpui::test]
-fn a_question_is_still_there_after_the_file_was_not(cx: &mut TestAppContext) {
-    at_home!("a_question_is_still_there_after_the_file_was_not");
-    for is_gone in [false, true] {
-        let all = All::new(3, cx);
-        let (reader, onedrive) = (&all.reader, &all.onedrive);
-        reader.edit("Entry 01", "mine", cx);
-        let at = reader.database(cx, |db| {
-            let entry = db.entry(entry_called(db, "Entry 01")).unwrap();
-            entry.times.last_modification
-        });
-        all.others(|db| {
-            let mut entry = db.entry_mut(entry_called(db, "Entry 01")).unwrap();
-            entry.set_unprotected(fields::USERNAME, "theirs");
-            entry.times.last_modification = at;
-        });
-        reader.interval(cx);
-        assert_eq!(reader.page(cx).stage, SyncStage::Conflict);
-        let (is_shut, why) = match is_gone {
-            true => (&onedrive.is_there, SyncFailure::FileGone),
-            false => (&onedrive.may_read, SyncFailure::NoAccess),
-        };
-        is_shut.set(false);
-        for _ in 0..2 {
-            reader.interval(cx);
-        }
-        assert_eq!(reader.page(cx).stage, SyncStage::Failed(why));
-        is_shut.set(true);
-        for _ in 0..2 {
-            reader.interval(cx);
-            assert_eq!(reader.page(cx).stage, SyncStage::Conflict, "{is_gone}");
-        }
-        reader.state.read_with(cx, |state, _| {
-            let SyncStatus::Failed(says) = state.sync_status() else {
-                panic!("a question that waits");
-            };
-            assert!(says.starts_with("Remote conflict"), "{is_gone}");
-        });
         end(reader);
     }
 }
@@ -1157,8 +1117,9 @@ fn an_own_entry_is_no_question(cx: &mut TestAppContext) {
             let done = onedrive.done();
             assert_eq!(done, [Done::Looked, Done::Fetched], "{case}, {by_hand}");
             assert!(mac.is_up_to_date(cx), "{case}, {by_hand}");
-            let overlay = (mac.state).read_with(cx, |state, _| state.overlay().clone());
-            assert_eq!(overlay, Overlay::None, "{case}, {by_hand}");
+            let asks = |state: &AppState| state.has_to_decide(&mac.vault);
+            let asks = mac.state.read_with(cx, |state, _| asks(state));
+            assert!(!asks, "{case}, {by_hand}");
             assert!(mac.has("Theirs", cx), "{case}, {by_hand}");
             let here = mac.database(cx, |db| fields_of(db, title));
             assert!(here == mine, "{case}, {by_hand}: it is not whole");

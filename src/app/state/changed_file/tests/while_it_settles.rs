@@ -4,7 +4,6 @@
 
 use std::cell::RefCell;
 
-use super::in_the_window::window;
 use super::*;
 use crate::app::{FileState, OpenVaultId};
 
@@ -86,7 +85,7 @@ fn nothing_is_said_about_two_versions_once_they_are_settled(cx: &mut TestAppCont
     for in_front in [true, false] {
         let mut cx = cx.new_app();
         let cx = &mut cx;
-        let app = window(cx);
+        let app = bench(cx);
         let file = app.open("work.kdbx", cx);
         let vault = app.vault(cx);
         let before = file.both_change_it(&app, cx);
@@ -141,38 +140,12 @@ fn nothing_is_said_about_two_versions_once_they_are_settled(cx: &mut TestAppCont
     }
 }
 
-/// The window before has no page. It asks once its save has ended, and says so
-/// for as long as it did.
-#[gpui::test]
-fn without_a_page_it_is_said_until_the_save_has_ended(cx: &mut TestAppContext) {
-    let app = bench(cx);
-    let file = app.open("work.kdbx", cx);
-    let vault = app.vault(cx);
-    let before = file.both_change_it(&app, cx);
-    assert!(app.asks(cx));
-    app.state.update(cx, |state, cx| {
-        let _ = state.close_overlay(cx);
-    });
-    file.is_settled(&before);
-    let (seen, _watch) = app.watch(vault, cx);
-    app.save(cx);
-    app.is_saved(&file, cx);
-    let seen = seen.take();
-    let both_changed = |moment: &&Moment| moment.failed == Some(SaveTrouble::BothChanged);
-    assert!(seen.iter().any(|moment| both_changed(&moment)));
-    for moment in seen.iter().filter(both_changed) {
-        assert_eq!(moment.said, moment.failed);
-        assert_eq!(moment.file, moment.failed.map(FileState::Failed));
-        assert!(!moment.is_settled);
-    }
-}
-
 /// A lock comes while the save runs that somebody has asked for. Its screen
 /// says that it saves, and what can be done about the vault stays: it is not
 /// saved. Once the save has met the two versions again, the screen says that.
 #[gpui::test]
 fn a_lock_says_it_once_its_save_has_ended(cx: &mut TestAppContext) {
-    let app = window(cx);
+    let app = bench(cx);
     let file = app.open("work.kdbx", cx);
     file.both_change_it(&app, cx);
     let both_changed = Some(SaveTrouble::BothChanged);

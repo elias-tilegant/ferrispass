@@ -558,15 +558,13 @@ mod tests {
         assert!(caret > px(100.) && caret <= px(200.), "{caret:?}");
     }
 
-    /// An input without its keys would work until the Kit changes its mind. The
-    /// pages of the old window go as they are.
+    /// An input without its keys would work until the Kit changes its mind.
     #[test]
     fn every_input_has_its_keys() {
         let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
         let mut files = Vec::new();
         probe::rust_files(&ui, &mut files);
-        let old = ui.join("legacy/screens");
-        files.retain(|file| !file.starts_with(&old) && !file.ends_with("tests.rs"));
+        files.retain(|file| !file.ends_with("tests.rs"));
         let calls = |code: &str, name: &str| {
             let part_of_a_name = |c: char| c.is_alphanumeric() || c == '_';
             let found = code.match_indices(name);

@@ -39,8 +39,6 @@ pub struct Facts {
     pub publishing: bool,
     /// How many vaults wait with changes.
     pub vaults: usize,
-    /// The main window has the page "Differences".
-    pub has_a_page: bool,
 }
 
 /// What stands below the name of the vault.
@@ -106,11 +104,7 @@ impl Facts {
         Stage::Failed {
             way,
             can_press: way == Way::Unlock || !self.saving,
-            why: if self.has_a_page {
-                save::not_saved_with_a_page(trouble, true).in_full()
-            } else {
-                save::not_saved(trouble, true).in_full()
-            },
+            why: save::not_saved(trouble, true).in_full(),
         }
     }
 
@@ -175,16 +169,6 @@ mod tests {
             };
             assert_eq!(way, helps, "{trouble:?}");
             assert_eq!(why, save::not_saved(trouble, true).in_full());
-            let with_a_page = Facts {
-                has_a_page: true,
-                ..failed(trouble)
-            };
-            let Stage::Failed { way, why, .. } = with_a_page.stage() else {
-                panic!("{trouble:?}");
-            };
-            assert_eq!(way, helps, "{trouble:?}");
-            let same = save::not_saved_with_a_page(trouble, true).in_full();
-            assert_eq!(why, same);
         }
     }
 

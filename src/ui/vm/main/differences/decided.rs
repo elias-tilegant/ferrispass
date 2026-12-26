@@ -17,7 +17,7 @@ use super::at_once::NAMED;
 use super::{from, is_only_place, is_only_two, name_of, opposite};
 use crate::app::OpenVaultId;
 use crate::app::differences::Other;
-use crate::i18n::{current_language, fmt};
+use crate::i18n::fmt;
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, Thing, What};
 use crate::{tp, tr};
@@ -92,7 +92,7 @@ fn look_up(left: &[&LeftBehind], all: usize) -> Option<SharedString> {
             Some(tr!("differences.decided.others", names = names))
         }
         many => {
-            let count = fmt::integer(many.len() as u64, current_language());
+            let count = fmt::count(many.len());
             Some(tr!("differences.decided.many_others", count = count))
         }
     }
@@ -130,9 +130,6 @@ impl MainWindowVm {
         });
         built.page = Rc::new(list);
         self.care.at_once = None;
-        if !self.is_searching() {
-            self.select(None);
-        }
     }
 
     /// The page that says that all is decided, while it shows.

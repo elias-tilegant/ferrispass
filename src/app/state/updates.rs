@@ -13,8 +13,7 @@ impl AppState {
         cx.notify();
     }
 
-    /// Read-only access to the auto-update flow state. Drives the welcome
-    /// banner + Settings → Updates row.
+    /// How far an update is.
     pub fn update_status(&self) -> &UpdateStatus {
         &self.update_status
     }
@@ -23,21 +22,6 @@ impl AppState {
     /// run. `None` if there never was one.
     pub fn last_update_look(&self) -> Option<&LastLook> {
         self.last_update_look.as_ref()
-    }
-
-    pub fn whats_new_info(&self) -> Option<&UpdateInfo> {
-        self.whats_new_info.as_ref()
-    }
-
-    pub fn open_whats_new(&mut self, cx: &mut Context<Self>) {
-        let Some(info) = self.whats_new_info.clone() else {
-            return;
-        };
-        self.open_overlay(Overlay::WhatsNew { info }, cx);
-    }
-
-    pub fn open_about(&mut self, cx: &mut Context<Self>) {
-        self.open_overlay(Overlay::About, cx);
     }
 
     /// Kick off a background update check. No-op when one is already in
@@ -182,11 +166,7 @@ impl AppState {
             let result = task.await;
             let _ = this.update(cx, |state, cx| {
                 state.update_status = match result {
-                    Ok(info) => {
-                        let _ = crate::update::save_pending_whats_new(&info);
-                        state.whats_new_info = Some(info.clone());
-                        UpdateStatus::ReadyToRestart(info)
-                    }
+                    Ok(info) => UpdateStatus::ReadyToRestart(info),
                     Err(error) => UpdateStatus::InstallFailed {
                         info: confirmed,
                         trouble: error.trouble(),

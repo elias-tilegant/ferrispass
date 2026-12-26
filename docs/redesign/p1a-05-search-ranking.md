@@ -55,30 +55,15 @@ Ties are ordered like everything else in a tier: favorite, then recently used, t
 
 ## The selection
 
-Every new or changed search selects its first row, even when the entry selected before is still in the list. Before this step the selection stayed on that entry. Typing the same query again is not a new search and leaves the selection alone. Clearing the search, opening a group and switching between library views select the first row, as they did before.
+Every new or changed search selects its first row, even when the entry selected before is still in the list. Typing the same query again is not a new search and leaves the selection alone.
 
-### Explicit selection
-
-The app now also knows whether the selected row was picked by hand. `select_entry`, which a click on a row calls, records the entry together with the list it was picked in. `AppState::selection_is_explicit` is true only when all three hold:
-
-- A vault is open and the list shows a selected row. With no row shown there is nothing to have picked, even when no choice is recorded either.
-- That row is the entry the user picked. What counts is the row the list shows (`shown_entry_id`), not the raw `selected_entry_id`, which can point at an entry that is no longer in the list while the first row is shown in its place. So a choice of an entry that is not in the list never makes a production system in the first row count as picked.
-- The list is the very one the choice was made in. Every place that rebuilds the list puts a new list there. A search, a group or a library view then selects the first row. Editing, starring or deleting an entry and a sync merge keep the selected row when it is still listed and fall back to the first row only otherwise. Creating an entry selects the new one. In every case the selected row is the app's pick from then on, even when it is the row the user picked. A test reads the source of `src/app/state/` and fails if a function that sets the selection does not also build a new list; see Limits for what it does not see.
-
-The choice is also cleared when the active vault changes: when it is parked to switch to another vault, and when a vault is opened, also the same vault again after a lock. Switching back to a parked vault brings back the same list and the same selected row, so without the reset on parking a choice made before the switch would still count.
-
-The old main window looks no different for it. It has no arrow-key navigation in the list, so a click is the only way to pick a row by hand there. Nothing reads `selection_is_explicit` yet. It is there for the rule that Return never acts on a production system after an empty search unless the user picked it, which the action table will hold.
+This step kept the selection in the state of the app, with a note whether somebody had picked it by hand. That went with the window it was for. The main window has its selection in its [model](p2-07b-window-model.md) and quick access in its own, and both know whether a row was picked, for the rule that Return never acts on a production system a search has only suggested.
 
 ## What later steps add
 
 - **Window context.** A tier between the exact identifier and the favorites, for entries that fit the window in front: its title (read through the accessibility API), the host of the page in a browser, and the kind of app (SAP GUI to SAP systems, a VPN client to remote access, a terminal to servers). It orders results and never types anything.
 - **Personal before team.** Once search covers every unlocked vault, a tie prefers the personal vault's entry, after favorites and recently used and before the title.
-- **The panel.** Results that arrive late in an asynchronous search must not move the selection; that belongs to the panel's search. The panel's arrow keys and Command-1 to 9 have to select through `select_entry`, like a click, or what they pick will not count as picked. The tests of this step call `select_entry` directly and cannot tell whether a handler does, so the panel needs tests that drive its own handlers (see Limits).
-
-## Limits
-
-- `every_implicit_selection_site_rebuilds_the_list` checks each function, not each path through it: a function that assigns `selected_entry_id` passes when it assigns `visible_entries = Rc::new(..)` anywhere in its body. A function with an early branch that sets the selection and returns without rebuilding the list passes as long as another branch of the same function rebuilds it. After such a branch the list is still the one the choice was made in, so if it lands on the entry the user had picked, the app's pick counts as theirs.
-- `arrow_or_click_makes_the_selection_explicit` calls `AppState::select_entry`, not a click or key handler. It shows what `select_entry` records, not that a click on a row or a key press reaches it. The main window's row click calls `select_entry` today; the panel's arrow keys and Command-1 to 9 must as well, and the panel has to test its own handlers for that (see What later steps add).
+- **The panel.** Results that arrive late in an asynchronous search must not move the selection; that belongs to the panel's search.
 
 ## Open
 

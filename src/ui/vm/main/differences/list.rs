@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher as _, RandomState};
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use gpui::SharedString;
@@ -15,13 +16,15 @@ use gpui::SharedString;
 use super::super::index::{Index, Indexed, ListKind};
 use super::super::rows::ListItem;
 use super::super::{EntryKey, names};
-use super::at_once::meant_at_once;
 use super::decided::LeftBehind;
-use super::{DifferenceLine, Next, answered, between, line_in, order, waits};
+use super::{
+    DifferenceLine, GoesTo, Next, Overview, answered, between, line_in, many, order, waits,
+};
 use crate::app::differences::{Differences, Other, Phase};
 use crate::app::kinds::Sid;
 use crate::app::read::VaultSession;
 use crate::domain::FaviconImage;
+use crate::i18n::fmt;
 use crate::keepass::merge::question::{Question, Shown, Thing, What};
 use crate::tr;
 use crate::ui::ds::components::main_window::TileLetter;
@@ -38,6 +41,12 @@ pub struct DifferencesVm {
     /// So many of the rows are about a secret and stand first, under a head of
     /// their own.
     secrets: Option<usize>,
+    /// There are so many entries that each sort of them has its turn.
+    are_many: bool,
+    /// The secrets have their answers, and one is offered for what is left.
+    is_down_to_the_rest: bool,
+    /// The page before the first question, with many of them.
+    pub(in super::super) overview: Option<Rc<Overview>>,
     other: Other,
     /// Somebody can still answer.
     is_asking: bool,
@@ -52,6 +61,9 @@ struct Asked {
     left: Option<LeftBehind>,
     /// One answer for all is about it as well.
     is_meant: bool,
+    /// Somebody has to look at it: one of a few secrets, or something no
+    /// single answer can be about.
+    is_looked_at: bool,
     /// The picture of an entry this vault does not have.
     otherwise: Picture,
 }
@@ -132,8 +144,9 @@ impl DifferencesVm {
         for question in &questions {
             *named.entry(super::name_of(question)).or_default() += 1;
         }
-        let meant = meant_at_once(all);
-        let meant: HashSet<&Thing> = meant.iter().map(|question| &question.thing).collect();
+        let left = many::left(all);
+        let meant = left.at_once().iter();
+        let meant: HashSet<&Thing> = meant.map(|question| &question.thing).collect();
         let rows = questions.into_iter().map(|question| {
             // Two customers can both have an NHP 100.
             let is_one_of_many = named[&super::name_of(question)] > 1;
@@ -144,6 +157,7 @@ impl DifferencesVm {
                 is_saved: false,
                 left: LeftBehind::of(question, answer, all.other()),
                 is_meant: meant.contains(&question.thing),
+                is_looked_at: left.is_looked_at(question),
                 otherwise: Picture::of_what_is_asked(question),
             }
         });
@@ -156,11 +170,17 @@ impl DifferencesVm {
         Self {
             in_short: match rows.len() - open {
                 0 => line.clone(),
-                answered => tr!("differences.answered.in_short", answered = answered),
+                answered => tr!(
+                    "differences.answered.in_short",
+                    answered = fmt::count(answered)
+                ),
             },
             line,
             rows,
             secrets,
+            are_many: many::are_many(all.questions()),
+            is_down_to_the_rest: left.before_the_rest().is_some(),
+            overview: left.overview(all).map(Rc::new),
             other: all.other(),
             is_asking: all.phase() == Phase::Asking,
         }
@@ -169,6 +189,7 @@ impl DifferencesVm {
     /// The same list once the answers are in the file: all of them, if each row
     /// has one and it is among `things`.
     pub(super) fn all_saved(&self, things: &[Thing]) -> Option<Self> {
+        let things: HashSet<&Thing> = things.iter().collect();
         let is_saved = |row: &Asked| row.line.from.is_some() && things.contains(&row.line.thing);
         if !self.rows.iter().all(is_saved) {
             return None;
@@ -190,6 +211,9 @@ impl DifferencesVm {
             in_short: self.line.clone(),
             rows: rows.collect(),
             secrets: self.secrets,
+            are_many: self.are_many,
+            is_down_to_the_rest: false,
+            overview: None,
             other: self.other,
             is_asking: false,
         })
@@ -222,6 +246,11 @@ impl DifferencesVm {
         self.rows.iter().any(|row| row.is_meant)
     }
 
+    /// What the verb for that is called, here and on the page it begins with.
+    pub fn at_once(&self) -> SharedString {
+        many::at_once(self.is_down_to_the_rest)
+    }
+
     /// What one answer for all is about.
     pub(super) fn meant_at_once(&self) -> Vec<Thing> {
         let meant = self.rows.iter().filter(|row| row.is_meant);
@@ -241,15 +270,42 @@ impl DifferencesVm {
         Some(EntryKey::of_a_thing(vault, &first.line.thing))
     }
 
-    /// The question to go on with after the one about `thing`: the next one
-    /// below it without an answer, and after the last one the first of them.
+    /// What to go on with after the question about `thing`: the next one below
+    /// it without an answer, and after the last one the first of them.
+    ///
+    /// With many entries whoever is at one that has to be looked at goes on to
+    /// the others of its group, then to those of the other one, and last to
+    /// one answer for the rest.
     pub(in super::super) fn next_after(&self, thing: &Thing, vault: VaultSession) -> Option<Next> {
         let at = self.rows.iter().position(|row| row.line.thing == *thing)?;
-        let (above, below) = self.rows.split_at(at);
-        let mut others = below.iter().skip(1).chain(above);
-        let next = &others.find(|row| row.line.from.is_none())?.line;
+        let is_open = |row: &usize| self.rows[*row].line.from.is_none();
+        let mut others = (at + 1..self.rows.len()).chain(0..at).filter(is_open);
+        let is_secret = |row: usize| self.secrets.is_some_and(|secrets| row < secrets);
+        let is_beside = |row: usize| is_secret(row) == is_secret(at);
+        // Among more secrets than somebody looks at, the next one is a secret.
+        let is_looked_at =
+            |row: usize| self.rows[row].is_looked_at || is_secret(row) && is_secret(at);
+        let next = if self.are_many && is_looked_at(at) {
+            let looked_at = others.clone().filter(|row| is_looked_at(*row));
+            // The first of those that are beside it, or else of the others.
+            let next = looked_at.min_by_key(|row| !is_beside(*row));
+            if next.is_none() && self.offers_all_at_once() {
+                return Some(Next {
+                    to: GoesTo::AllAtOnce,
+                    label: if self.is_down_to_the_rest {
+                        tr!("differences.at_once.rest.go_on")
+                    } else {
+                        self.at_once()
+                    },
+                });
+            }
+            next
+        } else {
+            None
+        };
+        let next = &self.rows[next.or_else(|| others.next())?].line;
         Some(Next {
-            key: EntryKey::of_a_thing(vault, &next.thing),
+            to: GoesTo::Row(EntryKey::of_a_thing(vault, &next.thing)),
             label: tr!("security.saved.next", entry = next.name),
         })
     }

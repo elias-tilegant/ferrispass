@@ -13,7 +13,7 @@ use crate::ui::errors;
 use crate::ui::vm::main::field_name;
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::readable::can_be_read;
-use crate::ui::vm::save::{action, not_saved_with_a_page};
+use crate::ui::vm::save::{action, not_saved};
 
 /// A save that is in the vault and on its way to the file.
 pub(super) struct Saving {
@@ -139,7 +139,7 @@ impl Editor {
         // would jump up and down with every try.
         let told = self.told.filter(|_| self.is_on_its_way());
         let trouble = self.trouble().or(told)?;
-        Some(not_saved_with_a_page(trouble, false).in_full())
+        Some(not_saved(trouble, false).in_full())
     }
 
     /// Why the last save is not in the file.

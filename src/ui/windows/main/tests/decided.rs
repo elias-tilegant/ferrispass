@@ -9,7 +9,7 @@ use crate::app::actions::{MainNewFolder, MoveEntryToGroup, OpenWhatsNew};
 use crate::app::differences::made_up::MadeUp;
 use crate::app::differences::{Phase, Then};
 use crate::keepass::merge::Side;
-use crate::keepass::merge::question::{Question, Thing};
+use crate::keepass::merge::question::{Question, Thing, What};
 use crate::keepass::{EntryField, KeePassRepository, SaveTrouble};
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::vm::main::Apart;
@@ -495,11 +495,21 @@ fn a_double_click_on_edit_goes_one_step(cx: &mut TestAppContext) {
     assert!(app.why_it_asks(cx).starts_with("Decide this first."));
     app.wait(cx, QUESTION_RESTS);
     app.click(cx, later);
-    assert_eq!((app.apart(cx), app.shown(cx)), (None, Some(entry.clone())));
-    // Nor does the second half of one on "Later" ask for the form again.
+    assert_eq!((app.apart(cx), app.shown(cx)), (None, Some(entry)));
+    // The buttons of the entry are there now, and the second half of one on
+    // "Later" does not press them.
+    let now = |cx: &mut TestAppContext| {
+        let page = |view: &MainView| view.vm.page()?.entry().map(|page| page.starred);
+        let starred = app.view.read_with(cx, |view, _| page(view));
+        (starred, app.menu_is_open(cx), app.apart(cx))
+    };
+    let before = now(cx);
     app.wait(cx, Duration::from_millis(200));
     app.click(cx, later);
-    assert_eq!((app.apart(cx), app.shown(cx)), (None, Some(entry)));
+    assert!(now(cx) == before);
+    app.wait(cx, QUESTION_RESTS);
+    app.click(cx, later);
+    assert!(now(cx) != before, "nothing is there");
 }
 
 /// Somebody has decided about this entry and wants to edit it once that is
@@ -629,6 +639,83 @@ fn nothing_opens_somewhere_else(cx: &mut TestAppContext) {
             assert!(app.is_all_decided(cx).is_some(), "{way}");
             assert!(!app.is_editing(cx) && app.shown(cx).is_none(), "{way}");
         }
+    }
+}
+
+/// Both sides of a secret show while somebody gives the last answer. Once the
+/// file has it nothing of them is left, wherever the window is by then, and
+/// nothing of them is back once somebody is. No row is selected on the page
+/// then, since a row that is selected is a question.
+#[gpui::test]
+fn no_secret_shows_once_all_is_decided(cx: &mut TestAppContext) {
+    type Goes = fn(&App, &mut TestAppContext);
+    let ways: [(&str, Goes); 6] = [
+        ("the page", |_, _| {}),
+        ("the empty search field", |app, cx| app.keys(cx, "cmd-f")),
+        ("a search", |app, cx| {
+            app.keys(cx, "cmd-f");
+            app.see(cx).simulate_input("mail");
+            cx.run_until_parked();
+            assert_eq!(app.apart(cx), None);
+        }),
+        ("a new entry", |app, cx| {
+            app.keys(cx, "cmd-n");
+            assert!(app.is_editing(cx));
+        }),
+        ("the page about a version", |app, cx| {
+            app.dispatch(cx, &OpenWhatsNew);
+        }),
+        ("another page", |app, cx| {
+            app.with(cx, |view, window, cx| view.open_security(window, cx));
+        }),
+    ];
+    let secrets = [
+        ("a password", asked_about::two_passwords(), What::Password),
+        (
+            "an own field",
+            asked_about::two_secrets(),
+            What::Own("PIN".into()),
+        ),
+    ];
+    let all = ways
+        .into_iter()
+        .flat_map(|way| secrets.clone().map(|secret| (way, secret)));
+    for ((way, goes), (secret, question, what)) in all {
+        let case = format!("{way}, {secret}");
+        let mut cx = cx.new_app();
+        let cx = &mut cx;
+        let app = asks(cx, vec![question.clone()]);
+        let shows = |cx: &mut TestAppContext| {
+            app.view.read_with(cx, |view, cx| {
+                let now = cx.background_executor().now();
+                let sides = [Side::Local, Side::Remote];
+                sides.map(|side| view.vm.shows_side(&what, side, now))
+            })
+        };
+        // Whether the page is there, with nothing of them and no row selected.
+        let is_there = |cx: &mut TestAppContext| {
+            assert_eq!(shows(cx), [false; 2], "{case}");
+            assert!(app.at(cx, "fp-field-secret").is_none(), "{case}");
+            assert_eq!(app.page_says(cx), None, "{case}");
+            app.view.read_with(cx, |view, _| {
+                let is_apart = matches!(view.vm.apart(), Some(Apart::Differences(_)));
+                assert!(!is_apart || view.vm.selected().is_none(), "{case}");
+                is_apart
+            })
+        };
+        for side in [Side::Local, Side::Remote] {
+            app.presses(cx, Press::Show(what.clone(), side));
+        }
+        app.has_to_decide(cx, answered(vec![question]));
+        assert_eq!(shows(cx), [true; 2], "{case}");
+        goes(&app, cx);
+        app.made_up_is_saved(cx);
+        is_there(cx);
+        app.keys(cx, "escape");
+        // It leads away from the page, and back to what it was open under. From
+        // another page nothing leads back to one that is over.
+        let leads_back = !["the page", "another page"].contains(&way);
+        assert_eq!(is_there(cx), leads_back, "{case}");
     }
 }
 

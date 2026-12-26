@@ -343,9 +343,8 @@ impl Run {
     /// The same side for everything, if there is something to answer.
     fn answer(&mut self, side: Side, cx: &mut TestAppContext) {
         self.state(cx, |state, cx| {
-            if matches!(state.sync_status, SyncStatus::Conflict(_)) {
-                state.set_all_conflict_picks(side, cx);
-                state.apply_conflict_resolution(cx);
+            if matches!(state.vault, VaultStatus::Open { .. }) {
+                state.answer_all_for_test(side, cx);
             }
         });
     }

@@ -156,18 +156,7 @@ fn a_sync_does_not_wait_for_a_save_that_failed(cx: &mut TestAppContext) {
         let before = state.document_generation_for_session(&reader.vault, session.vault);
         let before = before.unwrap().wrapping_sub(1);
         let (vault, there) = (&reader.vault, onedrive.etag());
-        state.commit_merged_for(
-            vault,
-            session,
-            merged,
-            there,
-            0,
-            true,
-            vec![],
-            before,
-            false,
-            cx,
-        );
+        state.commit_merged_for(vault, session, merged, there, 0, true, vec![], before, cx);
     });
     assert_eq!(reader.page(cx).stage, SyncStage::Waiting);
     // Nor for one that owes nobody anything by now. And nothing is fetched to be
@@ -200,7 +189,6 @@ fn a_sync_does_not_wait_for_a_save_that_failed(cx: &mut TestAppContext) {
             let mut on_its_way = QueuedSync::new(owner);
             on_its_way.pending = pending.map(|session| QueuedSyncRequest {
                 session,
-                interactive: false,
                 bytes: None,
             });
             state.syncs_in_flight.insert(vault.clone(), on_its_way);
@@ -422,8 +410,8 @@ struct Story {
     /// Every password the vault has had.
     passwords: Vec<String>,
     is_full: bool,
-    /// Whether the page "Differences" asks, as it does in the new window.
-    has_a_page: bool,
+    /// Whether the same entry changes here and there, so that somebody is asked.
+    both_change: bool,
     steps: Vec<String>,
 }
 
@@ -438,19 +426,16 @@ fn opened(bytes: &[u8], passwords: &[String]) -> (Database, usize) {
 }
 
 impl Story {
-    fn new(seed: usize, has_a_page: bool, cx: &mut TestAppContext) -> Self {
+    fn new(seed: usize, both_change: bool, cx: &mut TestAppContext) -> Self {
         let all = All::new(3, cx);
         all.onedrive.may_write.set(true);
-        if has_a_page {
-            all.reader.act(cx, |state, _| state.ask_in_the_window());
-        }
         Self {
             all,
             dice: Dice(seed as u64),
             passwords: vec!["pw".into()],
             is_full: false,
-            has_a_page,
-            steps: vec![format!("seed {seed}, a page: {has_a_page}")],
+            both_change,
+            steps: vec![format!("seed {seed}, both change: {both_change}")],
         }
     }
 
@@ -465,7 +450,7 @@ impl Story {
 
     fn step(&mut self, cx: &mut TestAppContext) {
         let number = self.steps.len();
-        let what = self.dice.roll(if self.has_a_page { 20 } else { 18 });
+        let what = self.dice.roll(if self.both_change { 20 } else { 18 });
         let hurries = self.dice.roll(3) == 0;
         self.steps.push(format!("{what}, waits: {}", !hurries));
         let onedrive = self.all.onedrive.clone();
@@ -619,15 +604,10 @@ impl Story {
     fn check(&mut self, cx: &mut TestAppContext) {
         cx.run_until_parked();
         // Somebody may take their time.
-        if self.has_a_page && self.dice.roll(3) == 0 {
+        if !self.both_change || self.dice.roll(3) == 0 {
             self.answer_on_the_page(cx);
         }
         let reader = &self.all.reader;
-        let asks = |state: &AppState| state.overlay == Overlay::FileConflict;
-        if reader.state.read_with(cx, |state, _| asks(state)) {
-            self.steps.push("  answers".into());
-            reader.act(cx, AppState::apply_file_conflict);
-        }
         let file = fs::read(&reader.vault).unwrap();
         // Without a network nobody signs in after an unlock.
         let bound = |state: &AppState| state.sync.as_ref().map(|sync| sync.config.clone());
@@ -681,9 +661,9 @@ fn what_the_settings_call_sent_is_there(cx: &mut TestAppContext) {
     at_home!("what_the_settings_call_sent_is_there");
     // In the last one a new password is in the file, and the vault has not heard of it
     // when the sign-in comes back.
-    for has_a_page in [false, true] {
+    for both_change in [false, true] {
         for seed in (0..12).chain([301]) {
-            let mut story = Story::new(seed, has_a_page, cx);
+            let mut story = Story::new(seed, both_change, cx);
             for _ in 0..30 {
                 story.step(cx);
             }

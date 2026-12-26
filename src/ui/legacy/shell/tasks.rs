@@ -1,53 +1,8 @@
-//! Background tasks that follow the state: the TOTP tick, auto-sync and the
-//! Auto-Type hotkey.
+//! Background tasks that follow the state: auto-sync and the global shortcuts.
 
 use super::*;
 
 impl AppShell {
-    /// Start the per-second TOTP refresh loop only when the currently-selected
-    /// entry has an OTP field; cancel it otherwise. Called from the state
-    /// observer so it follows both open/lock transitions and selection
-    /// changes: moving away from a TOTP entry stops the tick, moving onto one
-    /// starts it. Saves the wasted 1 Hz re-renders for the (common) case where the
-    /// user isn't looking at a TOTP entry.
-    ///
-    /// The new view counts by itself, for the one line that shows it.
-    pub(super) fn sync_totp_tick(&mut self, cx: &mut Context<Self>) {
-        let needs_tick = self.main_view.is_none()
-            && self
-                .state
-                .read(cx)
-                .vault_browser()
-                .and_then(|b| b.selected_entry)
-                .map(|e| e.has_otp)
-                .unwrap_or(false);
-
-        match (needs_tick, self.totp_tick.is_some()) {
-            (true, false) => {
-                let state = self.state.downgrade();
-                self.totp_tick = Some(cx.spawn(async move |_, cx| {
-                    loop {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_secs(1))
-                            .await;
-                        // Notify the AppState entity so anything observing it
-                        // (notably the detail panel via the AppShell observer
-                        // above) re-renders and recomputes the live TOTP code.
-                        // If the entity is gone we exit cleanly.
-                        if state.update(cx, |_, cx| cx.notify()).is_err() {
-                            break;
-                        }
-                    }
-                }));
-            }
-            (false, true) => {
-                // Drop the task - GPUI cancels it.
-                self.totp_tick = None;
-            }
-            _ => {}
-        }
-    }
-
     /// Background auto-sync + token keep-alive. Runs only while a synced vault is in memory AND
     /// `auto_sync_secs` is set; cancelled (= dropped) otherwise. The task
     /// sleeps for the configured interval, then runs a pull/keep-alive
@@ -110,39 +65,7 @@ impl AppShell {
     /// of silently leaving the feature off - that's exactly the "looks
     /// broken" state we want to avoid.
     pub fn sync_auto_type_listener(&mut self, cx: &mut Context<Self>) {
-        // Validate the sequence regardless of `enabled` so the Settings
-        // UI can show a parse error even when the user is editing a
-        // disabled-but-being-set-up feature. Cheap: pure string work.
-        self.auto_type_sequence_error =
-            autotype::sequence::parse(&self.settings(cx).auto_type_sequence).err();
         let settings = self.settings(cx).clone();
         crate::app::services::hotkeys::reconcile(&settings, cx);
-    }
-
-    /// Read-only accessors for the Settings UI. Cached errors are
-    /// recomputed on every `update_settings` so the UI can render the
-    /// up-to-date status without re-parsing on every frame.
-    pub fn auto_type_sequence_error(&self) -> Option<&autotype::ParseError> {
-        self.auto_type_sequence_error.as_ref()
-    }
-
-    /// `true` if the OS currently trusts FerrisPass to use the
-    /// Accessibility APIs. Probed live (not cached) because the user
-    /// can grant or revoke it at any time via System Settings.
-    pub fn auto_type_is_trusted(&self) -> bool {
-        autotype::permissions::is_trusted()
-    }
-
-    /// Trigger the system prompt that opens the Privacy → Accessibility pane.
-    ///
-    /// macOS only re-reads the trust bit for new processes, so the Settings
-    /// label keeps saying "Not granted" however the user answers. Without the
-    /// note that follows, the button looks broken.
-    pub fn auto_type_request_trust(&self, window: &mut Window, cx: &mut gpui::App) {
-        let _ = autotype::permissions::request_trust();
-        window.push_notification(
-            "Approve FerrisPass in System Settings, then restart the app for Auto-Type to see it.",
-            cx,
-        );
     }
 }

@@ -67,6 +67,27 @@ fn asked_about_this(
     OpenVaultId(vault)
 }
 
+impl AppState {
+    /// The same side for everything that is open about the vault in front, one
+    /// after the other as somebody would. Returns how many answers it took.
+    pub(crate) fn answer_all_for_test(&mut self, side: Side, cx: &mut Context<Self>) -> usize {
+        let vault = OpenVaultId(self.active_vault_session_id.expect("an open vault"));
+        let mut count = 0;
+        loop {
+            let asked = self.differences(vault);
+            let Some(asked) = asked.filter(|asked| asked.phase() == Phase::Asking) else {
+                return count;
+            };
+            let mut things = asked.questions().iter().map(|one| &one.thing);
+            let open = things.find(|thing| asked.answer(thing).is_none());
+            let (thing, stamp) = (open.expect("an open question").clone(), asked.stamp());
+            self.answer_difference(vault, &thing, side, stamp, cx);
+            count += 1;
+            assert!(count < 100, "it asks for ever");
+        }
+    }
+}
+
 /// The shortest of many runs of a hundred answers.
 fn a_hundred_answers(count: usize, cx: &mut TestAppContext) -> Duration {
     let state = cx.new(|_| AppState::default());
@@ -179,6 +200,22 @@ fn what_is_held_goes_with_its_vault(cx: &mut TestAppContext) {
             state.close_vault(Path::new("/nowhere/work.kdbx"));
             assert!(state.decisions.held.is_empty() && state.decisions.wanted.is_none());
         }
+    });
+}
+
+/// Everything about the cloud is answered, and a question about the file has
+/// come before the save. A save that began before the answers does not close
+/// them, and the next one does.
+#[gpui::test]
+fn a_save_from_before_the_answers_does_not_have_them(cx: &mut TestAppContext) {
+    let state = cx.new(|_| AppState::default());
+    state.update(cx, |state, cx| {
+        let vault = asked_about(state, questions(1), cx).0;
+        let decisions = &mut state.decisions;
+        decisions.cloud_is_answered.insert(vault, 5);
+        assert!(!decisions.has_the_cloud(vault, 4));
+        assert!(decisions.has_the_cloud(vault, 6));
+        assert!(!decisions.has_the_cloud(vault, 6), "it is closed once");
     });
 }
 

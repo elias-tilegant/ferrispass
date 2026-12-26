@@ -240,7 +240,6 @@ impl Bench {
 
     pub(crate) fn unlock(&self, cx: &mut TestAppContext) {
         self.state.update(cx, |state, cx| {
-            state.ask_in_the_window();
             state.open_file_for_test(&self.vault());
             state.retry_sync_restore(cx);
         });

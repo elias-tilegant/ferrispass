@@ -1,6 +1,6 @@
 # What two copies of a vault ask
 
-The rules under the page "Differences": what counts as a difference between two copies of a vault, what FerrisPass settles by itself and what a person has to answer. The old conflict screen and the command line work on the same rules. The code is in `src/keepass/merge/`, and what waits for an answer is in `src/app/state/differences.rs`. The new main window has the page. The old one asks on its conflict screen.
+The rules under the page "Differences": what counts as a difference between two copies of a vault, what FerrisPass settles by itself and what a person has to answer. The command line works on the same rules. The code is in `src/keepass/merge/`, and what waits for an answer is in `src/app/state/differences.rs`. The main window has the page.
 
 ## The rules
 
@@ -34,7 +34,7 @@ The rules under the page "Differences": what counts as a difference between two 
 | nothing the deletion did not know | is deleted, whatever its time says |
 | changed | asked. "Delete" means the trash |
 | moved to another folder, or taken out of the trash | asked, and the question says that it is in another folder now |
-| in the trash, with a version the deletion did not know | stays in the trash. `FerrisPass.Stayed.<time of the deletion>` says so to the others |
+| in the trash, with a version on top that the deletion did not know | stays in the trash. `FerrisPass.Stayed.<time of the deletion>` says so to the others |
 | in the trash, nothing new | is deleted |
 | a question about it is still open | asked |
 
@@ -42,7 +42,7 @@ The rules under the page "Differences": what counts as a difference between two 
 
 There is one more question about something in the trash: somebody has kept an entry in spite of a deletion, and somebody else has agreed to that deletion and has it in the trash. Those are two opposite answers.
 
-An entry without a time is never one the deletion knew. A change in the second of a move does not count as that move, and the other way round.
+An entry without a time is never one the deletion knew. A change in the second of a move does not count as that move, and the other way round. FerrisPass makes a version of a move, so a deletion can name one second as a version and as a move. A version of that second that was put where it is before that is another one, and not known. One that was put there later can be the same: KeePassXC moves an entry without a version.
 
 A folder has no earlier versions. A deletion knew where it is if it knew a later place of it. Of an entry the deletion names the places it knew, each with its time. Neither counts if the clock that dated the last place was ahead: somebody can have moved it since then, with a time that is earlier. An entry that was deleted in a folder in the trash is asked about if that folder is somewhere else here, unless its times say for certain that the trash came later.
 
@@ -68,13 +68,12 @@ No marker holds a title, a value or a digest of a value. Versions of FerrisPass 
 | `Question::kind`, `later`, `changed_since` | a secret or something else; the side with the later time; which side has changed since an earlier question |
 | `Answers` | one side per question. `missing` says what is still open |
 | `apply(local, remote, &Answers, &report)` | merges, or refuses with `Unanswered` while an answer is missing. Neither copy is touched then |
-| `diff`, `apply_picks` | the same for the old conflict screen, whose rows hold only what the answer decides. It cannot show a deletion, so the entry stays |
+| `diff`, `apply_picks` | the same with one side for each entry, for the command line. It has no question about a deletion, so the entry stays |
 
 What the page works with, all on the state of the app:
 
 | Name | What it is for |
 |---|---|
-| `ask_in_the_window()` | the main window has a page for questions. From then on they wait, and nothing opens by itself. Without this call the old conflict screen asks as before |
 | `differences(vault)` | the questions with their answers, how many are open, whether they are about the file or the cloud, and how far the save is |
 | `answer_difference`, `answer_differences`, `take_back_answer` | one answer, one for several, none after all. The last answer saves. With a `stamp` from before the latest change, an answer does nothing |
 | `look_at_differences(vault)` | the page comes up: the two copies are compared once more if the vault has changed |
@@ -96,7 +95,7 @@ What becomes of a question about the cloud if something happens to the copy it i
 | A damaged copy comes | the question goes | says that the vault does not sync | does nothing. It is asked again when a good copy is there |
 | An older copy comes that has nothing against the change here | the question goes | as after every sync | does nothing. The change here counts |
 
-An answer that still waits for another question stays with that question. If the other one settles itself, the answer goes into the vault. After a damaged copy it is asked for again, and so it is after an older one if nobody has the version any more that was taken. If a question is still open when the file is back, the row leads to it again. With an account that may only read, an answer stays on this Mac as every other change does, and the row says so. The tests are in `may_only_read/tests/in_the_window.rs`.
+An answer that still waits for another question stays with that question. If the other one settles itself, the answer goes into the vault. After a damaged copy it is asked for again, and so it is after an older one if nobody has the version any more that was taken. If a question is still open when the file is back, the row leads to it again. With an account that may only read, an answer stays on this Mac as every other change does, and the row says so. Once an upload was refused, the page no longer says that an answer is saved for everyone. The tests are in `may_only_read/tests/in_the_window.rs`.
 
 If a merge settles everything that was asked, the page ends at once, and the merge is on its way into the file. It is given up if somebody edits the vault meanwhile, and one with the file also if it cannot be saved. So what was asked and answered stays known until the vault has that merge, and the next comparison goes on from there. A merge with the file says nothing about the cloud, and the other way round. Without that, an answer that waited would be lost if a third Mac decides otherwise just then.
 
@@ -106,7 +105,7 @@ No type prints a value or its length. Texts out of the vault are wiped when they
 
 "Differences" is a page of the main window that is no place, like "Security" (`src/ui/vm/main/differences/list.rs`). A row stands for an entry, a folder or a setting. An entry this Mac has deleted has a row too, and two of the same name say which folder they are in.
 
-The key of a row is that of no entry, also where the row is about one. So no key, no menu and no command of the menu bar does anything to an entry from here. One row is always selected: first the one nobody has answered, and when it goes away the one next to it. Without a question the page ends.
+The key of a row is that of no entry, also where the row is about one. So no key, no menu and no command of the menu bar does anything to an entry from here. One row is selected, apart from the two pages about all of them: first the one nobody has answered, and when it goes away the one next to it. Without a question the page ends.
 
 ## The ways to it
 
@@ -141,7 +140,7 @@ Below an answer that was given a button leads on to the next question without on
 
 A sentence warns of the other side only where it would be gone. A setting can be set again at any time, so nothing is said about its other value. If fewer earlier versions per entry would delete some, that is said, and so it is for data of another program, which nobody can type in again.
 
-**Leaving.** "Later" and Escape go back to where somebody came from, with the search and the entry they had. A click on "Later" counts after 300 ms too, since "Back" of the page for all of them stands in the same place. Another question begins at the top of its page. If the question on the page goes away by itself, by a sync for instance, the keyboard goes to the list and not to the next question's buttons.
+**Leaving.** "Later" and Escape go back to where somebody came from, with the search and the entry they had. A click on "Later" counts after 300 ms too, since "Back" of the page for all of them stands in the same place. Another question begins at the top of its page. If the question on the page goes away by itself, by a sync for instance, the keyboard goes to the list and not to the next question's buttons. Most of them are the same ones for every question, so nothing else would take the keyboard away from them.
 
 | Key | Does |
 |---|---|
@@ -161,17 +160,21 @@ From two open entries on, "All at once…" stands over the list. It answers noth
 
 The page is only about open entries where the other side stays among the earlier versions, whichever side somebody takes. So it leaves out folders and settings, an entry that one side has deleted or that lies in two folders, and one whose vault keeps too few versions. It names what it leaves out, and those are asked about one by one. An answer that was given before stays.
 
-"Back", Escape and a row in the list lead back to the single questions. While the page is there the verb is marked and does nothing. The page ends by itself when fewer than two entries are left for it, and it is never the first thing somebody sees: a lock, another place and a second visit begin with a question.
+"Back", Escape and a row in the list lead back to the single questions. While the page is there the verb is marked and does nothing. The page ends by itself when fewer than two entries are left for it, and it is never the first thing somebody sees: a lock, another place and a second visit begin with a question, or with the page below.
 
 Under the list stands what waits while something is open: until somebody decides, the vault does not sync.
 
-## Still missing for many entries
+## A hundred entries and more
 
-After an old backup was brought back, or with a clock that is far off, hundreds of entries can differ. The list and the page for all of them work with that many, but nothing helps to find the few that matter. With 100 open entries and more this has to come before 1.0:
+After an old backup was brought back, or with a clock that is far off, hundreds of entries can differ, and only a few of them in something that matters. So with a hundred open entries and more the place begins with a page about all of them: how many differ, how many of those somebody has to look at, how many there are of each kind, and one verb. It answers nothing, and no row is marked beside it. The model is in `src/ui/vm/main/differences/many.rs`, the page in `src/ui/windows/main/many.rs`.
 
-- **A page the place begins with.** It says how many differ and how many of them somebody has to look at, "5,012 entries are different. You only have to look at 4 of them.", counts both kinds, and its verb "Look at the passwords" leads to the first of these.
-- **"Why so many"**, only if one reason is true for all of them, such as a copy whose times are all in the future.
-- **The rest at once.** If up to 20 of them have a different password, "All at once…" is not offered until these are answered. Then it is about everything else and leaves the answers to the passwords as they are. With more than 20 it is there from the start, and its page says how many passwords it is about.
+- **A few secrets come first.** With up to 20 of them the verb leads to the first one, and "All at once…" is not offered until each has an answer. From one of them it goes on to the next one, and back to those somebody has left out. After them comes what no single answer can be about, and last the one answer for the rest. A detail that somebody has picked in the list goes on to the next open one. From then on the verb over the list says "The rest at once…", since that page leaves the answers to the secrets as they are.
+- **With more than 20, or with none,** one answer for all is there from the start. The verb leads to its page, which says how many passwords it is about. Nobody looks at three hundred of them one by one, and whichever side somebody takes, the other one stays among the earlier versions.
+- **What no single answer can be about,** a deleted entry for instance, is called by its name. It counts for what somebody has to look at, and so do folders and settings of the vault. With one of them among the open ones the title speaks of differences and not of entries.
+- **"Why so many"** stands there only if one reason is true for all: times in the future, no times, or the same time on both sides.
+- **Where an entry leads here,** its question comes up and not this page. Once somebody has picked a row, the page is there again with the next visit. It is not there if no two entries are left for one answer.
+
+Return does what the verb says, and counts after 300 ms like everything on these pages.
 
 ## Limits
 
@@ -181,14 +184,23 @@ In 14,000 other stories (`random/elsewhere.rs`) a program such as KeePassXC has 
 
 ### A password can go without a question
 
-**What helps: keep more versions, and update every Mac.** In the 14,000 stories in which every device runs FerrisPass, a merge by these rules loses a password only in vaults that keep two earlier versions or fewer. With more versions it still can if two things happen in one second. With the ten that KeePass and KeePassXC set by themselves it is still among them. The other two ways come at the end.
+**What helps: keep more versions, and update every Mac.** In the 14,000 stories in which every device runs FerrisPass, a merge by these rules loses a password only in vaults that keep two earlier versions or fewer. With more versions it still can if two things happen in one second, and out of the trash. With the ten that KeePass and KeePassXC set by themselves it is still among them. The other two ways come at the end.
 
-- **Two changes in one second** (14 stories, among them 427, 1164 and 8258). Times in a KDBX file have no fractions. If one password is changed on two Macs in the same second, an answer about one of the two counts for the other one as well.
+- **Two changes in one second** (14 stories, among them 427, 1164 and 8258). Times in a KDBX file have no fractions. If one password is changed on two Macs in the same second, an answer about one of the two counts for the other one as well. Two Macs are enough if one of them deletes the entry: somebody edits it there in the very second in which its password is changed on the other one, and deletes it for good before the two sync. The deletion names that second, so it seems to know both. The 14,000 stories have none of that. In a trial with two Macs whose clocks agree to the second and ten versions, where one step in seven comes in the second of the one before, it was 11 of 14,000. In 7 of those the other Mac had only thrown the entry away in that second. The time of that move tells the two apart now, and somebody is asked. The other 4 are two edits in one second, and nothing in the file tells those apart. With clocks that are seconds or minutes apart it was none. By hand nobody does that alone. Two people with one vault can, by chance.
+- **Out of the trash** (among them 9232 and 9757). Two people set two passwords, and one of them throws the entry away. Nobody is asked, because the other password stays among the earlier versions. If the one who has thrown it away then deletes it for good, before that Mac has seen the other password, the entry goes everywhere: the deletion knew the version on top, and the ones below are not looked at. In the trial with two Macs that was 9 of 14,000 stories, some of them by one second as well. The random test passes over what lay in the trash when it went, so it does not count them.
 - **A Mac that was offline** (2: 8125 and 10540). Somebody changes a password at 10:05 on a Mac without a connection. The other two sync at 10:10, and the first one gets there at 10:20. By its time that change is older than the last exchange, so it looks known. No version is left that says something else.
 - **FerrisPass up to 0.9 on one of the Macs** (28, among them 659, 1512 and 2176). It goes by the time, asks nobody and writes no answer down. To the others that looks like a change somebody has made. Two opposite answers, one of them given in 0.9, can end without a question.
 - **An answer nobody has given** (9, among them 3341 and 5981). Damaged markers count for nothing. One with times that could be real counts as an answer. Whoever can write that has opened the vault with its password. They could replace the passwords in it as well, and in an entry without versions the old one would be gone too, in every KeePass program.
 - **Pushed out later** (14, none of them with ten versions, among them 2090, 2541 and 4333). A full list drops its oldest version, whatever it holds. If one of two passwords stands without a question, in the trash or for one of the reasons above, a later change can push the other one out. Told once more in a vault that keeps all versions, the password is there in every one of these stories.
 - **FerrisPass up to 0.9 loses it itself** (13, among them 961, 1265 and 1908). It throws a version away that does not fit any more, and follows a deletion although the entry was changed since. These rules can't bring that back.
+
+The stories in which an answer waits (`random/waiting.rs`) are held against that list only on the Mac it waits on. In a trial that looked at the other Macs as well, a password went in three of these 14,000:
+
+- 904: one second again, with ten versions and three devices. The entry goes into the trash on one in the second in which another one changes a PIN. The answer about that PIN counts for the entry in the trash as well. With two Macs this has not come up in 28,000 stories.
+- 6829: nobody loses anything. Somebody goes back to the password both had, and somebody else replaces that one, with it on the screen. Only the test takes it for a new one.
+- 4320: 0.9, in a vault that keeps no versions. The entry was moved before somebody answered, so the answer names the time of the move. 0.9 then puts an older version back. To a third Mac that has not heard of the move it looks as if only its own password was new.
+
+In two more nobody is asked, and both passwords are there. In 1526 two people have answered in two ways, and their answers do not name the same two versions. In 3133 the entry is in the trash on both sides.
 
 ### Somebody is asked once too often
 
@@ -217,7 +229,7 @@ Nothing is lost by these. The other one is among the earlier versions, as far as
 
 - A deletion by KeePassXC or by FerrisPass up to 0.9 leaves no record of what was known. It is asked about if the entry was changed after `together` or after the deletion, or if `together` is not known and nobody believes the time of the deletion. Else the entry goes. One that was only moved after the deletion stays where it is, and nobody is asked.
 - A file from before the last exchange is put back, by another program or out of a backup. A deletion in it that has no marker takes along what was changed before that deletion, also if the program did not know the change. And the time of the last exchange is not true of such a file: it can make a password look known that is not. In 10 of the 14,000 stories with such a program that has lost a password (among them 1124, 2551 and 3084), all with two earlier versions or fewer.
-- A merge can give a version the very second in which somebody throws the entry away on another Mac. Emptying the trash there seems to know that version then, and the entry goes with it. That is one story of the 14,000 (8742), and it does not depend on how many versions the vault keeps.
+- The entry is changed on two devices in one second, and one of them deletes it for good. That is 2 of the 14,000 stories with such a program (5617 and 8075), and it does not depend on how many versions the vault keeps.
 - An entry was changed more often than the vault keeps versions and then deleted, all between two syncs. The marker names none of the versions the other Mac has, so that one asks. If a whole folder was deleted like that, it asks about each such entry.
 - A clock a day ahead throws a folder or an entry away and empties the trash, and another Mac has moved it before. Until that day has come this is asked about. After it nothing in the two files says that the clock was wrong. The folder goes, with the entries nobody has changed.
 - A program that drops plugin data drops the markers too. Then an answer is a change like any other.

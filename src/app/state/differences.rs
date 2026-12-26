@@ -26,10 +26,6 @@
 //! 6. Questions, answers and the other copy go with the lock and with the
 //!    vault, and those about the cloud with the connection. Written down is only
 //!    which entries the cloud is asked about, by their ids.
-//!
-//! Only the new main window has a place for this, and says so with
-//! [`AppState::ask_in_the_window`]. Without that a question opens the conflict
-//! screen as before, and nothing is held here.
 
 use super::sync::merge_blocked;
 use super::*;
@@ -231,8 +227,6 @@ impl Held {
 /// Everything about questions that wait for a person.
 #[derive(Default)]
 pub(super) struct Decisions {
-    /// Whether the window has a page for them.
-    in_the_window: bool,
     /// Another number for every change, whichever vault it is about.
     stamp: u64,
     /// Another window has led to the questions about this vault.
@@ -243,6 +237,9 @@ pub(super) struct Decisions {
     /// may settle it and be given up again, or somebody is asked about the
     /// other of the two first. The next comparison goes on from there.
     still_known: HashMap<(VaultSessionId, bool), Asked>,
+    /// The state of a vault that has all answers about the cloud, if a question
+    /// about the file has come before that state was saved.
+    cloud_is_answered: HashMap<VaultSessionId, u64>,
     settled: HashMap<VaultSessionId, Vec<Thing>>,
     /// The wishes whose time has come.
     ready: HashMap<VaultSessionId, (Thing, Then)>,
@@ -253,7 +250,6 @@ impl std::fmt::Debug for Decisions {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("Decisions")
-            .field("in_the_window", &self.in_the_window)
             .field("held", &self.held.len())
             .finish_non_exhaustive()
     }
@@ -265,11 +261,12 @@ impl Decisions {
         self.stamp
     }
 
-    /// With the lock. What page the window has stays as it is.
+    /// With the lock.
     pub(super) fn forget(&mut self) {
         self.wanted = None;
         self.held.clear();
         self.still_known.clear();
+        self.cloud_is_answered.clear();
         self.settled.clear();
         self.ready.clear();
         self.next_stamp();
@@ -279,6 +276,7 @@ impl Decisions {
         self.wanted.take_if(|wanted| *wanted == vault);
         self.held.remove(&vault);
         self.still_known.retain(|(it, _), _| *it != vault);
+        self.cloud_is_answered.remove(&vault);
         self.settled.remove(&vault);
         self.ready.remove(&vault);
     }
@@ -317,6 +315,17 @@ impl Decisions {
         self.settled.entry(vault).or_default().extend(things);
         self.ready.extend(held.wish.map(|wish| (vault, wish)));
         Some(held.theirs)
+    }
+
+    /// The same for answers about the cloud that a question about the file has
+    /// taken the place of. A save that began before them does not have them.
+    fn has_the_cloud(&mut self, vault: VaultSessionId, state: u64) -> bool {
+        let answered = self.cloud_is_answered.get(&vault);
+        let is_in_it = answered.is_some_and(|answered| *answered <= state);
+        if is_in_it {
+            self.cloud_is_answered.remove(&vault);
+        }
+        is_in_it
     }
 }
 
@@ -397,15 +406,6 @@ fn in_question(entry: &EntryInVault) -> Option<Thing> {
 }
 
 impl AppState {
-    /// The main window has a page for questions. From now on they wait there.
-    pub fn ask_in_the_window(&mut self) {
-        self.decisions.in_the_window = true;
-    }
-
-    pub fn asks_in_the_window(&self) -> bool {
-        self.decisions.in_the_window
-    }
-
     /// Whether somebody has to answer something about the vault at `path`.
     pub fn has_to_decide(&self, path: &Path) -> bool {
         let vault = self.vault_session_id_for(path);
@@ -454,12 +454,11 @@ impl AppState {
     }
 
     /// Whether what kept this vault out of its file is settled: it has its
-    /// answers, or nobody is asked any more and a save puts both together. The
-    /// old window asks in its own way, and always has something to choose.
+    /// answers, or nobody is asked any more and a save puts both together.
     pub(super) fn nothing_to_choose(&self, vault: VaultSessionId) -> bool {
         match self.decisions.held.get(&vault) {
             Some(held) => held.way != Way::Asking,
-            None => self.asks_in_the_window() && self.save_queue_contains_session(vault),
+            None => self.save_queue_contains_session(vault),
         }
     }
 
@@ -732,7 +731,7 @@ impl AppState {
                 let revision = revision.clone();
                 let rows = Vec::new();
                 self.commit_merged_for(
-                    target, *session, merged, revision, 0, true, rows, state, true, cx,
+                    target, *session, merged, revision, 0, true, rows, state, cx,
                 );
             }
             _ => self.request_save_for_session(target.to_path_buf(), vault, true, cx),
@@ -895,11 +894,17 @@ impl AppState {
             asked.follow(&before, false);
         }
         let mut before = self.decisions.held.remove(&vault);
-        if let Some(other) = before.take_if(|it| it.theirs.is_cloud() != is_cloud)
-            && other.way == Way::Asking
-        {
-            let place = (vault, !is_cloud);
-            self.decisions.still_known.insert(place, other.asked);
+        if let Some(other) = before.take_if(|it| it.theirs.is_cloud() != is_cloud) {
+            match other.way {
+                Way::Asking => {
+                    let place = (vault, !is_cloud);
+                    self.decisions.still_known.insert(place, other.asked);
+                }
+                Way::InTheVault(_) if is_cloud => {}
+                Way::InTheVault(state) => {
+                    self.decisions.cloud_is_answered.insert(vault, state);
+                }
+            }
         }
         if let Some(before) = before {
             asked.follow(&before.asked, before.way != Way::Asking);
@@ -987,6 +992,7 @@ impl AppState {
             self.decisions.held.remove(&vault);
         }
         self.decisions.still_known.remove(&(vault, true));
+        self.decisions.cloud_is_answered.remove(&vault);
     }
 
     /// Whatever the file of this vault has now, it has for good. Returns
@@ -998,8 +1004,16 @@ impl AppState {
         let document = self.document_for_session(&target, vault);
         let state = document.map(VaultDocument::state_in_file);
         let theirs = state.and_then(|state| self.decisions.is_in_the_file(vault, state));
-        if let Some(Theirs::Cloud { session, .. }) = theirs.as_deref() {
-            self.note_what_is_open(&target, *session);
+        // Only answers close what the settings name. After a start those can be
+        // questions that nobody has looked at yet.
+        let was_answered = state.is_some_and(|state| self.decisions.has_the_cloud(vault, state));
+        let session = match theirs.as_deref() {
+            Some(Theirs::Cloud { session, .. }) => Some(*session),
+            _ if was_answered => self.sync_session_for(&target),
+            _ => None,
+        };
+        if let Some(session) = session {
+            self.note_what_is_open(&target, session);
         }
         theirs.is_some()
     }

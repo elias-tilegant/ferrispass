@@ -149,8 +149,9 @@ impl AppState {
         self.leave_notice(text, About::Nothing);
     }
 
-    /// The next thing to say for the old window, which shows it once.
-    pub fn take_pending_notice(&mut self) -> Option<String> {
+    /// The next thing there is to say, once.
+    #[cfg(test)]
+    pub(crate) fn take_pending_notice(&mut self) -> Option<String> {
         self.take_answer().or_else(|| {
             let waiting = &mut self.notices.waiting;
             (!waiting.is_empty()).then(|| waiting.remove(0).text.to_string())

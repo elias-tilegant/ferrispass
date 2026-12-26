@@ -27,6 +27,7 @@ use super::decided;
 use super::differences::{Asking, CodeLine, Press, Reading, Stops};
 use super::entry::{ALWAYS, PagePane, says_of_a_copy};
 use super::list::difference_tile;
+use super::many;
 use crate::app::OpenVaultId;
 use crate::app::services::one_time_code::{self, Copying};
 use crate::keepass::merge::Side;
@@ -35,12 +36,13 @@ use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{Edge, EntryTile, FieldLine, LiveLine};
 use crate::ui::ds::icons::FpIcon;
-use crate::ui::vm::main::differences::{DifferencePage, Outcome, Value};
+use crate::ui::vm::main::differences::{DifferencePage, GoesTo, Outcome, Value};
 use crate::ui::vm::main::{Apart, Page};
 use crate::ui::vm::panel::{PanelError, web_url};
 
-/// What is around the focus on the page.
-const QUESTION: &str = "MainQuestion";
+/// What is around the keyboard while it is on one of these pages. The question
+/// in the form has a name of its own, with keys of its own.
+pub(super) const DIFFERENCES: &str = "MainDifferences";
 
 /// How long a code of a key nobody can read would hold. Its ring stands still.
 const USUAL: Duration = Duration::from_secs(30);
@@ -146,14 +148,14 @@ fn lines_of(page: &DifferencePage) -> impl Iterator<Item = (&What, Side, &Value)
 }
 
 /// The page around the keyboard.
-fn in_question(page: AnyElement) -> AnyElement {
-    let around = div().size_full().key_context(QUESTION);
+fn in_differences(page: AnyElement) -> AnyElement {
+    let around = div().size_full().key_context(DIFFERENCES);
     around.child(page).into_any_element()
 }
 
 impl PagePane {
-    /// The page about a question or about all of them at once, or the one that
-    /// says that all is decided.
+    /// The page about a question or about all of them, or the one that says that
+    /// all is decided.
     pub(super) fn difference(
         &mut self,
         main: &Entity<MainView>,
@@ -169,8 +171,9 @@ impl PagePane {
             self.decides = Decides::default();
             let (this, scroll) = (&self.main, self.scroll_handle());
             let page = at_once::page(view, this, shape, scroll);
+            let page = page.or_else(|| many::page(view, this, shape, scroll));
             let page = page.or_else(|| decided::page(view, this, shape, scroll));
-            return page.map(in_question);
+            return page.map(in_differences);
         };
         // Nothing counts down under a dialog.
         let counts = !view.covered;
@@ -236,7 +239,7 @@ impl PagePane {
                 let _ = read.update(cx, |main, cx| main.go_to_the_answers(window, cx));
             }),
         };
-        Some(in_question(asking.draw()))
+        Some(in_differences(asking.draw()))
     }
 
     /// Each side with a one-time code has a line that draws itself.
@@ -278,17 +281,14 @@ fn is_return(click: &ClickEvent) -> bool {
 
 impl MainView {
     /// Another question is on the page, or none is any more. It begins at its
-    /// top. When nobody here led to it, the keyboard does not stay on a button
-    /// that is gone.
-    pub(super) fn another_question(
-        &mut self,
-        by_hand: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// top, and the keyboard goes to the list: most buttons of the page are the
+    /// same ones for every question, so it would stay on "From iCloud Drive" and
+    /// answer what nobody has read. The app can put another question after a
+    /// press as well: it compares again before it saves the last answer.
+    pub(super) fn another_question(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stop_waiting(cx);
         self.page_pane.update(cx, |pane, _| pane.begin_again());
-        if !by_hand && self.keys_were_in(QUESTION, window) {
+        if self.keys_were_in(DIFFERENCES, window) {
             self.take_focus(window, cx);
         }
     }
@@ -348,12 +348,15 @@ impl MainView {
             Press::Answer(side) if is_return(click) && self.has_answer(side) => Press::GoOn,
             press => press,
         };
-        // What leads on comes up under the mouse with an answer.
+        // What leads on comes up under the mouse with an answer, or with the
+        // place itself.
         let is_meant = match press {
             Press::Answer(_) | Press::GoOn => self.means_the_answers(began, window, cx),
             _ => self.means_the_question(began, window, cx),
         };
         if !is_meant {
+            // The keyboard stays on nothing that has not been pressed.
+            self.back_to_the_list(click, window, cx);
             return;
         }
         match press {
@@ -459,18 +462,16 @@ impl MainView {
         true
     }
 
-    /// The next question without an answer. The keyboard is on its row, and
-    /// never on one of its answers. Or one more try, if all of them have one
-    /// and the file has none.
+    /// The next question without an answer, or the page about all that are
+    /// left. The keyboard is in the list, and never on one of the answers. Or
+    /// one more try, if all of them have one and the file has none.
     fn go_on_deciding(&mut self, click: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.vm.all_decided().is_some() {
             self.go_on_from_all_decided(window, cx);
             return self.another_page_came(click);
         }
-        let Some(page) = self.vm.difference().cloned() else {
-            return;
-        };
-        if let Some(outcome) = &page.outcome {
+        let page = self.vm.difference().cloned();
+        if let Some(outcome) = page.as_ref().and_then(|page| page.outcome.as_ref()) {
             let again = matches!(
                 outcome,
                 Outcome::NotSaved {
@@ -486,10 +487,11 @@ impl MainView {
             }
             return;
         }
-        let Some(next) = &page.next else {
-            return;
-        };
-        self.go_on_with_row(&next.key, window, cx);
+        match self.vm.goes_on_to() {
+            None => return,
+            Some(GoesTo::Row(key)) => self.go_on_with_row(&key, window, cx),
+            Some(GoesTo::AllAtOnce) => self.ask_about_all(window, cx),
+        }
         self.another_page_came(click);
     }
 
@@ -505,6 +507,7 @@ impl MainView {
         // form over it. "Back" and "Later" stand in the same place.
         let began = self.began(click, cx).at;
         if !self.means_the_question(began, window, cx) {
+            self.back_to_the_list(click, window, cx);
             return;
         }
         self.go_back(window, cx);

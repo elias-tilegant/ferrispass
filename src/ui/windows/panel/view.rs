@@ -82,6 +82,7 @@ use gpui::{
 use gpui_component::input::{Copy as FieldCopy, Cut as FieldCut, InputEvent, InputState};
 use zeroize::Zeroizing;
 
+use crate::app::AppState;
 use crate::app::actions::{
     ClosePanel, GeneratePassword, NewEntry, PANEL_ACTIONS_KEYS, PANEL_CONTEXT, PanelActions,
     PanelCopyAddress, PanelCopyCode, PanelCopyPassword, PanelCopyUsername, PanelGeneratePassword,
@@ -97,7 +98,6 @@ use crate::app::services::menubar;
 use crate::app::services::one_time_code::{self, Copying, Waiting};
 use crate::app::services::settings::SettingsStore;
 use crate::app::unlock::touch_id;
-use crate::app::{AppState, LibrarySelection};
 use crate::launch::{self, LaunchError};
 use crate::platform::key_repeat;
 use crate::tr;
@@ -1200,15 +1200,9 @@ impl PanelView {
         self.locked.wipe();
         super::remove_from_inside(window, cx);
         if let Some(entry_id) = entry_id {
-            self.state.update(cx, |state, cx| {
-                let listed = state
-                    .vault_browser()
-                    .is_some_and(|browser| browser.entries.iter().any(|e| e.id == entry_id));
-                if !listed {
-                    state.select_library(LibrarySelection::AllItems, cx);
-                }
-                state.select_entry(entry_id, cx);
-            });
+            // Locked meanwhile, or gone: the main window comes as it is.
+            self.state
+                .update(cx, |state, cx| state.show_entry(&entry_id, cx));
         }
         let Some(action) = then else {
             return crate::app::show_main_window(cx);
@@ -1296,11 +1290,7 @@ fn has_value(entry: &crate::domain::VaultEntry, what: Value) -> bool {
 
 /// The entry with this id in the open vault, as the snapshot holds it.
 fn entry_of(state: &AppState, entry_id: &str) -> Option<crate::domain::VaultEntry> {
-    state
-        .vault_browser()?
-        .snapshot
-        .find_entry(entry_id)
-        .cloned()
+    state.open_vault()?.snapshot().find_entry(entry_id).cloned()
 }
 
 /// Every click and scroll in the panel counts as activity, and the end of

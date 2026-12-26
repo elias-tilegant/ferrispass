@@ -30,15 +30,7 @@ A test that ran Auto-Type to its end once pressed real keys in whatever program 
 
 ## Recently used
 
-The Recently used list shows the entries used since the vault was unlocked. Copying the password, the username or a custom field counts, and so do launching the entry and Auto-Type. Copying the URL does not: someone passing on a link has not signed in with the entry. The new tests hold the rule for the three values the copy commands take:
-
-| Rule | Held by |
-|---|---|
-| Copying the password marks the entry | `copying_the_password_marks_the_entry_as_recently_used` |
-| Copying the username marks the entry | `copying_the_username_marks_the_entry_as_recently_used` |
-| Copying the URL does not mark it | `copying_the_url_does_not_mark_the_entry` |
-
-The tests are in `src/ui/legacy/shell/clipboard_tests.rs`. Each opens a vault with one login in the main window, picks the entry, copies one value through `copy_selected_value` onto a fake pasteboard and reads the entries marked as used. The URL test also checks that the URL reached the pasteboard, so it cannot pass on a copy that never happened.
+The Recently used list shows the entries used since the vault was unlocked. Copying the password, the username or a custom field counts, and so do launching the entry and Auto-Type. Copying the URL does not: someone passing on a link has not signed in with the entry. `only_what_signs_in_counts_as_a_use` holds the rule in the main window and `a_copy_marks_the_entry_as_recently_used` in quick access. The first one also checks that the address reached the pasteboard, a fake one, so it cannot pass on a copy that never happened.
 
 ## How to check by hand
 

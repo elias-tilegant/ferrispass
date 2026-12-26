@@ -166,7 +166,7 @@ pub enum UploadOutcome {
     /// Upload succeeded; carry the freshly-issued etag for the next save.
     Ok { new_etag: String, item: DriveItem },
     /// Server etag doesn't match `If-Match` - conflict. Caller should
-    /// download the remote and surface the Conflict overlay.
+    /// download the remote and merge it.
     Conflict,
 }
 

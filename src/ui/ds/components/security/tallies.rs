@@ -9,6 +9,7 @@ use gpui::{
 use super::super::main_window::EntryShape;
 use super::super::main_window::axis::Hairline;
 use super::hang::{Room, hang, number, sentence, title};
+use crate::i18n::fmt;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 
@@ -62,7 +63,6 @@ impl Tallies {
 impl RenderOnce for Tallies {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let shape = self.shape;
-        let narrow = shape.narrow();
         let last = self.tallies.len().saturating_sub(1);
         let id = self.id;
         let lines: Vec<_> = self
@@ -70,19 +70,26 @@ impl RenderOnce for Tallies {
             .into_iter()
             .enumerate()
             .map(|(at, tally)| {
-                let says = format!("{}, {}. {}", tally.name, tally.number, tally.why);
+                let number_of = fmt::count(tally.number);
+                let says = format!("{}, {number_of}. {}", tally.name, tally.why);
                 let name = title((id.clone(), at.to_string()), tally.name, says, cx);
-                let why = sentence(tally.why, cx);
-                let words = if narrow {
-                    div().child(name).child(why.pt(u(1.)))
+                let why = sentence(tally.why, cx).pt(u(1.));
+                let number = number(tally.number, cx);
+                let (mark, words) = if shape.stacked() {
+                    // There is no axis for the numbers here, and one of them
+                    // can be long. So each begins its line, and all sentences
+                    // stand below each other.
+                    let line = div().flex().gap(u(dimension::SPACE_8));
+                    let line = line.child(div().flex_none().child(number)).child(name);
+                    (None, div().child(line).child(why))
+                } else if shape.narrow() {
+                    (Some(number), div().child(name).child(why))
                 } else {
                     // The sentence is smaller and stands on the baseline of
                     // the name.
-                    div()
-                        .flex()
-                        .gap(u(dimension::SPACE_12))
-                        .child(name.flex_none().w(u(NAME)))
-                        .child(why.flex_1().min_w(u(0.)).pt(u(1.)))
+                    let line = div().flex().gap(u(dimension::SPACE_12));
+                    let line = line.child(name.flex_none().w(u(NAME)));
+                    (Some(number), line.child(why.flex_1().min_w(u(0.))))
                 };
                 let edge = |outer: bool| LINE + if outer { GROUP } else { 0. };
                 let room = Room {
@@ -95,8 +102,7 @@ impl RenderOnce for Tallies {
                 } else {
                     Hairline::None
                 };
-                let mark = number(tally.number, cx);
-                hang(shape, Some(mark), room, words, hairline, cx)
+                hang(shape, mark, room, words, hairline, cx)
             })
             .collect();
         div().w_full().children(lines)

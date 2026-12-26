@@ -1,12 +1,13 @@
-//! Action handlers, the group form, entry and group commands, and error
-//! notices.
+//! What runs the commands of the window.
 
+use super::secrets::look_is_now;
 use super::*;
 use crate::app::actions::run_in_the_main_window;
 use crate::app::start::purpose::Way;
 use crate::app::{SyncStatus, VaultStatus};
 use crate::platform::key_repeat;
 use crate::tr;
+use crate::ui::ds::ActiveTokens as _;
 use crate::ui::vm::lock::Stage;
 use crate::ui::windows::connect;
 use crate::ui::windows::{about, settings};
@@ -18,7 +19,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.stays_with_this_vault(|cx| run_in_the_main_window(&OpenVault, cx), window, cx) {
+        if self.stays_with_this_vault(|cx| run_in_the_main_window(&OpenVault, cx), cx) {
             return;
         }
         self.prompt_for_vault_path(window, cx);
@@ -30,13 +31,8 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Opening the switcher replaces the entry editor, so the draft has
-        // to be settled first.
-        if self.stays_with_this_vault(
-            |cx| run_in_the_main_window(&OpenVaultSwitcher, cx),
-            window,
-            cx,
-        ) {
+        // It leads to another vault, so a draft has to be settled first.
+        if self.stays_with_this_vault(|cx| run_in_the_main_window(&OpenVaultSwitcher, cx), cx) {
             return;
         }
         // Toggle: ⌘O while the switcher is already open closes it. Same
@@ -54,21 +50,6 @@ impl AppShell {
         self.state.update(cx, |state, cx| {
             state.open_overlay(Overlay::VaultSwitcher, cx)
         });
-    }
-
-    pub(super) fn on_action_open_add_vault(
-        &mut self,
-        _: &OpenAddVault,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // Every overlay replaces the entry editor, so a draft in it has to
-        // be settled first.
-        if self.stays_with_this_vault(|cx| run_in_the_main_window(&OpenAddVault, cx), window, cx) {
-            return;
-        }
-        self.state
-            .update(cx, |state, cx| state.open_overlay(Overlay::AddVault, cx));
     }
 
     pub(super) fn on_action_submit_password(
@@ -97,7 +78,7 @@ impl AppShell {
             return;
         }
         // The Enter keybinding is global, but pressing Enter inside an
-        // overlay (vault switcher, conflict picker, …) shouldn't also
+        // overlay (the vault switcher, for one) shouldn't also
         // submit the underlying unlock prompt. The overlay's own Input
         // handles its `PressEnter` event; let it own the keystroke. A button
         // with the focus gets Return as a press, once for each time the key
@@ -203,41 +184,9 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Escape unwinds in priority order: a copy that waits for the next
-        // one-time code → armed perma-delete → armed group delete → open
-        // overlay → unlock prompt. Each layer eats the keystroke so a single
-        // Escape never collapses two layers at once.
-        if self.waiting_code.is_some() {
-            self.cancel_waiting_code(cx);
-            return;
-        }
-        if self.pending_perma_delete.is_some() {
-            self.clear_perma_delete(cx);
-            return;
-        }
-        if self.pending_group_delete.is_some() {
-            self.cancel_group_delete(cx);
-            return;
-        }
-        if self.disconnect_armed {
-            self.cancel_disconnect(cx);
-            return;
-        }
-        if self.new_entry_picker_open
-            && matches!(
-                self.state.read(cx).overlay(),
-                Overlay::AddEntry | Overlay::EditEntry { .. }
-            )
-        {
-            self.close_new_entry_picker(window, cx);
-            return;
-        }
-        // A half-written entry, and its freshly generated password, used to
-        // vanish on one Escape with no warning. The first Escape arms the
-        // discard, the second one performs it.
-        if self.entry_draft_blocks_close(cx) {
-            return;
-        }
+        // Each press takes one thing away: what lies over the window, then the
+        // question of a lock that waits, then the vault that asks for its
+        // password.
         if self.uncover(cx) {
             return;
         }
@@ -262,92 +211,11 @@ impl AppShell {
         lock(cx);
     }
 
-    pub(super) fn on_action_focus_search(
-        &mut self,
-        _: &FocusSearch,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.focus_search(window, cx);
-    }
-
-    pub(super) fn on_action_copy_username(
-        &mut self,
-        _: &CopyUsername,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.copy_selected_value(CopyValueKind::Username, window, cx);
-    }
-
-    /// Cmd+Shift+U, the key Copy Username had before.
-    pub(super) fn on_action_copy_username_former_key(
-        &mut self,
-        _: &CopyUsernameFormerKey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.copy_selected_value(CopyValueKind::Username, window, cx);
-    }
-
-    pub(super) fn on_action_copy_url(
-        &mut self,
-        _: &CopyUrl,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.copy_selected_value(CopyValueKind::Url, window, cx);
-    }
-
-    pub(super) fn on_action_copy_password(
-        &mut self,
-        _: &CopyPassword,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.copy_selected_value(CopyValueKind::Password, window, cx);
-    }
-
-    pub(super) fn on_action_copy_code(
-        &mut self,
-        _: &CopyCode,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.copy_one_time_code(window, cx);
-    }
-
-    /// The window about the copy of the vault that is shown.
-    fn connect_the_shown_vault(&self, about: connect::About, cx: &mut Context<Self>) {
+    /// The window that signs in again for the vault that is shown.
+    fn sign_in_again(&self, cx: &mut Context<Self>) {
         if let VaultStatus::Open { path, .. } = self.state.read(cx).vault_status() {
-            connect::open(about, path.clone(), cx);
+            connect::open(connect::About::SignInAgain, path.clone(), cx);
         }
-    }
-
-    pub(super) fn on_action_open_connect(
-        &mut self,
-        _: &OpenConnect,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.has_the_new_window() {
-            self.connect_the_shown_vault(connect::About::Copy, cx);
-            return;
-        }
-        // Every overlay replaces the entry editor, so a draft in it has to
-        // be settled first.
-        if self.draft_keeps_the_vault(|cx| run_in_the_main_window(&OpenConnect, cx), cx) {
-            return;
-        }
-        // The input entity outlives an individual Connect overlay. Clear its
-        // displayed value as well as resetting ConnectFlow::Picking::query,
-        // otherwise reopening the flow shows the previous session's filter.
-        self.picker_query_input
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        self.state.update(cx, |state, cx| {
-            state.open_overlay(Overlay::Connect, cx);
-            state.begin_connect_flow(cx);
-        });
     }
 
     pub(super) fn on_action_open_reconnect(
@@ -356,49 +224,16 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.has_the_new_window() {
-            self.connect_the_shown_vault(connect::About::SignInAgain, cx);
-            return;
-        }
-        // Every overlay replaces the entry editor, so a draft in it has to
-        // be settled first.
-        if self.draft_keeps_the_vault(|cx| run_in_the_main_window(&OpenReconnect, cx), cx) {
-            return;
-        }
-        // Token-only re-auth of the active synced vault - NOT the full
-        // picker-driven connect flow (which would download a duplicate
-        // local copy). `start_sharepoint_reconnect` reuses the existing
-        // on-disk SyncConfig and opens straight onto the device-code step.
-        self.state
-            .update(cx, |state, cx| state.start_sharepoint_reconnect(cx));
+        self.sign_in_again(cx);
     }
 
     pub(super) fn on_action_add_sharepoint_vault(
         &mut self,
         _: &AddSharePointVault,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.has_the_new_window() {
-            self.add_a_vault(Way::Join, window, cx);
-            return;
-        }
-        // Every overlay replaces the entry editor, so a draft in it has to
-        // be settled first.
-        if self.stays_with_this_vault(
-            |cx| run_in_the_main_window(&AddSharePointVault, cx),
-            window,
-            cx,
-        ) {
-            return;
-        }
-        self.picker_query_input
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        self.state.update(cx, |state, cx| {
-            state.open_overlay(Overlay::Connect, cx);
-            state.begin_connect_flow(cx);
-            state.start_sharepoint_connect(cx);
-        });
+        self.add_a_vault(Way::Join, cx);
     }
 
     pub(super) fn on_action_open_settings(
@@ -407,16 +242,7 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.has_the_new_window() {
-            return settings::open(None, cx);
-        }
-        if self.entry_draft_blocks_close(cx) {
-            return;
-        }
-        // Universally available - no vault-open gate.
-        self.settings_tab = SettingsTab::General;
-        self.state
-            .update(cx, |state, cx| state.open_overlay(Overlay::Settings, cx));
+        settings::open(None, cx);
     }
 
     pub(super) fn on_action_open_sync_settings(
@@ -425,32 +251,8 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.has_the_new_window() {
-            let vault = settings::vault_in_front(self.state.read(cx));
-            return settings::open(vault, cx);
-        }
-        if self.entry_draft_blocks_close(cx) {
-            return;
-        }
-        // Same Settings overlay as ⌘, but jumps directly to the Sync
-        // tab. Reachable from the vault-header sync chip and ⌘⇧, so
-        // users can land where they were going without a tab click.
-        //
-        // Gate: Sync makes no sense without a decrypted vault - fall
-        // back to General so the keybinding still opens *something*
-        // useful from the locked perspective rather than dropping the
-        // user onto a tab they can't act on.
-        let vault_open = matches!(
-            self.state.read(cx).vault_status(),
-            crate::app::VaultStatus::Open { .. }
-        );
-        self.settings_tab = if vault_open {
-            SettingsTab::Sync
-        } else {
-            SettingsTab::General
-        };
-        self.state
-            .update(cx, |state, cx| state.open_overlay(Overlay::Settings, cx));
+        let vault = settings::vault_in_front(self.state.read(cx));
+        settings::open(vault, cx);
     }
 
     pub(super) fn on_action_install_update(
@@ -468,15 +270,7 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.main_view.is_some() {
-            return self.show_news(About::Running, window, cx);
-        }
-        // Every overlay replaces the entry editor, so a draft in it has to
-        // be settled first.
-        if self.entry_draft_blocks_close(cx) {
-            return;
-        }
-        self.state.update(cx, |state, cx| state.open_whats_new(cx));
+        self.show_news(About::Running, window, cx);
     }
 
     pub(super) fn on_action_open_about(
@@ -485,15 +279,7 @@ impl AppShell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.has_the_new_window() {
-            return about::open(cx);
-        }
-        // Every overlay replaces the entry editor, so a draft in it has to
-        // be settled first.
-        if self.entry_draft_blocks_close(cx) {
-            return;
-        }
-        self.state.update(cx, |state, cx| state.open_about(cx));
+        about::open(cx);
     }
 
     pub(super) fn on_action_sync_now(
@@ -504,21 +290,17 @@ impl AppShell {
     ) {
         use crate::app::SyncActivity;
 
-        // The `Copy` summary, not a clone of the status: the branch below
-        // needs four cases, while cloning `SyncStatus` deep-copies two
-        // decrypted databases whenever a conflict is open.
         match self.state.read(cx).sync_activity() {
             SyncActivity::Inactive
-                if self.has_the_new_window()
-                    && matches!(
-                        self.state.read(cx).sync_status(),
-                        SyncStatus::Reconnect { .. }
-                    ) =>
+                if matches!(
+                    self.state.read(cx).sync_status(),
+                    SyncStatus::Reconnect { .. }
+                ) =>
             {
-                self.connect_the_shown_vault(connect::About::SignInAgain, cx);
+                self.sign_in_again(cx);
             }
-            // Nothing to sync against - fall back to the Sync settings tab
-            // so the user can connect or re-authenticate.
+            // Nothing to sync against - fall back to the settings of the
+            // vault, where somebody can connect it.
             SyncActivity::Inactive => {
                 window.dispatch_action(Box::new(OpenSyncSettings), cx);
             }
@@ -530,79 +312,46 @@ impl AppShell {
         }
     }
 
-    pub(super) fn on_action_download_favicons(
-        &mut self,
-        _: &DownloadFavicons,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.state
-            .update(cx, |state, cx| state.start_favicon_download(cx));
-    }
-
+    /// The view takes the command itself while nothing lies over it.
     pub(super) fn on_action_new_entry(
         &mut self,
         _: &NewEntry,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let is_open = matches!(
-            self.state.read(cx).vault_status(),
-            crate::app::VaultStatus::Open { .. }
-        );
-        if is_open && self.new_entry_in_the_view(false, window, cx) {
-            return;
-        }
-        if is_open {
-            // Cmd+N over an open editor resets it, so a draft in there has to
-            // be settled first.
-            if self.entry_draft_blocks_close(cx) {
-                return;
-            }
-            // Reset the form before showing it - otherwise reopening the modal
-            // after a previous Save/Cancel would carry the prior values.
-            self.clear_entry_form(window, cx);
-            self.mark_entry_form_pristine(cx);
-            self.state
-                .update(cx, |state, cx| state.open_overlay(Overlay::AddEntry, cx));
-            // Otherwise the caret stays where it was, and after Cmd+F that is
-            // the search box behind the dimmed modal: the user types into an
-            // apparently empty form and re-filters the list underneath.
-            self.new_entry_title_input
-                .update(cx, |input, cx| input.focus(window, cx));
-        }
+        self.begin_an_entry(false, window, cx);
     }
 
-    /// A new entry with a password from the generator in it. A form that
-    /// holds a draft stays as it is: the generator is right there, and a
-    /// password typed into it must not be replaced from another window.
+    /// The same with a password from the generator in it.
     pub(super) fn on_action_generate_password(
         &mut self,
         _: &GeneratePassword,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let is_open = self.state.read(cx).vault_on_screen().1;
-        if is_open && self.new_entry_in_the_view(true, window, cx) || self.entry_form_is_dirty(cx) {
-            return;
-        }
-        self.on_action_new_entry(&NewEntry, window, cx);
-        if self.state.read(cx).overlay() == &Overlay::AddEntry {
-            self.generate_password(window, cx);
+        self.begin_an_entry(true, window, cx);
+    }
+
+    fn begin_an_entry(
+        &mut self,
+        with_a_password: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.read(cx).open_vault().is_some() {
+            self.new_entry_in_the_view(with_a_password, window, cx);
+        } else {
+            self.tell(tr!("typing.unlock_first"), cx);
         }
     }
 
     pub(super) fn on_action_create_vault(
         &mut self,
         _: &CreateVault,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.has_the_new_window() {
-            self.add_a_vault(Way::New, window, cx);
-        } else {
-            window.push_notification("Create-vault flow is coming soon.", cx);
-        }
+        self.add_a_vault(Way::New, cx);
     }
 
     pub(super) fn on_action_toggle_theme(
@@ -611,16 +360,17 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Rotates System, Light, Dark and remembers the choice. It used to
-        // flip the live theme and forget it on quit.
+        // Rotates System, Light, Dark and remembers the choice. Two of the three
+        // look the same, so the window says which one it is now.
+        let was_dark = cx.ds().mode.is_dark();
         let settings = self.settings(cx);
         let (next, text_size) = (settings.theme.next(), settings.text_size);
         crate::ui::ds::apply_choice(next, text_size, Some(window), cx);
         self.update_settings(|settings| settings.theme = next, cx);
-        // The new window shows it by itself.
-        if !self.has_the_new_window() {
-            let look = crate::ui::vm::settings::general::look_name(next);
-            window.push_notification(tr!("app_settings.look.now", look = look), cx);
+        // Words would close what somebody reads, for something they see.
+        let is_seen = cx.ds().mode.is_dark() != was_dark;
+        if !(is_seen && self.makes_room_for_an_answer(cx)) {
+            self.tell(look_is_now(next), cx);
         }
     }
 
@@ -670,390 +420,5 @@ impl AppShell {
             Some(_) => self.on_action_save_vault(&SaveVault, window, cx),
             None => self.close_save_advice(cx),
         }
-    }
-
-    pub(super) fn on_action_edit_entry(
-        &mut self,
-        _: &EditEntry,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // The new view has an editor of its own, and what lies over it now
-        // hides the entry this would mean.
-        if self.main_view.is_none() {
-            self.begin_edit_selected_entry(window, cx);
-        }
-    }
-
-    pub(super) fn on_action_delete_entry(
-        &mut self,
-        _: &DeleteEntry,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.delete_selected_entry(window, cx);
-    }
-
-    pub(super) fn on_action_duplicate_entry(
-        &mut self,
-        _: &DuplicateEntry,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.main_view.is_none() {
-            self.duplicate_selected_entry(window, cx);
-        }
-    }
-
-    pub(super) fn on_action_move_entry_to_group(
-        &mut self,
-        _: &MoveEntryToGroup,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.main_view.is_some() {
-            return;
-        }
-        if self.selected_entry_in_trash(cx) {
-            window.push_notification("Restore the entry before moving it.", cx);
-            return;
-        }
-        self.begin_edit_selected_entry(window, cx);
-        if matches!(self.state.read(cx).overlay(), Overlay::EditEntry { .. }) {
-            self.open_new_entry_picker(window, cx);
-        }
-    }
-
-    pub(super) fn on_action_new_group(
-        &mut self,
-        _: &NewGroup,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // Every overlay replaces the entry editor, so a draft in it has to
-        // be settled first.
-        if self.entry_draft_blocks_close(cx) {
-            return;
-        }
-        let root_id = self
-            .state
-            .read(cx)
-            .vault_browser()
-            .map(|b| b.snapshot.root.id.clone());
-        let Some(root_id) = root_id else {
-            return;
-        };
-        self.begin_add_group(root_id, window, cx);
-    }
-
-    pub(super) fn on_action_new_subgroup(
-        &mut self,
-        action: &NewSubgroup,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // Every overlay replaces the entry editor, so a draft in it has to
-        // be settled first.
-        if self.entry_draft_blocks_close(cx) {
-            return;
-        }
-        self.begin_add_group(action.parent_group_id.clone(), window, cx);
-    }
-
-    pub(super) fn on_action_rename_group_op(
-        &mut self,
-        action: &RenameGroupOp,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        // Every overlay replaces the entry editor, so a draft in it has to
-        // be settled first.
-        if self.entry_draft_blocks_close(cx) {
-            return;
-        }
-        self.begin_folder_rename(&action.group_id, window, cx);
-        let group_id = action.group_id.clone();
-        self.state.clone().update(cx, |state, cx| {
-            state.open_overlay(Overlay::RenameGroup { group_id }, cx)
-        });
-        self.new_group_name_input
-            .update(cx, |input, cx| input.focus(window, cx));
-    }
-
-    pub(super) fn on_action_delete_group(
-        &mut self,
-        action: &DeleteGroup,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.pending_group_delete = Some(action.group_id.clone());
-        cx.notify();
-    }
-
-    /// Second half of the armed group delete. The id comes from the banner so
-    /// a stale arm can never delete a group the user is no longer looking at.
-    pub(crate) fn confirm_group_delete(
-        &mut self,
-        group_id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.pending_group_delete = None;
-        self.run_mutation("Group moved to Trash.", window, cx, |state, cx| {
-            state.delete_group(group_id, cx)
-        });
-    }
-
-    pub(crate) fn cancel_group_delete(&mut self, cx: &mut Context<Self>) {
-        if self.pending_group_delete.take().is_some() {
-            cx.notify();
-        }
-    }
-
-    fn begin_add_group(
-        &mut self,
-        parent_group_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.new_group_name_input
-            .update(cx, |s, cx| s.set_value("", window, cx));
-        self.state.clone().update(cx, |state, cx| {
-            state.open_overlay(Overlay::AddGroup { parent_group_id }, cx)
-        });
-        self.new_group_name_input
-            .update(cx, |input, cx| input.focus(window, cx));
-    }
-
-    /// Snapshot the group-form input and dispatch to the right
-    /// `AppState` mutation based on the active overlay variant. Toasts
-    /// on success/failure and closes the overlay on success.
-    pub fn submit_group_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let name = self.new_group_name_input.read(cx).value().to_string();
-        let trimmed = name.trim().to_string();
-        if trimmed.is_empty() {
-            window.push_notification("Group name is required.", cx);
-            return;
-        }
-        let overlay = self.state.read(cx).overlay().clone();
-        let state = self.state.clone();
-        match overlay {
-            Overlay::AddGroup { parent_group_id } => {
-                let result = state.update(cx, |state, cx| {
-                    state.create_group(&parent_group_id, &trimmed, cx)
-                });
-                match result {
-                    Ok(_) => {
-                        self.state
-                            .clone()
-                            .update(cx, |state, cx| state.close_overlay(cx));
-                        window.push_notification("Group created.", cx);
-                    }
-                    Err(e) => {
-                        window.push_notification(format!("Could not create group: {e}"), cx);
-                    }
-                }
-            }
-            Overlay::RenameGroup { group_id } => {
-                if !self.may_rename_folder(&group_id, &trimmed, window, cx) {
-                    return;
-                }
-                let result =
-                    state.update(cx, |state, cx| state.rename_group(&group_id, &trimmed, cx));
-                match result {
-                    Ok(()) => {
-                        self.state
-                            .clone()
-                            .update(cx, |state, cx| state.close_overlay(cx));
-                        window.push_notification("Group renamed.", cx);
-                    }
-                    Err(e) => {
-                        window.push_notification(format!("Could not rename group: {e}"), cx);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    pub(super) fn on_new_group_name_event(
-        &mut self,
-        _: &Entity<InputState>,
-        event: &InputEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if matches!(event, InputEvent::PressEnter { .. }) && !key_repeat::is_a_repeat() {
-            self.submit_group_form(window, cx);
-        }
-    }
-
-    /// Move the currently-selected entry to the Recycle Bin. No confirmation
-    /// (it's recoverable from Trash). Toasts on success/failure.
-    /// An error the user has to read. Every `push_notification` in the app
-    /// used the default builder, which auto-hides after a few seconds, so
-    /// "Could not save entry" could disappear before the user looked up.
-    /// Successes still auto-hide; a failure waits to be dismissed.
-    pub(crate) fn notify_error(
-        window: &mut Window,
-        message: impl Into<SharedString>,
-        cx: &mut gpui::App,
-    ) {
-        #[cfg(test)]
-        let message = characterization_tests::record_error_notice(message.into());
-        window.push_notification(
-            gpui_component::notification::Notification::error(message).autohide(false),
-            cx,
-        );
-    }
-
-    /// Run a vault mutation and tell the user what happened, win or lose.
-    /// Every mutation goes through here: the drag-and-drop and star paths
-    /// used to discard their `Result`, so a failed drop looked exactly like
-    /// a successful one.
-    pub(crate) fn run_mutation<F>(
-        &mut self,
-        success: impl Into<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        mutate: F,
-    ) where
-        F: FnOnce(&mut AppState, &mut Context<AppState>) -> Result<(), MutationError>,
-    {
-        match self.state.clone().update(cx, mutate) {
-            Ok(()) => window.push_notification(success.into(), cx),
-            Err(error) => Self::notify_error(window, errors::mutation_message(&error), cx),
-        }
-    }
-
-    pub fn delete_selected_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.selected_entry_id(cx) else {
-            window.push_notification("Select an entry to delete first.", cx);
-            return;
-        };
-        self.run_mutation("Moved to Trash.", window, cx, |state, cx| {
-            state.delete_entry(&id, cx)
-        });
-    }
-
-    pub fn duplicate_selected_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.selected_entry_id(cx) else {
-            window.push_notification("Select an entry to duplicate first.", cx);
-            return;
-        };
-        if self.selected_entry_in_trash(cx) {
-            window.push_notification("Restore the entry before duplicating it.", cx);
-            return;
-        }
-        self.run_mutation("Entry duplicated.", window, cx, |state, cx| {
-            state.duplicate_entry(&id, cx).map(|_| ())
-        });
-    }
-
-    pub fn restore_selected_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.selected_entry_id(cx) else {
-            return;
-        };
-        self.run_mutation("Entry restored.", window, cx, |state, cx| {
-            state.restore_entry(&id, cx)
-        });
-    }
-
-    /// Flip the favourite marker. The star icon is its own success feedback,
-    /// so this reports only failures.
-    pub(crate) fn toggle_starred(
-        &mut self,
-        entry_id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Err(error) = self
-            .state
-            .clone()
-            .update(cx, |state, cx| state.toggle_starred(entry_id, cx))
-        {
-            Self::notify_error(window, errors::mutation_message(&error), cx);
-        }
-    }
-
-    /// Lift a deleted group back out of the Trash. Dispatched from the
-    /// "Deleted groups" rows, which are the only place a trashed group shows.
-    pub(crate) fn restore_group(
-        &mut self,
-        group_id: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.run_mutation("Group restored.", window, cx, |state, cx| {
-            state.restore_group(group_id, cx)
-        });
-    }
-
-    /// Permanently delete an entry (id passed in so the call site can match
-    /// against the pending-confirm state precisely). Clears the pending flag
-    /// on completion regardless of outcome.
-    pub fn confirm_perma_delete(
-        &mut self,
-        entry_id: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.pending_perma_delete = None;
-        self.run_mutation("Entry permanently deleted.", window, cx, |state, cx| {
-            state.delete_entry_permanent(&entry_id, cx)
-        });
-        cx.notify();
-    }
-
-    /// Whether the entry the commands act on is in the Trash. Duplicating
-    /// and moving refuse it; it has to be restored first.
-    fn selected_entry_in_trash(&self, cx: &gpui::App) -> bool {
-        self.state
-            .read(cx)
-            .vault_browser()
-            .and_then(|browser| browser.selected_entry)
-            .is_some_and(|entry| entry.in_recycle_bin)
-    }
-
-    pub(super) fn selected_entry_id(&self, cx: &gpui::App) -> Option<String> {
-        #[cfg(test)]
-        command_tests::note_the_entry_was_asked_for();
-        self.state
-            .read(cx)
-            .vault_browser()
-            .and_then(|b| b.selected_entry_id)
-    }
-
-    /// Resolve the currently-selected entry, prefill the form with its values
-    /// (incl. the live decrypted password from `VaultDocument`), and switch
-    /// the overlay into Edit mode. Called from both the `cmd-e` action and
-    /// the Edit button on the detail panel.
-    pub fn begin_edit_selected_entry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let opened = {
-            let state = self.state.read(cx);
-            let entry = state.vault_browser().and_then(|b| b.selected_entry);
-            match (entry, state.vault_status()) {
-                (Some(entry), crate::app::VaultStatus::Open { document, .. }) => {
-                    document.open_entry(&entry.id)
-                }
-                _ => None,
-            }
-        };
-        let Some(opened) = opened else {
-            window.push_notification("Select an entry to edit first.", cx);
-            return;
-        };
-        if opened.is_too_much_to_edit() {
-            window.push_notification(tr!("editor.too_much"), cx);
-            return;
-        }
-
-        let entry_id = opened.entry_id().to_string();
-        self.begin_entry_edit(opened, window, cx);
-        self.state.update(cx, |state, cx| {
-            state.open_overlay(Overlay::EditEntry { entry_id }, cx);
-        });
-        self.new_entry_title_input
-            .update(cx, |input, cx| input.focus(window, cx));
     }
 }

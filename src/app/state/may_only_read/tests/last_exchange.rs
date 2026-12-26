@@ -48,7 +48,6 @@ fn what_the_others_have_never_seen_is_asked_about(cx: &mut TestAppContext) {
     let clock = an_hour_ago();
     let all = All::new(3, cx);
     let (reader, onedrive) = (&all.reader, &all.onedrive);
-    reader.act(cx, |state, _| state.ask_in_the_window());
     for title in ["Entry 01", "Entry 02"] {
         change_password(reader, title, cx);
         clock.goes_on(60);
@@ -73,7 +72,6 @@ fn what_is_settled_without_an_answer_is_not_open(cx: &mut TestAppContext) {
     let _clock = an_hour_ago();
     let all = All::new(3, cx);
     let reader = &all.reader;
-    reader.act(cx, |state, _| state.ask_in_the_window());
     reader.lock(cx);
     others_change_password(&all, "Entry 01");
     fs::write(&reader.vault, &*all.onedrive.file.borrow()).unwrap();
@@ -118,7 +116,6 @@ fn a_file_with_the_same_in_it_is_an_exchange(cx: &mut TestAppContext) {
         let clock = an_hour_ago();
         let all = All::new(3, cx);
         let (reader, onedrive) = (&all.reader, &all.onedrive);
-        reader.act(cx, |state, _| state.ask_in_the_window());
         let mut another = settings(reader);
         another.uploaded_local_revision = Some("something else".into());
         config::save(&another).unwrap();

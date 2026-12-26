@@ -157,7 +157,7 @@ impl MainView {
     }
 
     /// Runs a command as its key would, from the root of the window: there
-    /// the entry is handed over to the old window's code (`commands.rs`).
+    /// it goes on to the shell (`commands.rs`).
     pub(super) fn hand_on(
         &mut self,
         command: &dyn Action,

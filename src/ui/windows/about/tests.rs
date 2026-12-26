@@ -303,7 +303,7 @@ fn an_entry_that_is_being_written_stays(cx: &mut TestAppContext) {
     assert!(is_open(cx));
     let is_there = main.update(|_, cx| {
         crate::app::with_shared_shell(cx, |shell, cx| {
-            let view = shell.main_view_for_test().expect("the new window");
+            let view = shell.main_view_for_test();
             view.read(cx).has_unsaved_entry(cx)
         })
     });
@@ -322,7 +322,7 @@ fn the_keyboard_comes_back_to_the_row(cx: &mut TestAppContext) {
     go(cx, &[3]);
     assert_eq!(page(cx), Page::Licenses);
     assert!(with(cx, |view, window, _| view.title.is_focused(window)));
-    go(cx, &[4]);
+    go(cx, &[3]);
     assert_eq!(page(cx), Page::Libraries);
     go(cx, &[1]);
     assert_eq!(page(cx), Page::Library(1));
@@ -330,7 +330,7 @@ fn the_keyboard_comes_back_to_the_row(cx: &mut TestAppContext) {
     press(cx, "escape");
     assert_eq!((page(cx), row(cx)), (Page::Libraries, Some(1)));
     press(cx, "escape");
-    assert_eq!((page(cx), row(cx)), (Page::Licenses, Some(4)));
+    assert_eq!((page(cx), row(cx)), (Page::Licenses, Some(3)));
     press(cx, "escape");
     assert_eq!((page(cx), row(cx)), (Page::About, Some(3)));
     press(cx, "escape");
@@ -363,12 +363,12 @@ fn an_escape_that_is_held_down_goes_back_once(cx: &mut TestAppContext) {
 #[gpui::test]
 fn software_by_others_needs_its_list(cx: &mut TestAppContext) {
     let _app = bench(cx);
-    for (list, rows) in [(None, 4), (Some("no list"), 4), (Some(LIST), 5)] {
+    for (list, rows) in [(None, 3), (Some("no list"), 3), (Some(LIST), 4)] {
         libraries::put(list);
         open_it(cx);
         go(cx, &[3]);
         assert_eq!(with(cx, |view, _, _| view.rows.len()), rows);
-        assert_eq!(says(cx, "Software by others"), rows == 5);
+        assert_eq!(says(cx, "Software by others"), rows == 4);
         cx.update(close_in_front);
         cx.run_until_parked();
     }
@@ -388,7 +388,7 @@ fn the_arrows_go_from_row_to_row(cx: &mut TestAppContext) {
         assert_eq!(row(cx), Some(expected));
     }
     press(cx, "enter");
-    go(cx, &[4]);
+    go(cx, &[3]);
     for _ in 0..40 {
         press(cx, "down");
     }
@@ -411,7 +411,7 @@ fn the_wheel_takes_no_key_away(cx: &mut TestAppContext) {
     let app = bench(cx);
     libraries::put(Some(&a_long_list()));
     open_it(cx);
-    go(cx, &[3, 4]);
+    go(cx, &[3, 3]);
     press(cx, "down");
     press(cx, "down");
     assert!(shows_the_ring(cx));
@@ -431,7 +431,7 @@ fn the_wheel_takes_no_key_away(cx: &mut TestAppContext) {
     assert_eq!(row(cx), Some(2));
     wheel(cx, -3000.);
     press(cx, "escape");
-    assert_eq!((page(cx), row(cx)), (Page::Licenses, Some(4)));
+    assert_eq!((page(cx), row(cx)), (Page::Licenses, Some(3)));
 
     // Tab comes to the row as well, wherever the list is.
     press(cx, "enter");
@@ -448,7 +448,7 @@ fn a_library_opens(cx: &mut TestAppContext) {
     let _app = bench(cx);
     libraries::put(Some(&a_long_list()));
     open_it(cx);
-    go(cx, &[3, 4]);
+    go(cx, &[3, 3]);
     press(cx, "down");
     let held = KeyDownEvent {
         keystroke: Keystroke::parse("enter").expect("a key"),
@@ -485,7 +485,7 @@ fn the_row_stays_with_another_text_size(cx: &mut TestAppContext) {
     let _app = bench(cx);
     libraries::put(Some(&a_long_list()));
     open_it(cx);
-    go(cx, &[3, 4]);
+    go(cx, &[3, 3]);
     for _ in 0..80 {
         press(cx, "down");
     }
@@ -517,7 +517,7 @@ fn a_page_stays_where_it_is_with_another_text_size(cx: &mut TestAppContext) {
     let _app = bench(cx);
     libraries::put(Some(&a_long_list()));
     open_it(cx);
-    go(cx, &[3, 4]);
+    go(cx, &[3, 3]);
     wheel(cx, -2000.);
     // The list measures its very first row wherever it is, so that one says
     // nothing.
@@ -559,10 +559,10 @@ fn a_page_stays_where_it_is_with_another_text_size(cx: &mut TestAppContext) {
 fn the_page_comes_along_with_the_arrows(cx: &mut TestAppContext) {
     let _app = bench(cx);
     libraries::put(Some(LIST));
-    for (rows, count) in [(&[][..], 4), (&[1], 2), (&[3], 5)] {
+    for (rows, count) in [(&[][..], 4), (&[1], 2), (&[3], 4)] {
         open_it(cx);
         go(cx, rows);
-        see(cx).simulate_resize(size(px(380.), px(330.)));
+        see(cx).simulate_resize(size(px(380.), px(280.)));
         cx.run_until_parked();
         assert!(with(cx, |view, _, _| view.scroll.max_offset().y > px(50.)));
         let down = std::iter::repeat_n("down", count);
@@ -713,7 +713,7 @@ fn the_version_can_be_copied(cx: &mut TestAppContext) {
 fn a_part_of_a_license_can_be_copied(cx: &mut TestAppContext) {
     let _app = bench(cx);
     open_it(cx);
-    go(cx, &[3, 3]);
+    go(cx, &[3, 2]);
     assert_eq!(page(cx), Page::License(Part::Lucide));
     cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("before".into())));
     press(cx, "cmd-c");
@@ -730,7 +730,7 @@ fn a_part_of_a_license_can_be_copied(cx: &mut TestAppContext) {
     press(cx, "escape");
     press(cx, "up");
     press(cx, "enter");
-    assert_eq!(page(cx), Page::License(Part::JetBrains));
+    assert_eq!(page(cx), Page::License(Part::Atkinson));
     press(cx, "cmd-c");
     assert_eq!(copied(cx).as_deref(), Some("before"));
 }
@@ -916,7 +916,7 @@ fn whatever_is_pressed_it_keeps_its_promises(cx: &mut TestAppContext) {
         open_it(cx);
         // The long list is far away for keys that are pressed at random.
         if case % 2 == 1 {
-            go(cx, &[3, 4]);
+            go(cx, &[3, 3]);
         }
         let mut unlocked = app.is_unlocked(cx);
         let mut language = Language::English;

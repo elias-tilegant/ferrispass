@@ -1,8 +1,7 @@
 # Release notes
 
 What the app itself says about a version, on the page "New in version 1.0", is
-not here but in [`news/`](../../news/README.md). Only the old main window still
-shows these notes once after an update.
+not here but in [`news/`](../../news/README.md).
 
 The notes on a release page come from two parts:
 

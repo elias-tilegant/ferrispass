@@ -10,7 +10,6 @@ use zeroize::Zeroizing;
 
 use super::super::differences::{Asking, CodeLine, Press, Reading, Stops, id_of, own_picture};
 use super::*;
-use crate::app::read::VaultSession;
 use crate::app::settings::TextSize;
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{Question, What};
@@ -18,8 +17,7 @@ use crate::ui::ds;
 use crate::ui::ds::components::main_window::{Edge, EntryShape, EntryTile, heard};
 use crate::ui::ds::components::probe;
 use crate::ui::ds::icons::FpIcon;
-use crate::ui::vm::main::EntryKey;
-use crate::ui::vm::main::differences::{DifferencePage, Next, page};
+use crate::ui::vm::main::differences::{DifferencePage, GoesTo, Next, page};
 use crate::ui::vm::main::tests::differences as asked;
 
 /// What somebody pressed, in order.
@@ -515,7 +513,7 @@ fn what_was_seen_once_does_not_wait_again(cx: &mut TestAppContext) {
 fn what_leads_on_stands_below_the_answers(cx: &mut TestAppContext) {
     let mut around = asked::around();
     around.next = Some(Next {
-        key: EntryKey::of_a_thing(VaultSession::default(), &asked::settings(false).thing),
+        to: GoesTo::AllAtOnce,
         label: "Continue with Photo album".into(),
     });
     for (width, height, apart) in [(628., 760., 18.), (360., 760., 12.), (628., 560., 12.)] {

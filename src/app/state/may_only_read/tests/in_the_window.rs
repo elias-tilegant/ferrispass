@@ -1,4 +1,4 @@
-//! The same with the page "Differences", where a question waits for as long as
+//! The same with a question on the page "Differences", where it waits for as long as
 //! somebody likes. Meanwhile the copy it is about can go, and the answer has to be
 //! somewhere all the same.
 
@@ -28,7 +28,6 @@ impl Asked {
         let old = all.onedrive.file.borrow().clone();
         let (reader, onedrive) = (&all.reader, &all.onedrive);
         onedrive.may_write.set(may_write);
-        reader.act(cx, |state, _| state.ask_in_the_window());
         onedrive.go_offline(true);
         for title in titles {
             reader.edit(title, "mine", cx);
@@ -141,6 +140,29 @@ fn a_question_stays_while_nobody_gets_to_the_file(cx: &mut TestAppContext) {
     }
 }
 
+/// A sync that failed says why, also while a question is open: that is what somebody
+/// has to do something about. Once a look works again, the question is what is left.
+#[gpui::test]
+fn the_row_says_why_it_failed_until_a_look_works(cx: &mut TestAppContext) {
+    at_home!("the_row_says_why_it_failed_until_a_look_works");
+    let asked = Asked::new(true, cx);
+    let (reader, onedrive) = (&asked.all.reader, &asked.all.onedrive);
+    onedrive.go_offline(true);
+    reader.sync_now(cx);
+    let offline = SyncStage::Failed(SyncFailure::Offline);
+    for _ in 0..2 {
+        assert_eq!(asked.stage(cx), offline);
+        assert_eq!(open_questions(reader, cx), Some(1));
+        reader.interval(cx);
+    }
+    onedrive.go_offline(false);
+    onedrive.done();
+    reader.interval(cx);
+    assert_eq!(onedrive.done(), [Done::Looked]);
+    asked.asks(cx);
+    end(reader);
+}
+
 /// An answer goes into the vault and its file, also if nobody takes it there. The row
 /// says that it is only here, and it goes up as soon as it can.
 #[gpui::test]
@@ -182,6 +204,73 @@ fn an_answer_nobody_takes_stays_on_this_mac(cx: &mut TestAppContext) {
             assert!(reader.is_up_to_date(cx), "{case}");
             assert_eq!(open_questions(reader, cx), None, "{case}");
             assert_eq!(asked.there(), taken, "{case}");
+            end(reader);
+        }
+    }
+}
+
+/// One answer for two of them, and it stays on this Mac as well. Another question that
+/// is still open holds both back, and they go with its answer.
+#[gpui::test]
+fn one_answer_for_all_stays_on_this_mac(cx: &mut TestAppContext) {
+    at_home!("one_answer_for_all_stays_on_this_mac");
+    let titles = ["Entry 00", "Entry 01", "Entry 02"];
+    for (side, taken) in SIDES {
+        for count in [2, 3] {
+            let case = format!("{side:?} {count}");
+            let asked = Asked::about(&titles[..count], false, cx);
+            let (reader, onedrive) = (&asked.all.reader, &asked.all.onedrive);
+            let stays_here = |cx: &TestAppContext| {
+                (reader.state).read_with(cx, |state, _| state.stays_on_this_mac(&reader.vault))
+            };
+            assert_eq!(open_questions(reader, cx), Some(count), "{case}");
+            assert!(stays_here(cx), "{case}");
+            let mut answered = 0;
+            reader.act(cx, |state, cx| {
+                let vault = vault_of(state);
+                let all = state.differences(vault).expect("questions");
+                let (questions, stamp) = (all.questions().iter(), all.stamp());
+                let both = questions.filter(|it| titles[..2].contains(&&*it.name));
+                let both: Vec<Thing> = both.map(|it| it.thing.clone()).collect();
+                answered = state.answer_differences(vault, &both, side, stamp, cx);
+            });
+            assert_eq!(answered, 2, "{case}");
+            if count == 3 {
+                for _ in 0..2 {
+                    reader.interval(cx);
+                    assert_eq!(open_questions(reader, cx), Some(1), "{case}");
+                    assert_eq!(asked.stage(cx), SyncStage::Conflict, "{case}");
+                }
+                assert_eq!(asked.here(cx), ["mine"; 2], "{case}");
+                let last = reader.state.read_with(cx, |state, _| {
+                    let all = state.differences(vault_of(state)).expect("a question");
+                    let mut open = all.questions().iter();
+                    let last = open.find(|it| all.answer(&it.thing).is_none());
+                    (last.expect("the last one").thing.clone(), all.stamp())
+                });
+                let answered = asked.answer(&last, side, cx);
+                assert_eq!(answered, Answered::Saves, "{case}");
+            }
+            let file = || Database::parse(&fs::read(&reader.vault).unwrap(), key()).unwrap();
+            for _ in 0..3 {
+                assert_eq!(open_questions(reader, cx), None, "{case}");
+                assert!(reader.keeps_something(cx), "{case}");
+                assert!(reader.page(cx).ahead, "{case}");
+                for title in &titles[..count] {
+                    assert_eq!(reader.username(title, cx), taken, "{case}");
+                    assert_eq!(username(&file(), title), taken, "{case}");
+                    let there = asked.all.there(|db| username(db, title));
+                    assert_eq!(there, "theirs", "{case}");
+                }
+                reader.interval(cx);
+            }
+
+            onedrive.may_write.set(true);
+            reader.sync_now(cx);
+            assert!(reader.is_up_to_date(cx) && !stays_here(cx), "{case}");
+            for title in &titles[..count] {
+                assert_eq!(asked.all.there(|db| username(db, title)), taken, "{case}");
+            }
             end(reader);
         }
     }
@@ -276,7 +365,6 @@ fn a_save_that_failed_is_no_question(cx: &mut TestAppContext) {
     let all = All::new(3, cx);
     let reader = &all.reader;
     reader.act(cx, |state, cx| {
-        state.ask_in_the_window();
         let vault = state.active_vault_session_id.expect("a vault");
         state.sync_status = SyncStatus::Syncing;
         let trouble = SaveTrouble::Other;
@@ -365,6 +453,58 @@ fn an_answer_that_waits_does_not_get_lost(cx: &mut TestAppContext) {
     }
 }
 
+/// A look was on its way when a save met another program's version. What it finds
+/// changes nothing then, as no look begins before the answer.
+#[gpui::test]
+fn a_look_does_not_count_beside_a_question_about_the_file(cx: &mut TestAppContext) {
+    at_home!("a_look_does_not_count_beside_a_question_about_the_file");
+    for is_another_there in [false, true] {
+        let all = All::new(3, cx);
+        let (reader, onedrive) = (&all.reader, &all.onedrive);
+        reader.edit("Entry 02", "mine", cx);
+        assert!(reader.keeps_something(cx));
+        onedrive.put(fs::read(&reader.vault).unwrap());
+        reader.interval(cx);
+        assert!(reader.is_up_to_date(cx));
+
+        let mut file = Database::parse(&fs::read(&reader.vault).unwrap(), key()).unwrap();
+        let mut entry = file.entry_mut(entry_called(&file, "Entry 01")).unwrap();
+        entry.history = None;
+        entry.set_protected(fields::PASSWORD, "theirs");
+        entry.times.last_modification = Some(keepass::db::Times::now());
+        fs::write(&reader.vault, bytes_of(&file)).unwrap();
+        reader.change(
+            "Entry 01",
+            |mine| mine.password = "mine".to_string().into(),
+            cx,
+        );
+        assert_eq!(open_questions(reader, cx), Some(1));
+        if is_another_there {
+            let mut bytes = Vec::new();
+            let another = DatabaseKey::new().with_password("another");
+            file.save(&mut bytes, another).unwrap();
+            onedrive.put(bytes);
+        }
+        onedrive.done();
+        reader.act(cx, |state, cx| {
+            let session = state.sync_session_for(&reader.vault).unwrap();
+            state.look_there(&reader.vault, session, Look::IfItChanged, cx);
+        });
+        let found = match is_another_there {
+            true => vec![Done::Looked, Done::Fetched],
+            false => vec![Done::Looked],
+        };
+        assert_eq!(onedrive.done(), found);
+        assert_eq!(open_questions(reader, cx), Some(1));
+        assert_eq!(reader.page(cx).stage, SyncStage::Conflict);
+        reader.state.read_with(cx, |state, _| {
+            let status = state.sync_status();
+            assert!(matches!(status, SyncStatus::Synced { .. }), "{status:?}");
+        });
+        end(reader);
+    }
+}
+
 /// Another vault lies there now, and an entry of it is one of this vault. The two
 /// cannot be put together, and that is what the row says, not what the last upload
 /// said.
@@ -373,7 +513,6 @@ fn another_vault_there_is_not_a_missing_permission(cx: &mut TestAppContext) {
     at_home!("another_vault_there_is_not_a_missing_permission");
     let all = All::new(3, cx);
     let (reader, onedrive) = (&all.reader, &all.onedrive);
-    reader.act(cx, |state, _| state.ask_in_the_window());
     reader.edit("Entry 01", "mine", cx);
     assert!(reader.keeps_something(cx));
     let (id, at) = reader.database(cx, |db| {

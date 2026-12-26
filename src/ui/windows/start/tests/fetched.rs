@@ -188,11 +188,7 @@ fn nothing_comes_while_a_lock_waits(cx: &mut TestAppContext) {
         });
         assert_eq!(said, Some(tr!("lock.waiting.comes_first")), "{n}");
         // Such as Quit, which has something else to say.
-        main.window
-            .update(cx, |_, window, cx| {
-                with_shared_shell(cx, |shell, cx| shell.tell("something else", window, cx))
-            })
-            .unwrap();
+        cx.update(|cx| with_shared_shell(cx, |shell, cx| shell.tell("something else", cx)));
         cx.run_until_parked();
     }
 }

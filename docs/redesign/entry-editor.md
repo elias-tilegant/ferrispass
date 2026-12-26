@@ -1,4 +1,4 @@
-# The entry editor in the new window
+# The entry editor
 
 An entry is edited where it is read: the form stands in the place of the page, in the same column, with the list beside it. It is the first editor of FerrisPass that knows every kind of entry, says how many changes there are and takes each of them back.
 

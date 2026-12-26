@@ -194,7 +194,6 @@ impl AppState {
         // The download fails without it, and says so.
         let _ = std::fs::create_dir_all(copies);
         let copy = self.places().place_to_fetch(&before, copies, &file);
-        self.drop_file_conflict();
         self.overlay = Overlay::Connect;
         self.connect_icloud_existing(file, copy.clone(), cx);
         copy

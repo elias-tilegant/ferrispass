@@ -1,18 +1,11 @@
 //! Syncing: manual and automatic runs, remote conflicts, and committing a
 //! merge.
 
-use super::changed_file::all_picks;
 use super::may_only_read::Look;
 use super::merge_save::{MergeSave, MergeSaved, save_merge};
 use super::*;
-use crate::keepass::merge::ApplyError;
+use crate::keepass::merge::{Answers, ApplyError, apply};
 use crate::sync::service::RefreshCheck;
-
-/// Whether a push that has come back may ask something: if it was allowed to,
-/// or if the request that waited for it is.
-fn asks(interactive: bool, pending: Option<&QueuedSyncRequest>, session: SyncSession) -> bool {
-    interactive || pending.is_some_and(|it| it.session == session && it.interactive)
-}
 
 /// What the log and the old window say about two copies that cannot be put
 /// together.
@@ -21,9 +14,8 @@ pub(super) fn merge_blocked(error: &ApplyError) -> String {
 }
 
 impl AppState {
-    /// Push the active vault's local file to SharePoint. Used as the
-    /// manual SyncSettings → Sync now button. No-op when no vault is
-    /// active or the active vault is local-only.
+    /// Syncs the vault in front, as "Sync now" does. Nothing happens when
+    /// there is none, or when it is on this Mac only.
     pub fn sync_now(&mut self, cx: &mut Context<Self>) {
         let target = match &self.vault {
             VaultStatus::Open { path, .. } => path.clone(),
@@ -39,22 +31,19 @@ impl AppState {
     /// time, so a sync that finishes after the user has switched away
     /// updates the saving vault, not whoever is now in focus.
     ///
-    /// This is the *interactive* entry point (manual "Sync now" button,
-    /// on-save push, post-resolution re-sync) - a resulting conflict is
-    /// allowed to open the Conflict overlay. Background auto-sync uses
-    /// `sync_now_for_path_inner(.., false, ..)` so it can never do that.
+    /// What a sync has to ask waits, see `differences`. Nothing opens by
+    /// itself.
     pub fn sync_now_for_path(&mut self, target: &Path, cx: &mut Context<Self>) {
         let Some(session) = self.sync_session_for(target) else {
             return;
         };
-        self.sync_now_for_path_inner(target, session, true, None, cx);
+        self.sync_now_for_path_inner(target, session, None, cx);
     }
 
     pub(super) fn sync_now_for_path_inner(
         &mut self,
         target: &Path,
         session: SyncSession,
-        interactive: bool,
         published: Option<PublishedBytes>,
         cx: &mut Context<Self>,
     ) {
@@ -79,7 +68,6 @@ impl AppState {
         {
             queued.queue(QueuedSyncRequest {
                 session,
-                interactive,
                 bytes: published,
             });
             // The push on its way can be one from before a lock, and this
@@ -101,7 +89,6 @@ impl AppState {
                 target,
                 QueuedSyncRequest {
                     session,
-                    interactive,
                     bytes: published,
                 },
             );
@@ -157,7 +144,6 @@ impl AppState {
                 let Some(pending) = state.push_came_back(&callback_path, session, cx) else {
                     return;
                 };
-                let conflict_interactive = asks(interactive, pending.as_ref(), session);
                 match result {
                     Ok((outcome, fresh_token, uploaded_revision, key)) => {
                         state.with_sync_binding_mut_for_session(
@@ -202,23 +188,16 @@ impl AppState {
                                     session,
                                     remote_bytes,
                                     remote_etag,
-                                    conflict_interactive,
                                     cx,
                                 );
                             }
                         }
                     }
                     Err(e) if state.was_refused_before(&e, sign_ins) => {
-                        state.sync_now_for_path_inner(
-                            &callback_path,
-                            session,
-                            conflict_interactive,
-                            None,
-                            cx,
-                        );
+                        state.sync_now_for_path_inner(&callback_path, session, None, cx);
                     }
                     Err(ServiceError::MayNotChange(why)) => {
-                        state.is_refused(&callback_path, session, why, conflict_interactive, cx);
+                        state.is_refused(&callback_path, session, why, cx);
                     }
                     Err(e) => {
                         // Queued follow-up dropped on purpose: it would hit
@@ -235,9 +214,7 @@ impl AppState {
         .detach();
     }
 
-    /// The vault and the cloud have the same. If the question about them is
-    /// still on the screen, it has been answered: the answer can also get
-    /// there with a push that was not its own.
+    /// The vault and the cloud have the same.
     pub(super) fn is_synced(
         &mut self,
         target: &Path,
@@ -254,17 +231,7 @@ impl AppState {
         // settings do not say that this was another exchange.
         self.note_what_is_open(target, session);
         self.apply_sync_status(target, SyncStatus::Synced { at, auto_merged }, cx);
-        self.is_answered(target, cx);
         self.ask_who_gets_to_it(target, cx);
-    }
-
-    /// Takes the question about the two from the screen.
-    pub(super) fn is_answered(&mut self, target: &Path, cx: &mut Context<Self>) {
-        // Only the vault in front has one.
-        if self.is_active_vault(target) && self.overlay == Overlay::Conflict {
-            self.overlay = Overlay::None;
-            cx.notify();
-        }
     }
 
     /// Ends the push that `session` had on its way for `target`, and gives
@@ -301,13 +268,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         if self.sync_session_is_current(target, request.session) {
-            self.sync_now_for_path_inner(
-                target,
-                request.session,
-                request.interactive,
-                request.bytes,
-                cx,
-            );
+            self.sync_now_for_path_inner(target, request.session, request.bytes, cx);
         }
     }
 
@@ -357,21 +318,16 @@ impl AppState {
         let Some(session) = self.sync_session_for(target) else {
             return;
         };
-        // Skip vaults mid-operation, and don't fire while the user answers a
-        // question about two versions - auto-merging underneath it would be
-        // jarring. Connecting is no reason: it is about another vault, or this
-        // one is busy or signed out meanwhile, and it can take minutes in a
-        // window of its own.
+        // Skip vaults mid-operation. Connecting is no reason: it is about another
+        // vault, or this one is busy or signed out meanwhile, and it can take
+        // minutes in a window of its own.
         let activity = self.sync_activity_for(target);
         let busy = activity == Some(SyncActivity::Busy);
         // Nor before the provider wants to hear of it again. Sending a whole file at
         // every tick is what provokes the limit, and also a look counts.
         // While somebody is asked about the file, what the cloud has would be
         // fetched and decrypted only to wait for the answer.
-        if busy
-            || self.sync_is_backing_off(target)
-            || self.decides_before_the_cloud(session.vault)
-            || matches!(self.overlay, Overlay::Conflict | Overlay::FileConflict)
+        if busy || self.sync_is_backing_off(target) || self.decides_before_the_cloud(session.vault)
         {
             return;
         }
@@ -389,24 +345,15 @@ impl AppState {
         // local bytes and falls into the merge path on a 412, so it heals
         // both stranded local edits and a half-finished merge. The cheap
         // pull-check below would miss those because the remote ETag hasn't
-        // moved. `interactive: false` so a background retry of a *conflict*
-        // never pops the overlay unattended.
-        // A conflict waiting for the user is not a failure to retry. It
-        // reports itself as failed so the pill says something, but pushing
-        // again only earns the same 412 and defers again, so the cheap checks
-        // below decide instead: they push when this copy has moved, look when
-        // the remote may have, and otherwise leave it alone until the user
-        // answers. Neither is a question: until then nothing is sent, and only
-        // another copy than the one it is about is worth a look. Nor does it help
-        // to send the file again to somebody who does not take it.
+        // moved.
+        // A question is no failure. Until somebody has answered nothing is
+        // sent, and only another copy than the one it is about is worth a look.
+        // Nor does it help to send the file again to somebody who does not take
+        // it.
         let is_questioned = self.questioned_revision(target).is_some();
         let only_looks = self.only_looks(target, session);
-        if activity == Some(SyncActivity::Failed)
-            && !is_questioned
-            && !self.deferred_conflicts.contains_key(target)
-            && !only_looks
-        {
-            self.sync_now_for_path_inner(target, session, false, None, cx);
+        if activity == Some(SyncActivity::Failed) && !is_questioned && !only_looks {
+            self.sync_now_for_path_inner(target, session, None, cx);
             return;
         }
         let Some((config, _)) = self.snapshot_sync_inputs_for_session(target, session.vault) else {
@@ -419,7 +366,7 @@ impl AppState {
         // push was dropped: a lock during a save, a quit, a crash, a binding
         // that had not been restored yet. Push instead of checking.
         if !is_questioned && !only_looks && self.is_ahead(target, &config) == Some(true) {
-            self.sync_now_for_path_inner(target, session, false, None, cx);
+            self.sync_now_for_path_inner(target, session, None, cx);
             return;
         }
         self.look_there(target, session, Look::IfItChanged, cx);
@@ -446,14 +393,12 @@ impl AppState {
         self.auto_sync_in_flight.insert(target.to_path_buf());
         let task_config = config;
         let sign_ins = self.sign_ins;
-        // The revision a conflict on this vault is waiting to be answered
-        // about. The check below already names the remote's, so recognising
-        // the same one costs nothing and saves fetching the whole file again
-        // on every interval for as long as the user puts off answering.
-        let deferred = questioned.or_else(|| self.deferred_conflicts.get(target).cloned());
+        // The check below already names the revision of the remote, so
+        // recognising the one somebody is asked about costs nothing and saves
+        // fetching the whole file again on every interval until they answer.
         let task = cx.background_spawn(async move {
             let token = crate::sync::service::ensure_provider_ready(&task_config, token)?;
-            if let Look::AtAllOfIt { .. } = look {
+            if look == Look::AtAllOfIt {
                 let there = crate::sync::service::download_remote(&task_config, &token)?;
                 return Ok((token, None, Some(there)));
             }
@@ -463,7 +408,7 @@ impl AppState {
             let pulled = match check {
                 RefreshCheck::Same { .. } => None,
                 RefreshCheck::RemoteAhead { remote_etag, .. }
-                    if deferred.as_deref() == Some(remote_etag.as_str()) =>
+                    if questioned.as_deref() == Some(remote_etag.as_str()) =>
                 {
                     None
                 }
@@ -508,35 +453,25 @@ impl AppState {
                         // drop it; the next tick re-checks. (The token write
                         // above is always safe and worth keeping.)
                         //
-                        // A vault waiting for the user is the exception, and
-                        // the one that matters: it reports itself as failed,
-                        // so dropping the result here meant a remote that had
-                        // moved was fetched and thrown away on every tick,
-                        // and the user was never told there was more to it.
+                        // A vault waiting for the user is the exception:
+                        // there may be more to decide by now.
                         if !counts {
                             return;
                         }
                         let waiting_for_the_user = state.waits_for_somebody(&callback_path);
                         match pulled {
-                            // Nothing new, and a conflict is still waiting: it
+                            // Nothing new, and a question is still waiting: it
                             // is not synced, whatever the keep-alive says.
                             None if waiting_for_the_user => {
                                 state.waits_for_answers(&callback_path, session, cx);
                             }
                             None => state.nothing_new_there(&callback_path, session, cx),
                             Some((remote_bytes, remote_etag)) => {
-                                // `interactive: false` - a background pull
-                                // silently auto-merges conflict-free changes
-                                // but must never replace whatever overlay the
-                                // user has open with the Conflict overlay; a
-                                // real conflict is deferred to a Failed hint
-                                // instead. Unless somebody waits for it.
                                 state.handle_remote_conflict_for(
                                     &callback_path,
                                     session,
                                     remote_bytes,
                                     remote_etag,
-                                    look == Look::AtAllOfIt { may_ask: true },
                                     cx,
                                 );
                             }
@@ -560,24 +495,16 @@ impl AppState {
         .detach();
     }
 
-    /// Decrypt remote bytes with the master password, build a `ConflictReport`
-    /// against the in-memory local DB, and either open the Conflict overlay
-    /// (when `target` is the active vault) or mark the parked vault Failed
-    /// so the user can resolve it after switching back. Auto-merge is run
-    /// for both active and parked targets - silent merges don't need the UI.
-    ///
-    /// `interactive` gates the Conflict overlay: the user-driven paths pass
-    /// `true` and a real conflict opens the overlay; background auto-sync
-    /// passes `false` and a real conflict is deferred to a Failed hint
-    /// instead, so an unattended pull never hijacks whatever the user is
-    /// doing. Conflict-free silent merges run regardless of `interactive`.
+    /// Decrypt remote bytes with the master password and compare them with the
+    /// vault in memory. If nothing is to be decided, the two are merged, for
+    /// the active vault and a parked one alike. Otherwise what is to be decided
+    /// waits, see `differences`.
     pub(super) fn handle_remote_conflict_for(
         &mut self,
         target: &Path,
         session: SyncSession,
         remote_bytes: Vec<u8>,
         remote_etag: String,
-        interactive: bool,
         cx: &mut Context<Self>,
     ) {
         // The binding can vanish between issuing the request and this
@@ -640,7 +567,6 @@ impl AppState {
                     local_db,
                     base_generation,
                     remote_etag,
-                    interactive,
                     cx,
                 );
             });
@@ -662,22 +588,16 @@ impl AppState {
         local_db: Database,
         base_generation: u64,
         remote_etag: String,
-        interactive: bool,
         cx: &mut Context<Self>,
     ) {
-        let target_is_active = matches!(
-            &self.vault,
-            VaultStatus::Open { path, .. } if path.as_path() == target
-        );
-
         if parsed.is_err() {
             self.nobody_asks(session.vault, true, cx);
         }
         match parsed {
             Ok((remote_db, key)) => {
                 self.note_copy_opened(target, session.vault, true);
-                if self.asks_about(session.vault) || self.decides_before_the_cloud(session.vault) {
-                    // The picks belong to the vault as it is, so the cloud
+                if self.decides_before_the_cloud(session.vault) {
+                    // The answers belong to the vault as it is, so the cloud
                     // waits. The save after the answer pushes, and meets what
                     // was read here once more.
                     self.apply_sync_status_for_session(target, session, SyncStatus::Waiting, cx);
@@ -688,130 +608,71 @@ impl AppState {
                 let has_an_old_key = key > 0;
                 let known = self.known_about_the_cloud(target, session.vault);
                 let report = crate::keepass::merge::compare(&local_db, &remote_db, &known);
-                if self.asks_in_the_window() && report.needs_the_window() {
+                if report.needs_the_window() {
                     let theirs = (remote_db, remote_etag);
                     self.ask_about_the_cloud(target, session, theirs, report, known, cx);
                     return;
                 }
 
-                let editing = matches!(
-                    self.overlay,
-                    Overlay::AddEntry | Overlay::EditEntry { .. } | Overlay::AddGroup { .. }
-                ) || self.has_an_unsaved_form_of(session.vault, cx);
-                let plan = RemoteMergePlan::of(&report, target_is_active, interactive, editing);
-                if plan == RemoteMergePlan::AutoMerge {
-                    let auto_merged_count = report.remote_only.len() + report.auto_resolved.len();
-                    // Whether the merge actually changes the *remote*. A pure
-                    // fast-forward - we only pulled remote-only additions
-                    // and/or remote-wins resolutions - leaves the merged DB
-                    // logically equal to what's already on the server, so
-                    // there's nothing to push. Uploading anyway would mint a
-                    // redundant SharePoint version for someone else's change.
-                    // We must push only when the local side contributes:
-                    // entries only we have, or a divergence our side won.
-                    // Whether it does is certain only once both are merged.
-                    let may_need_upload = report.has_local_contribution();
-                    // Snapshot the change list now (silent path → empty
-                    // picks), but defer the actual append until the
-                    // local save phase inside commit_merged_for has
-                    // succeeded. That way a save/reload failure doesn't
-                    // leave phantom rows in the activity log.
-                    let history_entries = sync_history::entries_from_report(
-                        &report,
-                        &crate::keepass::merge::Resolutions::default(),
-                        chrono::Local::now(),
-                    );
-                    let merged = match crate::keepass::merge::apply_picks(
-                        &local_db,
-                        &remote_db,
-                        &crate::keepass::merge::Resolutions::default(),
-                        &report,
-                    ) {
-                        Ok(merged) => merged,
-                        Err(error) => {
-                            self.nobody_asks(session.vault, true, cx);
-                            let message = merge_blocked(&error);
-                            self.fails_with(target, session, message, cx);
-                            return;
-                        }
-                    };
-                    self.a_merge_settles_it(session.vault, true, cx);
-                    // The report knows nothing of a change here that lost. It is an
-                    // earlier version now, and nobody else has that. But if nothing
-                    // was changed here, it is one that the others have dropped.
-                    let has_changed = self.sent_but_for_folders(target).is_none();
-                    let is_ahead = (may_need_upload || has_changed)
-                        && crate::keepass::merge::has_something_new_for(&merged, &remote_db);
-                    let needs_upload = is_ahead || has_an_old_key;
-                    // What the file does not have yet is not here after a lock.
-                    if self.may_only_read(target, session)
-                        && merged == local_db
-                        && let Some(file) = self.revision_of_the_file(target, session.vault)
-                    {
-                        // Nothing has to be saved for this merge.
-                        self.the_merge_is_in_the_vault(session.vault, true);
-                        let same = (!needs_upload).then_some(file);
-                        self.has_all_that_is_there(target, session, remote_etag, same, cx);
+                let auto_merged_count = report.remote_only.len() + report.auto_resolved.len();
+                // Whether the merge actually changes the *remote*. A pure
+                // fast-forward - we only pulled remote-only additions
+                // and/or remote-wins resolutions - leaves the merged DB
+                // logically equal to what's already on the server, so
+                // there's nothing to push. Uploading anyway would mint a
+                // redundant SharePoint version for someone else's change.
+                // We must push only when the local side contributes:
+                // entries only we have, or a divergence our side won.
+                // Whether it does is certain only once both are merged.
+                let may_need_upload = report.has_local_contribution();
+                // Snapshot the change list now, but defer the actual append until the
+                // local save phase inside commit_merged_for has
+                // succeeded. That way a save/reload failure doesn't
+                // leave phantom rows in the activity log.
+                let history_entries = sync_history::entries_from_report(
+                    &report,
+                    &crate::keepass::merge::Resolutions::default(),
+                    chrono::Local::now(),
+                );
+                let answers = Answers::default();
+                let merged = match apply(&local_db, &remote_db, &answers, &report) {
+                    Ok(merged) => merged,
+                    Err(error) => {
+                        self.nobody_asks(session.vault, true, cx);
+                        self.fails_with(target, session, merge_blocked(&error), cx);
                         return;
                     }
-                    self.commit_merged_for(
-                        target,
-                        session,
-                        merged,
-                        remote_etag,
-                        auto_merged_count,
-                        needs_upload,
-                        history_entries,
-                        base_generation,
-                        interactive,
-                        cx,
-                    );
+                };
+                self.a_merge_settles_it(session.vault, true, cx);
+                // The report knows nothing of a change here that lost. It is an
+                // earlier version now, and nobody else has that. But if nothing
+                // was changed here, it is one that the others have dropped.
+                let has_changed = self.sent_but_for_folders(target).is_none();
+                let is_ahead = (may_need_upload || has_changed)
+                    && crate::keepass::merge::has_something_new_for(&merged, &remote_db);
+                let needs_upload = is_ahead || has_an_old_key;
+                // What the file does not have yet is not here after a lock.
+                if self.may_only_read(target, session)
+                    && merged == local_db
+                    && let Some(file) = self.revision_of_the_file(target, session.vault)
+                {
+                    // Nothing has to be saved for this merge.
+                    self.the_merge_is_in_the_vault(session.vault, true);
+                    let same = (!needs_upload).then_some(file);
+                    self.has_all_that_is_there(target, session, remote_etag, same, cx);
                     return;
                 }
-
-                if plan == RemoteMergePlan::Defer {
-                    // Two reasons, two sentences: a parked vault needs
-                    // bringing back, everything else needs an explicit
-                    // "Sync now" once the user is free.
-                    let hint = if target_is_active {
-                        "Remote conflict - choose Sync now to resolve."
-                    } else {
-                        "Remote conflict - switch back to this vault to resolve."
-                    };
-                    self.deferred_conflicts
-                        .insert(target.to_path_buf(), remote_etag.clone());
-                    self.fails_with(target, session, hint.into(), cx);
-                    return;
-                }
-                self.deferred_conflicts.remove(target);
-
-                let mut picks = crate::keepass::merge::Resolutions::default();
-                for conflict in &report.conflicts {
-                    picks.entries.insert(conflict.id.clone(), Side::Local);
-                }
-                for conflict in &report.group_conflicts {
-                    picks.groups.insert(conflict.id.clone(), Side::Local);
-                }
-                if report.metadata_conflict.is_some() {
-                    picks.metadata = Some(Side::Local);
-                }
-                let conflict = SyncStatus::Conflict(Box::new(ConflictState {
-                    local_db,
-                    remote_db,
-                    remote_etag,
-                    report: Arc::new(report),
-                    picks,
-                    base_generation,
+                self.commit_merged_for(
+                    target,
                     session,
-                }));
-                // Route like every other async result even though the guard
-                // above already established the active vault: the overlay
-                // seizes the window, so it may only open when routing
-                // confirms this session still owns the screen.
-                if self.route_sync_status_for_session(target, session, conflict) {
-                    self.overlay = Overlay::Conflict;
-                }
-                cx.notify();
+                    merged,
+                    remote_etag,
+                    auto_merged_count,
+                    needs_upload,
+                    history_entries,
+                    base_generation,
+                    cx,
+                );
             }
             Err(error) if let Some(about) = SyncQuestion::raised_by(&error, &local_db) => {
                 if about == SyncQuestion::OtherPassword {
@@ -835,150 +696,10 @@ impl AppState {
         }
     }
 
-    /// Mutate one user pick. Called by the Conflict overlay when the user
-    /// clicks "Keep this" on either side. Idempotent.
-    pub fn set_conflict_pick(
-        &mut self,
-        kind: ConflictKind,
-        id: &str,
-        side: Side,
-        cx: &mut Context<Self>,
-    ) {
-        let picks = if let Some(conflict) = self.file_conflict_mut() {
-            &mut conflict.picks
-        } else if let SyncStatus::Conflict(state) = &mut self.sync_status {
-            &mut state.picks
-        } else {
-            return;
-        };
-        match kind {
-            ConflictKind::Entry => {
-                picks.entries.insert(id.to_string(), side);
-            }
-            ConflictKind::Group => {
-                picks.groups.insert(id.to_string(), side);
-            }
-            // One per merge, so the id is ignored.
-            ConflictKind::Metadata => picks.metadata = Some(side),
-        }
-        cx.notify();
-    }
-
-    /// Set every pick to the same side. Called by the Conflict overlay's
-    /// "All local" / "All remote" bulk buttons. Idempotent.
-    pub fn set_all_conflict_picks(&mut self, side: Side, cx: &mut Context<Self>) {
-        if let Some(conflict) = self.file_conflict_mut() {
-            conflict.picks = all_picks(&conflict.report, side);
-        } else if let SyncStatus::Conflict(state) = &mut self.sync_status {
-            state.picks = all_picks(&state.report, side);
-        } else {
-            return;
-        }
-        cx.notify();
-    }
-
-    /// Finalise the conflict: build the merged DB from picks, save it
-    /// locally, force-upload to SharePoint, dismiss the overlay.
-    ///
-    /// The vault has the answer before it is written, as with
-    /// [`Self::apply_file_conflict`]: an edit in the meantime comes on top of
-    /// it, and the sync after that edit finds nothing left to ask.
-    ///
-    /// Concurrency note: we send `If-Match: conflict.remote_etag` so a
-    /// third device that wrote during the user's resolution surfaces as a
-    /// fresh 412 → re-decrypt → re-diff → re-prompt. That's safer than
-    /// blind force-overwrite, at the cost of one extra round trip in the
-    /// rare race case.
-    pub fn apply_conflict_resolution(&mut self, cx: &mut Context<Self>) {
-        let target = match &self.vault {
-            VaultStatus::Open { path, .. } => path.clone(),
-            _ => return,
-        };
-        let (merge_result, remote_etag, mut base_generation, mut history_entries, session) =
-            match &self.sync_status {
-                SyncStatus::Conflict(state) => (
-                    crate::keepass::merge::apply_picks(
-                        &state.local_db,
-                        &state.remote_db,
-                        &state.picks,
-                        &state.report,
-                    ),
-                    state.remote_etag.clone(),
-                    state.base_generation,
-                    sync_history::entries_from_report(
-                        &state.report,
-                        &state.picks,
-                        chrono::Local::now(),
-                    ),
-                    state.session,
-                ),
-                _ => return,
-            };
-        if !self.sync_session_is_current(&target, session) || !self.has_sync_binding_for(&target) {
-            return;
-        }
-        let merged = match merge_result {
-            Ok(merged) => merged,
-            Err(error) => {
-                self.route_sync_status_for_session(
-                    &target,
-                    session,
-                    SyncStatus::Failed(merge_blocked(&error)),
-                );
-                self.overlay = Overlay::None;
-                cx.notify();
-                return;
-            }
-        };
-
-        // An answer counts only for the vault it was given for. If that has
-        // changed since, `commit_merged_for` saves it and asks again.
-        if let SyncStatus::Conflict(state) = &self.sync_status
-            && let Some(document) = self.document_for_session(&target, session.vault)
-            && document.generation() == base_generation
-        {
-            // New icons show as none for as long as the save takes, which
-            // decodes them in the background and puts them in place.
-            let icons = document.known_icons();
-            let answers = state.picks.answers(&state.report);
-            let known = self.known_about_the_cloud(&target, session.vault);
-            let theirs = &state.remote_db;
-            let answered = document.answered(merged.clone(), theirs, &answers, &known, icons);
-            self.replace_database_for_session(&target, session.vault, answered, cx);
-            if let Some(answered) = self.document_generation_for_session(&target, session.vault) {
-                base_generation = answered;
-            }
-            let entries = std::mem::take(&mut history_entries);
-            self.append_sync_history_for(&target, entries);
-        }
-
-        // User-driven resolution - the "Synced · N merged" badge is reserved
-        // for git-style silent merges where the user got no overlay at all.
-        // Manual resolution always reports auto_merged = 0. It also always
-        // uploads: the user just chose sides, so the merged result is a
-        // deliberate new state that must reach the server.
-        self.commit_merged_for(
-            &target,
-            session,
-            merged,
-            remote_etag,
-            0,
-            true,
-            history_entries,
-            base_generation,
-            true,
-            cx,
-        );
-    }
-
     /// Save a merged Database locally, reload the in-memory document from
     /// the freshly-encrypted bytes, and force-upload to SharePoint with the
-    /// supplied `If-Match` ETag. Used by both:
-    ///
-    /// - **Manual conflict resolution** (`apply_conflict_resolution`) where
-    ///   the user picked sides in the overlay, and
-    /// - **Silent auto-merge** (in `handle_remote_conflict` when the diff
-    ///   is conflict-free) where there was nothing for the user to decide.
+    /// supplied `If-Match` ETag. For a merge nobody had to decide anything
+    /// about, and for the answers of somebody who had, see `differences`.
     ///
     /// `auto_merged` is the count surfaced in the "Synced · N merged" badge -
     /// non-zero only on the silent-merge path.
@@ -999,10 +720,6 @@ impl AppState {
     /// commit aborts and instead schedules a save + sync of the *latest*
     /// state - the resulting 412 re-runs the whole download → diff →
     /// merge cycle against that state, so neither side's changes are lost.
-    ///
-    /// `interactive` is whether a question that comes up while the merge goes
-    /// out may open, as in [`Self::handle_remote_conflict_for`]. After a merge
-    /// in the background it waits.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn commit_merged_for(
         &mut self,
@@ -1014,7 +731,6 @@ impl AppState {
         needs_upload: bool,
         history_entries: Vec<SyncHistoryEntry>,
         base_generation: u64,
-        interactive: bool,
         cx: &mut Context<Self>,
     ) {
         if !self.sync_session_is_current(target, session) {
@@ -1027,11 +743,10 @@ impl AppState {
         let local_path = target.to_path_buf();
 
         // Abort before the expensive save when the merge base is already
-        // stale (the user edited while the Conflict overlay was open) or
-        // an ordinary save is mid-flight for this path (its bytes will
-        // land on disk at an arbitrary point relative to ours). Either
-        // way: write + push the latest state instead and let the 412
-        // cycle recompute the merge against it.
+        // stale (the user edited meanwhile) or an ordinary save is mid-flight
+        // for this path (its bytes will land on disk at an arbitrary point
+        // relative to ours). Either way: write + push the latest state
+        // instead and let the 412 cycle recompute the merge against it.
         if self.document_generation_for_session(target, session.vault) != Some(base_generation)
             || self.saves_in_flight.contains_key(&local_path)
         {
@@ -1275,7 +990,7 @@ impl AppState {
                         key,
                     };
                     let merged = Some(merged);
-                    state.sync_now_for_path_inner(&callback_path, session, interactive, merged, cx);
+                    state.sync_now_for_path_inner(&callback_path, session, merged, cx);
                     return None;
                 }
                 let inputs = state.snapshot_sync_inputs(&callback_path)?;
@@ -1310,7 +1025,6 @@ impl AppState {
                 let Some(pending) = state.push_came_back(&callback_path, session, cx) else {
                     return;
                 };
-                let interactive = asks(interactive, pending.as_ref(), session);
                 match result {
                     Ok((outcome, fresh_token, uploaded_revision)) => {
                         state.with_sync_binding_mut_for_session(&callback_path, session, |b| {
@@ -1351,23 +1065,16 @@ impl AppState {
                                     session,
                                     remote_bytes,
                                     remote_etag,
-                                    interactive,
                                     cx,
                                 );
                             }
                         }
                     }
                     Err(e) if state.was_refused_before(&e, sign_ins) => {
-                        state.sync_now_for_path_inner(
-                            &callback_path,
-                            session,
-                            interactive,
-                            None,
-                            cx,
-                        );
+                        state.sync_now_for_path_inner(&callback_path, session, None, cx);
                     }
                     Err(ServiceError::MayNotChange(why)) => {
-                        state.is_refused(&callback_path, session, why, interactive, cx);
+                        state.is_refused(&callback_path, session, why, cx);
                     }
                     Err(e) => {
                         // A refresh token that died mid-merge must surface as

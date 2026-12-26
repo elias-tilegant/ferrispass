@@ -309,39 +309,25 @@ fn the_unlock_form_returns_after_a_cancel_failure_or_interruption(cx: &mut TestA
 
 #[gpui::test]
 fn the_unlock_form_does_not_block_escape_in_an_open_vault(cx: &mut TestAppContext) {
-    use crate::domain::{VaultGroup, VaultSnapshot};
-    use crate::keepass::VaultDocument;
     app(cx);
     let s = screen(cx);
     // Model switching to a parked vault without pushing a real recent.
     s.state.update(cx, |state, cx| {
         state.begin_biometric_unlock(cx).unwrap();
-        state.open_for_test(
-            s.path.with_file_name("other.kdbx"),
-            VaultDocument::new(
-                Database::new(),
-                VaultSnapshot::new(VaultGroup::default()),
-                "pw".to_string(),
-                None,
-            ),
-        );
+        let other = s.path.with_file_name("other.kdbx");
+        state.open_for_test(other, crate::ui::windows::main::tests::consultant());
         cx.notify();
     });
     cx.run_until_parked();
-    AnyWindowHandle::from(s.window)
-        .update(cx, |_, window, cx| {
-            s.shell.update(cx, |shell, cx| {
-                shell
-                    .search_input
-                    .update(cx, |input, cx| input.set_value("query", window, cx));
-                shell.cancel_unlock(window, cx);
-                assert!(
-                    shell.search_input.read(cx).value().is_empty(),
-                    "Escape left the vault search intact"
-                );
-            });
-        })
-        .unwrap();
+    let view = s.shell.read_with(cx, |shell, _| shell.main_view_for_test());
+    let searched = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        view.read_with(cx, |view, cx| view.typed_into_the_search(cx))
+    };
+    cx.simulate_keystrokes(s.window.into(), "cmd-f m a i l");
+    assert_eq!(searched(cx), "mail");
+    cx.simulate_keystrokes(s.window.into(), "escape");
+    assert_eq!(searched(cx), "");
 }
 
 #[gpui::test]

@@ -180,8 +180,8 @@ fn a_menu_does_what_a_folder_has_no_key_for(cx: &mut TestAppContext) {
     assert!(copy != key, "the second one is shown");
 }
 
-/// The old window has the same commands on the same element, for a selection of
-/// its own. It does not take up what the new one leaves out.
+/// The shell has the same commands on the same element. It does not take up
+/// what the view leaves out.
 #[gpui::test]
 fn what_is_not_offered_does_nothing(cx: &mut TestAppContext) {
     let app = open(cx, consultant());

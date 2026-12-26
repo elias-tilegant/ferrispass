@@ -1,6 +1,6 @@
 # The settings of a vault
 
-What the page of a vault and the Touch ID rows in the new settings need from the code: the actions in the state, and view models that decide what the rows say. How they are drawn is in [settings-window.md](settings-window.md). In the old window two things are new: a copy that takes longer to unlock is a question there and no longer a failed sync, and the lock screen turns the Mac password off when the first vault gets Touch ID.
+What the page of a vault and the Touch ID rows in the new settings need from the code: the actions in the state, and view models that decide what the rows say. How they are drawn is in [settings-window.md](settings-window.md).
 
 ## A new master password
 
@@ -27,8 +27,7 @@ What the page of a vault and the Touch ID rows in the new settings need from the
 | `forget_biometric` | deletes the item, or returns `false` and Touch ID stays on |
 | `stored_for`, `remove_vault` | says what there is, also which notices of the page Security are hidden on this Mac; the keychain goes first, and if it fails nothing else happens. The sign-in to Microsoft, the sync settings, the notes of the page Security and the place in the list follow, also those of a connection that was being written when the vault was locked. If the settings or the notes stay, so does the vault, and a notice says so. A vault that is unlocked again meanwhile, or whose password is just being checked, stays too, with its notes but without its sync and its Touch ID, and the notice says what is off. Whoever has turned one of them on again by then keeps it. A vault with something unsaved is not removed |
 | `sign_in_after_disconnect`, `disconnect_sync_for` | says whether the Microsoft sign-in goes or which vaults still need it, by the same rule that deletes it, and deletes it before the settings. If macOS keeps it, the vault stays connected. See [sign-ins.md](sign-ins.md) |
-| `remove_vault`, `disconnect_sync_for` and `disconnect_sync` of the old window | are refused while another vault is being connected, because ending a sync ends every connection on its way. The answer asks to finish or cancel that first |
-| `start_sharepoint_reconnect`, `publish_to_icloud` | what comes of them is said at their own vault, whichever is in front by then. The dialog names the vault if it is not that one, and a notice has the rest once the dialog is gone. Another connection pushes them aside, and a notice says so |
+| `remove_vault`, `disconnect_sync_for` | are refused while another vault is being connected, because ending a sync ends every connection on its way. The answer asks to finish or cancel that first |
 | `connect_icloud_existing`, `fetch_shared_vault` | bring a new vault. Its lock screen does not take the place of an entry that somebody began meanwhile: the vault is in the list then, and a notice says so |
 | `sync_question`, `accept_cost`, `put_off_cost` | the question about the cost of unlocking, with the settings of both sides. The sync rests while it stands, also after "Do not accept" |
 | `unlocked_vault` | everything the page asks about an unlocked vault, in front or behind another one |
@@ -63,7 +62,7 @@ Somebody can share a vault for reading only. After an upload that was refused fo
 - "Choose again" for a copy that is gone: there is no single step for it. The row says to disconnect and set up again, and has the button for the first.
 - "One change since then is on this Mac only": FerrisPass knows that the file is ahead and not by how many changes. The sentence has no number.
 - "Up to date" counts from the start of the app. Before the first sync the row says "Not synced since you unlocked it". If the last one was not today, the row says when it was and has no green sign.
-- `start_sharepoint_reconnect`, `start_favicon_download` and setting up a sync work on the vault in front, so their buttons bring it there first.
+- `start_favicon_download` works on the vault in front, so its button brings it there first.
 
 ## To check on a Mac
 

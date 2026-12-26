@@ -297,7 +297,7 @@ impl AppState {
             self.route_sync_status(target, SyncStatus::Disconnected);
         }
         if let Some(session) = self.sync_session_for(target) {
-            self.sync_now_for_path_inner(target, session, false, None, cx);
+            self.sync_now_for_path_inner(target, session, None, cx);
         }
     }
 

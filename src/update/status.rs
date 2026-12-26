@@ -1,10 +1,6 @@
 //! UI-facing state machine for the update flow. `AppState` holds one of
-//! these; the welcome banner and the Settings → Updates row both read it.
-//!
-//! Lives at the AppState layer (not inside an `Overlay` variant) because
-//! the same status drives multiple surfaces in parallel - banner + settings
-//! row + future menu-bar indicator - and they all need to stay in sync
-//! across `cx.notify()`.
+//! these; the line in the sidebar, the page about a version and the settings
+//! read it, so they never say different things.
 
 use std::path::Path;
 
@@ -16,12 +12,9 @@ pub enum UpdateStatus {
     /// found nothing newer. `LastLook` knows which.
     #[default]
     Idle,
-    /// A background check is in flight. UI shows a subtle spinner in the
-    /// Settings → Updates row, no global indicator (don't bother the user
-    /// with passive activity).
+    /// FerrisPass looks. Only the settings say so, nobody has to know it.
     Checking,
-    /// Server confirmed a newer release exists. UI surfaces the banner +
-    /// "Install" button. User-action gates the actual download.
+    /// There is a newer release. Nothing is downloaded before somebody says so.
     Available(UpdateInfo),
     /// Download in progress after the user clicked Install. `progress` is
     /// 0.0..=1.0 if the underlying API reports it; otherwise stays at 0.0.
@@ -62,7 +55,7 @@ impl UpdateStatus {
         }
     }
 
-    /// Convenience for "should the welcome banner be shown right now".
+    /// Whether there is an update to show, on its way or in place already.
     pub fn has_visible_update(&self) -> bool {
         matches!(
             self,

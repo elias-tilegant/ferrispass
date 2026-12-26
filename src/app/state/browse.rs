@@ -1,5 +1,5 @@
-//! Sync history, save and sync status, the connect flow, TOTP for the
-//! shown entry, group expansion, and favicon downloads.
+//! Sync history, save and sync status, the connect flow, group expansion,
+//! and favicon downloads.
 
 use super::*;
 
@@ -53,14 +53,14 @@ impl AppState {
         &self.sync_status
     }
 
-    /// What the active vault's sync is doing, as a `Copy` summary. Callers
-    /// that only need to branch use this instead of cloning `SyncStatus`,
-    /// whose `Conflict` variant owns two decrypted databases.
+    /// What the active vault's sync is doing, for whoever only needs to
+    /// branch.
     pub fn sync_activity(&self) -> SyncActivity {
         SyncActivity::of(&self.sync_status)
     }
 
-    pub fn sync_binding(&self) -> Option<&SyncBinding> {
+    #[cfg(test)]
+    pub(crate) fn sync_binding(&self) -> Option<&SyncBinding> {
         self.sync.as_ref()
     }
 
@@ -79,39 +79,6 @@ impl AppState {
         self.begin_another_connection();
         self.connect_flow = Some(ConnectFlow::PickProvider);
         cx.notify();
-    }
-
-    /// The entry the detail panel is actually showing.
-    ///
-    /// `selected_entry_id` can point at an entry that is no longer in the
-    /// visible list: `move_entry` deliberately leaves it dangling because
-    /// `vault_browser` falls back to the first visible row. Anything that
-    /// read the raw id instead disagreed with the panel around it, so after
-    /// dragging the selected entry into another group the panel showed entry
-    /// X while the TOTP box showed Y's code and clicking it copied Y's.
-    pub(super) fn shown_entry_id(&self) -> Option<&str> {
-        let VaultStatus::Open {
-            selected_entry_id,
-            visible_entries,
-            ..
-        } = &self.vault
-        else {
-            return None;
-        };
-        match selected_entry_id.as_deref() {
-            Some(id) if visible_entries.iter().any(|entry| entry.id == id) => Some(id),
-            _ => visible_entries.first().map(|entry| entry.id.as_str()),
-        }
-    }
-
-    /// The one-time code of the entry the detail panel shows, at `now`
-    /// (`services::one_time_code::now`).
-    pub fn totp_for_selected_entry(&self, now: std::time::Duration) -> Option<OtpDisplay> {
-        let id = self.shown_entry_id()?;
-        let VaultStatus::Open { document, .. } = &self.vault else {
-            return None;
-        };
-        document.totp_for_entry_at(id, now)
     }
 
     /// Flip the expanded/collapsed state of a sidebar group. Reads the
