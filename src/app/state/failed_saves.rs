@@ -168,10 +168,16 @@ impl AppState {
             }
         }
         // A sync can have left the rest to this save. Without one nothing would end
-        // it, and as long as it runs nobody looks at the copy.
-        let is_on_its_way = self.syncs_in_flight.contains_key(target)
-            || self.remote_merges_in_flight.contains_key(target);
-        if !is_on_its_way
+        // it, and as long as it runs nobody looks at the copy. An upload from before
+        // the vault was locked says nothing to this session.
+        let session = self.sync_session_for(target);
+        let is_on_its_way = self.remote_merges_in_flight.contains_key(target)
+            || self.syncs_in_flight.get(target).is_some_and(|sync| {
+                let waits = sync.pending.as_ref().map(|pending| pending.session);
+                session == Some(sync.owner) || (session.is_some() && session == waits)
+            });
+        if session.is_some_and(|session| session.vault == session_id)
+            && !is_on_its_way
             && let Some(status @ SyncStatus::Syncing) = self.sync_status_mut_for(target)
         {
             *status = SyncStatus::Waiting;

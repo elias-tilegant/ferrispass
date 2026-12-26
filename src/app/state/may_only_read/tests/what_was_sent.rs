@@ -170,21 +170,39 @@ fn a_sync_does_not_wait_for_a_save_that_failed(cx: &mut TestAppContext) {
         );
     });
     assert_eq!(reader.page(cx).stage, SyncStage::Waiting);
-    // One that is on its way says itself how it ends.
-    reader.act(cx, |state, cx| {
-        let (vault, trouble) = (&reader.vault, SaveTrouble::Other);
-        let session = state.sync_session_for(vault).unwrap();
-        state.sync_status = SyncStatus::Syncing;
-        let on_its_way = QueuedSync::new(session);
-        state.syncs_in_flight.insert(vault.clone(), on_its_way);
-        state.save_failed(vault, session.vault, trouble, true, String::new(), cx);
-        assert!(matches!(state.sync_status, SyncStatus::Syncing));
-        state.syncs_in_flight.remove(vault);
-        state.sync_status = SyncStatus::Waiting;
-    });
     fill_disk(reader, false);
     reader.interval(cx);
     assert!(reader.has("Theirs", cx) && reader.is_up_to_date(cx));
+
+    // One that is on its way says itself how it ends. But not one from before the
+    // vault was locked: that is over for this session.
+    let session = |state: &AppState| state.sync_session_for(&reader.vault).unwrap();
+    let before = reader.state.read_with(cx, |state, _| session(state));
+    reader.lock(cx);
+    reader.unlock(cx);
+    let now = reader.state.read_with(cx, |state, _| session(state));
+    for (owner, pending, goes_on) in [
+        (now, None, true),
+        (before, Some(now), true),
+        (before, None, false),
+        (before, Some(before), false),
+    ] {
+        reader.act(cx, |state, cx| {
+            let (vault, trouble) = (&reader.vault, SaveTrouble::Other);
+            let mut on_its_way = QueuedSync::new(owner);
+            on_its_way.pending = pending.map(|session| QueuedSyncRequest {
+                session,
+                interactive: false,
+                bytes: None,
+            });
+            state.syncs_in_flight.insert(vault.clone(), on_its_way);
+            state.sync_status = SyncStatus::Syncing;
+            state.save_failed(vault, now.vault, trouble, true, String::new(), cx);
+            let is_running = matches!(state.sync_status, SyncStatus::Syncing);
+            assert_eq!(is_running, goes_on, "{owner:?} {pending:?}");
+            state.syncs_in_flight.remove(vault);
+        });
+    }
 }
 
 /// Two people change one entry, and the later change wins. The other one is an
