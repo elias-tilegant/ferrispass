@@ -110,6 +110,32 @@ FEATURES_OFF = {
 THEIRS = re.compile(r"gpui([-_].*)?|zed[-_].*")
 KINDS = ("dependencies", "build-dependencies", "dev-dependencies")
 
+# Every table and every key a manifest may have. What decides which code cargo
+# compiles and how is compared with the commit.
+COMPARED = {
+    "manifest": {"package", "lib", "features", "target", *KINDS},
+    "package": {
+        "name", "version", "edition", "build", "links", "autolib", "metadata", "rust-version",
+    },  # fmt: skip
+    "lib": {"name", "path", "crate-type", "proc-macro"},
+    "target": {*KINDS},
+    "dependency": {"version", "features", "optional", "default-features", "package"},
+}
+# The rest decides nothing about a crate somebody else depends on: cargo builds
+# only its library, and lets no lint stop that. Anything that is in neither list
+# is a fault until somebody has looked at what it does.
+DECIDES_NOTHING = {
+    "manifest": {"bin", "example", "test", "bench", "lints"},
+    "package": {
+        "authors", "categories", "description", "documentation", "homepage", "keywords", "license",
+        "readme", "repository", "exclude", "publish", "resolver",
+        "autobins", "autoexamples", "autotests", "autobenches",
+    },  # fmt: skip
+    "lib": {"doctest", "test"},
+}
+# cargo writes them out when it publishes, so they are only in the commit.
+WRITTEN_OUT = {"dependency": {"path", "workspace"}}
+
 faults = []
 
 
@@ -256,54 +282,85 @@ def compare_files(crate, files, commit, folder, differ):
     return compared
 
 
-def needs(manifest, workspace):
-    """What a manifest needs, with what it takes from its workspace."""
-    shared = workspace.get("workspace", {}).get("dependencies", {})
-    tables = [("", manifest), *manifest.get("target", {}).items()]
-    found = {}
-    for place, table in tables:
+def tables_of(manifest):
+    """Every table of a manifest that has keys of cargo, by its place."""
+    yield "manifest", "", manifest
+    yield "package", "package.", manifest["package"]
+    yield "lib", "lib.", manifest.get("lib", {})
+    for name, table in manifest.get("target", {}).items():
+        yield "target", f"target.{name}.", table
+    for (place, kind, name), spec in dependencies(manifest):
+        yield "dependency", f"{place}{kind}.{name}.", spec
+
+
+def dependencies(manifest):
+    places = [("", manifest)]
+    places += [(f"target.{name}.", table) for name, table in manifest.get("target", {}).items()]
+    for place, table in places:
         for kind in KINDS:
             for name, spec in table.get(kind, {}).items():
-                spec = written_out(spec)
-                if spec.pop("workspace", False):
-                    base = written_out(shared.get(name, {}))
-                    features = base.get("features", []) + spec.get("features", [])
-                    spec = {**base, **spec, "features": features}
-                # cargo leaves it out when it publishes.
-                if kind == "dev-dependencies" and "version" not in spec:
-                    continue
-                found[(place, kind, name)] = (
-                    spec.get("version"),
-                    sorted(set(spec.get("features", []))),
-                    bool(spec.get("optional")),
-                    spec.get("default-features", spec.get("default_features", True)),
-                    spec.get("package", name),
-                )
-    return found
+                yield (place, kind, name), written_out(spec)
 
 
 def written_out(spec):
     return {"version": spec} if isinstance(spec, str) else dict(spec)
 
 
+def not_known(manifest, more):
+    """What stands in a manifest and in none of the lists."""
+    lists = (COMPARED, DECIDES_NOTHING, more)
+    for table, place, keys in tables_of(manifest):
+        known = set().union(*(one.get(table, set()) for one in lists))
+        yield from (place + key for key in keys if key not in known)
+
+
+def needs(manifest, workspace):
+    """What a manifest needs, with what it takes from its workspace."""
+    shared = workspace.get("dependencies", {})
+    found = {}
+    for key, spec in dependencies(manifest):
+        _, kind, name = key
+        if spec.pop("workspace", False):
+            base = written_out(shared.get(name, {}))
+            features = base.get("features", []) + spec.get("features", [])
+            spec = {**base, **spec, "features": features}
+        # cargo leaves it out when it publishes.
+        if kind == "dev-dependencies" and "version" not in spec:
+            continue
+        found[key] = (
+            spec.get("version"),
+            sorted(set(spec.get("features", []))),
+            bool(spec.get("optional")),
+            spec.get("default-features", True),
+            spec.get("package", name),
+        )
+    return found
+
+
 def what_it_says(manifest, workspace, has_build_script):
     """What decides which code cargo compiles and how, also where the manifest
     says nothing."""
-    package, library = manifest["package"], manifest.get("lib", {})
+    library = manifest.get("lib", {})
+    shared = workspace.get("package", {})
+    package = {
+        key: shared.get(key) if value == {"workspace": True} else value
+        for key, value in manifest["package"].items()
+    }
     script = package.get("build", has_build_script)
-    edition = package.get("edition", "2015")
-    if isinstance(edition, dict):
-        edition = workspace["workspace"]["package"]["edition"]
+    has_library = "lib" in manifest or package.get("autolib", True)
     return {
         **needs(manifest, workspace),
         **{("feature", name): on for name, on in manifest.get("features", {}).items()},
+        "package": (package["name"], package["version"]),
         "build script": "build.rs" if script is True else script,
-        "library": library.get("path", "src/lib.rs"),
+        "library": library.get("path", "src/lib.rs") if has_library else None,
         "name": library.get("name", package["name"].replace("-", "_")),
-        "kind": library.get("crate-type", library.get("crate_type", ["lib"])),
-        "macro": bool(library.get("proc-macro", library.get("proc_macro", False))),
-        "edition": edition,
+        "kind": library.get("crate-type", ["lib"]),
+        "macro": library.get("proc-macro", False),
+        "edition": package.get("edition", "2015"),
         "links": package.get("links"),
+        "metadata": package.get("metadata"),
+        "Rust": package.get("rust-version"),
     }
 
 
@@ -374,10 +431,19 @@ def check_archives(listed, packages, caches, work):
         built, written = (
             tomllib.loads(files[path].decode()) for path in ("Cargo.toml", "Cargo.toml.orig")
         )
+        for key in not_known(built, {}):
+            fault(crate, f"is built with {key}, which this script does not know")
+        for key in not_known(written, WRITTEN_OUT):
+            fault(crate, f"has {key} in the commit, which this script does not know")
         script = os.path.join(folder, "build.rs")
+        workspace = commit.manifest.get("workspace", {})
         built = what_it_says(built, {}, "build.rs" in files)
-        written = what_it_says(written, commit.manifest, script in commit.files)
+        written = what_it_says(written, workspace, script in commit.files)
+        if built["package"] != (name, version):
+            fault(crate, f"is built as {' '.join(built['package'])}")
         compare_manifests(crate, built, written)
+        # The lock in any other archive decides nothing: cargo reads only that
+        # of the workspace it builds.
         if name == SHIPS_A_LOCK:
             check_the_lock_it_ships(crate, package, files, packages)
         if built["build script"]:
