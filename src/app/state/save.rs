@@ -90,7 +90,8 @@ impl AppState {
     }
 
     /// The file has the vault as it was at `generation`, whether or not macOS
-    /// has confirmed that.
+    /// has confirmed that. A mark that went with a change is gone there as well,
+    /// and what the file says after a lock or a quit can be somebody else's.
     pub(super) fn note_in_file(
         &mut self,
         target: &Path,
@@ -110,6 +111,7 @@ impl AppState {
         };
         if let (Some(document), Some(generation)) = (document, generation) {
             document.note_in_file(generation);
+            self.forget_lost_marks(target, session_id);
         }
     }
 

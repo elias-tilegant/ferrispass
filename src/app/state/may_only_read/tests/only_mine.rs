@@ -484,6 +484,45 @@ fn a_mark_that_comes_back_through_the_file_is_nobodys(cx: &mut TestAppContext) {
     }
 }
 
+/// The same if the vault is closed before the file changes, by a lock or with
+/// FerrisPass. Nothing is merged then that could show that the mark was gone.
+#[gpui::test]
+fn a_mark_that_was_gone_before_the_vault_was_closed_is_nobodys(cx: &mut TestAppContext) {
+    at_home!("a_mark_that_was_gone_before_the_vault_was_closed_is_nobodys");
+    for (is_deleted, quits) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut all = All::private(cx);
+        all.reader.interval(cx);
+        all.reader.hide("Entry 00", true, cx);
+        assert_eq!(all.reader.hidden(cx), ["Entry 00"]);
+        let with_a_mark = fs::read(&all.reader.vault).unwrap();
+        all.onedrive.go_offline(true);
+        all.reader.act(cx, |state, cx| {
+            let database = state.document_for_test().database();
+            let entry = entry_called(database, "Entry 00").to_string();
+            if is_deleted {
+                state.delete_entry_permanent(&entry, cx).unwrap();
+                return;
+            }
+            let vault = state.open_vault().expect("open");
+            let seen = vault.versions(&entry, 1).expect("it has one").seen;
+            let came = state.bring_back_version(&entry, 0, seen, false, cx);
+            assert_eq!(came.unwrap(), crate::keepass::BroughtBack::Done);
+        });
+        assert_eq!(all.reader.database(cx, marked), NOBODY);
+        if quits {
+            all.reader.state = cx.new(|_| AppState::default());
+        } else {
+            all.reader.lock(cx);
+        }
+        fs::write(&all.reader.vault, with_a_mark).unwrap();
+        all.reader.unlock(cx);
+        assert_eq!(all.reader.database(cx, marked), ["Entry 00"]);
+        let hidden = all.reader.hidden(cx);
+        assert_eq!(hidden, NOBODY, "{is_deleted}, {quits}");
+        end(&all.reader);
+    }
+}
+
 /// Nobody can keep whose marks they are. That is no reason to ask at every interval.
 #[gpui::test]
 fn notes_nobody_can_read_are_no_question(cx: &mut TestAppContext) {
