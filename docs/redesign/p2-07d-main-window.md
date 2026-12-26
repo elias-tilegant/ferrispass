@@ -114,6 +114,8 @@ The plus beside "Vaults" offers the three ways there are: a new vault, a file on
 
 While a lock waits for a save, neither leads anywhere, because no other vault can be opened then.
 
+FerrisPass takes the shortcut of Quick Access with the last page of the first start or with the main window, whichever comes first. Before that there is nothing to show, and it should not hold a key of the whole Mac for nothing.
+
 There is no page for no vault. When the vault on the screen is removed, the window asks for the next one of the list. With the last one gone the first start takes its place: that window opens before this one closes, and leaves the keyboard where it was. Escape on the lock screen goes back to a vault that is still open, and offers the others if there is none. `there_is_always_a_vault_or_the_first_start` does all of that in any order.
 
 A file that is no vault changes nothing, whether it was chosen, dropped or opened from the Finder. The head of the list says so, or the line below the password field.

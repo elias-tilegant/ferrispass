@@ -613,8 +613,9 @@ fn in_the_key_window(cx: &mut App, f: impl Fn(&mut Window, &mut App)) -> bool {
 
 /// Cmd+M: minimize the main window or the first start while it is the key
 /// window. With the quick access panel in front it does nothing; the panel is
-/// not minimized either. No password and no word of one is on the picture that
-/// the Dock shows.
+/// not minimized either. "About" stays where it is too: its yellow button is
+/// gray, because it is a small window that is read and closed. No password and
+/// no word of one is on the picture that the Dock shows.
 pub(crate) fn minimize_main_window(cx: &mut App) {
     if connect::minimize_in_front(cx) || crate::ui::windows::settings::minimize_in_front(cx) {
         return;
