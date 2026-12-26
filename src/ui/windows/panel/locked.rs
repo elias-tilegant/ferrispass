@@ -24,7 +24,7 @@
 //!    the answer.
 //! 4. The field is a plain element with the role of a text input and the
 //!    name "Search". Its description is the title and the sentence under it,
-//!    so that VoiceOver says with the focus that the vaults are locked. It
+//!    so that VoiceOver says with the focus that FerrisPass is locked. It
 //!    never has a value: the dots are a text without an
 //!    id, which assistive technology does not read, and `build` reads how
 //!    many characters were typed only for them, and the sentence only
@@ -285,7 +285,7 @@ pub(super) enum Sentence {
     Notice(Box<Announced>),
 }
 
-/// The title for `kind`: that the vaults are locked, that one is being
+/// The title for `kind`: that FerrisPass is locked, that a vault is being
 /// unlocked, or that there is none yet.
 pub(super) fn title(kind: &Kind) -> SharedString {
     match kind {

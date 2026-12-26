@@ -25,6 +25,7 @@ use crate::biometric::memory::InMemoryBiometricStore;
 use crate::biometric::registry::{BiometricEnrollment, BiometricRegistry};
 use crate::biometric::{BiometricError, BiometricStore, EnrollmentId};
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
+use crate::i18n::{Language, shown_in};
 use crate::platform::secure_input::fake::{self as secure, Fake, FakeApi};
 use crate::platform::secure_input::{HoldError, OsStatus};
 use crate::ui::ds::components::probe;
@@ -1124,10 +1125,10 @@ fn an_unlock_without_a_search_is_no_search(cx: &mut TestAppContext) {
     assert!(debug.contains("unlocked_for_query: false"), "{debug}");
 }
 
-/// VoiceOver reads the field with what the page says: that the vaults are
+/// VoiceOver reads the field with what the page says: that FerrisPass is
 /// locked, and what to do. Nothing typed is in it.
 #[gpui::test]
-fn the_field_says_that_the_vaults_are_locked(cx: &mut TestAppContext) {
+fn the_field_says_that_ferrispass_is_locked(cx: &mut TestAppContext) {
     let app = locked_app(cx, Setup::TouchId);
     let panel = app.open_panel(cx);
     activate(cx, panel);
@@ -1142,6 +1143,34 @@ fn the_field_says_that_the_vaults_are_locked(cx: &mut TestAppContext) {
         assert_eq!(node.label(), Some(tr!("a11y.search").as_ref()));
         let said = format!("{}. {sentence}", tr!("quick.locked.title"));
         assert_eq!(node.description(), Some(said.as_str()));
+    }
+}
+
+/// Whether there is one vault or several, the page says the same, in the
+/// words of the lock screen.
+#[test]
+fn the_locked_panel_does_not_count_the_vaults() {
+    for language in Language::ALL {
+        shown_in::with(language, || {
+            let title = title(&Kind::NeedsMainWindow);
+            assert_eq!(title, tr!("lock.title"));
+            let words = [
+                title,
+                tr!("quick.locked.typed_ahead"),
+                tr!("quick.locked.search_waits"),
+                tr!("quick.locked.failed"),
+                tr!("quick.locked.expired"),
+                tr!("quick.locked.unlocking"),
+                tr!("quick.locked.touch_id_reason"),
+                tr!("quick.locked.needs_main_window"),
+                tr!("quick.locked.file_missing"),
+            ];
+            for words in words {
+                let several = ["vaults", "tresore"];
+                let says = words.to_lowercase();
+                assert!(!several.iter().any(|it| says.contains(it)), "{words}");
+            }
+        });
     }
 }
 
