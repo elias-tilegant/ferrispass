@@ -166,9 +166,11 @@ After an old backup was brought back, or with a clock that is far off, hundreds 
 
 The random test (`src/keepass/merge/random.rs`) lets two or three Macs change one vault, sync, answer and go wrong in 14,000 made-up stories, and holds the outcome against a list of what really happened. For every password that is lost in a merge, and for every wrong clock, the reason is taken out and the merge made once more: only if somebody is asked then, or something else comes out, it counts as the reason. For the other two ways a password can go, the limit or 0.9 is taken out. So is 0.9 wherever it has put something older on top: these rules in its place leave nothing out of order. For everything else it is read from that list. The numbers in brackets are stories to look at, with `FERRISPASS_RANDOM_SEED`.
 
+In 14,000 other stories (`random/elsewhere.rs`) a program such as KeePassXC has the file as well. It changes an old copy without a connection and puts that in place of the one in the cloud. What this brings up stands under "What the files cannot say".
+
 ### A password can go without a question
 
-**What helps: keep more versions, and update every Mac.** In a merge by these rules a password is lost only in vaults that keep two earlier versions or fewer. With the ten that KeePass and KeePassXC set by themselves it is still among them. The other two ways come at the end.
+**What helps: keep more versions, and update every Mac.** In the 14,000 stories in which every device runs FerrisPass, a merge by these rules loses a password only in vaults that keep two earlier versions or fewer. With more versions it still can if two things happen in one second. With the ten that KeePass and KeePassXC set by themselves it is still among them. The other two ways come at the end.
 
 - **Two changes in one second** (14 stories, among them 427, 1164 and 8258). Times in a KDBX file have no fractions. If one password is changed on two Macs in the same second, an answer about one of the two counts for the other one as well.
 - **A Mac that was offline** (2: 8125 and 10540). Somebody changes a password at 10:05 on a Mac without a connection. The other two sync at 10:10, and the first one gets there at 10:20. By its time that change is older than the last exchange, so it looks known. No version is left that says something else.
@@ -203,6 +205,8 @@ Nothing is lost by these. The other one is among the earlier versions, as far as
 ### What the files cannot say
 
 - A deletion by KeePassXC or by FerrisPass up to 0.9 leaves no record of what was known. It is asked about if the entry was changed after `together` or after the deletion, or if `together` is not known and nobody believes the time of the deletion. Else the entry goes. One that was only moved after the deletion stays where it is, and nobody is asked.
+- A file from before the last exchange is put back, by another program or out of a backup. A deletion in it that has no marker takes along what was changed before that deletion, also if the program did not know the change. And the time of the last exchange is not true of such a file: it can make a password look known that is not. In 10 of the 14,000 stories with such a program that has lost a password (among them 1124, 2551 and 3084), all with two earlier versions or fewer.
+- A merge can give a version the very second in which somebody throws the entry away on another Mac. Emptying the trash there seems to know that version then, and the entry goes with it. That is one story of the 14,000 (8742), and it does not depend on how many versions the vault keeps.
 - An entry was changed more often than the vault keeps versions and then deleted, all between two syncs. The marker names none of the versions the other Mac has, so that one asks. If a whole folder was deleted like that, it asks about each such entry.
 - A clock a day ahead throws a folder or an entry away and empties the trash, and another Mac has moved it before. Until that day has come this is asked about. After it nothing in the two files says that the clock was wrong. The folder goes, with the entries nobody has changed.
 - A program that drops plugin data drops the markers too. Then an answer is a change like any other.

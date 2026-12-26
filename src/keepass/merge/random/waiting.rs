@@ -326,6 +326,7 @@ fn setup(dice: &mut Dice) -> Setup {
         clocks: [Clocks::Right, Clocks::Near, Clocks::Near, Clocks::ADayAhead][dice.roll(4)],
         knows_together: dice.roll(2) == 0,
         has_a_cloud: true,
+        with_another_program: false,
         with_0_9_5: dice.roll(8) == 0,
         brings_back: false,
         invents: false,
