@@ -14,9 +14,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, InteractiveElement as _,
-    IntoElement as _, KeyboardButton, KeyboardClickEvent, ParentElement as _, SharedString,
-    Styled as _, WeakEntity, Window, div, px,
+    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, IntoElement as _, KeyboardButton,
+    KeyboardClickEvent, SharedString, WeakEntity, Window, div, px,
 };
 use zeroize::Zeroizing;
 
@@ -39,9 +38,6 @@ use crate::ui::ds::icons::FpIcon;
 use crate::ui::vm::main::differences::{DifferencePage, GoesTo, Outcome, Value};
 use crate::ui::vm::main::{Apart, Page};
 use crate::ui::vm::panel::{PanelError, web_url};
-
-/// What is around the focus on the page.
-const QUESTION: &str = "MainQuestion";
 
 /// How long a code of a key nobody can read would hold. Its ring stands still.
 const USUAL: Duration = Duration::from_secs(30);
@@ -146,12 +142,6 @@ fn lines_of(page: &DifferencePage) -> impl Iterator<Item = (&What, Side, &Value)
     sides.chain(once.map(|one| (&one.what, Side::Local, &one.value)))
 }
 
-/// The page around the keyboard.
-fn in_question(page: AnyElement) -> AnyElement {
-    let around = div().size_full().key_context(QUESTION);
-    around.child(page).into_any_element()
-}
-
 impl PagePane {
     /// The page about a question or about all of them, or the one that says that
     /// all is decided.
@@ -171,8 +161,7 @@ impl PagePane {
             let (this, scroll) = (&self.main, self.scroll_handle());
             let page = at_once::page(view, this, shape, scroll);
             let page = page.or_else(|| many::page(view, this, shape, scroll));
-            let page = page.or_else(|| decided::page(view, this, shape, scroll));
-            return page.map(in_question);
+            return page.or_else(|| decided::page(view, this, shape, scroll));
         };
         // Nothing counts down under a dialog.
         let counts = !view.covered;
@@ -238,7 +227,7 @@ impl PagePane {
                 let _ = read.update(cx, |main, cx| main.go_to_the_answers(window, cx));
             }),
         };
-        Some(in_question(asking.draw()))
+        Some(asking.draw())
     }
 
     /// Each side with a one-time code has a line that draws itself.
@@ -280,19 +269,11 @@ fn is_return(click: &ClickEvent) -> bool {
 
 impl MainView {
     /// Another question is on the page, or none is any more. It begins at its
-    /// top. When nobody here led to it, the keyboard does not stay on a button
-    /// that is gone.
-    pub(super) fn another_question(
-        &mut self,
-        by_hand: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// top. The answers of the one before are gone, and if the keyboard was on
+    /// one, the window gives it to the list.
+    pub(super) fn another_question(&mut self, cx: &mut Context<Self>) {
         self.stop_waiting(cx);
         self.page_pane.update(cx, |pane, _| pane.begin_again());
-        if !by_hand && self.keys_were_in(QUESTION, window) {
-            self.take_focus(window, cx);
-        }
     }
 
     /// The secret of a side that shows, for the frame that is drawn.

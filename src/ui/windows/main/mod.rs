@@ -756,7 +756,7 @@ impl MainView {
             self.versions_went(window, cx);
         }
         if before.question != self.settled.question {
-            self.another_question(by_hand, window, cx);
+            self.another_question(cx);
         }
         // The folder or the vault it was about is gone, or there is something else
         // to choose from by now.

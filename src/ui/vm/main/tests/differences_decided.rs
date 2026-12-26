@@ -3,7 +3,9 @@
 
 use super::super::differences::{AllDecided, Behind};
 use super::super::sidebar::EndSign;
-use super::differences::{deleted, one_of_each, settings, two_folders, two_passwords, two_secrets};
+use super::differences::{
+    a_folder, deleted, one_of_each, settings, two_folders, two_passwords, two_secrets,
+};
 use super::differences_at_once::{another, window_with};
 use super::differences_elsewhere::about;
 use super::differences_list::asked;
@@ -172,7 +174,8 @@ fn one_entry_goes_on_with_that_entry() {
     assert!(window.vm.apart().is_none() && window.sign_of_the_row().is_none());
 
     // An entry and a folder this vault never had, and something that is neither.
-    for question in [two_passwords(), two_folders(), settings(false)] {
+    let folder = a_folder(|folder, side| folder.name = side.to_string());
+    for question in [two_passwords(), folder, settings(false)] {
         let window = all_decided(vec![question], Side::Local);
         assert_eq!(window.vm.decided_entry(), None);
         let row = window.list().keys().next().expect("a row");

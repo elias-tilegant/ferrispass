@@ -495,11 +495,21 @@ fn a_double_click_on_edit_goes_one_step(cx: &mut TestAppContext) {
     assert!(app.why_it_asks(cx).starts_with("Decide this first."));
     app.wait(cx, QUESTION_RESTS);
     app.click(cx, later);
-    assert_eq!((app.apart(cx), app.shown(cx)), (None, Some(entry.clone())));
-    // Nor does the second half of one on "Later" ask for the form again.
+    assert_eq!((app.apart(cx), app.shown(cx)), (None, Some(entry)));
+    // The buttons of the entry are there now, and the second half of one on
+    // "Later" does not press them.
+    let now = |cx: &mut TestAppContext| {
+        let page = |view: &MainView| view.vm.page()?.entry().map(|page| page.starred);
+        let starred = app.view.read_with(cx, |view, _| page(view));
+        (starred, app.menu_is_open(cx), app.apart(cx))
+    };
+    let before = now(cx);
     app.wait(cx, Duration::from_millis(200));
     app.click(cx, later);
-    assert_eq!((app.apart(cx), app.shown(cx)), (None, Some(entry)));
+    assert!(now(cx) == before);
+    app.wait(cx, QUESTION_RESTS);
+    app.click(cx, later);
+    assert!(now(cx) != before, "nothing is there");
 }
 
 /// Somebody has decided about this entry and wants to edit it once that is

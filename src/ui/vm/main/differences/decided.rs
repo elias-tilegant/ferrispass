@@ -130,9 +130,6 @@ impl MainWindowVm {
         });
         built.page = Rc::new(list);
         self.care.at_once = None;
-        if !self.is_searching() {
-            self.select(None);
-        }
     }
 
     /// The page that says that all is decided, while it shows.
