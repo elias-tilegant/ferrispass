@@ -39,18 +39,22 @@ fn main() {
     application.run(|cx| {
         gallery::init(cx);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(size(px(1120.), px(760.)), cx)),
+            window_bounds: Some(WindowBounds::centered(None, size(px(1120.), px(760.)), cx)),
             titlebar: Some(TitlebarOptions {
                 title: Some(SharedString::from("FerrisPass design gallery")),
                 ..TitlebarOptions::default()
             }),
             ..WindowOptions::default()
         };
-        cx.open_window(options, |window, cx| {
-            let gallery = cx.new(|cx| Gallery::new(window, cx));
-            cx.new(|cx| Root::new(gallery, window, cx))
+        cx.spawn(async move |cx| {
+            cx.open_window(options, |window, cx| {
+                let gallery = cx.new(|cx| Gallery::new(window, cx));
+                cx.new(|cx| Root::new(gallery, window, cx))
+            })
+            .await
+            .expect("failed to open the gallery window");
+            cx.update(|cx| cx.activate(true));
         })
-        .expect("failed to open the gallery window");
-        cx.activate(true);
+        .detach();
     });
 }

@@ -19,9 +19,8 @@
 use std::ops::Range;
 
 use gpui::{
-    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, Pixels, ShapedLine, SharedString, Size, Style, TextAlign, TextStyle,
-    Window, px, size,
+    App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
+    Pixels, ShapedLine, SharedString, Size, Style, TextAlign, TextStyle, Window, px, size,
 };
 
 /// What stands for the characters that are left out.
@@ -233,14 +232,6 @@ fn line_height(style: &TextStyle, window: &Window) -> Pixels {
     )
 }
 
-impl IntoElement for FittedText {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for FittedText {
     type RequestLayoutState = TextStyle;
     type PrepaintState = ();
@@ -326,7 +317,10 @@ impl Element for FittedText {
 pub(crate) mod tests {
     use std::cell::RefCell;
 
-    use gpui::{InteractiveElement as _, ParentElement as _, Styled as _, TestAppContext, div};
+    use gpui::{
+        InteractiveElement as _, IntoElement as _, ParentElement as _, Styled as _, TestAppContext,
+        div,
+    };
 
     use super::super::probe;
     use super::*;

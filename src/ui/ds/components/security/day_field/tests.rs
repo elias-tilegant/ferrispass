@@ -133,7 +133,7 @@ fn focused(days: &Days, cx: &mut VisualTestContext) -> String {
 fn key_down(cx: &mut VisualTestContext, key: &str, is_held: bool) {
     key_repeat::fake::set_held(is_held);
     cx.simulate_event(KeyDownEvent {
-        keystroke: Keystroke::parse(key).expect("a key"),
+        keystroke: Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key"),
         is_held,
         prefer_character_input: false,
     });
@@ -141,7 +141,7 @@ fn key_down(cx: &mut VisualTestContext, key: &str, is_held: bool) {
 }
 
 fn key_up(cx: &mut VisualTestContext, key: &str) {
-    let keystroke = Keystroke::parse(key).expect("a key");
+    let keystroke = Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key");
     cx.simulate_event(KeyUpEvent { keystroke });
 }
 

@@ -37,19 +37,21 @@ fn opens_over(
         wants(state, cx);
     });
 
-    let mut view = None;
-    let (window, offers) = cx.update(|cx| {
-        let made = cx.open_window(WindowOptions::default(), |window, cx| {
+    let made_view = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let (put, of_the_shell) = (made_view.clone(), state.clone());
+    let made = cx.update(|cx| {
+        cx.open_window(WindowOptions::default(), move |window, cx| {
             cx.set_global(actions::MainWindow(window.window_handle()));
-            let shell = cx.new(|cx| AppShell::new(state.clone(), window, cx));
-            view = Some(shell.read(cx).main_view_for_test());
+            let shell = cx.new(|cx| AppShell::new(of_the_shell, window, cx));
+            *put.borrow_mut() = Some(shell.read(cx).main_view_for_test());
             cx.new(|cx| Root::new(shell, window, cx))
-        });
-        let window = AnyWindowHandle::from(made.expect("a window"));
-        // Nothing else is drawn before this closure ends.
-        let offers = window.update(cx, |_, window, cx| offered_in(window, cx));
-        (window, offers.expect("the window"))
+        })
     });
+    let made = cx.foreground_executor().block_test(made);
+    let window = AnyWindowHandle::from(made.expect("a window"));
+    let offers = window.update(cx, |_, window, cx| offered_in(window, cx));
+    let offers = offers.expect("the window");
+    let view = made_view.take();
     let app = App {
         state,
         view: view.expect("its view"),

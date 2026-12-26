@@ -92,9 +92,15 @@ impl From<AccessibilityId> for SharedString {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::RefCell;
+    use std::collections::BTreeSet;
     use std::path::Path;
+    use std::rc::Rc;
 
-    use gpui::{AppContext as _, InteractiveElement as _, RenderOnce, TestAppContext, div};
+    use gpui::{
+        AppContext as _, Entity, InteractiveElement as _, IntoElement as _, ParentElement as _,
+        RenderOnce, TestAppContext, div,
+    };
     use gpui_component::input::InputState;
 
     use super::super::{Button, TextField, probe};
@@ -441,27 +447,43 @@ mod tests {
         let ids = probe::in_frame(cx, |window, cx| {
             let id = AccessibilityId::new("quick", "row", 3);
             let (_, element) = probe::node(id.apply(div().id("row")));
-            let state = cx.new(|cx| InputState::new(window, cx));
-            let input = id.apply_to_input(Input::new(&state));
-            let (_, input) = probe::node(RenderOnce::render(input, window, cx));
             let button = Button::secondary("open", SharedString::new_static("Open"))
                 .accessibility_id(AccessibilityId::new("quick", "open", 0))
                 .into_base(window, cx);
             let (_, button) = probe::node(RenderOnce::render(button, window, cx));
-            let field = TextField::new("user", &state, SharedString::new_static("User name"))
-                .accessibility_id(AccessibilityId::new("quick", "user", 0));
-            let (_, field) = probe::node(RenderOnce::render(field.input(cx), window, cx));
-            [element, input, button, field].map(|node| node.author_id().map(str::to_string))
+            [element, button].map(|node| node.author_id().map(str::to_string))
         });
         assert_eq!(
             ids,
             [
                 Some("fp.quick.row.3".to_string()),
-                Some("fp.quick.row.3".to_string()),
                 Some("fp.quick.open.0".to_string()),
-                Some("fp.quick.user.0".to_string()),
             ]
         );
+
+        // The Kit wraps its input, so its node is read from the drawn tree.
+        let states: Rc<RefCell<Option<[Entity<InputState>; 2]>>> = Rc::default();
+        let cx = probe::window(cx, move |window, cx| {
+            let mut states = states.borrow_mut();
+            let [plain, named] = states
+                .get_or_insert_with(|| [(); 2].map(|()| cx.new(|cx| InputState::new(window, cx))))
+                .clone();
+            let id = AccessibilityId::new("quick", "row", 3);
+            div()
+                .child(id.apply_to_input(Input::new(&plain)))
+                .child(
+                    TextField::new("user", &named, SharedString::new_static("User name"))
+                        .accessibility_id(AccessibilityId::new("quick", "user", 0)),
+                )
+                .into_any_element()
+        });
+        // They come in no order.
+        let ids: BTreeSet<_> = cx
+            .update(|window, _| gpui_base::test_support::snapshots(window))
+            .iter()
+            .filter_map(|node| node.author_id().map(str::to_string))
+            .collect();
+        assert!(ids.iter().eq(["fp.quick.row.3", "fp.quick.user.0"]));
     }
 
     #[test]

@@ -699,7 +699,8 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         // A key press is a key down and a key up, which makes the click.
         for (key, copied) in [("enter", 1), ("space", 2)] {
-            let keystroke = gpui::Keystroke::parse(key).expect("a key");
+            let keystroke =
+                gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key");
             cx.simulate_event(gpui::KeyDownEvent {
                 keystroke: keystroke.clone(),
                 is_held: false,

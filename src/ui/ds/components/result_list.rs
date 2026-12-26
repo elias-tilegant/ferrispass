@@ -468,8 +468,8 @@ mod tests {
     use std::time::Duration;
 
     use gpui::{
-        Modifiers, ScrollDelta, ScrollWheelEvent, TestAppContext, TouchPhase, VisualTestContext,
-        point, px,
+        Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext, point,
+        px,
     };
     use gpui_component::IconName;
 
@@ -819,11 +819,12 @@ mod tests {
         selected.set(Some(30));
         assert!(drawn(cx).contains(&30), "the selected row is drawn");
 
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: point(px(10.), px(10.)),
             delta: ScrollDelta::Pixels(point(px(0.), px(5000.))),
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,
+            ..ScrollEvent::default()
         });
         let rows = drawn(cx);
         assert!(rows.contains(&0), "scrolled back to the top: {rows:?}");

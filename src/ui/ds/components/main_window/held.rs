@@ -236,14 +236,6 @@ struct Held<P> {
     over: P,
 }
 
-impl<P: Fn(Bounds<Pixels>, &mut Window) + 'static> IntoElement for Held<P> {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl<P: Fn(Bounds<Pixels>, &mut Window) + 'static> Element for Held<P> {
     type RequestLayoutState = ();
     type PrepaintState = Bounds<Pixels>;
@@ -415,7 +407,7 @@ impl MoreBelow {
 #[cfg(test)]
 mod tests {
     use gpui::{
-        Modifiers, ScrollDelta, ScrollHandle, ScrollWheelEvent, StatefulInteractiveElement as _,
+        Modifiers, ScrollDelta, ScrollEvent, ScrollHandle, StatefulInteractiveElement as _,
         TestAppContext, VisualTestContext,
     };
 
@@ -639,10 +631,10 @@ mod tests {
             assert_eq!((shown.behind.get(), shown.led.get()), (0, led));
         }
         // It lets the page scroll all the same.
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: block.center(),
             delta: ScrollDelta::Pixels(point(px(0.), px(-50.))),
-            ..ScrollWheelEvent::default()
+            ..ScrollEvent::default()
         });
         assert_eq!(shown.scroll.offset().y, px(-50.));
     }

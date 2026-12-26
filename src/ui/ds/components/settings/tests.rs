@@ -56,14 +56,9 @@ fn at(cx: &mut VisualTestContext, part: &'static str) -> Bounds<Pixels> {
         .unwrap_or_else(|| panic!("{part} is not drawn"))
 }
 
-/// Presses Tab. Nothing hears it while nothing has the focus, and then the
-/// first stop is taken as macOS would.
+/// Presses Tab. While nothing has the focus it goes to the first stop.
 fn tab(cx: &mut VisualTestContext) {
-    let nowhere = cx.update(|window, cx| window.focused(cx).is_none());
     cx.simulate_keystrokes("tab");
-    if nowhere {
-        cx.update(|window, cx| window.focus_next(cx));
-    }
     draw(cx);
 }
 
@@ -82,7 +77,7 @@ fn press(cx: &mut VisualTestContext, key: &str) {
 /// The repeats that macOS sends while `key` is held down.
 fn hold(cx: &mut VisualTestContext, key: &str) {
     let event = KeyDownEvent {
-        keystroke: Keystroke::parse(key).expect("a key"),
+        keystroke: Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key"),
         is_held: true,
         prefer_character_input: false,
     };
@@ -94,7 +89,7 @@ fn hold(cx: &mut VisualTestContext, key: &str) {
 
 /// `key` comes up again.
 fn let_go(cx: &mut VisualTestContext, key: &str) {
-    let keystroke = Keystroke::parse(key).expect("a key");
+    let keystroke = Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key");
     cx.simulate_event(KeyUpEvent { keystroke });
     draw(cx);
 }

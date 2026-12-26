@@ -64,21 +64,35 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
 
-      # `--locked` keeps the exact gpui-pre pins in Cargo.toml and Cargo.lock
-      # together: GPUI Kit requires one gpui-pre snapshot (=0.3.8), and every
-      # other crate in the tree is held by the lock alone. A drifting lock must
-      # fail the build, not slip through.
+      # One build script asks cargo for crates that our Cargo.lock does not
+      # name, so they are fetched here, held by the checksums it ships. On every
+      # run: the cache above keeps the crates of our own lock only.
+      - name: Fetch the crates
+        run: |
+          scripts/fetch-crates.sh
+          echo "CARGO_NET_OFFLINE=true" >> "$GITHUB_ENV"
+
+      # `--locked` keeps the exact pins of GPUI and GPUI Kit in Cargo.toml and
+      # Cargo.lock together, and every other crate in the tree is held by the
+      # lock alone. A drifting lock must fail the build, not slip through.
+      # Everything is built without a network, the tests as well, so that a
+      # build script that gets something from elsewhere fails here and not on a
+      # release.
       - name: Build
-        run: cargo build --locked --verbose
+        run: scripts/without-network.sh cargo build --locked --verbose
 
       - name: Build headless CLI
-        run: cargo build --locked --bin ferrispass-cli --verbose
+        run: scripts/without-network.sh cargo build --locked --bin ferrispass-cli --verbose
 
       - name: Clippy
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+        run: scripts/without-network.sh cargo clippy --locked --all-targets --all-features -- -D warnings
 
+      - name: Build the tests
+        run: scripts/without-network.sh cargo test --locked --no-run --verbose
+
+      # They are built by now. With the network, because some talk to this Mac.
       - name: Test
-        run: cargo test --locked --verbose
+        run: cargo test --locked --offline --verbose
 
       # UI copy, comments and docs use plain hyphens, never em or en dashes.
       # Every tracked file, not a list of directories: the list left out

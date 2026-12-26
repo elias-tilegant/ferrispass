@@ -165,7 +165,7 @@ mod tests {
     use std::time::Duration;
 
     use gpui::{
-        InteractiveElement as _, Modifiers, ParentElement as _, ScrollDelta, ScrollWheelEvent,
+        InteractiveElement as _, Modifiers, ParentElement as _, ScrollDelta, ScrollEvent,
         SharedString, TestAppContext, TouchPhase, VisualTestContext, div,
     };
     use gpui_component::IconName;
@@ -224,11 +224,12 @@ mod tests {
     }
 
     fn scroll_by(cx: &mut VisualTestContext, delta: f32) {
-        cx.simulate_event(ScrollWheelEvent {
+        cx.simulate_event(ScrollEvent {
             position: point(px(10.), px(10.)),
             delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
             modifiers: Modifiers::default(),
             touch_phase: TouchPhase::Moved,
+            ..ScrollEvent::default()
         });
     }
 

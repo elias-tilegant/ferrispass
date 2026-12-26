@@ -14,11 +14,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Global, Pixels, SharedString,
-    Size, Styled as _, TitlebarOptions, Window, WindowBounds, WindowOptions, point, px, size,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Context, Entity, Global, Pixels,
+    SharedString, Size, Styled as _, TitlebarOptions, Window, WindowBounds, WindowOptions, point,
+    px, size,
 };
 use gpui_component::Root;
 
+use super::super::in_turn::in_turn;
 use super::StartView;
 use crate::app::services::first_start::{self, FirstStartService, LastPage};
 use crate::app::services::lock::{self, LockReason};
@@ -111,7 +113,7 @@ fn options(over: Option<Bounds<Pixels>>, cx: &App) -> WindowOptions {
     // Never higher than the room on the display.
     let bounds = match over {
         Some(bounds) => WindowBounds::Windowed(bounds),
-        None => WindowBounds::centered(points_of_the_window(cx), cx),
+        None => WindowBounds::centered(None, points_of_the_window(cx), cx),
     };
     WindowOptions {
         window_bounds: Some(bounds),
@@ -121,8 +123,20 @@ fn options(over: Option<Bounds<Pixels>>, cx: &App) -> WindowOptions {
     }
 }
 
+/// What the window opens with. The one for one more vault stays off the screen
+/// until it is clear that no lock was faster.
+pub(super) fn options_for(purpose: Purpose, keyboard: bool, cx: &mut App) -> WindowOptions {
+    let over = over_the_main_window(points_of_the_window(cx), cx);
+    let at_once = purpose == Purpose::First;
+    WindowOptions {
+        focus: at_once && keyboard,
+        show: at_once,
+        ..options(over, cx)
+    }
+}
+
 /// The same for a window called `title` that looks like this one and opens
-/// over the one in front.
+/// over the one in front. It stays off the screen until somebody activates it.
 pub(crate) fn options_over_the_window_in_front(title: SharedString, cx: &mut App) -> WindowOptions {
     let size = points_of_the_window(cx);
     let front = cx.active_window().or_else(|| actions::main_window(cx));
@@ -131,7 +145,11 @@ pub(crate) fn options_over_the_window_in_front(title: SharedString, cx: &mut App
     if let Some(bar) = &mut options.titlebar {
         bar.title = Some(title);
     }
-    options
+    WindowOptions {
+        focus: false,
+        show: false,
+        ..options
+    }
 }
 
 fn points_of_the_window(cx: &App) -> Size<Pixels> {
@@ -223,21 +241,56 @@ fn open_for(
     cx: &mut App,
 ) {
     let locks = lock::locks(cx);
-    cx.spawn(async move |cx| {
+    in_turn(cx, async move |cx| {
         // A lock closes the window for one more vault, also one that was not
-        // there yet.
-        let too_late = cx.update(|cx| {
-            let waits = matches!(
-                state.read(cx).vault_status(),
-                VaultStatus::LockedPendingSave
-            );
-            purpose.is_another() && (waits || lock::locks(cx) != locks)
-        });
-        if !too_late {
-            cx.update(|cx| come(state, purpose, file, last_page, true, cx));
+        // there yet. The first start is for whoever has no vault, or has just
+        // opened one in it.
+        let watched = state.clone();
+        let is_too_late = move |cx: &mut App| match purpose {
+            Purpose::First => {
+                let there = watched.read(cx);
+                !first_start::is_due(there) && !is_about_the_vault(there, cx)
+            }
+            Purpose::Another(_) => {
+                let status = watched.read(cx).vault_status();
+                matches!(status, VaultStatus::LockedPendingSave) || lock::locks(cx) != locks
+            }
+        };
+        if cx.update(&is_too_late) {
+            if purpose == Purpose::First {
+                cx.update(crate::app::show_main_window);
+            }
+            return;
         }
+        let is_new = come(state, purpose, file, last_page, true, cx).await;
+        cx.update(|cx| {
+            let Some(there) = handle(cx) else { return };
+            let is_too_late = is_too_late(cx);
+            if is_too_late && purpose == Purpose::First {
+                // Closed by itself it would lock, and the vault would be gone.
+                first_start::end(cx);
+                open_the_main_window(cx);
+                goes(there, cx);
+                return;
+            }
+            let _ = there.update(cx, |_, window, cx| {
+                if is_too_late {
+                    closed(window, cx);
+                } else if is_new && purpose.is_another() {
+                    window.activate_window();
+                }
+            });
+        });
+    });
+}
+
+/// Whether the first start is about the vault that is asked for: it takes a
+/// file from the Finder as soon as it is there.
+fn is_about_the_vault(state: &AppState, cx: &App) -> bool {
+    first_start::running(cx).is_some_and(|start| {
+        let vault = start.read(cx).opened();
+        vault.is_some() && vault == state.current_vault_path().as_deref()
     })
-    .detach();
 }
 
 /// Comes in the place of `main`, which has no vault to show any more, or goes
@@ -249,30 +302,40 @@ pub(crate) fn takes_the_place_of(main: AnyWindowHandle, state: &Entity<AppState>
         return;
     }
     let state = state.clone();
-    cx.spawn(async move |cx| {
-        cx.update(|cx| {
-            // It is asked for with every change of the state, and by now there
-            // can be a vault.
-            if !cx.windows().contains(&main) || !is_wanted(&state, cx) {
-                return;
-            }
-            let keyboard = main.update(cx, |_, window, _| window.is_window_active());
-            let last_page = super::last_page::from_the_settings();
-            come(
-                state,
-                Purpose::First,
-                None,
-                last_page,
-                keyboard.unwrap_or(false),
-                cx,
-            );
-            if let Some(start) = handle(cx) {
-                cx.set_global(actions::MainWindow(start));
-            }
-            let _ = main.update(cx, |_, window, _| window.remove_window());
-        });
-    })
-    .detach();
+    in_turn(cx, async move |cx| {
+        // It is asked for with every change of the state, and by now there can
+        // be a vault.
+        if !cx.update(|cx| cx.windows().contains(&main) && is_wanted(&state, cx)) {
+            return;
+        }
+        let keyboard = main.update(cx, |_, window, _| window.is_window_active());
+        let last_page = super::last_page::from_the_settings();
+        let keyboard = keyboard.unwrap_or(false);
+        come(state.clone(), Purpose::First, None, last_page, keyboard, cx).await;
+        cx.update(|cx| one_of_them_goes(main, &state, cx));
+    });
+}
+
+/// The end of `main`, or of the first start that was to take its place: a vault
+/// may have come while it was opening. If it did not open at all, `main` stays.
+fn one_of_them_goes(main: AnyWindowHandle, state: &Entity<AppState>, cx: &mut App) {
+    let windows = cx.windows();
+    let start = handle(cx).filter(|start| windows.contains(start));
+    let main_is_there = windows.contains(&main);
+    if main_is_there
+        && is_wanted(state, cx)
+        && let Some(start) = start
+    {
+        cx.set_global(actions::MainWindow(start));
+        let _ = main.update(cx, |_, window, _| window.remove_window());
+        return;
+    }
+    if main_is_there {
+        cx.set_global(actions::MainWindow(main));
+    }
+    if let Some(start) = start {
+        let _ = start.update(cx, |_, window, cx| closed(window, cx));
+    }
 }
 
 /// The pages are busy with something else, and stay where they are. Somebody
@@ -283,14 +346,45 @@ fn file_did_not_come(file: &Path, cx: &mut App) {
 }
 
 /// Opens the window or brings it to the front, with the keyboard or without.
-fn come(
+/// True if it is a new one.
+async fn come(
     state: Entity<AppState>,
     purpose: Purpose,
     file: Option<PathBuf>,
     last_page: Rc<dyn LastPage>,
     keyboard: bool,
+    cx: &mut AsyncApp,
+) -> bool {
+    if cx.update(|cx| is_there(&state, purpose, file, &last_page, keyboard, cx)) {
+        return false;
+    }
+    let options = cx.update(|cx| options_for(purpose, keyboard, cx));
+    let opened = cx.open_window(options, move |window, cx| {
+        window.on_window_should_close(cx, actions::request_window_close);
+        cx.set_global(StartWindow(window.window_handle()));
+        if purpose == Purpose::First {
+            cx.set_global(actions::MainWindow(window.window_handle()));
+        }
+        let view = cx.new(|cx| StartView::new(state, purpose, last_page, window, cx));
+        let ground = cx.ds().colors.ground_bg.hsla;
+        cx.new(|cx| Root::new(view, window, cx).bg(ground))
+    });
+    let opened = opened.await;
+    if let Err(error) = &opened {
+        crate::app::did_not_open(error);
+    }
+    opened.is_ok()
+}
+
+/// Whether nothing has to open: the window is there, or `file` did not come.
+fn is_there(
+    state: &Entity<AppState>,
+    purpose: Purpose,
+    file: Option<PathBuf>,
+    last_page: &Rc<dyn LastPage>,
+    keyboard: bool,
     cx: &mut App,
-) {
+) -> bool {
     // Somebody may ask twice before the window is there.
     let there = handle(cx).filter(|window| cx.windows().contains(window));
     if there.is_some()
@@ -303,9 +397,10 @@ fn come(
     }
     if let Some(file) = file {
         // The first picture of the window has the right page already.
-        let pages = first_start::begin(&state, purpose, last_page.clone(), cx);
+        let pages = first_start::begin(state, purpose, last_page.clone(), cx);
         if !pages.update(cx, |pages, cx| pages.fetch(file.clone(), cx)) {
-            return file_did_not_come(&file, cx);
+            file_did_not_come(&file, cx);
+            return true;
         }
     }
     if let Some(there) = there {
@@ -319,24 +414,9 @@ fn come(
                 window.activate_window();
             }
         });
-        return;
+        return true;
     }
-    let over = over_the_main_window(points_of_the_window(cx), cx);
-    let options = WindowOptions {
-        focus: keyboard,
-        ..options(over, cx)
-    };
-    cx.open_window(options, |window, cx| {
-        window.on_window_should_close(cx, actions::request_window_close);
-        cx.set_global(StartWindow(window.window_handle()));
-        if purpose == Purpose::First {
-            cx.set_global(actions::MainWindow(window.window_handle()));
-        }
-        let view = cx.new(|cx| StartView::new(state, purpose, last_page, window, cx));
-        let ground = cx.ds().colors.ground_bg.hsla;
-        cx.new(|cx| Root::new(view, window, cx).bg(ground))
-    })
-    .expect("failed to open the window of the first start");
+    false
 }
 
 /// The red button, Cmd+W, and Close in the menu. The window goes, and with it
@@ -444,11 +524,15 @@ pub(super) fn hand_over(window: &Window, cx: &mut Context<StartView>) {
                 open_the_main_window(cx);
             }
         }
-        cx.remove_global::<StartWindow>();
-        cx.spawn(async move |cx| {
-            let _ = start.update(cx, |_, window, _| window.remove_window());
-        })
-        .detach();
+        goes(start, cx);
+    });
+}
+
+/// The end of the window, after whatever has been asked for before.
+fn goes(start: AnyWindowHandle, cx: &mut App) {
+    cx.remove_global::<StartWindow>();
+    in_turn(cx, async move |cx| {
+        let _ = start.update(cx, |_, window, _| window.remove_window());
     });
 }
 
@@ -464,13 +548,12 @@ pub(crate) fn open_the_main_window(cx: &mut App) {
 /// and that is over by the next turn.
 pub(crate) fn with_the_main_window(cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
     open_the_main_window(cx);
-    cx.spawn(async move |cx| {
+    in_turn(cx, async move |cx| {
         cx.update(|cx| {
             if let Some(main) = actions::main_window(cx) {
                 let _ = main.update(cx, |_, window, _| window.activate_window());
             }
             then(cx);
         });
-    })
-    .detach();
+    });
 }

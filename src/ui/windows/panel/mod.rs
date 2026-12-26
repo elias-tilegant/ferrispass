@@ -86,6 +86,13 @@ use view::PanelView;
 /// The panel's window while it is open, and what outlives it.
 struct PanelWindow {
     handle: Option<AnyWindowHandle>,
+    /// The window GPUI is still to open. Dropping it is what keeps a panel
+    /// that was closed in between, by a lock for one, from coming up.
+    opening: Option<Task<()>>,
+    /// Counts the panels asked for and called off. GPUI's own task for the
+    /// window runs once more after the one above is dropped, so the window
+    /// looks here whether it is still wanted.
+    asked: usize,
     /// The open window's view, which holds what was typed while locked.
     view: Option<WeakEntity<PanelView>>,
     vm: Entity<PanelVm>,
@@ -110,6 +117,8 @@ fn panel(cx: &mut App) -> Option<(Entity<PanelVm>, Entity<AppState>)> {
     let subscription = cx.observe(&state, move |state, cx| state_changed(&watched, &state, cx));
     cx.set_global(PanelWindow {
         handle: None,
+        opening: None,
+        asked: 0,
         view: None,
         vm: vm.clone(),
         state: state.clone(),
@@ -160,10 +169,11 @@ pub(crate) fn close_and_forget(cx: &mut App) {
     });
 }
 
-/// Whether the panel is open.
+/// Whether the panel is open, or about to be: GPUI opens a window in a task
+/// of its own, and until that has run there is no window yet.
 pub fn is_open(cx: &App) -> bool {
     cx.try_global::<PanelWindow>()
-        .is_some_and(|panel| panel.handle.is_some())
+        .is_some_and(|panel| panel.handle.is_some() || panel.opening.is_some())
 }
 
 /// A click on the menu bar item can cost the panel the keyboard before
@@ -217,24 +227,42 @@ pub(crate) fn open_with_hint(hint: Option<Hint>, cx: &mut App) {
         vm.hint = hint;
         vm.refresh(state.read(cx));
     });
-    let opened = cx.open_window(window_options(cx), |window, cx| {
+    let panel = cx.global_mut::<PanelWindow>();
+    panel.asked += 1;
+    let asked = panel.asked;
+    let window = cx.open_window(window_options(cx), move |window, cx| {
+        if cx.global::<PanelWindow>().asked != asked {
+            window.defer(cx, |window, _| window.remove_window());
+            let nothing = cx.new(|_| gpui::EmptyView);
+            return cx.new(|cx| Root::new(nothing, window, cx));
+        }
         let view = cx.new(|cx| PanelView::new(vm, state, window, cx));
-        cx.global_mut::<PanelWindow>().view = Some(view.downgrade());
+        // From here on closing the panel means removing this window, also
+        // before it is shown below.
+        let panel = cx.global_mut::<PanelWindow>();
+        panel.view = Some(view.downgrade());
+        panel.handle = Some(window.window_handle());
+        panel.closed_from_inside = None;
         cx.new(|cx| Root::new(view, window, cx))
     });
-    match opened {
-        Ok(handle) => {
-            let panel = cx.global_mut::<PanelWindow>();
-            panel.handle = Some(handle.into());
-            panel.closed_from_inside = None;
-            let _ = handle.update(cx, |_, window, _| activation::show_panel(window));
-        }
-        // No window shows what was read for it.
-        Err(_) => {
-            let vm = cx.global::<PanelWindow>().vm.clone();
-            vm.update(cx, |vm, _| vm.remember(now));
-        }
-    }
+    let opening = cx.spawn(async move |cx| {
+        let opened = window.await;
+        cx.update(|cx| {
+            match opened {
+                Ok(handle) => {
+                    let _ = handle.update(cx, |_, window, _| activation::show_panel(window));
+                }
+                // No window shows what was read for it.
+                Err(error) => {
+                    crate::app::did_not_open(&error);
+                    let vm = cx.global::<PanelWindow>().vm.clone();
+                    vm.update(cx, |vm, _| vm.remember(now));
+                }
+            }
+            cx.global_mut::<PanelWindow>().opening = None;
+        });
+    });
+    cx.global_mut::<PanelWindow>().opening = Some(opening);
 }
 
 /// With the app locked on the welcome screen, the most recent vault goes on
@@ -307,7 +335,13 @@ fn forget_window(cx: &mut App) -> Option<AnyWindowHandle> {
     }
     let panel = cx.global_mut::<PanelWindow>();
     panel.view = None;
-    let handle = panel.handle.take()?;
+    // A window still to come is called off here.
+    panel.asked += 1;
+    let called_off = panel.opening.take().is_some();
+    let handle = panel.handle.take();
+    if handle.is_none() && !called_off {
+        return None;
+    }
     let vm = panel.vm.clone();
     let now = cx.background_executor().now();
     vm.update(cx, |vm, _| vm.remember(now));
@@ -321,7 +355,7 @@ fn forget_window(cx: &mut App) -> Option<AnyWindowHandle> {
         });
     });
     cx.global_mut::<PanelWindow>()._forget = Some(forget);
-    Some(handle)
+    handle
 }
 
 /// The panel's size at `text_size` points of text: the size of the tokens,
@@ -341,9 +375,9 @@ pub fn panel_size(text_size: f32) -> Size<Pixels> {
 ///
 /// macOS gives the window its shape. `titlebar: None` makes no borderless
 /// window: GPUI asks AppKit for a titled one whose content goes up to the
-/// edges (`open` in gpui-pre-macos 0.3.8, `src/window.rs`, line 1009), and
-/// AppKit rounds the corners of such a window and draws its hairline and its
-/// shadow. That holds as long as the window is opaque. Look at that line
+/// edges (`open` in gpui_platform_macos 0.3.0, `src/window.rs`, line 1068),
+/// and AppKit rounds the corners of such a window and draws its hairline and
+/// its shadow. That holds as long as the window is opaque. Look at that line
 /// again with every update of GPUI: a different style mask there is a panel
 /// with square corners here.
 pub fn window_options(cx: &App) -> WindowOptions {

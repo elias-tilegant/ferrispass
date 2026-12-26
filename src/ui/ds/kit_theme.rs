@@ -152,7 +152,7 @@ mod tests {
             .collect();
         assert_eq!(
             schema.len(),
-            140,
+            141,
             "the Kit schema changed, check the mapping"
         );
 

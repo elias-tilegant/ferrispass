@@ -1536,7 +1536,7 @@ mod tests {
             let (state, cx) = shown_until_edited(cx, &focus);
             cx.update(|window, cx| {
                 window.focus(&focus, cx);
-                let key = Keystroke::parse(key).expect("a key");
+                let key = Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key");
                 window.dispatch_keystroke(key, cx);
             });
             cx.run_until_parked();
@@ -1554,7 +1554,7 @@ mod tests {
         cx.update(|window, cx| window.focus(&focus, cx));
         for key in ["a", "b"] {
             cx.update(|window, cx| {
-                let key = Keystroke::parse(key).expect("a key");
+                let key = Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key");
                 window.dispatch_keystroke(key, cx);
             });
         }
@@ -1590,7 +1590,7 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.focus(&focus, cx);
-            let key = Keystroke::parse("space").expect("a key");
+            let key = Keystroke::parse_with_os("space", gpui::OperatingSystem::Mac).expect("a key");
             window.dispatch_keystroke(key, cx);
         });
         cx.run_until_parked();
@@ -1614,7 +1614,7 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| {
             window.focus(&focus, cx);
-            let key = Keystroke::parse("x").expect("a key");
+            let key = Keystroke::parse_with_os("x", gpui::OperatingSystem::Mac).expect("a key");
             window.dispatch_keystroke(key, cx);
         });
         cx.run_until_parked();

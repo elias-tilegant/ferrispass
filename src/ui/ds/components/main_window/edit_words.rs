@@ -288,7 +288,9 @@ mod tests {
                     .into_any_element()
             });
             let word = cx.debug_bounds("fp-word").expect("the word");
-            let quads = cx.update(|window, _| window.painted_quads());
+            let mut quads = cx.update(|window, _| window.painted_quads());
+            // GPUI paints the middle and the edges of one surface apart.
+            quads.dedup_by_key(|quad| quad.bounds);
             let scale = cx.update(|window, _| window.scale_factor());
             quads
                 .iter()

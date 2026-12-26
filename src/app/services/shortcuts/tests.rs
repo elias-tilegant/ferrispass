@@ -4,7 +4,14 @@
 use std::time::Duration;
 
 use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
-use gpui::{Keystroke, Modifiers, TestAppContext, VisualContext as _, VisualTestContext};
+use gpui::{
+    Context, Entity, IntoElement, Keystroke, Modifiers, Render, TestAppContext, VisualContext as _,
+    VisualTestContext, Window,
+};
+use gpui_component::{
+    Root,
+    input::{Input, InputState},
+};
 use proptest::prelude::*;
 
 use super::*;
@@ -184,7 +191,10 @@ fn a_key_that_no_shortcut_can_have_is_refused_too(cx: &mut TestAppContext) {
         repeats: false,
     });
     cx.update(|window, cx| {
-        window.dispatch_keystroke(Keystroke::parse("ctrl-alt-cmd-<").unwrap(), cx)
+        window.dispatch_keystroke(
+            Keystroke::parse_with_os("ctrl-alt-cmd-<", gpui::OperatingSystem::Mac).unwrap(),
+            cx,
+        )
     });
     assert_eq!(
         shows(QUICK, cx),
@@ -392,6 +402,64 @@ fn a_key_held_down_after_it_was_taken_does_nothing_else(cx: &mut TestAppContext)
     assert_eq!(ran.get(), 0, "the held Escape closed something");
     press_in_window(combo("Esc"), false, cx);
     assert_eq!(ran.get(), 1);
+}
+
+/// GPUI Kit binds these four in every text field. No shortcut of the app has
+/// them, and a field that listens hears them first.
+#[gpui::test]
+fn the_keys_of_a_text_field_do_nothing_while_a_shortcut_field_listens(cx: &mut TestAppContext) {
+    let _ = start(cx);
+    cx.update(|cx| {
+        let keys = cx.key_bindings();
+        for key in ["ctrl-b", "ctrl-f", "ctrl-h", "ctrl-k"] {
+            let key = Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key");
+            let bound = keys.borrow();
+            let bound = bound.all_bindings_for_input(std::slice::from_ref(&key));
+            let names: Vec<_> = bound.iter().map(|one| one.action().name()).collect();
+            assert!(
+                names.iter().all(|name| name.starts_with("input::")),
+                "{names:?}"
+            );
+            assert_eq!(names.len(), 1, "{names:?}");
+        }
+    });
+    let mut state = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx);
+            input.set_value("abc", window, cx);
+            input.focus(window, cx);
+            input
+        });
+        state = Some(input.clone());
+        Root::new(cx.new(|_| Page(input)), window, cx)
+    });
+    let state = state.expect("the text field");
+    let has = |cx: &mut VisualTestContext| {
+        state.read_with(cx, |state, _| (state.value().to_string(), state.cursor()))
+    };
+    cx.update(|window, _| window.activate_window());
+    cx.simulate_keystrokes("cmd-right ctrl-b");
+    assert_eq!(has(cx), ("abc".into(), 2));
+
+    listen_to(QUICK, cx);
+    for keys in ["⌃B", "⌃F", "⌃H", "⌃K"] {
+        press(combo(keys), cx);
+        assert_eq!(has(cx), ("abc".into(), 2), "{keys}");
+        let refused = listening("⌃⌥⌘P", Some((keys, Refusal::ManyApps)));
+        assert_eq!(shows(QUICK, cx), refused);
+    }
+    press(combo("Esc"), cx);
+    press(combo("⌃H"), cx);
+    assert_eq!(has(cx), ("ac".into(), 1), "nothing listens any more");
+}
+
+struct Page(Entity<InputState>);
+
+impl Render for Page {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Input::new(&self.0)
+    }
 }
 
 #[gpui::test]

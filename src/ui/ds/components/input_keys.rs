@@ -96,16 +96,16 @@ fn ends_a_line(c: char) -> bool {
 }
 
 /// A tab stands between two cells of a table. A field of one line shows
-/// nothing of it, and with the Kit from 1.0 on it cannot hold one.
+/// nothing of it and cannot hold one.
 fn ends_a_part(c: char) -> bool {
     ends_a_line(c) || c == '\t'
 }
 
-/// Whether an input of one line can have `secret` as it is. It shows nothing of
-/// a tab or a break, and with the next letter it may write the secret back
+/// Whether an input of one line can have `text` as it is. It shows nothing of
+/// a tab or a break, and with the next letter it may write the text back
 /// without them.
-pub fn fits_one_line(secret: &str) -> bool {
-    !secret.contains(ends_a_part)
+pub fn fits_one_line(text: &str) -> bool {
+    !text.contains(ends_a_part)
 }
 
 /// The link whose lines these are, if they are nothing else.
@@ -136,6 +136,13 @@ fn unwrapped(text: &str) -> Option<Zeroizing<String>> {
 }
 
 impl OneLine {
+    /// What an input of one line shows of `text`. The Kit leaves out every
+    /// break and every tab, and "Maria" and "Vogt" would be one word as soon as
+    /// somebody types a letter.
+    pub fn shows(self, text: &str) -> Zeroizing<String> {
+        self.takes(text).unwrap_or_default()
+    }
+
     fn takes(self, text: &str) -> Result<Zeroizing<String>, MoreThanOne> {
         let line = text.trim_matches(ends_a_part);
         if self == Self::Link

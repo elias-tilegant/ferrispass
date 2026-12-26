@@ -50,7 +50,7 @@ impl App {
     /// it.
     fn would_be_typed(&self, cx: &mut TestAppContext, key: &str, is_held: bool) -> bool {
         let press = KeyDownEvent {
-            keystroke: Keystroke::parse(key).expect("a key"),
+            keystroke: Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key"),
             is_held,
             prefer_character_input: false,
         };

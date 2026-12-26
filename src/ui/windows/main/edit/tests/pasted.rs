@@ -380,21 +380,21 @@ fn a_key_with_nothing_to_do_on_a_shown_secret(cx: &mut TestAppContext) {
     }
 }
 
-/// A break needs room below. A tab does not, and an input of several lines
-/// would be higher and show nothing in it.
+/// An input of one line would lose a break or a tab with the next letter.
 #[gpui::test]
-fn only_a_break_makes_a_field_of_several_lines(cx: &mut TestAppContext) {
+fn a_break_or_a_tab_makes_a_field_of_several_lines(cx: &mut TestAppContext) {
     let app = open(
         cx,
         vault(|root| {
             new("Odd")
+                .field("Plain", "a b")
                 .field("Tab", "a\tb")
                 .field("Break", "a\nb")
                 .add(root);
         }),
     );
     app.edit_entry(cx, "Odd");
-    for (name, has_one_line) in [("Tab", true), ("Break", false)] {
+    for (name, has_one_line) in [("Plain", true), ("Tab", false), ("Break", false)] {
         let line = app.form(cx, |form| {
             let own = form.own.iter().find(|own| own.name == name);
             let key = Key::OwnValue(own.expect("the field").number);

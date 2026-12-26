@@ -2022,14 +2022,24 @@ mod tests {
             let ends = cx.update(|window, _| {
                 let scale = window.scale_factor();
                 let quads = window.painted_quads().into_iter();
-                let dots = quads.filter(|quad| quad.background == color.into());
-                let seen = dots.map(|dot| {
-                    let seen = dot.bounds.intersect(&dot.content_mask.bounds);
-                    let none = seen.is_empty();
-                    assert!(none || seen == dot.bounds, "no dot is cut: {dot:?}");
-                    (!none).then_some(seen.right().0 / scale)
+                let pieces = quads.filter(|quad| quad.background == color.into());
+                // GPUI paints the middle and the edges of a dot apart.
+                let mut dots: Vec<(_, Bounds<gpui::ScaledPixels>)> = Vec::new();
+                for piece in pieces {
+                    let seen = piece.bounds.intersect(&piece.content_mask.bounds);
+                    if seen.is_empty() {
+                        continue;
+                    }
+                    match dots.last_mut() {
+                        Some((dot, all)) if *dot == piece.bounds => *all = all.union(&seen),
+                        _ => dots.push((piece.bounds, seen)),
+                    }
+                }
+                let ends = dots.iter().map(|(dot, seen)| {
+                    assert!(seen == dot, "no dot is cut: {dot:?} {seen:?}");
+                    seen.right().0 / scale
                 });
-                seen.flatten().collect::<Vec<_>>()
+                ends.collect::<Vec<_>>()
             });
             assert_eq!(ends.len() == DOTS, width > 200., "{width}: {ends:?}");
             assert!(ends.len() > 2, "{ends:?}");

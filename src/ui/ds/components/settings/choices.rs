@@ -163,7 +163,13 @@ mod tests {
     /// modifier belongs to the window.
     #[test]
     fn the_arrows_take_the_choice_beside() {
-        let to = |key: &str, at| taken(&Keystroke::parse(key).expect("a key"), at, 3);
+        let to = |key: &str, at| {
+            taken(
+                &Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key"),
+                at,
+                3,
+            )
+        };
         for (back, on) in [("left", "right"), ("up", "down")] {
             assert_eq!(to(on, 0), Some(1));
             assert_eq!(to(on, 2), None, "the end");
@@ -176,6 +182,13 @@ mod tests {
         for other in ["cmd-right", "alt-right", "ctrl-down", "space", "enter", "a"] {
             assert_eq!(to(other, 1), None, "{other}");
         }
-        assert_eq!(taken(&Keystroke::parse("end").expect("a key"), 0, 0), None);
+        assert_eq!(
+            taken(
+                &Keystroke::parse_with_os("end", gpui::OperatingSystem::Mac).expect("a key"),
+                0,
+                0
+            ),
+            None
+        );
     }
 }

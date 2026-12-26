@@ -14,7 +14,7 @@ use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::keepass::VaultDocument;
 use crate::platform::system_idle;
 use gpui::{
-    Modifiers, MouseButton, ScrollDelta, ScrollWheelEvent, TestAppContext, TouchPhase,
+    Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
     VisualTestContext, WindowHandle, point,
 };
 use gpui_component::Root;
@@ -257,11 +257,12 @@ fn scrolling_in_the_window_resets_the_clock(cx: &mut TestAppContext) {
     activity::reset(SystemTime::now() - TEN_MINUTES);
 
     let mut window = VisualTestContext::from_window(harness.window.into(), cx);
-    window.simulate_event(ScrollWheelEvent {
+    window.simulate_event(ScrollEvent {
         position: point(px(300.), px(200.)),
         delta: ScrollDelta::Lines(point(0., 3.)),
         modifiers: Modifiers::none(),
         touch_phase: TouchPhase::Moved,
+        ..ScrollEvent::default()
     });
 
     assert_clock_moved("scrolling");

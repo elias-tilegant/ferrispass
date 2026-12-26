@@ -6,6 +6,7 @@ pub mod about;
 pub(crate) mod connect;
 pub(crate) mod held_file;
 pub mod hud;
+pub(crate) mod in_turn;
 pub(crate) mod input;
 pub mod main;
 mod name;

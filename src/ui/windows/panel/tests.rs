@@ -429,7 +429,8 @@ fn keys_at_once(cx: &mut TestAppContext, panel: AnyWindowHandle, keystrokes: &st
 /// Lets go of the key `keystroke`. A key that closed the panel goes up in
 /// another window, as it does on the Mac.
 pub(crate) fn let_go(cx: &mut TestAppContext, panel: AnyWindowHandle, keystroke: &str) {
-    let keystroke = gpui::Keystroke::parse(keystroke).expect("a key");
+    let keystroke =
+        gpui::Keystroke::parse_with_os(keystroke, gpui::OperatingSystem::Mac).expect("a key");
     let up = gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke });
     let _ = panel.update(cx, |_, window, cx| window.dispatch_event(up, cx));
     cx.run_until_parked();
@@ -437,7 +438,8 @@ pub(crate) fn let_go(cx: &mut TestAppContext, panel: AnyWindowHandle, keystroke:
 
 /// What macOS sends `times` over while the key `keystroke` stays down.
 fn hold(cx: &mut TestAppContext, panel: AnyWindowHandle, keystroke: &str, times: usize) {
-    let keystroke = gpui::Keystroke::parse(keystroke).expect("a key");
+    let keystroke =
+        gpui::Keystroke::parse_with_os(keystroke, gpui::OperatingSystem::Mac).expect("a key");
     key_repeat::fake::set_held(true);
     for _ in 0..times {
         cx.executor().advance_clock(Duration::from_millis(90));
@@ -930,7 +932,8 @@ fn an_entry_that_is_gone_or_locked_away_is_not_shown(cx: &mut TestAppContext) {
         // Both in one go: the panel has not heard of the change yet.
         cx.update(|cx| {
             app.state.update(cx, |state, cx| change(state, cx));
-            let key = gpui::Keystroke::parse("cmd-o").expect("a key");
+            let key =
+                gpui::Keystroke::parse_with_os("cmd-o", gpui::OperatingSystem::Mac).expect("a key");
             let taken = panel.update(cx, |_, window, cx| window.dispatch_keystroke(key, cx));
             assert!(taken.expect("the panel"));
         });
@@ -1838,6 +1841,32 @@ fn locking_closes_the_panel_and_empties_the_model(cx: &mut TestAppContext) {
         == BarModel::default()));
 }
 
+/// GPUI opens the window in a task of its own. What closes the panel before
+/// that has run keeps it from coming up at all.
+#[gpui::test]
+fn a_panel_closed_while_it_opens_does_not_come_up(cx: &mut TestAppContext) {
+    let app = open_app(cx, &sample());
+    let windows = cx.windows().len();
+    for by_a_lock in [false, true] {
+        cx.update(|cx| {
+            toggle(cx);
+            assert!(is_open(cx), "asked for");
+            assert!(cx.global::<PanelWindow>().handle.is_none(), "not there yet");
+            if !by_a_lock {
+                toggle(cx);
+            }
+        });
+        if by_a_lock {
+            app.state.update(cx, |state, cx| {
+                let _ = state.lock_vault(cx);
+            });
+        }
+        cx.run_until_parked();
+        assert!(!panel_is_open(cx), "by a lock: {by_a_lock}");
+        assert_eq!(cx.windows().len(), windows, "by a lock: {by_a_lock}");
+    }
+}
+
 /// What the panel listed goes when it closes. The search and the entry that
 /// was selected are found again within two minutes, and nothing else is
 /// kept; after that the search goes too, without the panel having to open.
@@ -1927,7 +1956,8 @@ fn a_closed_panel_hears_nothing(cx: &mut TestAppContext) {
         }
         // Before anything else has run.
         for key in ["down", "cmd-n", "cmd-k", "cmd-shift-c", "enter"] {
-            let keystroke = gpui::Keystroke::parse(key).expect("a key");
+            let keystroke =
+                gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key");
             let heard = panel.update(cx, |_, window, cx| {
                 window.dispatch_keystroke(keystroke, cx);
             });

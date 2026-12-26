@@ -1915,9 +1915,7 @@ mod tests {
                 )
                 .into_any_element()
         });
-        // A key first, so that the focus comes from the keyboard.
         cx.simulate_keystrokes("tab");
-        cx.update(|window, cx| window.focus_next(cx));
         draw(cx);
         assert!(
             cx.update(|window, _| zone.is_focused(window)),
@@ -2056,7 +2054,7 @@ mod tests {
             if let Some(by) = step.strip_prefix("wheel:") {
                 let by: f32 = by.parse().expect("a number");
                 let zone = cx.debug_bounds("fp-place-middle").expect("the zone");
-                cx.simulate_event(gpui::ScrollWheelEvent {
+                cx.simulate_event(gpui::ScrollEvent {
                     position: zone.center(),
                     delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-by))),
                     ..Default::default()
@@ -2138,7 +2136,8 @@ mod tests {
         cx.update(|window, cx| window.focus(&zone, cx));
         for key in ["enter", "space", "right", "down"] {
             for is_held in [false, true, true] {
-                let keystroke = gpui::Keystroke::parse(key).expect("a key");
+                let keystroke =
+                    gpui::Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key");
                 cx.simulate_event(KeyDownEvent {
                     keystroke,
                     is_held,

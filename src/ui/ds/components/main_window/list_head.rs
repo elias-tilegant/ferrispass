@@ -758,14 +758,6 @@ impl KindLine {
     }
 }
 
-impl IntoElement for KindLine {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for KindLine {
     type RequestLayoutState = ();
     type PrepaintState = ();

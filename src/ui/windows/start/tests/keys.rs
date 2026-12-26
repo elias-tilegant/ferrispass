@@ -15,7 +15,9 @@ impl Start {
     fn goes_on(&self, cx: &mut TestAppContext, key: &str) {
         key_repeat::fake::set_held(true);
         for _ in 0..3 {
-            let keystroke = Keystroke::parse(key).unwrap().with_simulated_ime();
+            let keystroke = Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac)
+                .unwrap()
+                .with_simulated_ime();
             let text = keystroke.key_char.clone();
             let event = KeyDownEvent {
                 keystroke,

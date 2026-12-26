@@ -56,6 +56,12 @@ jobs:
         if: matrix.language == 'rust'
         uses: dtolnay/rust-toolchain@stable
 
+      # The scan loads the project with cargo and may run build scripts, and one
+      # of them asks for crates that our Cargo.lock does not name.
+      - name: Fetch the crates
+        if: matrix.language == 'rust'
+        run: scripts/fetch-crates.sh
+
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4
         with:

@@ -173,7 +173,7 @@ pub(crate) mod heard {
     /// Presses and lets go `key`: a control acts when the key comes up.
     pub fn press(cx: &mut VisualTestContext, key: &str) {
         cx.simulate_keystrokes(key);
-        let keystroke = Keystroke::parse(key).expect("a key");
+        let keystroke = Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key");
         cx.simulate_event(KeyUpEvent { keystroke });
     }
 

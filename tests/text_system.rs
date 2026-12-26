@@ -39,9 +39,9 @@ mod macos {
         self, Family, MEDIUM, MONO_FALLBACK, MONO_FAMILY, MONO_MEDIUM, TextStyle, UI_FAMILY,
     };
     use gpui::{
-        AnyWindowHandle, App, AppContext as _, Context, Font, FontFeatures, FontId, FontRun,
-        FontWeight, IntoElement, ParentElement as _, Pixels, PlatformTextSystem, Render,
-        SharedString, Styled as _, TestAppContext, TestDispatcher, Window, WindowOptions, div, px,
+        AnyWindowHandle, App, Context, Font, FontFeatures, FontId, FontRun, FontWeight,
+        IntoElement, ParentElement as _, Pixels, PlatformTextSystem, Render, SharedString,
+        Styled as _, TestAppContext, TestDispatcher, Window, div, px,
     };
     use gpui_component::Theme;
 
@@ -49,24 +49,24 @@ mod macos {
     struct Check {
         name: &'static str,
         ignored: Option<&'static str>,
-        run: fn(&mut App, &Arc<dyn PlatformTextSystem>),
+        run: fn(&mut TestAppContext, &Arc<dyn PlatformTextSystem>),
     }
 
     const CHECKS: [Check; 4] = [
         Check {
             name: "atkinson_loads_and_digits_are_tabular",
             ignored: None,
-            run: atkinson_loads_and_digits_are_tabular,
+            run: |cx, text| cx.update(|cx| atkinson_loads_and_digits_are_tabular(cx, text)),
         },
         Check {
             name: "system_font_medium_is_its_own_face",
             ignored: None,
-            run: system_font_medium_is_its_own_face,
+            run: |cx, text| cx.update(|cx| system_font_medium_is_its_own_face(cx, text)),
         },
         Check {
             name: "without_the_mono_font_the_kit_gets_menlo",
             ignored: None,
-            run: without_the_mono_font_the_kit_gets_menlo,
+            run: |cx, text| cx.update(|cx| without_the_mono_font_the_kit_gets_menlo(cx, text)),
         },
         Check {
             name: "a_notice_is_as_high_as_it_says",
@@ -160,7 +160,7 @@ mod macos {
         if !to_run.is_empty() {
             let platform = gpui_platform::current_platform(true);
             let text = platform.text_system();
-            let cx =
+            let mut cx =
                 TestAppContext::build_with_text_system(TestDispatcher::new(0), None, text.clone());
             // What the app does at startup, in the same order. That order is
             // repeated here, not taken from `app::run`; a unit test next to
@@ -174,7 +174,7 @@ mod macos {
             });
             for check in to_run {
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
-                    cx.update(|cx| (check.run)(cx, &text));
+                    (check.run)(&mut cx, &text);
                 }));
                 match outcome {
                     Ok(()) => {
@@ -334,7 +334,7 @@ mod macos {
     /// the letters of a test every figure is as wide as any other, so only
     /// here a count that is measured with other figures than it is drawn with
     /// gives another height.
-    fn a_notice_is_as_high_as_it_says(cx: &mut App, _: &Arc<dyn PlatformTextSystem>) {
+    fn a_notice_is_as_high_as_it_says(cx: &mut TestAppContext, _: &Arc<dyn PlatformTextSystem>) {
         let mut lines = std::collections::BTreeSet::new();
         for wide in 360..560 {
             let heights = Rc::new(Cell::new([px(0.); 2]));
@@ -342,8 +342,7 @@ mod macos {
                 wide: px(wide as f32),
                 heights: heights.clone(),
             };
-            let window = cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| shown));
-            let window = AnyWindowHandle::from(window.expect("a window without a screen"));
+            let window = AnyWindowHandle::from(cx.add_window(|_, _| shown));
             window
                 .update(cx, |_, window, cx| {
                     window.draw(cx).clear(cx);

@@ -285,7 +285,7 @@ fn a_held_return_sends_once(cx: &mut TestAppContext) {
     let app = bench(cx);
     app.unlock(cx, "Work");
     type_for_touch_id(&app, cx);
-    let enter = Keystroke::parse("enter").expect("a key");
+    let enter = Keystroke::parse_with_os("enter", gpui::OperatingSystem::Mac).expect("a key");
     for held in [false, true, true, true] {
         key_repeat::fake::set_held(held);
         see(cx).simulate_event(KeyDownEvent {

@@ -419,14 +419,6 @@ pub struct FadingLine {
     from_right: bool,
 }
 
-impl IntoElement for FadingLine {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for FadingLine {
     /// The layout of the text, which is as wide as the whole name.
     type RequestLayoutState = LayoutId;
@@ -637,14 +629,6 @@ fn cut_in_the_middle(value: &str, room: Pixels, window: &mut Window, cx: &mut Ap
     best
 }
 
-impl IntoElement for CutValue {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for CutValue {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -849,14 +833,6 @@ impl Fitting {
     }
 }
 
-impl IntoElement for Fitting {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for Fitting {
     type RequestLayoutState = ();
     type PrepaintState = ();
@@ -966,14 +942,6 @@ impl Yielding {
             child: div().flex_none().child(child).into_any_element(),
             shows: false,
         }
-    }
-}
-
-impl IntoElement for Yielding {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
     }
 }
 

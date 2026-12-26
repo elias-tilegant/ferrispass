@@ -59,7 +59,7 @@ use std::time::Duration;
 use ::keepass::db::{Database, EntryMut, GroupMut, fields};
 use gpui::{
     AnyWindowHandle, AppContext as _, Bounds, ClickEvent, Context, Entity, Focusable as _,
-    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Pixels, Point, ScrollDelta, ScrollWheelEvent,
+    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Pixels, Point, ScrollDelta, ScrollEvent,
     TestAppContext, VisualTestContext, Window, point,
 };
 
@@ -432,7 +432,7 @@ impl App {
         // GPUI says it on the event, and AppKit to whoever asks.
         key_repeat::fake::set_held(is_held);
         self.see(cx).simulate_event(KeyDownEvent {
-            keystroke: Keystroke::parse(key).expect("a key"),
+            keystroke: Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key"),
             is_held,
             prefer_character_input: false,
         });
@@ -458,7 +458,7 @@ impl App {
     /// It comes up again, which is when a button that has the focus is
     /// pressed.
     pub fn up(&self, cx: &mut TestAppContext, key: &str) {
-        let keystroke = Keystroke::parse(key).expect("a key");
+        let keystroke = Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).expect("a key");
         self.see(cx).simulate_event(KeyUpEvent { keystroke });
         cx.run_until_parked();
     }
@@ -477,10 +477,10 @@ impl App {
     /// Scrolls the page of the entry down by `by`, or up with less than 0.
     pub fn scroll_page(&self, cx: &mut TestAppContext, by: f32) {
         let page = self.at(cx, "fp-sheet-entry").expect("the page");
-        self.see(cx).simulate_event(ScrollWheelEvent {
+        self.see(cx).simulate_event(ScrollEvent {
             position: page.center(),
             delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
-            ..ScrollWheelEvent::default()
+            ..ScrollEvent::default()
         });
         cx.run_until_parked();
     }
