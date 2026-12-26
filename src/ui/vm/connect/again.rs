@@ -17,7 +17,7 @@ use crate::i18n::fmt;
 use crate::sync::config::SyncConfig;
 use crate::tr;
 use crate::ui::vm::panel::display_untrusted;
-use crate::ui::vm::settings::vault::when;
+use crate::ui::vm::settings::vault::{after_a_pause, when};
 
 /// What the window knows beside the steps.
 #[derive(Clone, Copy, Debug, Default)]
@@ -26,6 +26,8 @@ pub struct Shown {
     pub was_ahead: bool,
     /// Somebody wants the text for the IT.
     pub asks_the_it: bool,
+    /// FerrisPass syncs now and then without being asked.
+    pub by_itself: bool,
 }
 
 pub fn page(again: &Again, facts: &Facts, shown: Shown, now: SystemTime) -> Page {
@@ -208,6 +210,12 @@ fn done(settings: Option<&SyncConfig>, facts: &Facts, shown: Shown) -> Page {
             "connect.again.worked.waiting",
             then = tr!("save.sync_waits")
         ))),
+        // Another try would come too early.
+        SyncStage::Failed(SyncFailure::Paused) => {
+            let paused = place(settings).map(|it| tr!("vault_settings.sync.paused", place = it));
+            let says = paused.into_iter().chain([after_a_pause(shown.by_itself)]);
+            close(not_yet().lead(says.collect::<Vec<_>>().join(" ").into()))
+        }
         // Another try would only find the same again. The settings of the vault
         // say more about each of them, and what helps.
         SyncStage::Question(SyncQuestion::OtherPassword) => {
@@ -224,6 +232,12 @@ fn done(settings: Option<&SyncConfig>, facts: &Facts, shown: Shown) -> Page {
         }
         SyncStage::Failed(SyncFailure::NoRoom) => {
             to_the_settings(stopped(tr!("connect.again.worked.no_room")))
+        }
+        SyncStage::Failed(SyncFailure::CopyUnreadable) => {
+            to_the_settings(stopped(tr!("connect.again.worked.copy_unreadable")))
+        }
+        SyncStage::Failed(SyncFailure::CannotMerge) => {
+            to_the_settings(stopped(tr!("connect.again.worked.cannot_merge")))
         }
         SyncStage::Conflict | SyncStage::Question(_) => not_yet()
             .lead(tr!("connect.again.worked.main_window"))

@@ -33,7 +33,7 @@ fn had_ended() -> [SyncStatus; 4] {
     [
         SyncStatus::Idle,
         SyncStatus::Synced { at, auto_merged },
-        SyncStatus::Failed(SyncFailure::Offline),
+        SyncStatus::Failed(SyncFailure::Offline.into()),
         SyncStatus::Question {
             about: SyncQuestion::OtherPassword,
             revision: "another".into(),

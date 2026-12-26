@@ -291,7 +291,7 @@ fn a_question_goes_with_a_damaged_copy(cx: &mut TestAppContext) {
         for _ in 0..2 {
             reader.interval(cx);
             assert_eq!(open_questions(reader, cx), None, "{may_write}");
-            let why = SyncStage::Failed(SyncFailure::Other);
+            let why = SyncStage::Failed(SyncFailure::CopyUnreadable);
             assert_eq!(asked.stage(cx), why, "{may_write}");
         }
         let answered = asked.answer(&question, Side::Remote, cx);
@@ -505,35 +505,40 @@ fn a_look_does_not_count_beside_a_question_about_the_file(cx: &mut TestAppContex
     }
 }
 
-/// Another vault lies there now, and an entry of it is one of this vault. The two
-/// cannot be put together, and that is what the row says, not what the last upload
-/// said.
+/// Another vault lies there now. An entry of it is one of this vault, or there is
+/// nothing to ask anybody about. The two cannot be put together, and that is what the
+/// row says, not what the last upload said.
 #[gpui::test]
 fn another_vault_there_is_not_a_missing_permission(cx: &mut TestAppContext) {
     at_home!("another_vault_there_is_not_a_missing_permission");
-    let all = All::new(3, cx);
-    let (reader, onedrive) = (&all.reader, &all.onedrive);
-    reader.edit("Entry 01", "mine", cx);
-    assert!(reader.keeps_something(cx));
-    let (id, at) = reader.database(cx, |db| {
-        let entry = db.entry(entry_called(db, "Entry 01")).unwrap();
-        (entry.id(), entry.times.last_modification)
-    });
-    let mut another = Database::parse(&made_yesterday(1), key()).unwrap();
-    let mut top = another.root_mut();
-    let mut entry = top.add_entry_with_id(id);
-    entry.set_unprotected(fields::TITLE, "Entry 01");
-    entry.set_unprotected(fields::USERNAME, "theirs");
-    entry.times.last_modification = at;
-    onedrive.put(bytes_of(&another));
-    for _ in 0..2 {
-        reader.interval(cx);
-        assert_eq!(open_questions(reader, cx), None);
-        let why = SyncStage::Failed(SyncFailure::Other);
-        assert_eq!(reader.page(cx).stage, why);
+    for would_ask in [true, false] {
+        let all = All::new(3, cx);
+        let (reader, onedrive) = (&all.reader, &all.onedrive);
+        reader.edit("Entry 01", "mine", cx);
+        assert!(reader.keeps_something(cx));
+        let (id, at, meta) = reader.database(cx, |db| {
+            let entry = db.entry(entry_called(db, "Entry 01")).unwrap();
+            (entry.id(), entry.times.last_modification, db.meta.clone())
+        });
+        let mut another = Database::parse(&made_yesterday(1), key()).unwrap();
+        another.meta = meta;
+        if would_ask {
+            let mut top = another.root_mut();
+            let mut entry = top.add_entry_with_id(id);
+            entry.set_unprotected(fields::TITLE, "Entry 01");
+            entry.set_unprotected(fields::USERNAME, "theirs");
+            entry.times.last_modification = at;
+        }
+        onedrive.put(bytes_of(&another));
+        for _ in 0..2 {
+            reader.interval(cx);
+            assert_eq!(open_questions(reader, cx), None);
+            let why = SyncStage::Failed(SyncFailure::CannotMerge);
+            assert_eq!(reader.page(cx).stage, why, "{would_ask}");
+        }
+        assert_eq!(reader.username("Entry 01", cx), "mine");
+        end(reader);
     }
-    assert_eq!(reader.username("Entry 01", cx), "mine");
-    end(reader);
 }
 
 /// The same once everything is answered: the vault here is another one by then.
@@ -559,7 +564,7 @@ fn answers_nobody_can_take_are_not_a_missing_permission(cx: &mut TestAppContext)
         answered = asked.answer(&question, Side::Local, cx);
     }
     assert_eq!(answered, Answered::Stale);
-    assert_eq!(asked.stage(cx), SyncStage::Failed(SyncFailure::Other));
+    assert_eq!(asked.stage(cx), SyncStage::Failed(SyncFailure::CannotMerge));
     end(reader);
 }
 
@@ -651,7 +656,7 @@ fn a_look_from_before_does_not_end_the_wait(cx: &mut TestAppContext) {
         let status = state.note_sync_failure(&reader.vault, ServiceError::Graph(throttled));
         state.apply_sync_status_for_session(&reader.vault, session, status, cx);
     });
-    let failed = SyncStage::Failed(SyncFailure::Other);
+    let failed = SyncStage::Failed(SyncFailure::Paused);
     assert_eq!(asked.stage(cx), failed);
     onedrive.done();
     reader.interval(cx);

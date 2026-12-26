@@ -13,6 +13,7 @@ use super::axis::{Hairline, UNDER_A_HAIRLINE, label, line};
 use super::control::{QuietVerb, VerbTone};
 use super::name::wrapped;
 use super::nodes::spoken;
+use super::prose::prose;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
@@ -30,7 +31,7 @@ fn sentences(all: Vec<SharedString>) -> gpui::Div {
         .gap_x(u(SPACE))
         .children(
             all.into_iter()
-                .map(|words| wrapped(words).min_w(px(0.)).max_w_full()),
+                .map(|words| prose(words).min_w(px(0.)).max_w_full()),
         )
 }
 
@@ -109,7 +110,7 @@ impl RenderOnce for WhyAsked {
                 .aria_label(self.what.clone()),
         )
         .text_style(TextStyle::Headline)
-        .child(wrapped(self.what));
+        .child(prose(self.what));
         let why = (!self.why.is_empty()).then(|| {
             spoken(
                 div()
@@ -339,6 +340,7 @@ mod tests {
     use gpui::TestAppContext;
 
     use super::super::super::probe;
+    use super::super::measure::lines_in;
     use super::super::nodes::heard;
     use super::super::{EntryStep, FieldLine, NoteText};
     use super::*;
@@ -407,6 +409,35 @@ mod tests {
                 assert!(verb.top() >= bounds("fp-doubt").bottom() - px(8.));
             } else {
                 assert!((verb.right() - over - column.right()).abs() < px(0.6));
+            }
+        }
+    }
+
+    /// The last word of a sentence is not alone on its line, and a number
+    /// stands with what it counts.
+    #[gpui::test]
+    fn the_sentences_are_set_as_prose(cx: &mut TestAppContext) {
+        const SAYS: &str = "Move 3 plants into their place";
+        for room in (90..230).step_by(10) {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(13.));
+                let shape = EntryShape::of(EntryStep::Stacked);
+                div()
+                    .w(px(room as f32))
+                    .child(WhyAsked::new("why", shape, SAYS, [SAYS.into()]))
+                    .child(Doubt::new("doubt", shape, "Not sure?", [SAYS.into()]))
+                    .into_any_element()
+            });
+            for (part, style, above) in [
+                ("fp-asked-what", TextStyle::Headline, 0.),
+                ("fp-asked-why", TextStyle::Callout, dimension::SPACE_2),
+                ("fp-doubt", TextStyle::Callout, 0.),
+            ] {
+                let size = cx.debug_bounds(part).expect("it is drawn").size;
+                let lines = (size.height - px(above)) / px(style.line_height());
+                let expected =
+                    cx.update(|window, _| lines_in(&SAYS.into(), style, size.width, window));
+                assert_eq!(lines.round() as usize, expected, "{part} in {room}");
             }
         }
     }

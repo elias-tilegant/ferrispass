@@ -80,7 +80,6 @@ The page is tested in the real main window, with the browser, the clipboard, Git
 
 ## Left before the release
 
-- "Jetzt auf Deutsch" in the head after 0.9 is true once German is switched on (`GERMAN_ENABLED`). Until then only the English sentence is shown.
 - `1.0.0.json` gets its date with the version after it.
 
 ## Left to check on a Mac

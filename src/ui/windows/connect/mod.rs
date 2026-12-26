@@ -36,6 +36,7 @@ use crate::app::services::first_copy::CopyService;
 use crate::app::services::join;
 use crate::app::services::lock::{self, LockWaits, Locked};
 use crate::app::services::menubar;
+use crate::app::services::settings::SettingsStore;
 use crate::app::services::sign_in_again::SignInAgain;
 use crate::app::start::Folders;
 use crate::app::start::join::Code;
@@ -162,6 +163,7 @@ impl ConnectView {
         cx: &mut Context<Self>,
     ) -> Self {
         let locks = lock::install(&state, cx);
+        let settings = SettingsStore::handle(cx);
         let ways = [cx.focus_handle(), cx.focus_handle()];
         let mut subscriptions = vec![
             cx.observe_in(&state, window, |view, _, window, cx| {
@@ -173,6 +175,8 @@ impl ConnectView {
             cx.subscribe_in(&locks, window, |view, _, _: &LockWaits, window, cx| {
                 view.locked(window, cx);
             }),
+            // Whether FerrisPass syncs by itself, see `again`.
+            cx.observe(&settings, |_, _, cx| cx.notify()),
             cx.observe_window_activation(window, |view, window, cx| {
                 if window.is_window_active() {
                     view.is_back(cx);
@@ -479,6 +483,11 @@ impl ConnectView {
                 let shown = vm::again::Shown {
                     was_ahead: self.was_ahead,
                     asks_the_it: self.asks_the_it,
+                    by_itself: SettingsStore::handle(cx)
+                        .read(cx)
+                        .get()
+                        .auto_sync_secs_clamped()
+                        .is_some(),
                 };
                 vm::again::page(again.read(cx).again(), &facts, shown, now)
             }

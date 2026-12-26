@@ -236,6 +236,12 @@ pub(crate) fn file_with_an_unreadable_color(text: &str) -> Vec<u8> {
     vault.seal(false, false)
 }
 
+/// This XML as a file.
+pub(crate) fn file_with_xml(xml: String) -> Vec<u8> {
+    let file = Kdbx4::new(xml.into_bytes());
+    file.seal(&file.header(), &file.payload())
+}
+
 const TIME: &str = "gMzi4A4AAAA=";
 
 fn id(number: u128) -> String {
@@ -992,10 +998,7 @@ fn save(database: &Database) {
 fn open_use_merge_and_save(rng: &mut StdRng) {
     let mut original = String::new();
     vault().write(&mut original);
-    let original = {
-        let file = Kdbx4::new(original.into_bytes());
-        file.seal(&file.header(), &file.payload())
-    };
+    let original = file_with_xml(original);
     let mut original =
         KeePassRepository::open_bytes(&original, PASSWORD, None).expect("the unchanged vault");
 

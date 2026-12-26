@@ -8,11 +8,9 @@
 //! languages with the same placeholders, and every key the source asks for
 //! exists. Both macros take the key as a literal so the tests can find it.
 //!
-//! German stays off until the old main window is translated as well. Until
-//! then the app is English throughout, whatever macOS asks for, so the two
-//! languages never appear side by side. The command line tool prints no text
-//! that comes from a key and never calls [`init`]: its output is an interface
-//! for scripts and stays English.
+//! The app speaks the one of the two that macOS asks for. The command line
+//! tool prints no text that comes from a key and never calls [`init`]: its
+//! output is an interface for scripts and stays English.
 
 #![forbid(unsafe_code)]
 
@@ -55,10 +53,6 @@ use std::sync::Once;
 
 use gpui::SharedString;
 
-/// Whether the app follows macOS into German. Off until every screen,
-/// including the old main window, has its German text.
-pub const GERMAN_ENABLED: bool = false;
-
 /// A language the catalogues carry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
@@ -78,23 +72,11 @@ impl Language {
     }
 }
 
-/// The language the UI shows: German only when macOS asks for it and German
-/// is switched on, English otherwise.
+/// The language the UI shows: the one of English and German that macOS asks
+/// for. A language change in System Settings applies from the next launch, as
+/// in any Mac app.
+#[cfg(all(target_os = "macos", not(test)))]
 pub fn ui_language() -> Language {
-    choose(GERMAN_ENABLED, macos_language())
-}
-
-fn choose(german_enabled: bool, asked: Language) -> Language {
-    match asked {
-        Language::German if german_enabled => Language::German,
-        Language::English | Language::German => Language::English,
-    }
-}
-
-/// Which of English and German macOS asks for. A language change in System
-/// Settings applies from the next launch, as in any Mac app.
-#[cfg(target_os = "macos")]
-fn macos_language() -> Language {
     use objc2_foundation::{NSArray, NSBundle, NSLocale, NSString};
 
     let tags = if NSBundle::mainBundle().bundleIdentifier().is_some() {
@@ -106,14 +88,15 @@ fn macos_language() -> Language {
         ]);
         NSBundle::preferredLocalizationsFromArray(&offered)
     } else {
-        // `cargo run` and the tests have no bundle, so only the system list.
+        // `cargo run` has no bundle, so only the system list.
         NSLocale::preferredLanguages()
     };
     first_supported(tags.iter().map(|tag| tag.to_string()))
 }
 
-#[cfg(not(target_os = "macos"))]
-fn macos_language() -> Language {
+/// The tests are English on every Mac, whatever it is set to.
+#[cfg(any(test, not(target_os = "macos")))]
+pub fn ui_language() -> Language {
     Language::English
 }
 

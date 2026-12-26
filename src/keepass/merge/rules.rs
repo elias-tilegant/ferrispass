@@ -15,9 +15,11 @@ mod answers;
 mod commands;
 mod contents;
 mod deletions;
+mod records;
 mod settled;
 mod together;
 mod trash;
+mod unseen;
 mod waiting;
 
 fn at(minute: i64) -> NaiveDateTime {

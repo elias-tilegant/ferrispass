@@ -649,7 +649,7 @@ impl AppState {
         // something else then.
         match &*held.theirs {
             Theirs::Cloud { session, .. } => {
-                let status = SyncStatus::Failed(SyncFailure::Other);
+                let status = SyncStatus::Failed(SyncFailure::CannotMerge.into());
                 self.apply_sync_status_for_session(&target, *session, status, cx);
             }
             Theirs::File(_) => {
@@ -849,7 +849,7 @@ impl AppState {
             return;
         };
         if can_be_merged(document.database(), &theirs).is_err() {
-            let status = SyncStatus::Failed(SyncFailure::Other);
+            let status = SyncStatus::Failed(SyncFailure::CannotMerge.into());
             self.nobody_asks(session.vault, true, cx);
             self.apply_sync_status_for_session(target, session, status, cx);
             return;

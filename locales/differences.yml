@@ -42,7 +42,7 @@ differences:
   waits:
     cloud:
       en: Until you decide, “%{vault}” does not sync.
-      de: Bis du entscheidest, gleicht „%{vault}“ nicht ab.
+      de: Bis du entscheidest, wird „%{vault}“ nicht abgeglichen.
     file:
       en: Until you decide, your changes are not in the file.
       de: Bis du entscheidest, stehen deine Änderungen nicht in der Datei.
@@ -207,6 +207,10 @@ differences:
     folder_deleted:
       en: Folder, deleted %{on}
       de: Ordner, gelöscht %{on}
+    # Beside the answer there is not much room.
+    setting:
+      en: Vault settings
+      de: Einstellungen
     # For VoiceOver: "Bookshop, Password, open".
     open:
       en: "%{name}, %{what}, open"
@@ -237,10 +241,10 @@ differences:
       de: "Verschieden: %{field}"
     several:
       en: "%{fields} are different"
-      de: "%{fields} sind verschieden"
+      de: "%{fields} unterscheiden sich"
     settings:
       en: "%{count} settings are different"
-      de: "%{count} Einstellungen sind verschieden"
+      de: "%{count} Einstellungen unterscheiden sich"
     # "Place" and not "folder": it can also be out of the trash again, in the
     # folder it was in before.
     deleted_there:
@@ -288,21 +292,21 @@ differences:
   why:
     edit_first:
       en: Decide this first. Editing opens right after.
-      de: Entscheide das zuerst. Danach öffnet sich das Bearbeiten.
+      de: Entscheide das zuerst. Danach kannst du den Eintrag bearbeiten.
     password_first:
       en: Decide this first. Then you can change the password.
       de: Entscheide das zuerst. Danach kannst du das Passwort ändern.
     # The same while other questions are open too.
     edit_after_all:
       en: Decide this first. Editing opens once everything is decided.
-      de: Entscheide das zuerst. Das Bearbeiten öffnet sich, sobald alles entschieden ist.
+      de: Entscheide das zuerst. Den Eintrag kannst du bearbeiten, sobald alles entschieden ist.
     password_after_all:
       en: Decide this first. You can change the password once everything is decided.
       de: Entscheide das zuerst. Das Passwort kannst du ändern, sobald alles entschieden ist.
     # The answer was about something that is another one by now.
     again:
       en: "%{on_first} it has changed once more. Your answer was for what was there before."
-      de: "%{on_first} hat es sich noch einmal geändert. Deine Antwort galt für das davor."
+      de: "%{on_first} gab es noch eine Änderung. Deine Antwort galt für den Stand davor."
     same_time:
       en: It was changed on both sides %{when}.
       de: Auf beiden Seiten %{when} geändert.
@@ -341,10 +345,10 @@ differences:
       de: Was neuer ist, weiß FerrisPass nicht.
     cannot_tell_folder:
       en: FerrisPass can’t tell which came last.
-      de: Was zuletzt war, weiß FerrisPass nicht.
+      de: Was zuletzt passiert ist, weiß FerrisPass nicht.
     later:
       en: The later one need not be the right one.
-      de: Das spätere muss nicht das richtige sein.
+      de: Die spätere Änderung muss nicht die richtige sein.
     deleted:
       en: "%{on_first} it was deleted forever %{when}."
       de: "%{on_first} %{when} endgültig gelöscht."
@@ -726,7 +730,7 @@ differences:
       de: Bleibt offen
     folder_open:
       en: The folder “%{name}”. Folders have no earlier versions, so FerrisPass asks about it on its own.
-      de: Der Ordner „%{name}“. Für Ordner gibt es keine frühere Version, deshalb fragt FerrisPass einzeln nach ihm.
+      de: Der Ordner „%{name}“. Für Ordner gibt es keine früheren Versionen, deshalb fragt FerrisPass einzeln.
     others_open:
       en: "%{names}. Not everything you don’t take there stays under “Earlier versions”, so FerrisPass asks separately."
       de: "%{names}. Dort bleibt nicht alles, was du nicht nimmst, unter „Frühere Versionen“. Deshalb fragt FerrisPass einzeln."
@@ -738,7 +742,7 @@ differences:
       de: Was du nicht nimmst, bleibt beim Eintrag unter „Frühere Versionen“.
     until_then:
       en: "%{saved} Until then you can change all of them."
-      de: "%{saved} Bis dahin kannst du alles ändern."
+      de: "%{saved} Bis dahin kannst du jede Antwort noch ändern."
     # With many entries, once the few secrets have their answers.
     rest:
       verb:
@@ -753,22 +757,22 @@ differences:
       passwords:
         one:
           en: The password is answered and stays as it is.
-          de: Das Passwort ist beantwortet und bleibt, wie es ist.
+          de: Beim Passwort hast du schon entschieden, und dabei bleibt es.
         other:
           en: The %{count} passwords are answered and stay as they are.
-          de: Die %{count} Passwörter sind beantwortet und bleiben, wie sie sind.
+          de: Bei den %{count} Passwörtern hast du schon entschieden, und dabei bleibt es.
       secrets:
         one:
           en: The secret is answered and stays as it is.
-          de: Das Geheimnis ist beantwortet und bleibt, wie es ist.
+          de: Beim Geheimnis hast du schon entschieden, und dabei bleibt es.
         other:
           en: The %{count} secrets are answered and stay as they are.
-          de: Die %{count} Geheimnisse sind beantwortet und bleiben, wie sie sind.
+          de: Bei den %{count} Geheimnissen hast du schon entschieden, und dabei bleibt es.
   # The page before the first question, from a hundred entries on.
   many:
     title:
       en: "%{count} entries are different"
-      de: "%{count} Einträge sind verschieden"
+      de: "%{count} Einträge unterscheiden sich"
     still_open:
       en: "%{count} entries are still open"
       de: "%{count} Einträge sind noch offen"

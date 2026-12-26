@@ -42,7 +42,7 @@ The script fails, and the release with it, for a license without a text or with 
 
 - "About FerrisPass" in the menu, with the main window open, hidden and closed.
 - VoiceOver: the title first, "Copied" once, "Opens the browser" with each row that does. In "Software by others" the name of the row with the arrow keys, and its number.
-- The name of the window in the menu "Window" after another language in the settings.
+- The name of the window in the menu "Window" on a Mac set to German.
 - Another text size in the settings while the window lies at the edge of a display.
 - Both ways to report, up to the page of GitHub, and "Source code".
 - A part of the GPL selected over several paragraphs, and copied.

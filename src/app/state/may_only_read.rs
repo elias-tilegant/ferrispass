@@ -93,7 +93,7 @@ impl AppState {
         }
         if matches!(was, Some(SyncFailure::NoAccess | SyncFailure::FileGone)) {
             // It failed all the same, and what comes of the look says how it is.
-            let failed = SyncStatus::Failed(SyncFailure::Other);
+            let failed = SyncStatus::Failed(SyncFailure::Other.into());
             self.route_sync_status_for_session(target, session, failed);
         }
         counts
@@ -243,7 +243,7 @@ impl AppState {
     /// Why the sync of a vault has failed, if it has.
     fn sync_failure_of(&self, target: &Path) -> Option<SyncFailure> {
         match self.sync_status_for(target) {
-            Some(SyncStatus::Failed(why)) => Some(*why),
+            Some(SyncStatus::Failed(failed)) => Some(failed.why),
             _ => None,
         }
     }
@@ -252,7 +252,7 @@ impl AppState {
         if self.sync_failure_of(target) == Some(SyncFailure::MayNotChange) {
             return;
         }
-        let failed = SyncStatus::Failed(SyncFailure::MayNotChange);
+        let failed = SyncStatus::Failed(SyncFailure::MayNotChange.into());
         self.apply_sync_status_for_session(target, session, failed, cx);
     }
 }

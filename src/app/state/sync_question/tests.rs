@@ -93,8 +93,8 @@ impl Bench {
         self.state.read_with(cx, |state, _| {
             match state.sync_status_for(&self.path(name)).expect("unlocked") {
                 // Without a bookmark it ends before it reaches anything.
-                SyncStatus::Failed(why) => {
-                    assert_eq!(*why, SyncFailure::Other);
+                SyncStatus::Failed(failed) => {
+                    assert_eq!(failed.why, SyncFailure::Other);
                     true
                 }
                 SyncStatus::Question { .. } | SyncStatus::Idle => false,

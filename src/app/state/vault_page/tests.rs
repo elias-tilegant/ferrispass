@@ -267,19 +267,31 @@ fn why_it_failed_lasts_as_long_as_the_failure(cx: &mut TestAppContext) {
             (status(500), SyncFailure::Other),
             (ICloudError::Missing.into(), SyncFailure::FileGone),
             (ICloudError::NotICloud.into(), SyncFailure::Other),
+            (
+                GraphError::VaultTooLarge.into(),
+                SyncFailure::CopyUnreadable,
+            ),
+            (
+                GraphError::Throttled { retry_after: None }.into(),
+                SyncFailure::Paused,
+            ),
         ];
         for (error, expected) in cases {
             let said = format!("{error:?}");
+            // The error itself is there only while nothing else names it.
+            let quote = (expected == SyncFailure::Other).then(|| error.to_quote());
             let failed = state.note_sync_failure(&path, error);
             state.apply_sync_status(&path, failed, cx);
             assert_eq!(stage(state), SyncStage::Failed(expected), "{said}");
+            let open = state.unlocked_vault(&path).expect("unlocked");
+            assert_eq!(open.sync.expect("it syncs").exactly, quote, "{said}");
         }
         // The next one that fails for a reason of its own does not inherit.
         let gone = state.note_sync_failure(&path, status(404));
         state.apply_sync_status(&path, gone, cx);
         state.apply_sync_status(&path, SyncStatus::Syncing, cx);
         assert_eq!(stage(state), SyncStage::Running);
-        state.apply_sync_status(&path, SyncStatus::Failed(SyncFailure::Other), cx);
+        state.apply_sync_status(&path, SyncStatus::Failed(SyncFailure::Other.into()), cx);
         assert_eq!(stage(state), SyncStage::Failed(SyncFailure::Other));
 
         // A sign-in that is over is no failure but something to do.
@@ -293,7 +305,7 @@ fn why_it_failed_lasts_as_long_as_the_failure(cx: &mut TestAppContext) {
         let offline = network(NetworkErrorKind::Connect);
         state.apply_sync_binding_restore(&path, session, Err(offline));
         let offline = SyncFailure::Offline;
-        assert!(matches!(state.sync_status, SyncStatus::Failed(why) if why == offline));
+        assert!(matches!(&state.sync_status, SyncStatus::Failed(it) if it.why == offline));
     });
 }
 
@@ -321,7 +333,7 @@ fn a_sync_that_waits_for_an_answer_is_a_decision(cx: &mut TestAppContext) {
         let vault = OpenVaultId(state.active_vault_session_id.expect("an open vault"));
         state.make_up(vault, MadeUp::new(vec![two_passwords()]));
         assert_eq!(stage(state), SyncStage::Conflict);
-        state.apply_sync_status(&path, SyncStatus::Failed(SyncFailure::Offline), cx);
+        state.apply_sync_status(&path, SyncStatus::Failed(SyncFailure::Offline.into()), cx);
         assert_eq!(stage(state), SyncStage::Failed(SyncFailure::Offline));
     });
 }
