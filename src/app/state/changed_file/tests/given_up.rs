@@ -496,7 +496,7 @@ fn what_the_file_has_is_not_open_after_the_lock(cx: &mut TestAppContext) {
         return;
     }
     for is_answered in [true, false] {
-        let app = window(cx);
+        let app = bench(cx);
         let drive = tempfile::tempdir().expect("a folder for the cloud");
         let file = app.open("work.kdbx", cx);
         let cloud = app.connect(&file, drive.path(), cx);
@@ -556,7 +556,7 @@ fn what_nobody_has_answered_is_open_after_the_lock(cx: &mut TestAppContext) {
         return;
     }
     for is_asked_about_the_file in [false, true] {
-        let app = window(cx);
+        let app = bench(cx);
         let drive = tempfile::tempdir().expect("a folder for the cloud");
         let file = app.open("work.kdbx", cx);
         let cloud = app.connect(&file, drive.path(), cx);
