@@ -205,6 +205,62 @@ fn a_sync_does_not_wait_for_a_save_that_failed(cx: &mut TestAppContext) {
     }
 }
 
+/// Somebody opens a folder right after the unlock, while the sign-in is still on its
+/// way. The file is saved before it is there, or after it.
+#[gpui::test]
+fn a_folder_opened_before_the_sign_in_sends_nothing(cx: &mut TestAppContext) {
+    at_home!("a_folder_opened_before_the_sign_in_sends_nothing");
+    for is_saved_first in [true, false] {
+        let all = All::new(2, cx);
+        let (reader, onedrive) = (&all.reader, &all.onedrive);
+        onedrive.may_write.set(true);
+        reader.lock(cx);
+        reader.act(cx, |state, _| state.open_file_for_test(&reader.vault));
+        reader.hurries.set(!is_saved_first);
+        reader.toggle("Folder 00", cx);
+        reader.act(cx, AppState::retry_sync_restore);
+        reader.hurries.set(false);
+        cx.run_until_parked();
+        reader.interval(cx);
+        assert_eq!(onedrive.done(), [Done::Looked], "{is_saved_first}");
+        assert!(reader.is_up_to_date(cx), "{is_saved_first}");
+        // It is on the disk as well, for the next unlock.
+        reader.lock(cx);
+        reader.unlock(cx);
+        reader.interval(cx);
+        assert_eq!(onedrive.done(), [Done::Looked], "{is_saved_first}");
+        end(reader);
+    }
+}
+
+/// A save can be done before the vault hears of it. Until then nobody says what is in
+/// the file, and so nobody notes it as sent.
+#[gpui::test]
+fn nobody_knows_the_file_while_a_save_runs(cx: &mut TestAppContext) {
+    at_home!("nobody_knows_the_file_while_a_save_runs");
+    let all = All::new(2, cx);
+    let reader = &all.reader;
+    let is_known = |state: &AppState| {
+        let vault = state.active_vault_session_id.unwrap();
+        let file = state.revision_of_the_file(&reader.vault, vault);
+        assert_eq!(file, state.revision_of_the_vault(&reader.vault, vault));
+        file.is_some()
+    };
+    reader.act(cx, |state, _| {
+        assert!(is_known(state));
+        let running = QueuedSave::new(state.active_vault_session_id.unwrap());
+        state.saves_in_flight.insert(reader.vault.clone(), running);
+        assert!(!is_known(state));
+        state.saves_in_flight.remove(&reader.vault);
+        assert!(is_known(state));
+    });
+    fill_disk(reader, true);
+    reader.add("Mine", cx);
+    assert!(!reader.state.read_with(cx, |state, _| is_known(state)));
+    fill_disk(reader, false);
+    end(reader);
+}
+
 /// Two people change one entry, and the later change wins. The other one is an
 /// earlier version of the entry then, and only this Mac has it.
 #[gpui::test]
@@ -320,7 +376,7 @@ impl Story {
 
     fn step(&mut self, cx: &mut TestAppContext) {
         let number = self.steps.len();
-        let what = self.dice.roll(17);
+        let what = self.dice.roll(18);
         let hurries = self.dice.roll(3) == 0;
         self.steps.push(format!("{what}, waits: {}", !hurries));
         let onedrive = self.all.onedrive.clone();
@@ -397,6 +453,18 @@ impl Story {
             13 => onedrive.may_write.set(!onedrive.may_write.get()),
             14 => reader.sync_now(cx),
             15 => reader.act(cx, AppState::save_async_local_only),
+            // Another unlock, and a folder before the sign-in is there. The test
+            // can only unlock with the first password.
+            16 => {
+                cx.run_until_parked();
+                let is_saved = |state: &AppState| state.unpersisted_vault_sessions.is_empty();
+                let is_saved = reader.state.read_with(cx, |state, _| is_saved(state));
+                if is_saved && self.passwords.len() == 1 {
+                    reader.lock(cx);
+                    reader.unlock(cx);
+                    reader.toggle("Folder 00", cx);
+                }
+            }
             _ => reader.interval(cx),
         }
         self.all.reader.hurries.set(false);
@@ -416,12 +484,10 @@ impl Story {
             reader.act(cx, AppState::apply_file_conflict);
         }
         let file = fs::read(&reader.vault).unwrap();
-        let bound = |state: &AppState| state.sync.as_ref().unwrap().config.clone();
-        let known = [
-            settings(reader),
-            reader.state.read_with(cx, |state, _| bound(state)),
-        ];
-        for known in known {
+        // Without a network nobody signs in after an unlock.
+        let bound = |state: &AppState| state.sync.as_ref().map(|sync| sync.config.clone());
+        let bound = reader.state.read_with(cx, |state, _| bound(state));
+        for known in bound.into_iter().chain([settings(reader)]) {
             let sent = known.uploaded_local_revision;
             let is_known = known.last_etag == self.all.onedrive.etag();
             if !is_known || sent != Some(local_revision(&file)) {
@@ -463,7 +529,9 @@ impl Story {
 #[gpui::test]
 fn what_the_settings_call_sent_is_there(cx: &mut TestAppContext) {
     at_home!("what_the_settings_call_sent_is_there");
-    for seed in 0..12 {
+    // In the last one a new password is in the file, and the vault has not heard of it
+    // when the sign-in comes back.
+    for seed in (0..12).chain([301]) {
         let mut story = Story::new(seed, cx);
         for _ in 0..30 {
             story.step(cx);

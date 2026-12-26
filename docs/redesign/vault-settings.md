@@ -55,6 +55,7 @@ Somebody can share a vault for reading only. After an upload that was refused fo
 - Whether there is something to send is held in one place, as for every other vault: `local_is_ahead_of_the_cloud` compares the file with the one that was sent last. `src/app/state/may_only_read.rs` only remembers that an upload was refused, until somebody causes the next one or the vault is locked.
 - After a merge the question is whether the merged vault has anything the file there does not (`has_something_new_for`). If somebody puts an older copy there, this Mac can be the last one with the newer entries, and keeps them. This is the same for every account.
 - Which folders are open is no change. It stays in the file, but sends nothing by itself.
+- One known case says too much. Another program that keeps no earlier versions changes an entry, and the disk of this Mac is full when that comes in. The next try takes the version from before, which is still in the vault here, for something of this Mac. With an account that may write this costs one upload. With one that may only read, the row says that changes stay on this Mac, although nobody has made any.
 - A look in the background that is refused is shown like a sync somebody asked for, and goes away with the next look that works. A file that is not there is shown at the second look in a row, because OneDrive says that for a moment while somebody replaces it.
 
 ## What the design has and this has not

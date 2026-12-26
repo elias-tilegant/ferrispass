@@ -116,6 +116,8 @@ impl AppState {
             // here and not where the answer came in: somebody may have ended
             // the sync since then, and its settings are to stay deleted.
             let _ = crate::sync::config::save(&config);
+            // A folder can have been opened, and saved, before it was there.
+            self.note_moved_folders(path, session.vault);
         }
         // Also for a parked vault, with which the window has nothing new to
         // show: the menu bar says whether it can be synced and what is wrong.

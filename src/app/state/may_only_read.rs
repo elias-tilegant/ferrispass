@@ -151,15 +151,28 @@ impl AppState {
         self.nothing_new_there(target, session, cx);
     }
 
-    /// The file on this Mac, if the vault is in it as it is open.
-    pub(super) fn revision_of_the_file(
+    /// The file this Mac has written last, if the vault is in it as it is open. While
+    /// a save runs nobody can say: the file can have the next state by then, or a new
+    /// password, and the vault hears of it at the end.
+    pub(super) fn revision_of_the_vault(
         &self,
         target: &Path,
         vault: VaultSessionId,
     ) -> Option<String> {
         let document = self.document_for_session(target, vault)?;
-        let revision = crate::sync::config::local_revision(&std::fs::read(target).ok()?);
-        (document.is_in_file() && document.is_the_file(&revision)).then_some(revision)
+        let is_known = document.is_in_file() && !self.saves_in_flight.contains_key(target);
+        is_known.then(|| document.own_revision()).flatten()
+    }
+
+    /// The same, if no other program has written the file since.
+    pub(super) fn revision_of_the_file(
+        &self,
+        target: &Path,
+        vault: VaultSessionId,
+    ) -> Option<String> {
+        let own = self.revision_of_the_vault(target, vault)?;
+        let now = crate::sync::config::local_revision(&std::fs::read(target).ok()?);
+        (now == own).then_some(own)
     }
 
     /// The sync has failed, and only `message` knows why. That takes the place of

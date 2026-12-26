@@ -162,18 +162,18 @@ impl AppState {
         is_sent.then_some(now.1)
     }
 
-    /// The vault was saved as `bytes`, as it was at `generation`. If that is what was
-    /// sent last but for the folders, it counts as sent. Otherwise the next interval
-    /// would send the whole file for that.
-    pub(super) fn note_moved_folders(
-        &mut self,
-        target: &Path,
-        vault: VaultSessionId,
-        generation: Option<u64>,
-        bytes: &[u8],
-    ) {
+    /// The file of the vault counts as sent if it is what was sent last but for the
+    /// folders. Otherwise the next interval would send the whole file for that. Asked
+    /// after a save, and once the sync is there, which can be later.
+    pub(super) fn note_moved_folders(&mut self, target: &Path, vault: VaultSessionId) {
+        let Some(document) = self.document_for_session(target, vault) else {
+            return;
+        };
+        let now = document.generation();
         let moved = self.only_folders_moved.get(&vault).cloned();
-        let Some((_, sent)) = moved.filter(|(moved, _)| Some(*moved) == generation) else {
+        let moved = moved.filter(|(moved, _)| *moved == now);
+        let here = self.revision_of_the_vault(target, vault);
+        let Some(((_, sent), here)) = moved.zip(here) else {
             return;
         };
         let Some(session) = self.sync_session_for(target) else {
@@ -183,7 +183,7 @@ impl AppState {
         self.with_sync_binding_mut_for_session(target, session, |binding| {
             let now = &mut binding.config.uploaded_local_revision;
             if now.as_ref() == Some(&sent) {
-                *now = Some(crate::sync::config::local_revision(bytes));
+                *now = Some(here);
                 updated = Some(binding.config.clone());
             }
         });
