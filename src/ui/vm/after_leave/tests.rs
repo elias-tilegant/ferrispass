@@ -81,7 +81,7 @@ fn opened_with(name: &str, database: Database, day: NaiveDate) -> (AppState, Ope
 
 fn show(state: &AppState, id: OpenVaultId) -> AfterLeaveVm {
     let abilities = Abilities {
-        open_in_sharepoint: true,
+        open_in_browser: true,
         change_team_password: true,
     };
     page(state, id, abilities, &now()).expect("a page")
@@ -154,6 +154,25 @@ fn without_a_day_it_asks_for_one() {
              master password, and so does every copy someone already has.",
         ]
     );
+}
+
+/// Whoever shares it out of their OneDrive finds no SharePoint to go to.
+#[test]
+fn the_steps_name_the_place_the_file_is_in() {
+    let (state, id) = opened("onedrive", some_entries());
+    let path = state.open_vault_path(id).expect("open").to_path_buf();
+    AppState::share_in_onedrive_for_test(&path);
+    let steps = steps(&show(&state, id));
+    assert_eq!(
+        [&steps[0], &steps[3]],
+        [
+            "1 Remove access. In OneDrive, stop sharing the file with this person. \
+             > Open in OneDrive",
+            "4 Version history in OneDrive. The older files there still open with the old \
+             master password, and so does every copy someone already has.",
+        ]
+    );
+    assert!(steps.iter().all(|step| !step.contains("SharePoint")));
 }
 
 #[test]

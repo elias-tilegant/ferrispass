@@ -86,7 +86,7 @@ The page is about one vault. With several shared ones the list of "Security" end
 
 The last day stays on this Mac, in the same file as the hidden notices. In the vault it would tell everybody that somebody leaves. No name is asked for.
 
-The password of the vault gets a check mark when `MasterKeyChanged` is after that day. Taking away access and the earlier versions in SharePoint never get one, because FerrisPass cannot see them.
+The password of the vault gets a check mark when `MasterKeyChanged` is after that day. Taking away access and the earlier versions in SharePoint or OneDrive never get one, because FerrisPass cannot see them. Both steps name the place the file is in.
 
 ## In the window
 

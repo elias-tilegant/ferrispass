@@ -23,7 +23,7 @@ use crate::domain::Strength;
 use crate::keepass::{
     EntryPast, HeldEntry, KnownStrength, PasswordStamp, PasswordToEstimate, SaveTrouble,
 };
-use crate::sync::config::{self as sync_config, SyncConfig, SyncProvider};
+use crate::sync::config::{self as sync_config, CloudPlace, SyncConfig, SyncProvider};
 use chrono::{NaiveDate, TimeZone, Utc};
 use gpui::{SharedString, Task};
 use keepass::db::EntryId;
@@ -88,7 +88,8 @@ enum Readers {
     Owner,
     /// It does, and when Microsoft was asked last, only the owner got to it.
     OnlyOwnerThen,
-    Others,
+    /// Whoever gets to the file there.
+    Others(CloudPlace),
 }
 
 impl Readers {
@@ -96,7 +97,7 @@ impl Readers {
         match (config.provider, config.only_mine) {
             (SyncProvider::ICloudDrive, _) => Self::Owner,
             (SyncProvider::SharePoint, true) => Self::OnlyOwnerThen,
-            (SyncProvider::SharePoint, false) => Self::Others,
+            (SyncProvider::SharePoint, false) => Self::Others(config.place()),
         }
     }
 }
@@ -136,7 +137,7 @@ pub struct HealthStamp {
 struct VaultStamp {
     id: OpenVaultId,
     generation: u64,
-    shared: bool,
+    shared: Option<CloudPlace>,
     file: Option<FileState>,
 }
 
@@ -381,7 +382,16 @@ impl AppState {
     /// `only_mine.rs`). A folder in iCloud Drive or a disk in the network can be
     /// shared as well, and FerrisPass does not hear of it.
     pub fn is_shared(&self, path: &Path) -> bool {
-        self.readers(path) == Readers::Others
+        self.shared_in(path).is_some()
+    }
+
+    /// The same, and where the others get to the file. If the settings of the sync
+    /// cannot be read, that is SharePoint, as for an address nobody knows.
+    pub fn shared_in(&self, path: &Path) -> Option<CloudPlace> {
+        match self.readers(path) {
+            Readers::Others(place) => Some(place),
+            Readers::Owner | Readers::OnlyOwnerThen => None,
+        }
     }
 
     /// Whether what one person decides may go into the vault. Not by an answer
@@ -390,7 +400,7 @@ impl AppState {
         match self.readers(path) {
             Readers::Owner => true,
             Readers::OnlyOwnerThen => self.knows_who_gets_to_it(path),
-            Readers::Others => false,
+            Readers::Others(_) => false,
         }
     }
 
@@ -420,7 +430,7 @@ impl AppState {
             match sync_config::load_unlocked(path) {
                 Ok(Some(config)) => Readers::of(&config),
                 Ok(None) => Readers::Owner,
-                Err(_) => Readers::Others,
+                Err(_) => Readers::Others(CloudPlace::SharePoint),
             }
         };
         read.readers.insert(path.to_path_buf(), (writes, readers));
@@ -502,7 +512,7 @@ impl AppState {
                 .map(|(id, path, document)| VaultStamp {
                     id: *id,
                     generation: document.generation(),
-                    shared: self.is_shared(path),
+                    shared: self.shared_in(path),
                     file: self.file_state(*id),
                 })
                 .collect(),

@@ -352,10 +352,13 @@ fn after_saving(shape: EntryShape, scene: Scene) -> Advice {
     }
 }
 
+/// Where the file of the vault is on these pages.
+const PLACE: &str = "SharePoint";
+
 fn leaving(samples: &super::Samples, shape: EntryShape, scene: Scene) -> Vec<AnyElement> {
     let all_new = scene == Scene::AllNew;
     let day = (scene != Scene::NoDay).then(last_day);
-    let open = quiet("open", tr!("after_leave.step.access.open")).leads_out();
+    let open = quiet("open", tr!("after_leave.step.access.open", place = PLACE)).leads_out();
     let row = |id: &'static str, number: usize, done: bool, title: SharedString, why| {
         let mark = if done {
             RowMark::Done
@@ -435,7 +438,7 @@ fn leaving(samples: &super::Samples, shape: EntryShape, scene: Scene) -> Vec<Any
             1,
             false,
             tr!("after_leave.step.access.title"),
-            tr!("after_leave.step.access.why"),
+            tr!("after_leave.step.access.why", place = PLACE),
         )
         .verb(open)
         .into_any_element(),
@@ -445,7 +448,7 @@ fn leaving(samples: &super::Samples, shape: EntryShape, scene: Scene) -> Vec<Any
             "versions",
             4,
             false,
-            tr!("after_leave.step.versions.title"),
+            tr!("after_leave.step.versions.title", place = PLACE),
             tr!("after_leave.step.versions.why"),
         )
         .into_any_element(),

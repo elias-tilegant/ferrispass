@@ -56,6 +56,11 @@ impl AppState {
         sync_config::save_unlocked(&config(path, SyncProvider::SharePoint)).expect("saved");
     }
 
+    /// The same for one that somebody has in their OneDrive.
+    pub(crate) fn share_in_onedrive_for_test(path: &Path) {
+        sync_config::save_unlocked(&in_onedrive(path)).expect("saved");
+    }
+
     /// The vault at `path` does not come from SharePoint any more.
     pub(crate) fn share_no_more_for_test(path: &Path) {
         sync_config::delete(path).expect("deleted");
@@ -136,6 +141,14 @@ fn config(path: &Path, provider: SyncProvider) -> SyncConfig {
         remote_bookmark: None,
         uploaded_local_revision: None,
         only_mine: false,
+    }
+}
+
+fn in_onedrive(path: &Path) -> SyncConfig {
+    let address = "https://nordhafen-my.sharepoint.com/personal/n_weiss/Documents/Team.kdbx";
+    SyncConfig {
+        remote_url: address.into(),
+        ..config(path, SyncProvider::SharePoint)
     }
 }
 
@@ -517,6 +530,30 @@ fn the_settings_on_disk_say_whether_a_vault_is_shared() {
     assert!(opened().is_shared(&path));
     std::fs::remove_file(&file).expect("removed");
     assert!(!opened().is_shared(&path));
+}
+
+/// Whoever shares a file out of their OneDrive may never have heard of SharePoint.
+#[test]
+fn it_is_known_where_others_get_to_the_file() {
+    let path = vault("shared-where");
+    let mut state = AppState::default();
+    open(&mut state, &path, &[]);
+    assert_eq!(state.shared_in(&path), None);
+    AppState::share_for_test(&path);
+    assert_eq!(state.shared_in(&path), Some(CloudPlace::SharePoint));
+    let before = state.health_stamp();
+    AppState::share_in_onedrive_for_test(&path);
+    assert_eq!(state.shared_in(&path), Some(CloudPlace::OneDrive));
+    assert!(state.health_stamp() != before, "the page says it");
+    // With the connection there, and of a vault nobody else gets to.
+    connect(&mut state, &path, SyncProvider::SharePoint);
+    assert_eq!(state.shared_in(&path), Some(CloudPlace::SharePoint));
+    let binding = state.sync.as_mut().expect("connected");
+    binding.config = in_onedrive(&path);
+    assert_eq!(state.shared_in(&path), Some(CloudPlace::OneDrive));
+    let binding = state.sync.as_mut().expect("connected");
+    binding.config.only_mine = true;
+    assert_eq!(state.shared_in(&path), None);
 }
 
 /// The window asks for the stamp with every change of the state. What it needs
