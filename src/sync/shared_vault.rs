@@ -75,7 +75,7 @@ impl From<&GraphError> for Stop {
         match error {
             GraphError::Network { .. } => Self::Offline,
             GraphError::Throttled { .. } => Self::Busy,
-            GraphError::Status { status: 403, .. } => Self::NoAccess,
+            error if error.is_no_permission() => Self::NoAccess,
             // The link is worded wrong for Microsoft, or leads nowhere.
             GraphError::Status {
                 status: 400 | 404 | 410,

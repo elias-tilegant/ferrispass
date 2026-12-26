@@ -64,9 +64,10 @@ fn an_answer_nobody_here_has_heard_of_is_new() {
 }
 
 /// As above, and it was deleted elsewhere. The deletion says which versions it
-/// knew. There are older ones among them, and this one is not.
+/// knew, and this one is not among them. The time of the last exchange does not
+/// make up for that.
 #[test]
-fn a_deletion_does_not_know_a_change_because_the_clock_was_ahead() {
+fn a_deletion_knows_a_change_only_if_it_names_it() {
     let (mut base, id) = vault();
     set(&mut base, id, 5, fields::NOTES, "a note");
     let (mut ours, mut gone) = (base.clone(), base);
@@ -74,14 +75,16 @@ fn a_deletion_does_not_know_a_change_because_the_clock_was_ahead() {
     delete_for_good(&mut gone, id, 120);
     let report = compare(&ours, &gone, &known(100));
     assert_eq!(report.questions().len(), 1);
-    // It knew that one, and the list of this side has more.
+    // The vault keeps no versions, and the note was changed before the deletion.
+    // So it names that note and not the one from before.
     let (mut base, id) = vault();
     base.meta.history_max_items = Some(0);
     set(&mut base, id, 50, fields::NOTES, "a note");
     let (ours, mut gone) = (base.clone(), base);
     set(&mut gone, id, 110, fields::NOTES, "another one");
     delete_for_good(&mut gone, id, 120);
-    assert_eq!(compare(&ours, &gone, &known(100)).questions(), []);
+    let report = compare(&ours, &gone, &known(100));
+    assert_eq!(report.questions().len(), 1);
 }
 
 /// It is in the trash there, moved by a clock that is far ahead. That move

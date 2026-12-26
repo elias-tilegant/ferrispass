@@ -12,6 +12,8 @@
 //! Both copies hold the same then, or it is in the trash and nothing is lost.
 //! They are counted, and each has a bound.
 
+use super::super::side_by_side;
+use super::super::waiting::hold_the_answers;
 use super::*;
 
 /// Whether nobody is asked, and it is not what was said.
@@ -28,10 +30,12 @@ enum Equal {
 /// The stories of the usual run.
 const USUAL: u64 = 160;
 /// How often each comes up in the usual run, and in the first 14,000 stories.
+/// The first two were 668 and 113 while a version that somebody took stood in
+/// the list where the answer is, if it is gone itself.
 const EQUAL: [(Equal, usize, usize); 3] = [
-    (Equal::TookEachOther, 10, 668),
-    (Equal::IsKept, 2, 113),
-    (Equal::IsInTheTrash, 1, 353),
+    (Equal::TookEachOther, 10, 675),
+    (Equal::IsKept, 2, 116),
+    (Equal::IsInTheTrash, 1, 352),
 ];
 static CASES: [Mutex<BTreeSet<u64>>; 3] = [const { Mutex::new(BTreeSet::new()) }; 3];
 /// How many answers have waited, how often one was looked at, and how often
@@ -322,6 +326,7 @@ fn setup(dice: &mut Dice) -> Setup {
         clocks: [Clocks::Right, Clocks::Near, Clocks::Near, Clocks::ADayAhead][dice.roll(4)],
         knows_together: dice.roll(2) == 0,
         has_a_cloud: true,
+        with_another_program: false,
         with_0_9_5: dice.roll(8) == 0,
         brings_back: false,
         invents: false,
@@ -546,6 +551,19 @@ fn tell(seed: u64, is_told: bool) {
         let [local, remote] = [HERE, cloud].map(|at| world.copies[at].db.clone());
         let sides = [&local, &remote];
         let report = compare(&local, &remote, &known);
+        let in_full = hold_the_answers(
+            sides,
+            &known,
+            side_by_side(&local, &remote, &known),
+            |sides, _, _| sides.map(Database::clone),
+        );
+        assert!(
+            report == in_full,
+            "the small copies say something else, {:?} and {:?}\n{}",
+            report.questions(),
+            in_full.questions(),
+            world.story()
+        );
         world.log.push(format!(
             "round {round} at {}: {:?} {:?}",
             world.now,

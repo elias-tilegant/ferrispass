@@ -183,6 +183,7 @@ fn some_notes() -> VaultNotes {
     VaultNotes {
         hidden: [("an-id".to_owned(), true)].into(),
         last_day: chrono::NaiveDate::from_ymd_opt(2026, 11, 30),
+        own_marks: ["another-id".to_owned()].into(),
     }
 }
 
@@ -1593,4 +1594,37 @@ fn no_word_about_a_vault_outlives_its_reason(cx: &mut TestAppContext) {
         state.request_password(app.path("Work"), cx);
     });
     assert!(!says(cx), "it is on the screen");
+}
+
+/// Another vault stays open, so nothing is locked. All the same nothing of what was
+/// known about the sync of the one that goes is left.
+#[gpui::test]
+fn nothing_about_its_sync_stays_in_memory(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "nothing_about_its_sync_stays_in_memory") {
+        return;
+    }
+    let app = bench(&["one", "two"], cx);
+    for name in ["one", "two"] {
+        app.open(name, cx);
+        app.state.update(cx, |state, _| {
+            let path = app.path(name);
+            let session = state.sync_session_for(&path).expect("open");
+            let moved = (0, String::new());
+            state.may_only_read.insert(path.clone(), session);
+            let known = (session, only_mine::Access::SeenShared);
+            state.who_gets_to_it.insert(path.clone(), known);
+            state.gone_once.insert(path, session);
+            state.only_folders_moved.insert(session.vault, moved);
+        });
+    }
+    assert_eq!(app.remove("one", cx), Ok(()));
+    app.state.read_with(cx, |state, _| {
+        let two = app.path("two");
+        assert_eq!(state.may_only_read.keys().collect::<Vec<_>>(), [&two]);
+        assert_eq!(state.who_gets_to_it.keys().collect::<Vec<_>>(), [&two]);
+        assert_eq!(state.gone_once.keys().collect::<Vec<_>>(), [&two]);
+        let open = state.vault_session_id_for(&two).expect("open");
+        let moved: Vec<_> = state.only_folders_moved.keys().collect();
+        assert_eq!(moved, [&open]);
+    });
 }

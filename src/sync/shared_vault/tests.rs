@@ -82,6 +82,12 @@ fn what_microsoft_refuses_becomes_a_stop() {
         let _server = fake::serve(move |_| (status, error.into()));
         assert_eq!(look(&link(), &token()).unwrap_err(), stop, "{status}");
     }
+    // Refused, but not for the permission, or Microsoft does not say so.
+    for code in ["notAllowed", ""] {
+        let error = format!(r#"{{"error": {{"code": "{code}", "message": "no"}}}}"#);
+        let _server = fake::serve(move |_| (403, error.clone()));
+        assert_eq!(look(&link(), &token()).unwrap_err(), Stop::Other, "{code}");
+    }
 }
 
 #[test]

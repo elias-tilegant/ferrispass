@@ -26,11 +26,14 @@ use crate::{
     domain::{CustomField, VaultEntry, VaultGroup},
     keepass::{
         DecodedDatabase, EntryDraft, KeePassRepository, VaultDocument,
+        merge::has_something_new_for,
         repository::{open_error_text, parse_database_bytes},
     },
 };
 
 mod sync_plan;
+#[cfg(all(test, target_os = "macos"))]
+mod sync_tests;
 
 const SCHEMA: &str = "ferrispass-cli/v1";
 
@@ -1032,6 +1035,7 @@ fn execute_sync(
         .read_current_bytes()
         .map_err(|e| CliError::new("local_revision_changed", 5, e.to_string()))?
         .bytes;
+    let looked = keepass::db::Times::now();
     let (remote_bytes, remote_etag) =
         crate::sync::service::download_remote(&config, &token).map_err(sync_error)?;
     // Through the key the open vault already holds, not the password: that
@@ -1039,10 +1043,14 @@ fn execute_sync(
     // as soon as the vault is open rather than kept for the whole command.
     let remote = parse_database_bytes(&remote_bytes, document.database_key())
         .map_err(|e| does_not_open("remote_unlock_failed", &e))?;
-    let report = crate::keepass::merge::diff(document.database(), &remote);
+    let known = document.known_since(
+        config.uploaded_local_revision.as_deref(),
+        config.last_exchange.time(),
+        &config.last_exchange.in_question,
+    );
+    let report = crate::keepass::merge::compare(document.database(), &remote, &known);
     let plan = sync_plan::Plan::of(&report, args.ask_all);
     let plan_token = sync_plan_token(&local_bytes, &remote_etag, &report, args.ask_all);
-    let needs_upload = report.has_local_contribution();
     let remote_changes = report.remote_only.len()
         + report
             .auto_resolved
@@ -1051,11 +1059,16 @@ fn execute_sync(
             .count();
     if !args.commit {
         let undecided = plan.is_undecided();
+        let would_upload = plan.has_questions() || {
+            let answers = crate::keepass::merge::Answers::default();
+            crate::keepass::merge::apply(document.database(), &remote, &answers, &report)
+                .is_ok_and(|merged| has_something_new_for(&merged, &remote))
+        };
         return Ok(json!({
             "status":if undecided {"conflict"} else {"ready"},
             "committed":false,
             "plan_token":plan_token,
-            "would_upload":needs_upload || plan.has_questions(),
+            "would_upload":would_upload,
             "remote_changes":remote_changes,
             "conflicts":plan.conflicts(),
             "group_conflicts":plan.group_conflicts(),
@@ -1086,6 +1099,9 @@ fn execute_sync(
     // over two in-memory databases, next to nothing beside the KDF this
     // command has already paid for.
     let needs_local_save = &merged != document.database();
+    // For the same reason. The report knows nothing of a change here that has
+    // lost by its time: it is an earlier version now, and nobody else has it.
+    let resolved_upload = plan.has_questions() || has_something_new_for(&merged, &remote);
     let upload_bytes = if needs_local_save {
         let receipt = document
             .save_payload_for_database(merged.clone())
@@ -1104,8 +1120,12 @@ fn execute_sync(
     // upload for no reason. It is recorded whether or not we upload: after a
     // pure pull the merged file is the new baseline, and after an upload it
     // is what we sent.
-    config.uploaded_local_revision = Some(crate::sync::config::local_revision(&upload_bytes));
-    let resolved_upload = needs_upload || plan.has_questions();
+    let file = crate::sync::config::local_revision(&upload_bytes);
+    // Both have been the same since this command began to look, or since the
+    // vault was as it went out.
+    let at = document.time_of_file(&file).map(|at| at.min(looked));
+    config.last_exchange = crate::sync::config::LastExchange::at(at);
+    config.uploaded_local_revision = Some(file);
     // Nothing left to send to a relationship that has ended. Asked here so a
     // binding the user disconnected while the merge ran costs no transfer,
     // and asked again below, because only the second answer is adjacent to

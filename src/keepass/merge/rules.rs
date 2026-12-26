@@ -912,32 +912,38 @@ fn a_folder_was_kept(is_marked: bool) {
 }
 
 /// It was deleted together with its folder. Before that a program that does
-/// not date a move has put it somewhere else here.
+/// not date a move has put it somewhere else here. It can have been without
+/// that time from the start.
 #[test]
 fn an_entry_taken_out_of_a_deleted_folder_is_asked_about() {
-    let (mut base, id) = vault();
-    let (bin, work) = (trash(&base), folder(&base, "Work"));
-    base.group_mut(work).expect("it").move_to(bin).expect("it");
-    let mut gone = base.clone();
-    delete_for_good(&mut gone, id, 8);
-    let record = deleted::Record::of_folder(&gone.group(work).expect("it"), at(8));
-    gone.group_mut(work).expect("it").remove();
-    gone.deleted_objects.insert(work.uuid(), Some(at(8)));
-    deleted::note(&mut gone, [(work.uuid(), record)]);
-    // Here the folder has not gone yet: nothing to ask.
-    let mut ours = base.clone();
-    let root = ours.root().id();
-    ours.group_mut(work).expect("it").move_to(root).expect("it");
-    let about_it = |question: &Question| question.thing == Thing::Entry(id.uuid());
-    assert!(!diff(&ours, &gone).questions().iter().any(about_it));
-    // Or it was kept there afterwards, for something else that is in it.
-    let mut kept = gone.clone();
-    kept.deleted_objects.remove(&work.uuid());
-    assert!(!diff(&ours, &kept).questions().iter().any(about_it));
+    for has_a_time in [true, false] {
+        let (mut base, id) = vault();
+        if !has_a_time {
+            base.entry_mut(id).expect("it").times.location_changed = None;
+        }
+        let (bin, work) = (trash(&base), folder(&base, "Work"));
+        base.group_mut(work).expect("it").move_to(bin).expect("it");
+        let mut gone = base.clone();
+        delete_for_good(&mut gone, id, 8);
+        let record = deleted::Record::of_folder(&gone.group(work).expect("it"), at(8));
+        gone.group_mut(work).expect("it").remove();
+        gone.deleted_objects.insert(work.uuid(), Some(at(8)));
+        deleted::note(&mut gone, [(work.uuid(), record)]);
+        // Here the folder has not gone yet: nothing to ask.
+        let mut ours = base.clone();
+        let root = ours.root().id();
+        ours.group_mut(work).expect("it").move_to(root).expect("it");
+        let about_it = |question: &Question| question.thing == Thing::Entry(id.uuid());
+        assert!(!diff(&ours, &gone).questions().iter().any(about_it));
+        // Or it was kept there afterwards, for something else that is in it.
+        let mut kept = gone.clone();
+        kept.deleted_objects.remove(&work.uuid());
+        assert!(!diff(&ours, &kept).questions().iter().any(about_it));
 
-    let mut ours = base;
-    ours.entry_mut(id).expect("it").move_to(root).expect("it");
-    assert!(asked(&ours, &gone, &Known::default()).deleted.is_some());
+        let mut ours = base;
+        ours.entry_mut(id).expect("it").move_to(root).expect("it");
+        assert!(asked(&ours, &gone, &Known::default()).deleted.is_some());
+    }
 }
 
 /// Somebody has put it into another folder, and somebody else has deleted it
@@ -1401,11 +1407,15 @@ fn a_changed_entry_is_not_deleted_without_a_word() {
             entries: 1,
         })
     );
-    // The window up to 0.9 cannot ask that. It keeps the entry.
+    // The window up to 0.9 cannot ask that. It keeps the entry, and does not
+    // say that somebody has decided so.
     let report = diff(&ours, &base);
     assert!(!report.needs_a_decision());
     let merged = apply_picks(&ours, &base, &Resolutions::default(), &report);
-    assert_eq!(value(&merged.expect("it"), id, fields::PASSWORD), "new");
+    let merged = merged.expect("the merge");
+    assert_eq!(value(&merged, id, fields::PASSWORD), "new");
+    let entry = merged.entry(id).expect("the entry");
+    assert_eq!(entry.custom_data.keys().count(), 0);
 
     for (here, there, keep, delete) in [
         (&ours, &base, Side::Local, Side::Remote),
@@ -1538,9 +1548,13 @@ fn a_deletion_that_says_nothing_goes_by_the_last_exchange() {
     assert!(asked(&ours, &base, &known(2)).deleted.is_some());
     assert_eq!(compare(&ours, &base, &known(6)).questions(), []);
     assert_eq!(diff(&ours, &base).questions(), []);
-    // Changed after it was deleted: no need to know anything else.
+    // Changed after it was deleted: no need to know anything else. The two can
+    // have been the same since, and then the file of the program that has
+    // deleted it has replaced one of them.
     set(&mut ours, id, 9, fields::PASSWORD, "newer");
-    assert!(asked(&ours, &base, &Known::default()).deleted.is_some());
+    for known in [Known::default(), known(10)] {
+        assert!(asked(&ours, &base, &known).deleted.is_some());
+    }
 }
 
 /// Only the latest ones stay. One that comes back through a copy an older

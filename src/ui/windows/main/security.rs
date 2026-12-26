@@ -474,7 +474,7 @@ impl MainView {
             // are a window of their own beside it.
             LeavingAction::ChangeTeamPassword => settings::open(Some(Place::Vault(path)), cx),
             // Not offered while the address of the file is not known.
-            LeavingAction::OpenInSharePoint => {}
+            LeavingAction::OpenInBrowser => {}
         }
     }
 }

@@ -548,13 +548,14 @@ impl Search<'_> {
                     place: !self.is_place_known(records, seconds(changed), moved, above, knew),
                 }
             }
-            // Another program has deleted it and has not said what it knew. No
-            // time proves nothing, and neither does a deletion of a day nobody
-            // believes.
+            // Another program has deleted it and has not said what it knew.
+            // Nothing that is later than that, also if the two were the same
+            // since: its file can have taken the place of theirs. No time proves
+            // nothing, and neither does a deletion of a day nobody believes.
             None => News {
-                version: changed.is_none_or(|time| match self.was_so_before(time) {
-                    Some(was_before) => time > at || !was_before,
-                    None => time > at || is_future_dated(at),
+                version: changed.is_none_or(|time| {
+                    let was_before = self.was_so_before(time);
+                    time > at || !was_before.unwrap_or(!is_future_dated(at))
                 }),
                 place: self.is_since(moved),
             },
@@ -606,26 +607,22 @@ impl Search<'_> {
         let Some(changed) = told(entry.times.last_modification) else {
             return false;
         };
-        // This copy was the other one then. The limit of the vault can have
-        // taken it away since, with all that were older.
-        let was_the_other = self.on == Side::Remote
-            && self.was_so_before(changed) == Some(true)
-            && !records.name_an_older_one(changed);
-        if was_the_other || records.knew(changed) {
+        if records.knew(changed) {
             return true;
         }
         let earlier = history::oldest_first(entry);
-        let time = |version: &EntryRef<'_>| told(version.times.last_modification);
-        let knew = |version| time(version).is_some_and(|time| records.knew(time));
+        let knew = |version: &EntryRef<'_>| {
+            let time = told(version.times.last_modification);
+            time.is_some_and(|time| records.knew(time))
+        };
         let Some(last) = earlier.iter().rposition(knew) else {
             return false;
         };
         let holds_now = parts(entry, contents);
-        let mut since = earlier.iter().enumerate().filter(|(at, version)| {
-            // By a clock that was ahead then, one that was made later can stand
-            // before it.
-            *at >= last || !knew(version) && !records.can_have_dropped(time(version))
-        });
+        // By a clock that was ahead then, one that was made later can stand
+        // before it.
+        let earlier = earlier.iter().enumerate();
+        let mut since = earlier.filter(|(at, version)| *at >= last || !knew(version));
         since.all(|(_, version)| parts(version, contents) == holds_now)
     }
 
@@ -655,15 +652,7 @@ impl Search<'_> {
                     None => false,
                 }
         });
-        // The other copy can have got it since the last exchange from a device
-        // that was offline until then. What came after the last place the
-        // deletion knew was not known.
-        let last = records.every.iter().map(|record| record.moved).max();
-        let is_before = |at| {
-            let can_be_known = self.on == Side::Remote || Some(time) <= last;
-            can_be_known && self.was_so_before(at) == Some(true)
-        };
-        !is_out && moved.is_none_or(|at| knew(time) || is_before(at))
+        !is_out && (moved.is_none() || knew(time))
     }
 
     /// Whether the folder an entry was in when it was deleted is deleted too, or
@@ -717,25 +706,6 @@ impl<'r> Records<'r> {
     fn knew(&self, version: NaiveDateTime) -> bool {
         let version = seconds(Some(version));
         self.every.iter().any(|record| record.knew(version))
-    }
-
-    /// Whether the limit of the vault can have taken this version away there
-    /// before the deletion: it is older than all that were left. Those of a
-    /// clock that was ahead do not say that.
-    fn can_have_dropped(&self, version: Option<NaiveDateTime>) -> bool {
-        let knew = |record: &'r Record| {
-            let knew = record.knew.iter();
-            knew.filter(|time| !record.is_ahead(**time))
-        };
-        let mut knew = self.every.iter().flat_map(|record| knew(record)).peekable();
-        let version = version.map(|version| seconds(Some(version)));
-        knew.peek().is_some() && version.is_some_and(|version| knew.all(|knew| version < *knew))
-    }
-
-    fn name_an_older_one(&self, than: NaiveDateTime) -> bool {
-        let than = seconds(Some(than));
-        let mut knew = self.every.iter().flat_map(|record| &record.knew);
-        knew.any(|time| *time < than)
     }
 
     /// Somebody has kept it here in spite of a deletion, and somebody else has

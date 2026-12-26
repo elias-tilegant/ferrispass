@@ -845,6 +845,9 @@ fn a_new_sign_in_is_good_for_every_vault_of_the_account(cx: &mut TestAppContext)
             let token = r#"{"access_token": "a", "refresh_token": "new", "expires_in": 3600}"#;
             return (200, token.into());
         }
+        if address.ends_with("/me/drive") {
+            return (404, String::new());
+        }
         let file = address.split("/items/").nth(1).expect("a file");
         let file = file.trim_end_matches("/content").to_owned();
         log.borrow_mut().push(file.clone());
@@ -865,6 +868,7 @@ fn a_new_sign_in_is_good_for_every_vault_of_the_account(cx: &mut TestAppContext)
             // Nothing is new, here or there.
             last_etag: "same".into(),
             uploaded_local_revision: Some(AppState::make_file_for_test(&vault(name))),
+            last_exchange: Default::default(),
             remote_bookmark: None,
             ..sign_in(vault(name))
         };
@@ -1253,6 +1257,7 @@ impl Synced {
             item_id: "file".into(),
             last_etag: "same".into(),
             uploaded_local_revision: Some(config::local_revision(&bytes)),
+            last_exchange: Default::default(),
             remote_bookmark: None,
             ..sign_in(vault)
         };

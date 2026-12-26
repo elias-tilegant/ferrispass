@@ -5,7 +5,7 @@ use super::on_screen::TheKeys;
 use super::*;
 use crate::app::actions::{DeleteEntry, EditEntry};
 use crate::ui::vm::main::{Naming, Zone};
-use gpui::MouseButton;
+use gpui::{ClipboardItem, MouseButton};
 
 const MIDDLE: usize = Zone::Middle as usize;
 
@@ -307,6 +307,43 @@ fn the_keys_of_a_text_field_mean_the_name(cx: &mut TestAppContext) {
     app.keys(cx, "cmd-backspace");
     assert_eq!(app.written(cx), "", "to the beginning of the line");
     assert!(app.naming(cx).is_some());
+}
+
+/// With nothing to take back in the field the key still is the field's, and
+/// brings no deleted entry back.
+#[gpui::test]
+fn a_key_with_nothing_to_do_in_a_name_does_nothing(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    let mail = app.pick(cx, "Mailbox");
+    app.keys(cx, "cmd-backspace cmd-shift-n");
+    assert_eq!(app.in_trash(cx, &mail), Some(true));
+    assert!(app.name_has_the_keys(cx));
+    for key in ["cmd-c", "cmd-x", "cmd-z", "cmd-shift-z"] {
+        app.keys(cx, key);
+        assert_eq!(app.in_trash(cx, &mail), Some(true), "{key}");
+        assert!(app.copied().is_none(), "{key}");
+        assert!(app.name_has_the_keys(cx), "{key}");
+    }
+}
+
+/// Whatever a name comes out of, such as a table, it is one line, for a folder
+/// and for a search.
+#[gpui::test]
+fn what_is_pasted_is_one_line(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    let paste = |cx: &mut TestAppContext, text: &str| {
+        cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+        app.keys(cx, "cmd-v");
+    };
+    app.keys(cx, "cmd-shift-n");
+    paste(cx, "Team\r\nBeratung\r\n");
+    assert_eq!(app.written(cx), "Team Beratung");
+    app.keys(cx, "escape cmd-f");
+    paste(cx, "nora\tbank\r\n");
+    let searched = app
+        .view
+        .read_with(cx, |view, _| view.vm.query().to_string());
+    assert_eq!(searched, "nora bank");
 }
 
 /// The sidebar is where a folder gets its name, so it comes when it is

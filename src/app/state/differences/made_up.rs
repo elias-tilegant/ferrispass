@@ -33,6 +33,11 @@ impl MadeUp {
 const LATER: u64 = u64::MAX;
 
 impl AppState {
+    /// Whether anything is known of a question that nothing shows now.
+    pub(crate) fn is_a_question_still_known(&self) -> bool {
+        !self.decisions.still_known.is_empty()
+    }
+
     /// This is what there is to decide about `vault` now, with a stamp of its
     /// own. Without a question nobody asks any more.
     pub(crate) fn make_up(&mut self, vault: OpenVaultId, all: MadeUp) {
@@ -133,6 +138,6 @@ impl AppState {
 
     /// The file has all answers now.
     pub(crate) fn made_up_is_saved(&mut self, vault: OpenVaultId) {
-        assert!(self.decisions.is_in_the_file(vault.0, LATER));
+        assert!(self.decisions.is_in_the_file(vault.0, LATER).is_some());
     }
 }

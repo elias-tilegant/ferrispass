@@ -25,10 +25,10 @@ use gpui::{
 use gpui_component::FocusableExt as _;
 use gpui_component::input::{Input, InputState};
 
-use super::super::AccessibilityId;
 use super::super::button::{ClickHandler, PRESSED_OPACITY};
 use super::super::copy_thread::{CopyThread, ThreadState};
 use super::super::keycap::{keys_text, parse_keys};
+use super::super::{AccessibilityId, InputKeys as _, OneLine};
 use super::control::{
     Press, QuietVerb, Tool, Underlay, VerbSize, VerbTone, inside_ring, keep_press, outside_ring,
 };
@@ -127,6 +127,7 @@ impl RenderOnce for SearchCapsule {
         keep_press(div(), focus.clone())
             .cursor_text()
             .debug_selector(|| "fp-search-capsule".into())
+            .keys_of_one_line(&self.state, OneLine::Words)
             .relative()
             .flex()
             .flex_1()

@@ -24,7 +24,7 @@ use std::{
 use thiserror::Error;
 
 use crate::sync::auth::{self, AccessToken, AuthError};
-use crate::sync::config::{self, ConfigError, SyncConfig, SyncProvider};
+use crate::sync::config::{self, ConfigError, LastExchange, SyncConfig, SyncProvider};
 use crate::sync::graph::new_file::{self, NotMade};
 use crate::sync::graph::{self, DriveItem, DriveItemHit, GraphError, UploadOutcome, User};
 use crate::sync::icloud::{self, ICloudError};
@@ -195,10 +195,12 @@ pub enum UploadAfterSave {
 /// Result of the on-startup `refresh_check`: lets the AppState decide
 /// whether to nudge the user with "remote has new changes".
 pub enum RefreshCheck {
-    Same,
+    Same {
+        is_shared: bool,
+    },
     RemoteAhead {
         remote_etag: String,
-        item: DriveItem,
+        is_shared: bool,
     },
 }
 
@@ -243,6 +245,7 @@ pub fn prepare_connect_picked(
     local_path: &Path,
 ) -> Result<ConnectResult, ServiceError> {
     let user = graph::me(&token)?;
+    let looked = keepass::db::Times::now();
     let (remote_bytes, etag_from_download) =
         download_versioned(&hit.drive_id, &hit.item_id, &token)?;
 
@@ -263,6 +266,8 @@ pub fn prepare_connect_picked(
         // The download is what the local file is about to become, so the two
         // start out identical.
         uploaded_local_revision: Some(crate::sync::config::local_revision(&remote_bytes)),
+        last_exchange: LastExchange::at(Some(looked)),
+        only_mine: false,
     };
     Ok(ConnectResult {
         config: cfg,
@@ -278,13 +283,15 @@ pub fn prepare_icloud_connect(
     local_path: &Path,
 ) -> Result<ConnectResult, ServiceError> {
     let bookmark = icloud::create_bookmark(remote_path)?;
+    let looked = keepass::db::Times::now();
     let remote = icloud::read(&bookmark)?;
-    let config = SyncConfig::new_icloud(
+    let mut config = SyncConfig::new_icloud(
         local_path.to_path_buf(),
         remote.path,
         remote.refreshed_bookmark,
         remote.revision,
     );
+    config.last_exchange = LastExchange::at(Some(looked));
     Ok(ConnectResult {
         config,
         access_token: AccessToken::provider_placeholder(),
@@ -497,6 +504,8 @@ pub fn copy_to_onedrive(
         tenant: None,
         remote_bookmark: None,
         uploaded_local_revision: Some(config::local_revision(local_bytes)),
+        last_exchange: LastExchange::default(),
+        only_mine: false,
     };
     let mut found = None;
     let tied = super::lock::held(super::lock::INTERACTIVE, || {
@@ -1006,6 +1015,27 @@ impl ServiceError {
     }
 }
 
+/// The same as [`upload_after_save`] for a file that holds nothing the copy does
+/// not have.
+pub fn only_fetch(
+    config: &SyncConfig,
+    token: &AccessToken,
+) -> Result<UploadAfterSave, ServiceError> {
+    match refresh_check(config, token)? {
+        RefreshCheck::Same { .. } => Ok(UploadAfterSave::Synced {
+            new_etag: config.last_etag.clone(),
+            item: None,
+        }),
+        RefreshCheck::RemoteAhead { .. } => {
+            let (remote_bytes, remote_etag) = download_remote(config, token)?;
+            Ok(UploadAfterSave::Conflict {
+                remote_bytes,
+                remote_etag,
+            })
+        }
+    }
+}
+
 pub fn refresh_check(
     config: &SyncConfig,
     token: &AccessToken,
@@ -1022,27 +1052,20 @@ pub fn refresh_check(
         return if remote.revision != config.last_etag {
             Ok(RefreshCheck::RemoteAhead {
                 remote_etag: remote.revision,
-                item: DriveItem {
-                    id: String::new(),
-                    name: remote
-                        .path
-                        .file_name()
-                        .map_or_else(String::new, |name| name.to_string_lossy().into_owned()),
-                    etag: String::new(),
-                    last_modified: String::new(),
-                },
+                is_shared: false,
             })
         } else {
-            Ok(RefreshCheck::Same)
+            Ok(RefreshCheck::Same { is_shared: false })
         };
     }
     let item = graph::get_item_metadata(&config.drive_id, &config.item_id, token)?;
+    let is_shared = item.is_shared;
     if item.etag == config.last_etag {
-        Ok(RefreshCheck::Same)
+        Ok(RefreshCheck::Same { is_shared })
     } else {
         Ok(RefreshCheck::RemoteAhead {
-            remote_etag: item.etag.clone(),
-            item,
+            remote_etag: item.etag,
+            is_shared,
         })
     }
 }

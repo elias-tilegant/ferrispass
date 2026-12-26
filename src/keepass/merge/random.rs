@@ -41,6 +41,7 @@ use super::*;
 use crate::keepass::document::{EntryDraft, apply_draft_to_entry, group_is_within};
 use crate::keepass::history;
 
+mod elsewhere;
 mod waiting;
 
 /// Numbers that look random and are the same in every run.
@@ -134,7 +135,8 @@ enum Rare {
     /// its place would have kept it, or somebody would have been asked.
     LostBy095,
     /// 0.9.5 has settled this entry in another way than these rules would have,
-    /// or without them somebody would have been asked.
+    /// or without them somebody would have been asked. Told once more with
+    /// these rules in its place, nothing in the story is out of order.
     SettledBy095,
     /// What wins without a question gets a new time if the other side has a
     /// later one. Then nothing says any more that it is the same version. So
@@ -184,34 +186,53 @@ enum Rare {
     /// that was here, and the vault keeps two at most. Nothing tells it from a
     /// real one. Without it somebody would have been asked.
     LostByInvented,
+    /// Another program has put a file there since the last exchange that has
+    /// never heard of it. By the time of that exchange more seems to be known
+    /// than is: a secret is gone, if the vault keeps two versions at most, or
+    /// an entry somebody has taken out of the trash. Without that time somebody
+    /// is asked, or it stays. Only in the stories with such a program.
+    ByAnotherFile,
 }
 
 /// How often each of them comes up in the usual run, and in the first 14,000
 /// cases. A seed tells the same story every time, so these are counted and not
 /// guessed. More than that is a failure, and in the usual run none at all as well.
-const RARE_ONES: [(Rare, u64, u64); 22] = [
-    (Rare::WrongClock, 1, 38),
-    (Rare::AskedByWrongClock, 4, 151),
+const RARE_ONES: [(Rare, u64, u64); 23] = [
+    // 38 while a version that somebody took stood in the list where the answer
+    // is, if it is gone itself. Without that 1172, 2317 and 11212 have come, and
+    // 12189 and 12585 have gone. 11798 has come because the last version in
+    // common may be gone here as well, and 7859 with the cover, which goes with
+    // its value since then.
+    (Rare::WrongClock, 1, 41),
+    // 154 before, all others by the first of these reasons. In return it was 16
+    // for `LostInOneSecond` and 507 for `NewTime`.
+    (Rare::AskedByWrongClock, 4, 167),
     (Rare::LostByAThird, 1, 2),
-    (Rare::LostInOneSecond, 1, 17),
+    (Rare::LostInOneSecond, 1, 14),
     (Rare::LostWith095, 1, 28),
-    (Rare::LostBy095, 1, 14),
-    (Rare::SettledBy095, 1, 68),
-    (Rare::NewTime, 15, 417),
-    (Rare::BroughtBack, 1, 48),
-    (Rare::OneSecond, 1, 98),
-    (Rare::InBetween, 1, 59),
-    (Rare::AskedAgain, 1, 2),
-    (Rare::AskedAsItSaid, 2, 245),
-    (Rare::SixthAnswer, 1, 14),
-    (Rare::AskedLater, 14, 446),
-    (Rare::NeverAtRest, 1, 36),
-    (Rare::NotTheSame, 1, 10),
-    (Rare::NoteByTime, 26, 1522),
-    (Rare::InTheTrash, 22, 1046),
-    (Rare::PushedOut, 1, 18),
+    (Rare::LostBy095, 1, 13),
+    // 68 as long as all copies stayed in memory. Every third story reads them
+    // from files, which leave empty fields out, and next to its own file 0.9.5
+    // gives an entry a new time that nobody has changed. By that 1494, 1566,
+    // 2187, 4341, 7794, 10017 and 10062 have come, and 1530, 2736 and 8067 have
+    // gone. `run` tells each of the 72 once more without 0.9.5.
+    (Rare::SettledBy095, 1, 72),
+    (Rare::NewTime, 15, 477),
+    (Rare::BroughtBack, 1, 50),
+    (Rare::OneSecond, 1, 100),
+    (Rare::InBetween, 1, 62),
+    (Rare::AskedAgain, 1, 3),
+    (Rare::AskedAsItSaid, 2, 256),
+    (Rare::SixthAnswer, 1, 12),
+    (Rare::AskedLater, 14, 430),
+    (Rare::NeverAtRest, 1, 35),
+    (Rare::NotTheSame, 1, 11),
+    (Rare::NoteByTime, 26, 1535),
+    (Rare::InTheTrash, 22, 1038),
+    (Rare::PushedOut, 1, 14),
     (Rare::Invented, 1, 24),
     (Rare::LostByInvented, 1, 9),
+    (Rare::ByAnotherFile, 0, 0),
 ];
 
 /// Cases that ask once more than they have to, with a clock a day ahead, and
@@ -220,9 +241,11 @@ const NOT_UNDERSTOOD: [u64; 2] = [7733, 13218];
 
 /// Part of the usual run next to the first 300. Each kind that does not come up
 /// there has a story here, so that its reason is shown every time. Without the
-/// rule about a deletion that knows of another folder 3056 fails.
-const ALSO: [u64; 11] = [
-    415, 427, 659, 765, 1265, 1277, 1600, 3056, 3341, 8125, 10308,
+/// rule about a deletion that knows of another folder 3056 fails. 3092 shows
+/// that an answer about a version with something else in it is none about this
+/// one, and 4852 what stays when the earlier versions stand in another order.
+const ALSO: [u64; 13] = [
+    415, 427, 659, 765, 1265, 1277, 1600, 3056, 3092, 3341, 4852, 8125, 10308,
 ];
 
 const PIN: &str = "PIN";
@@ -289,6 +312,8 @@ struct Copy {
     ahead: TimeDelta,
     /// When it was last the same as each other copy, by its own clock.
     together: BTreeMap<usize, NaiveDateTime>,
+    /// The copies that can have got the file of another program since then.
+    are_replaced: BTreeSet<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -312,6 +337,8 @@ struct Setup {
     /// Two Macs that exchange their files directly. With a cloud in between a
     /// change can be older than the last exchange and arrive after it.
     has_a_cloud: bool,
+    /// Another program has the file as well and knows nothing of a sync.
+    with_another_program: bool,
     /// Some of the merges are done by 0.9.5.
     with_0_9_5: bool,
     /// Whether somebody brings earlier versions back, as the window does it.
@@ -352,6 +379,8 @@ struct World {
     dice: Dice,
     /// The last one is the cloud, if there is one.
     copies: Vec<Copy>,
+    /// The file as another program has it.
+    elsewhere: Option<Copy>,
     now: NaiveDateTime,
     events: Vec<Event>,
     /// Entries and fields somebody was asked about.
@@ -367,6 +396,8 @@ struct World {
     told: Told,
     /// This story is told once more.
     again: Option<Told>,
+    /// Then nobody uses 0.9.5 in it.
+    has_these_rules: bool,
     /// How many merges there were, and the secrets that came out of each if the
     /// story is told once more.
     merges: usize,
@@ -505,6 +536,7 @@ impl World {
                 heads: HashMap::new(),
                 ahead: ahead(&mut dice),
                 together: BTreeMap::new(),
+                are_replaced: BTreeSet::new(),
             });
         }
         if setup.has_a_cloud {
@@ -519,6 +551,7 @@ impl World {
             setup,
             dice,
             copies,
+            elsewhere: None,
             now,
             events: Vec::new(),
             asked: HashSet::new(),
@@ -528,6 +561,7 @@ impl World {
             has_0_9_5_lost: false,
             told: Told::default(),
             again: None,
+            has_these_rules: false,
             merges: 0,
             came_out: Vec::new(),
             pushed_out: RefCell::default(),
@@ -895,13 +929,25 @@ impl World {
     /// This story once more, and every version is kept. Nothing, if it comes to
     /// something these rules do not allow.
     fn told_with_all_versions(&self) -> Option<World> {
-        let told = Told {
-            rolls: self.dice.steps.clone(),
-            ..self.told.clone()
-        };
         let setup = Setup {
             limit: -1,
             ..self.setup
+        };
+        self.told_again(setup, false)
+    }
+
+    /// Whether everything is as it has to be if these rules put the copies
+    /// together wherever 0.9.5 has done it. Else that is not the reason.
+    fn holds_without_0_9_5(&self) -> bool {
+        let again = self.told_again(self.setup, true);
+        let check = || again.expect("a story").check();
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(check)).is_ok()
+    }
+
+    fn told_again(&self, setup: Setup, has_these_rules: bool) -> Option<World> {
+        let told = Told {
+            rolls: self.dice.steps.clone(),
+            ..self.told.clone()
         };
         let (seed, is_told) = (self.seed, self.is_told);
         let tell = move || {
@@ -910,6 +956,7 @@ impl World {
             let mut world = World::new(seed, setup, dice, is_told);
             let steps = told.numbers.len();
             world.again = Some(told);
+            world.has_these_rules = has_these_rules;
             for _ in 0..steps {
                 world.step();
             }
@@ -1008,6 +1055,7 @@ impl World {
                     self.set(mac, id, field, String::new(), true);
                 }
             }
+            19..=21 if self.setup.with_another_program => self.go_on_elsewhere(),
             _ if self.setup.has_a_cloud => {
                 self.sync(mac);
             }
@@ -1085,7 +1133,12 @@ impl World {
         };
         let is_one = is_it && (!self.is_told || is_excused());
         if is_one && self.excused.borrow_mut().insert(why) {
-            let mut cases = RARE[why as usize].lock().expect("nobody panics here");
+            let rare = if self.setup.with_another_program {
+                &elsewhere::RARE
+            } else {
+                &RARE
+            };
+            let mut cases = rare[why as usize].lock().expect("nobody panics here");
             cases.insert(self.seed);
         }
         is_one
@@ -1100,7 +1153,9 @@ impl World {
         restored.any(|(at, _)| {
             let mut gone = every().filter(|(_, event)| event.what == Happened::Gone);
             self.copies[copy].knows.contains(&at)
-                && !gone.any(|(_, event)| event.entry == id && event.knew.contains(&at))
+                && !gone.any(|(_, event)| {
+                    event.entry == id && (event.knew.contains(&at) || self.goes_by_time(event, at))
+                })
         })
     }
 
@@ -1112,14 +1167,24 @@ impl World {
         report: &ConflictReport,
         merged: &Database,
     ) {
+        let is_asked = |report: &ConflictReport| {
+            let mut questions = report.questions().iter();
+            questions.any(|question| question.deleted.is_some())
+        };
+        let stays_without_the_time = |id| {
+            let [local, remote] = before.sides;
+            let report = compare(local, remote, &Known::default());
+            let apply = |answers| apply(local, remote, answers, &report);
+            is_asked(&report) || apply(&Answers::default()).is_ok_and(|it| it.entry(id).is_some())
+        };
         for (db, copy) in before.sides.into_iter().zip(before.copies) {
             let ids = db.iter_all_entries().map(|entry| entry.id());
             for id in ids.filter(|id| merged.entry(*id).is_none()) {
-                let is_asked = |report: &ConflictReport| {
-                    let mut questions = report.questions().iter();
-                    questions.any(|question| question.deleted.is_some())
-                };
                 if is_asked(report) || !self.is_live(copy, id) || !self.was_taken_back(copy, id) {
+                    continue;
+                }
+                let is_by_that = self.is_another_file(before) && stays_without_the_time(id);
+                if self.is_rare(Rare::ByAnotherFile, is_by_that) {
                     continue;
                 }
                 panic!("{id:?} was taken back and goes\n{}", self.story());
@@ -1245,6 +1310,14 @@ impl World {
                 is_unknown && by != loser && by != winner
             });
         self.is_rare(Rare::LostByAThird, came_late)
+            || self.is_rare(Rare::ByAnotherFile, self.is_another_file(before))
+    }
+
+    /// Whether another program has put a file there since these two were last
+    /// the same.
+    fn is_another_file(&self, before: &Before<'_>) -> bool {
+        let [mac, other] = before.copies;
+        self.copies[mac].are_replaced.contains(&other)
     }
 
     /// Whether these two come to something else than the two there are.
@@ -1634,7 +1707,7 @@ impl World {
     }
 
     fn count(&self, what: [bool; 3]) {
-        if self.again.is_some() {
+        if self.again.is_some() || self.setup.with_another_program {
             return;
         }
         let counts = &COUNTS[self.limit()][usize::from(self.setup.knows_together)];
@@ -2098,7 +2171,8 @@ impl World {
         if self.is_told {
             self.tell_versions(&local, &remote);
         }
-        if self.setup.with_0_9_5 && !self.is_resting && self.dice.roll(3) == 0 {
+        let is_old = self.setup.with_0_9_5 && !self.is_resting && self.dice.roll(3) == 0;
+        if is_old && !self.has_these_rules {
             let (merged, unwritten) = by_0_9_5(&local, &remote);
             self.just_answered.insert(mac, unwritten);
             self.log.push(format!("{mac} takes in {other} with 0.9.5"));
@@ -2254,7 +2328,10 @@ impl World {
                 );
             }
         }
-        let sends = report.has_local_contribution() || !report.questions().is_empty();
+        // As the sync does it: an answer always goes out, and the rest only if the
+        // other copy has something to get out of it.
+        let sends = !report.questions().is_empty()
+            || (report.has_local_contribution() && has_something_new_for(&merged, &remote));
         if is_looked_at {
             self.look_after_what_was_taken_back(&before, &report, &merged);
         }
@@ -2373,6 +2450,7 @@ impl World {
             }
             let now = self.now + self.copies[one].ahead;
             self.copies[one].together.insert(two, now);
+            self.copies[one].are_replaced.remove(&two);
         }
     }
 
@@ -2520,6 +2598,7 @@ impl World {
     }
 
     fn come_to_rest(&mut self) {
+        self.put_back_what_is_elsewhere();
         self.is_resting = true;
         if let Some(moving) = self.sync_until_nothing_moves() {
             let is_known = moving.is_subset(&self.are_wrongly_dated);
@@ -2595,7 +2674,9 @@ impl World {
             };
             let was_deleted = self.events.iter().any(|later| {
                 let is_known = later.knew.contains(&at) || known_by_time(later);
-                later.entry == id && later.what == Happened::Gone && is_known
+                later.entry == id
+                    && later.what == Happened::Gone
+                    && (is_known || self.goes_by_time(later, at))
             });
             if was_deleted
                 || self.asked_whether_it_goes.contains(&id)
@@ -2630,6 +2711,7 @@ impl World {
                             self.lost_by_0_9_5.contains(&(id, value.clone())),
                         )
                         || is_pushed_out()
+                        || self.is_rare(Rare::LostInOneSecond, self.goes_with_its_second(at))
                         || self.is_rare(
                             Rare::LostWith095,
                             !is_unlimited && by_0_9_5.contains(&(id, *field, value.clone())),
@@ -2637,7 +2719,7 @@ impl World {
                     assert!(is_fine, "{value:?} of {id:?} is lost\n{}", story());
                 }
                 Happened::Restored => {
-                    let is_fine = db.entry(id).is_some()
+                    let is_fine = held.contains_key(&id)
                         || self.is_rare(Rare::SettledBy095, self.settled_by_0_9_5.contains(&id));
                     assert!(is_fine, "{id:?} was taken back\n{}", story());
                 }
@@ -2706,6 +2788,16 @@ impl World {
             events.any(|event| event.against.contains(change))
         };
         heads.iter().any(is_against)
+    }
+
+    /// Whether a change goes along with a later one that was made in the second
+    /// of another one. Whoever has deleted that one seems to know both.
+    fn goes_with_its_second(&self, change: usize) -> bool {
+        let id = self.events[change].entry;
+        let mut later = self.events.iter().filter(|event| event.entry == id);
+        later.any(|later| {
+            later.knew.contains(&change) && self.two_of_one_second.contains(&(id, Some(later.at)))
+        })
     }
 
     /// Whether somebody who knew this value has set another one.
@@ -3032,12 +3124,17 @@ fn run(seed: u64, is_told: bool) {
         clocks: [Clocks::Right, Clocks::Near, Clocks::Near, Clocks::ADayAhead][dice.roll(4)],
         knows_together: dice.roll(2) == 0,
         has_a_cloud,
+        with_another_program: false,
         with_0_9_5: dice.roll(5) == 0,
         // Without the dice, so that the other cases stay what they were.
         brings_back: seed % 4 == 3,
         invents: seed % 16 == 13,
         reads_files: seed.is_multiple_of(3),
     };
+    tell(seed, setup, dice, is_told);
+}
+
+fn tell(seed: u64, setup: Setup, mut dice: Dice, is_told: bool) {
     let steps = 8 + dice.roll(40);
     dice.steps = vec![Vec::new()];
     let mut world = World::new(seed, setup, dice, is_told);
@@ -3046,10 +3143,19 @@ fn run(seed: u64, is_told: bool) {
         world.step();
     }
     world.come_to_rest();
-    let [stories, asking] = &STORIES[world.limit()];
+    let [stories, asking] = match setup.with_another_program {
+        true => &elsewhere::STORIES,
+        false => &STORIES[world.limit()],
+    };
     stories.fetch_add(1, Relaxed);
     asking.fetch_add(u64::from(world.has_asked), Relaxed);
     world.check();
+    let is_by_0_9_5 = world.excused.borrow().contains(&Rare::SettledBy095);
+    assert!(
+        !is_by_0_9_5 || world.holds_without_0_9_5(),
+        "the same goes wrong without 0.9.5\n{}",
+        world.story()
+    );
     if is_told {
         eprintln!("{}", world.story());
     }
@@ -3103,8 +3209,8 @@ fn nothing_is_lost_whatever_the_macs_do() {
     }
     let rare = RARE_ONES.map(|(why, usual, many)| {
         let cases = RARE[why as usize].lock().expect("nobody panicked");
-        let few: Vec<&u64> = cases.iter().take(40).collect();
-        eprintln!("{} times {why:?}: {few:?}", cases.len());
+        // A longer run tells all of them, to be held against another one.
+        eprintln!("{} times {why:?}: {cases:?}", cases.len());
         (why, cases.len() as u64, usual, many)
     });
     let known = NOT_UNDERSTOOD
@@ -3120,6 +3226,9 @@ fn nothing_is_lost_whatever_the_macs_do() {
         let most = usual + more;
         assert!(count <= most, "{count} times {why:?}");
         // Else nothing would show any more that its reason is one.
-        assert!(!is_usual || count > 0, "no story shows {why:?}");
+        assert!(
+            !is_usual || usual == 0 || count > 0,
+            "no story shows {why:?}"
+        );
     }
 }

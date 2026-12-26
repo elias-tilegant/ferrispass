@@ -100,3 +100,23 @@ fn in_the_trash_a_list_that_has_lost_its_start_says_nothing() {
         }
     }
 }
+
+/// Nobody is asked there, and what belongs together still comes from one side:
+/// the later password does not get the user name somebody has given to the
+/// other one.
+#[test]
+fn in_the_trash_a_password_keeps_its_user_name() {
+    let (mut base, id) = vault();
+    set(&mut base, id, 1, fields::USERNAME, "of both");
+    let bin = trash(&base);
+    let (mut ours, mut theirs) = (base.clone(), base);
+    set(&mut theirs, id, 5, fields::USERNAME, "of theirs");
+    set(&mut theirs, id, 6, fields::PASSWORD, "theirs");
+    set(&mut ours, id, 8, fields::PASSWORD, "ours");
+    relocate(&mut ours, id, 9, bin);
+    for (one, two) in [(&ours, &theirs), (&theirs, &ours)] {
+        let merged = without_a_word(one, two, id);
+        assert_eq!(value(&merged, id, fields::PASSWORD), "ours");
+        assert_eq!(value(&merged, id, fields::USERNAME), "of both");
+    }
+}
