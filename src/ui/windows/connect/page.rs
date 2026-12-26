@@ -25,6 +25,8 @@ use crate::ui::widgets::secret_input::{Secret, SecretInput};
 /// the last one.
 const BETWEEN: f32 = 12.;
 const BELOW_FACTS: f32 = 3.;
+/// A way has air of its own below its words.
+const BELOW_WAYS: f32 = 0.;
 /// Between a line and the button, on top of the 8 that every page has there.
 const BELOW_A_LINE: f32 = 4.;
 
@@ -107,7 +109,11 @@ impl ConnectView {
             div().pb(u(below)).child(hint)
         };
         for (n, block) in page.blocks.into_iter().enumerate() {
-            let is_facts = matches!(block, Block::Facts(_));
+            let then = match block {
+                Block::Facts(_) => BELOW_FACTS,
+                Block::Ways(_) => BELOW_WAYS,
+                _ => BETWEEN,
+            };
             sheet = match block {
                 Block::Heading(words) => sheet.child(Heading::new(words)),
                 Block::Ways(ways) => sheet.child(self.choices(ways, cx)),
@@ -137,7 +143,7 @@ impl ConnectView {
                     sheet.below(above, line(hint))
                 }
             };
-            above = if is_facts { BELOW_FACTS } else { BETWEEN };
+            above = then;
         }
         let Some(main) = page.main else {
             return sheet.ends_with_its_words();

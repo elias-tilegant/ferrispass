@@ -198,6 +198,8 @@ impl Way {
 
 const WAY: f32 = 36.;
 const WAY_OF_TWO_LINES: f32 = 56.;
+/// Above the first line and below the last one, if the text takes two.
+const AIR: f32 = 8.;
 
 /// The rows with a hairline between them.
 #[derive(IntoElement)]
@@ -229,7 +231,8 @@ impl RenderOnce for Ways {
                     .gap(u(dimension::SPACE_12))
                     .mx(u(-BLEED))
                     .px(u(BLEED))
-                    .h(u(height))
+                    .min_h(u(height))
+                    .when(way.text.is_some(), |row| row.py(u(AIR)))
                     .rounded(px(dimension::RADIUS_MD))
                     .hover(|style| style.bg(colors.bg_entry_hover.hsla))
                     .child(
@@ -249,7 +252,7 @@ impl RenderOnce for Ways {
                                 div()
                                     .text_style(TextStyle::Callout)
                                     .text_color(colors.text_secondary.hsla)
-                                    .truncate()
+                                    .line_clamp(2)
                                     .child(text)
                             })),
                     )
