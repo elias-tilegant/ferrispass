@@ -405,6 +405,29 @@ fn a_search_that_failed_can_be_tried_again() {
     }
 }
 
+/// Whoever has no link after all does not wait until the one in the field was looked at.
+#[test]
+fn without_a_link_nobody_waits_for_the_look() {
+    // Signed in before, so any link is tried and the list can be asked for at once.
+    let mut join = Join::with_account(account());
+    join.type_link(LINK);
+    assert!(matches!(join.link_done(), Some(Ask::Look(_))));
+    let of_the_link = join.question();
+    assert_eq!(join.no_link(), Some(Ask::List));
+    assert_eq!(join.page(), Page::Looking);
+    assert_ne!(join.question(), of_the_link, "its answer is late");
+
+    // Signed in for the link, so the list takes one more sign-in.
+    let mut join = at_the_facts();
+    join.back();
+    assert!(matches!(join.link_done(), Some(Ask::Look(_))));
+    let of_the_link = join.question();
+    assert_eq!(join.no_link(), None);
+    assert_eq!((join.page(), join.is_waiting()), (Page::SignIn, false));
+    assert_ne!(join.question(), of_the_link, "its answer is late");
+    assert!(join.sign_in().is_some());
+}
+
 #[test]
 fn a_refusal_says_who_refused_what() {
     let mut join = at_the_code();

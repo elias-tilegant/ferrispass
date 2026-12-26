@@ -249,9 +249,9 @@ impl Join {
         self.sign_in_or_go_on()
     }
 
-    /// "I don't have a link".
+    /// "I don't have a link". A link that is being looked at is not waited for.
     pub fn no_link(&mut self) -> Option<Ask> {
-        if self.page() != Page::Link || self.is_waiting {
+        if self.page() != Page::Link {
             return None;
         }
         self.without_link = true;
