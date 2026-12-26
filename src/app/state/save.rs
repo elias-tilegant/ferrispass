@@ -111,7 +111,11 @@ impl AppState {
         };
         if let (Some(document), Some(generation)) = (document, generation) {
             document.note_in_file(generation);
-            self.forget_lost_marks(target, session_id);
+            // What was changed while this was written can still be discarded, and
+            // then the file has the mark.
+            if document.is_in_file() {
+                self.forget_lost_marks(target, session_id);
+            }
         }
     }
 
