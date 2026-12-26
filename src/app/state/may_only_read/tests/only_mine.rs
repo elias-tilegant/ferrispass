@@ -554,24 +554,57 @@ fn the_page_hears_of_the_answer(cx: &mut TestAppContext) {
     drop(page);
 }
 
-/// The vault is disconnected while the question is on its way.
+/// The command line has synced since the window has read the settings. Theirs are the
+/// newer ones, and only the answer goes into them.
+#[gpui::test]
+fn an_answer_does_not_replace_newer_settings(cx: &mut TestAppContext) {
+    at_home!("an_answer_does_not_replace_newer_settings");
+    let all = All::private(cx);
+    let mac = &all.reader;
+    let newer = SyncConfig {
+        last_etag: "of the command line".into(),
+        uploaded_local_revision: Some(local_revision(b"another file")),
+        last_exchange: config::LastExchange {
+            at: Some(1_700_000_000),
+            in_question: vec!["entry:c:1".into()],
+        },
+        ..mac.settings()
+    };
+    config::save(&newer).unwrap();
+    mac.interval(cx);
+    assert!(!mac.is_shared(cx));
+    let only_mine = true;
+    let expected = SyncConfig { only_mine, ..newer };
+    assert!(mac.settings() == expected, "another sync is noted");
+}
+
+/// The vault is disconnected while the question is on its way. The answer can also be
+/// that Microsoft wants us to wait, and the next connection does not have to.
 #[gpui::test]
 fn an_answer_for_a_connection_that_is_gone_keeps_nothing(cx: &mut TestAppContext) {
     at_home!("an_answer_for_a_connection_that_is_gone_keeps_nothing");
-    let all = All::private(cx);
-    let (mac, onedrive) = (&all.reader, &all.onedrive);
-    let answer = onedrive.list.replace((0, String::new()));
-    mark(&all, "Entry 00", true);
-    mac.interval(cx);
-    onedrive.list.replace(answer);
-    onedrive.asked_who();
-    mac.act(cx, |state, cx| {
-        state.ask_who_gets_to_it(&mac.vault, cx);
-        state.unbind(&mac.vault);
-    });
-    assert_eq!(onedrive.asked_who(), ALL_OF_IT, "it was on its way");
-    let kept = crate::app::health::notes::load(&mac.vault).expect("notes");
-    assert!(kept.own_marks.is_empty());
+    for is_put_off in [false, true] {
+        let all = All::private(cx);
+        let (mac, onedrive) = (&all.reader, &all.onedrive);
+        let answer = onedrive.list.replace((0, String::new()));
+        mark(&all, "Entry 00", true);
+        mac.interval(cx);
+        onedrive.list.replace(match is_put_off {
+            true => (429, String::new()),
+            false => answer,
+        });
+        onedrive.asked_who();
+        mac.act(cx, |state, cx| {
+            state.ask_who_gets_to_it(&mac.vault, cx);
+            state.unbind(&mac.vault);
+        });
+        assert_eq!(onedrive.asked_who(), ALL_OF_IT, "it was on its way");
+        let kept = crate::app::health::notes::load(&mac.vault).expect("notes");
+        assert!(kept.own_marks.is_empty());
+        let waits = |state: &AppState| state.sync_is_backing_off(&mac.vault);
+        assert!(!mac.state.read_with(cx, |state, _| waits(state)));
+        end(mac);
+    }
 }
 
 /// Microsoft was asked before the mark came in, and answers after it.

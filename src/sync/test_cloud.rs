@@ -12,6 +12,7 @@ struct Held {
     copy: Vec<u8>,
     online: bool,
     meanwhile: Option<Box<dyn FnOnce()>>,
+    asked: usize,
 }
 
 thread_local! {
@@ -28,6 +29,7 @@ impl TestCloud {
             copy,
             online: true,
             meanwhile: None,
+            asked: 0,
         }));
         assert!(before.is_none(), "one cloud for each test");
         Self(())
@@ -44,6 +46,11 @@ impl TestCloud {
 
     pub(crate) fn go_online(&self, online: bool) {
         self.held(|held| held.online = online);
+    }
+
+    /// How often somebody has read the copy or wanted to write it.
+    pub(crate) fn asked(&self) -> usize {
+        self.held(|held| held.asked)
     }
 
     /// Runs `meanwhile` while the next one who asks for the copy or makes it waits
@@ -79,7 +86,11 @@ fn answer(held: &Held) -> Result<ICloudRead, ICloudError> {
 /// What [`super::icloud::read`] answers in a test with a cloud.
 pub(super) fn read() -> Option<Result<ICloudRead, ICloudError>> {
     run_meanwhile();
-    CLOUD.with_borrow(|held| held.as_ref().map(answer))
+    CLOUD.with_borrow_mut(|held| {
+        let held = held.as_mut()?;
+        held.asked += 1;
+        Some(answer(held))
+    })
 }
 
 fn run_meanwhile() {
@@ -93,6 +104,7 @@ fn run_meanwhile() {
 pub(super) fn publish(expected: &str, bytes: &[u8]) -> Option<Result<ICloudRead, ICloudError>> {
     CLOUD.with_borrow_mut(|held| {
         let held = held.as_mut()?;
+        held.asked += 1;
         if held.online {
             if revision(&held.copy) != expected {
                 return Some(Err(ICloudError::Conflict));
@@ -107,6 +119,7 @@ pub(super) fn publish(expected: &str, bytes: &[u8]) -> Option<Result<ICloudRead,
 pub(super) fn take_back(expected: &str) -> Option<Result<(), ICloudError>> {
     CLOUD.with_borrow_mut(|held| {
         let held = held.as_mut()?;
+        held.asked += 1;
         Some(
             answer(held).and_then(|there| match there.revision == expected {
                 true => {
@@ -124,6 +137,7 @@ pub(super) fn create(bytes: &[u8]) -> Option<Result<ICloudRead, ICloudError>> {
     run_meanwhile();
     CLOUD.with_borrow_mut(|held| {
         let held = held.as_mut()?;
+        held.asked += 1;
         if held.online {
             held.copy = bytes.to_vec();
         }

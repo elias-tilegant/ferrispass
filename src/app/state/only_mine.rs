@@ -161,7 +161,7 @@ impl AppState {
         }
         if let Some(config) = &changed {
             // Best effort: it is asked again after the next unlock.
-            let _ = crate::sync::config::save(config);
+            let _ = crate::sync::config::note_who_gets_to_it(config);
         }
         if changed.is_some() || self.health_stamp() != shown {
             cx.notify();

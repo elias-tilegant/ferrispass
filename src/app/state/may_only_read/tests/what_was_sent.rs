@@ -15,7 +15,7 @@ fn fill_disk(mac: &Mac, is_full: bool) {
     fs::set_permissions(mac.vault.parent().unwrap(), mode).unwrap();
 }
 
-fn settings(mac: &Mac) -> SyncConfig {
+pub(super) fn settings(mac: &Mac) -> SyncConfig {
     config::load(&mac.vault).unwrap().unwrap()
 }
 
@@ -533,6 +533,7 @@ impl Story {
                     state.unbind(&reader.vault);
                     binding.config.last_etag = onedrive.etag();
                     binding.config.uploaded_local_revision = Some(local_revision(&file));
+                    binding.config.last_exchange = Default::default();
                     config::save(&binding.config).unwrap();
                     state.sync = Some(binding);
                     state.sync_status = SyncStatus::Idle;
@@ -633,6 +634,10 @@ impl Story {
         let bound = reader.state.read_with(cx, |state, _| bound(state));
         for known in bound.into_iter().chain([settings(reader)]) {
             let sent = known.uploaded_local_revision;
+            if sent.as_deref() == Some("") {
+                let story = self.steps.join("\n");
+                assert_eq!(known.last_exchange.at, None, "never the same\n{story}");
+            }
             let is_known = known.last_etag == self.all.onedrive.etag();
             if !is_known || sent != Some(local_revision(&file)) {
                 continue;

@@ -286,8 +286,10 @@ printf '%s' '{"resolutions":[
 Two things are settled without an answer, so that a script does not stop at
 them. Where both copies have changed the password or another secret of an entry
 and both times are known, the later one is taken. An entry that one copy has
-changed and the other has deleted for good is kept, and so is a folder that was
-taken out of the trash in one copy and deleted in the other. The plan and the
+changed or moved and the other has deleted for good is kept, and so is a folder
+that was taken out of the trash in one copy and deleted in the other. If the
+app is open on another device, it can still ask about what a script has settled
+like this. What a script answers itself counts as decided. The plan and the
 result list each of them under `settled`, with the UUID, the fields, the side
 that is kept, the reason, and whether the other version stays in the history
 of the entry:

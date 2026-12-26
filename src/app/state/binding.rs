@@ -421,10 +421,13 @@ impl AppState {
         key: KeyNumber,
     ) -> Option<SyncConfig> {
         let revision = crate::sync::config::local_revision(merged_bytes);
+        let document = self.document_for_session(target, session.vault);
+        let at = document.and_then(|it| it.time_of_copy(&remote_etag, &revision));
         let mut updated = None;
         self.with_sync_binding_mut_for_session(target, session, |binding| {
             binding.config.last_etag = remote_etag;
             binding.config.uploaded_local_revision = Some(revision);
+            binding.config.last_exchange = LastExchange::at(at);
             updated = Some(binding.config.clone());
         });
         // Not after the relationship has ended: that was another copy.
@@ -454,10 +457,13 @@ impl AppState {
         uploaded_revision: String,
         key: KeyNumber,
     ) -> Option<SyncConfig> {
+        let document = self.document_for_session(target, session.vault);
+        let at = document.and_then(|it| it.time_of_file(&uploaded_revision));
         let mut updated = None;
         self.with_sync_binding_mut_for_session(target, session, |binding| {
             binding.config.last_etag = new_etag;
             binding.config.uploaded_local_revision = Some(uploaded_revision);
+            binding.config.last_exchange = LastExchange::at(at);
             updated = Some(binding.config.clone());
         });
         // Not after the relationship has ended: that was another copy.

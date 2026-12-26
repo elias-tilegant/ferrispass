@@ -26,6 +26,7 @@ macro_rules! at_home {
 }
 
 mod in_the_window;
+mod last_exchange;
 mod only_mine;
 mod story;
 mod what_was_sent;

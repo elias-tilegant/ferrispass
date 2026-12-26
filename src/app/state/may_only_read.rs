@@ -189,12 +189,18 @@ impl AppState {
         same: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        // With something of its own here the two are not the same now, and a change
+        // from before this look would count as one that the others have.
+        let document = self.document_for_session(target, session.vault);
+        let both = document.zip(same.as_deref());
+        let at = both.and_then(|(document, file)| document.time_of_copy(&there, file));
         let mut updated = None;
         self.with_sync_binding_mut_for_session(target, session, |binding| {
             binding.config.last_etag = there;
             // An empty name fits no file. What was sent before may not stay: an
             // older one can lie there now.
             binding.config.uploaded_local_revision = Some(same.unwrap_or_default());
+            binding.config.last_exchange = LastExchange::at(at);
             updated = Some(binding.config.clone());
         });
         if let Some(config) = updated {
