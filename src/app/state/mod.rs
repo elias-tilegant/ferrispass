@@ -20,7 +20,7 @@ use crate::keepass::{
     OpenedEntry, OtpDisplay, PublishedBytes, SavePayload, StrengthReport, VaultDocument,
 };
 use crate::sync::auth::{AccessToken, AuthError, DeviceCodeChallenge};
-use crate::sync::config::SyncConfig;
+use crate::sync::config::{LastExchange, SyncConfig};
 use crate::sync::graph::DriveItemHit;
 use crate::sync::service::ServiceError;
 use crate::update::{LastLook, UpdateInfo, UpdateStatus};

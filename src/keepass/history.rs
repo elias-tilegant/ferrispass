@@ -412,36 +412,44 @@ fn note_moves(moved: &mut Moved, entry: &EntryRef<'_>, keys: &[Key]) -> bool {
     is_news
 }
 
+/// The number of an attachment or a picture means something in its own database
+/// only. Whether it stands for the same in the other one, looked up once for
+/// each.
+#[derive(Default)]
+pub(super) struct SameNumbers {
+    attachments: HashMap<AttachmentId, bool>,
+    pictures: HashMap<CustomIconId, bool>,
+}
+
+impl SameNumbers {
+    /// Whether both have the same earlier versions in the same order. Most
+    /// entries of a vault do, and that is found without a digest of each.
+    pub(super) fn are_equal(&mut self, our: &EntryRef<'_>, their: &EntryRef<'_>) -> bool {
+        let other = their.database();
+        our.history == their.history
+            && earlier(our).all(|version| {
+                let has_same_picture = version.custom_icon().is_none_or(|ours| {
+                    *self.pictures.entry(ours.id()).or_insert_with(|| {
+                        let theirs = other.custom_icon(ours.id());
+                        theirs.is_some_and(|theirs| ours.data == theirs.data)
+                    })
+                });
+                has_same_picture
+                    && version.attachments().all(|ours| {
+                        *self.attachments.entry(ours.id()).or_insert_with(|| {
+                            let theirs = other.attachment(ours.id());
+                            theirs.is_some_and(|theirs| ours.data == theirs.data)
+                        })
+                    })
+            })
+    }
+}
+
 /// Settle the histories of the entries both copies hold, before the fork
 /// merges them. Its own union goes by time alone, puts some versions in twice
 /// and comes out in another order for each side.
 pub(crate) fn settle(ours: &Database, theirs: &Database) -> Vec<(EntryId, Settled)> {
-    // The number of an attachment or a picture means something in its own
-    // database only, so in two lists that are equal what it stands for has to
-    // be the same as well. Compared once for each number.
-    let attachments: HashSet<AttachmentId> = ours
-        .iter_all_attachments()
-        .filter(|ours| {
-            let theirs = theirs.attachment(ours.id());
-            theirs.is_some_and(|theirs| ours.data == theirs.data)
-        })
-        .map(|same| same.id())
-        .collect();
-    let pictures: HashSet<CustomIconId> = ours
-        .iter_all_custom_icons()
-        .filter(|ours| {
-            let theirs = theirs.custom_icon(ours.id());
-            theirs.is_some_and(|theirs| ours.data == theirs.data)
-        })
-        .map(|same| same.id())
-        .collect();
-    let same_contents = |version: EntryRef<'_>| {
-        let picture = version.custom_icon();
-        picture.is_none_or(|picture| pictures.contains(&picture.id()))
-            && version
-                .attachments()
-                .all(|attachment| attachments.contains(&attachment.id()))
-    };
+    let mut same = SameNumbers::default();
     let (mut our_contents, mut their_contents) = (Contents::default(), Contents::default());
     // The merged vault has one of the two limits.
     let limits = [ours, theirs].map(|db| history_cap(db).unwrap_or(usize::MAX));
@@ -455,7 +463,7 @@ pub(crate) fn settle(ours: &Database, theirs: &Database) -> Vec<(EntryId, Settle
             versions.all(|version| version.times.last_modification.is_some())
         });
         let untouched = one_time && dated;
-        if our.history != their.history || !untouched || !earlier(our).all(same_contents) {
+        if !untouched || !same.are_equal(our, their) {
             let ours = keys(our, &mut our_contents);
             let theirs = keys(their, &mut their_contents);
             let mut moved = Moved::new();

@@ -13,7 +13,7 @@ pub(super) fn now() -> NaiveDateTime {
 /// A clock that only goes on when the test says so, so that a run of it is the
 /// same every time.
 #[cfg(test)]
-pub(super) mod stopped {
+pub(crate) mod stopped {
     use super::NaiveDateTime;
     use std::cell::Cell;
 
@@ -21,15 +21,15 @@ pub(super) mod stopped {
         pub(super) static TIME: Cell<Option<NaiveDateTime>> = const { Cell::new(None) };
     }
 
-    pub(in crate::keepass::document) struct Clock;
+    pub(crate) struct Clock;
 
     impl Clock {
-        pub(in crate::keepass::document) fn stop() -> Self {
+        pub(crate) fn stop() -> Self {
             TIME.set(Some(keepass::db::Times::now()));
             Self
         }
 
-        pub(in crate::keepass::document) fn goes_on(&self, seconds: i64) {
+        pub(crate) fn goes_on(&self, seconds: i64) {
             let time = TIME.get().expect("it was stopped");
             TIME.set(Some(time + chrono::TimeDelta::seconds(seconds)));
         }
