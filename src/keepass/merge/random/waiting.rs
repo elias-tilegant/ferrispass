@@ -12,6 +12,8 @@
 //! Both copies hold the same then, or it is in the trash and nothing is lost.
 //! They are counted, and each has a bound.
 
+use super::super::side_by_side;
+use super::super::waiting::hold_the_answers;
 use super::*;
 
 /// Whether nobody is asked, and it is not what was said.
@@ -546,6 +548,19 @@ fn tell(seed: u64, is_told: bool) {
         let [local, remote] = [HERE, cloud].map(|at| world.copies[at].db.clone());
         let sides = [&local, &remote];
         let report = compare(&local, &remote, &known);
+        let in_full = hold_the_answers(
+            sides,
+            &known,
+            side_by_side(&local, &remote, &known),
+            |sides, _, _| sides.map(Database::clone),
+        );
+        assert!(
+            report == in_full,
+            "the small copies say something else, {:?} and {:?}\n{}",
+            report.questions(),
+            in_full.questions(),
+            world.story()
+        );
         world.log.push(format!(
             "round {round} at {}: {:?} {:?}",
             world.now,

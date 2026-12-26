@@ -63,6 +63,7 @@ mod random;
 mod rows;
 #[cfg(test)]
 mod rules;
+mod trial;
 mod waiting;
 pub mod words;
 
@@ -444,7 +445,7 @@ pub fn compare(local: &Database, remote: &Database, known: &Known) -> ConflictRe
     if known.waiting.is_empty() {
         return report;
     }
-    waiting::hold_the_answers([local, remote], known, report)
+    waiting::hold_the_answers([local, remote], known, report, trial::copies)
 }
 
 fn side_by_side(local: &Database, remote: &Database, known: &Known) -> ConflictReport {

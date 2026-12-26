@@ -109,8 +109,8 @@ fn a_large_vault_is_merged() {
     }
 }
 
-/// Comparing it while an answer waits puts the two copies together each time,
-/// and twice if somebody has decided something else meanwhile.
+/// Comparing it while an answer waits puts a part of the two copies together
+/// each time, and twice if somebody has decided something else meanwhile.
 #[test]
 #[ignore = "a measurement, for a release build"]
 fn a_large_vault_is_compared_while_an_answer_waits() {

@@ -154,16 +154,22 @@ impl Waiting {
     }
 }
 
+/// What is put together only to see what comes out:
+/// [`copies`](super::trial::copies), or in a test all of it.
+pub(super) type Trial =
+    fn([&Database; 2], &ConflictReport, &HashMap<Thing, Waiting>) -> [Database; 2];
+
 /// What comes out if not one answer that waits is overruled without a question.
 pub(super) fn hold_the_answers(
     sides: [&Database; 2],
     known: &Known,
     mut report: ConflictReport,
+    trial: Trial,
 ) -> ConflictReport {
     let mut known = known.clone();
     loop {
         // Two copies that cannot be put together are not, whatever is asked.
-        let Some(outcome) = Outcome::new(sides, &report) else {
+        let Some(outcome) = Outcome::new(trial(sides, &report, &known.waiting), &report) else {
             report.plan.waiting = known.waiting;
             return report;
         };
@@ -180,9 +186,10 @@ pub(super) fn hold_the_answers(
 const MERGED: usize = 2;
 
 /// The two copies, and what comes out of them if everything stays that somebody
-/// is asked about. All the rest does not depend on the answers.
+/// is asked about. All the rest does not depend on the answers. None of the
+/// three has to be complete, see [`Trial`].
 struct Outcome<'a> {
-    sides: [&'a Database; 2],
+    sides: [Database; 2],
     merged: Database,
     folders: [HashMap<Uuid, GroupId>; 3],
     questions: HashMap<&'a Thing, &'a Question>,
@@ -204,15 +211,15 @@ struct Ends {
 }
 
 impl<'a> Outcome<'a> {
-    fn new(sides: [&'a Database; 2], report: &'a ConflictReport) -> Option<Self> {
+    fn new(sides: [Database; 2], report: &'a ConflictReport) -> Option<Self> {
         let mut answers = Answers::default();
         for question in report.questions() {
             let deleted = question.deleted.as_ref();
             let side = deleted.map_or(Side::Local, |deletion| other_side(deletion.on));
             answers.give(question.thing.clone(), side);
         }
-        let merged = apply(sides[0], sides[1], &answers, report).ok()?;
-        let folders = [sides[0], sides[1], &merged].map(|db| {
+        let merged = apply(&sides[0], &sides[1], &answers, report).ok()?;
+        let folders = [&sides[0], &sides[1], &merged].map(|db| {
             let every = db.iter_all_groups().map(|folder| folder.id());
             every.map(|id| (id.uuid(), id)).collect()
         });
@@ -274,7 +281,7 @@ impl<'a> Outcome<'a> {
         };
         if here == there {
             left.place = None;
-            let is_away = |side: usize| is_in_trash(self.sides[side], here);
+            let is_away = |side: usize| is_in_trash(&self.sides[side], here);
             left.stays = left
                 .stays
                 .filter(|stays| *stays && is_away(0) != is_away(1));
@@ -296,7 +303,7 @@ impl<'a> Outcome<'a> {
 
     /// Here, there, or in what comes out.
     fn db(&self, copy: usize) -> &Database {
-        self.sides.get(copy).copied().unwrap_or(&self.merged)
+        self.sides.get(copy).unwrap_or(&self.merged)
     }
 
     fn entry(&self, copy: usize, id: Uuid) -> Option<EntryRef<'_>> {
@@ -339,16 +346,20 @@ impl<'a> Outcome<'a> {
         &self,
         thing: &Thing,
         moved: Option<&Thing>,
-        seen: &mut HashSet<GroupId>,
+        seen: &mut HashSet<(GroupId, bool)>,
         ends: &mut Ends,
     ) {
         let [here, there, merged] = self.parents(thing);
         let is_in_two = matches!((here, there), (Some(here), Some(there)) if here != there);
         if self.is_asked_where(thing) {
-            // Whoever answers sees whether it is in the trash there.
-            for (above, db) in [here, there].into_iter().zip(self.sides) {
-                if let Some(above) = above.filter(|above| !is_in_trash(db, *above)) {
-                    self.go_into(above, None, seen, ends);
+            for (above, db) in [here, there].into_iter().zip(&self.sides) {
+                match above {
+                    // Whoever answers sees that, but not what is in it by now.
+                    Some(above) if is_in_trash(db, above) => {
+                        ends.thrown_away_by.extend(moved.cloned());
+                    }
+                    Some(above) => self.go_into(above, moved, seen, ends),
+                    None => {}
                 }
             }
         } else if let Some(above) = merged {
@@ -364,7 +375,7 @@ impl<'a> Outcome<'a> {
         &self,
         above: GroupId,
         moved: Option<&Thing>,
-        seen: &mut HashSet<GroupId>,
+        seen: &mut HashSet<(GroupId, bool)>,
         ends: &mut Ends,
     ) {
         if self.is_trash(above) {
@@ -375,8 +386,9 @@ impl<'a> Outcome<'a> {
             // It can get there with that one.
             ends.thrown_away_by.extend(moved.cloned());
         }
-        // Once is enough, also if two folders were put into each other.
-        if seen.insert(above) {
+        // Once is enough, also if two folders were put into each other. But on
+        // another way there something can have been moved.
+        if seen.insert((above, moved.is_some())) {
             self.go_up(&Thing::Folder(above.uuid()), moved, seen, ends);
         }
     }
@@ -388,8 +400,8 @@ impl<'a> Outcome<'a> {
             return false;
         };
         let (side, other) = match self.parents(thing) {
-            [Some(_), None, _] => (Side::Local, self.sides[1]),
-            [None, Some(_), _] => (Side::Remote, self.sides[0]),
+            [Some(_), None, _] => (Side::Local, &self.sides[1]),
+            [None, Some(_), _] => (Side::Remote, &self.sides[0]),
             _ => return false,
         };
         if self.asked_to_go.contains(id) {
@@ -420,7 +432,7 @@ impl<'a> Outcome<'a> {
         }
         match waiting.stays {
             Some(true) => {
-                let mut both = [here, there].into_iter().zip(self.sides);
+                let mut both = [here, there].into_iter().zip(&self.sides);
                 let is_live =
                     both.any(|(above, db)| above.is_some_and(|above| !is_in_trash(db, above)));
                 let by = is_live.then(|| self.ends(thing).thrown_away_by);
