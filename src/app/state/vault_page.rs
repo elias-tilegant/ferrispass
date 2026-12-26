@@ -102,15 +102,6 @@ impl SyncFailure {
 }
 
 impl AppState {
-    /// Why the last sync of the open vault did not work, as long as it is the
-    /// last one.
-    pub fn sync_failure(&self) -> Option<SyncFailure> {
-        match &self.vault {
-            VaultStatus::Open { path, .. } => self.sync_failures.get(path).copied(),
-            _ => None,
-        }
-    }
-
     /// The facts of the vault at `target`, or `None` while it is locked. It
     /// may read a file, so not for every frame.
     pub fn unlocked_vault(&self, target: &Path) -> Option<UnlockedVault> {
@@ -166,11 +157,8 @@ impl AppState {
             SyncStatus::Synced { .. } => SyncStage::UpToDate,
             SyncStatus::Question { about, .. } => SyncStage::Question(*about),
             SyncStatus::Waiting => SyncStage::Waiting,
-            SyncStatus::Reconnect { .. } => SyncStage::SignInNeeded,
-            SyncStatus::Failed(_) => {
-                let why = self.sync_failures.get(target).copied();
-                SyncStage::Failed(why.unwrap_or(SyncFailure::Other))
-            }
+            SyncStatus::Reconnect => SyncStage::SignInNeeded,
+            SyncStatus::Failed(why) => SyncStage::Failed(*why),
         };
         Some(VaultSync {
             stage,

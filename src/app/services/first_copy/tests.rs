@@ -250,6 +250,16 @@ impl Bench {
             .unwrap_or_default()
     }
 
+    /// A copy at `name` that nobody asked for in this window.
+    fn copies_for_somebody_else(
+        &self,
+        state: &mut AppState,
+        name: &str,
+        cx: &mut Context<AppState>,
+    ) {
+        assert!(state.copy_to_icloud_for_test(&self.vault(), self.in_drive(name), cx));
+    }
+
     /// Somebody changes the vault, and it is saved at some time after this.
     fn edit(&self, cx: &mut TestAppContext) {
         self.state.update(cx, |state, cx| {
@@ -522,7 +532,7 @@ fn a_disconnect_also_ends_a_copy_behind_an_older_one(cx: &mut TestAppContext) {
         let vault = app.vault();
         state.open_file_for_test(&vault);
         state.retry_sync_restore(cx);
-        state.publish_to_icloud(vault, app.in_drive("Another.kdbx"), cx);
+        app.copies_for_somebody_else(state, "Another.kdbx", cx);
     });
     app.disconnect(cx);
     cx.run_until_parked();
@@ -581,7 +591,7 @@ fn a_late_end_says_nothing_about_the_next_copy(cx: &mut TestAppContext) {
     app.cancel(cx);
     can_be_used(true);
     app.state.update(cx, |state, cx| {
-        state.publish_to_icloud(app.vault(), app.in_drive("Haus.kdbx"), cx);
+        app.copies_for_somebody_else(state, "Haus.kdbx", cx);
     });
     cx.run_until_parked();
     assert!(app.notice(cx).is_empty());

@@ -303,36 +303,6 @@ fn it_signs_in_where_the_file_is(cx: &mut TestAppContext) {
     }
 }
 
-/// The same in the window from before.
-#[gpui::test]
-fn the_old_window_signs_in_there_too(cx: &mut TestAppContext) {
-    let app = bench("legacy-window", cx);
-    for (has_id, tenant, expected) in [
-        (false, None, Some(ORGANIZATION)),
-        (true, Some("renamed.onmicrosoft.com"), None),
-    ] {
-        let settings = app.settings("mine");
-        let settings = SyncConfig {
-            tenant: tenant.map(str::to_owned),
-            remote_url: FILE.into(),
-            account_id: settings.account_id.clone().filter(|_| has_id),
-            ..settings
-        };
-        config::save(&settings).unwrap();
-        app.signs_in(&app.me);
-        app.state.update(cx, |state, cx| {
-            state.switch_to_unlocked(&settings.local_path, cx);
-            state.start_sharepoint_reconnect(cx);
-        });
-        cx.run_until_parked();
-        wait(cx);
-        let now = config::load(&settings.local_path).unwrap().unwrap();
-        assert_eq!(now.tenant.as_deref(), expected, "{has_id}");
-        assert_eq!(app.stages(cx)[0], SyncStage::UpToDate);
-        config::delete(&settings.local_path).unwrap();
-    }
-}
-
 /// Nobody comes back from the browser, and the Mac has locked itself.
 #[gpui::test]
 fn it_ends_with_its_code_also_behind_a_lock(cx: &mut TestAppContext) {

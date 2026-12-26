@@ -2068,7 +2068,6 @@ dependencies = [
  "rust-embed",
  "rust-i18n",
  "security-framework 3.7.0",
- "security-framework-sys",
  "semver",
  "serde",
  "serde_json",

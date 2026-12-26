@@ -131,7 +131,6 @@ fn lock_vault_pure_clears_biometric_session_state() {
     state.sync = None;
     state.sync_status = SyncStatus::Disconnected;
     state.pending_sync = None;
-    state.sync_history.clear();
     state.parked.clear();
     state.parked_order.clear();
     state.clear_biometric_attempt();

@@ -176,7 +176,7 @@ impl AppState {
         copies: &Path,
         cx: &mut Context<Self>,
     ) -> PathBuf {
-        self.stop_waiting_for_a_vault();
+        self.stop_waiting_for_a_vault(cx);
         let before = match self.way_into(&file) {
             WayInto::Through(vault) => {
                 self.request_password(vault.clone(), cx);
@@ -196,29 +196,19 @@ impl AppState {
         copy
     }
 
-    /// Nobody waits any more for the vault that is on its way here, or for the
-    /// sign-in to one. It would take the place of what is on screen by then. A
-    /// vault that is being published goes on: that belongs to the open one.
-    fn stop_waiting_for_a_vault(&mut self) {
-        let publishes = matches!(
-            self.connect_flow,
-            Some(ConnectFlow::ICloudTransferring {
-                publishes: Some(_),
-                ..
-            })
-        );
-        if self.connect_flow.is_some() && !publishes {
+    /// Nobody waits any more for the vault that is on its way here. It would take
+    /// the place of what is on screen by then.
+    fn stop_waiting_for_a_vault(&mut self, cx: &mut Context<Self>) {
+        if self.connect_flow.is_some() {
             self.give_up_connection();
+            cx.notify();
         }
     }
 
     /// Somebody went back from the lock screen of a file they had chosen. What
     /// was unlocked before is on screen again.
     pub(crate) fn leave_lock_screen(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.overlay, Overlay::Connect) {
-            self.close_overlay(cx);
-        }
-        self.stop_waiting_for_a_vault();
+        self.stop_waiting_for_a_vault(cx);
         if matches!(
             self.vault,
             VaultStatus::AwaitingPassword { .. } | VaultStatus::Opening { .. }
@@ -234,7 +224,7 @@ impl AppState {
 
     /// The file could not be fetched from iCloud Drive.
     pub(crate) fn fetching_failed(&self) -> bool {
-        matches!(self.connect_flow, Some(ConnectFlow::Failed(_)))
+        self.connect_flow == Some(ConnectFlow::Failed)
     }
 
     /// What is in the vault at `path`, if it is unlocked and on screen.
@@ -294,13 +284,7 @@ impl AppState {
     pub(crate) fn is_fetching(&self) -> bool {
         matches!(
             self.connect_flow,
-            Some(
-                ConnectFlow::Downloading
-                    | ConnectFlow::ICloudTransferring {
-                        publishes: None,
-                        ..
-                    }
-            )
+            Some(ConnectFlow::Downloading | ConnectFlow::FromICloudDrive)
         )
     }
 }
@@ -487,18 +471,25 @@ mod tests {
         assert_ne!(now[0].remote_bookmark, before.remote_bookmark);
     }
 
-    /// The download goes on for the vault that is open.
+    /// Whoever opens another file does not wait any more for the one before, and
+    /// neither does whoever goes back from its lock screen.
     #[gpui::test]
-    fn only_a_vault_on_its_way_here_is_not_waited_for(cx: &mut TestAppContext) {
+    fn whoever_opens_another_file_waits_for_that_one(cx: &mut TestAppContext) {
+        type Goes = fn(&mut AppState, &mut Context<AppState>);
+        let ways: [Goes; 2] = [
+            |state, cx| {
+                state.open_vault_file("/a/Alt.kdbx".into(), Path::new("/a"), cx);
+            },
+            |state, cx| state.leave_lock_screen(cx),
+        ];
         let state = cx.new(|_| AppState::default());
         state.update(cx, |state, cx| {
-            for publishes in [None, Some(CopyNumber::next())] {
-                state.connect_flow = Some(ConnectFlow::ICloudTransferring {
-                    message: String::new(),
-                    publishes,
-                });
-                state.open_vault_file("/a/Alt.kdbx".into(), Path::new("/a"), cx);
-                assert_eq!(state.connect_flow.is_some(), publishes.is_some());
+            for goes in ways {
+                state.connect_flow = Some(ConnectFlow::FromICloudDrive);
+                let operation = state.connect_operations.advance();
+                goes(state, cx);
+                assert_eq!(state.connect_flow, None);
+                assert!(!state.connect_operations.is_current(operation));
             }
         });
     }

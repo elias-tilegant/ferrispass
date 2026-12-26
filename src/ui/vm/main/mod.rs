@@ -1085,8 +1085,7 @@ impl MainWindowVm {
         let sync = if answers_are_saved {
             SyncState::Saving
         } else {
-            let why = state.sync_failure();
-            match SyncState::of(unsaved.is_some(), state.sync_status(), why) {
+            match SyncState::of(unsaved.is_some(), state.sync_status()) {
                 SyncState::Waiting if open.is_some() => SyncState::Undecided,
                 sync => sync,
             }
