@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/elias-tilegant/ferrispass/actions/workflows/ci.yml/badge.svg)](https://github.com/elias-tilegant/ferrispass/actions/workflows/ci.yml)
 
-A password manager for macOS that works with KeePass files, written in Rust on top of [GPUI](https://github.com/zed-industries/zed).
+A password manager for macOS that works with KeePass files, written in Rust on top of [GPUI](https://github.com/zed-industries/gpui).
 
 Your passwords are in one encrypted file, a vault, that belongs to you. It is a KeePass file (`.kdbx`), so KeePassXC, KeePass and the KeePass apps for phones open it as well. FerrisPass has no account and no server of its own.
 
@@ -165,6 +165,8 @@ What is there and what is not, beside three other programs for KeePass files.
 
 ## Development
 
+Run `scripts/fetch-crates.sh` once after cloning the repository: it gets every crate the build needs, and after that a build needs no network.
+
 For local development:
 
 ```sh
@@ -203,7 +205,7 @@ examples/
 
 ## Building a release DMG
 
-`scripts/build-mac.sh` produces a notarized, stapled, arm64 `.dmg` ready for distribution. Pipeline: `cargo build --release --target aarch64-apple-darwin` → `.app` bundle → `codesign --options runtime` → `create-dmg` → `notarytool submit --wait` → `stapler staple`.
+`scripts/build-mac.sh` produces a notarized, stapled, arm64 `.dmg` ready for distribution. Pipeline: fetch the crates → `cargo build --release --target aarch64-apple-darwin` without a network → `.app` bundle → `codesign --options runtime` → `create-dmg` → `notarytool submit --wait` → `stapler staple`.
 
 ```sh
 scripts/build-mac.sh                  # full release build
@@ -250,6 +252,6 @@ Created and maintained by [Elias Tilegant](https://github.com/elias-tilegant).
 
 FerrisPass is licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`). See [LICENSE](./LICENSE) for the full text.
 
-The GPL is required because FerrisPass links GPUI, which transitively depends on `ztracing` / `zlog` (both GPL-3.0-or-later). It also matches the convention of the broader KeePass-compatible ecosystem (KeePass2, KeePassXC, Bitwarden are all GPL).
+That matches the convention of the broader KeePass-compatible ecosystem (KeePass2, KeePassXC, Bitwarden are all GPL).
 
 This means: anyone distributing a modified FerrisPass binary must publish their source modifications under the same terms - a deliberate guarantee for a security-critical app.
