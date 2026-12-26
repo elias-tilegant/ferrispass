@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use gpui::TestAppContext;
 
+mod chooses;
+
 use super::*;
 use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::share_state_for_test;
