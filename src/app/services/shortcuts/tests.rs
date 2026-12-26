@@ -445,7 +445,7 @@ fn typing_in_that_is_switched_off_takes_keys_for_later(cx: &mut TestAppContext) 
     assert_eq!(shows(TYPING, cx), Field::NotSetUp(combo("⌥⌘K")));
 }
 
-/// The old settings window changes the shortcut without the field.
+/// The shortcut can change without the field.
 #[gpui::test]
 fn trying_counts_for_the_keys_that_were_tried(cx: &mut TestAppContext) {
     let cx = start(cx);

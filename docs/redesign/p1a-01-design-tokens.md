@@ -40,7 +40,7 @@ In light mode the faintest text in the old screens (`text_faint`) had 2.54:1 on 
 ## Why two settings stay out of the theme set
 
 - **The font size.** A `font.size` in a Kit theme is applied on every theme change, over whatever text size the app set. So `ds::apply` changes the theme first and sets the text size (13 for now) afterwards.
-- **The mono font.** The theme set names JetBrains Mono, the only monospace font the app ships today. GPUI gives up on the first layout in a font family that isn't loaded, so the theme can only name Atkinson Hyperlegible Mono once the app embeds it.
+- **The mono font.** GPUI gives up on the first layout in a font family that isn't loaded, so the theme set can only name a font the app embeds. That is Atkinson Hyperlegible Mono, see [typography](p1a-09b-typography.md).
 
 ## How the app uses it
 
@@ -48,12 +48,12 @@ In light mode the faintest text in the old screens (`text_faint`) had 2.54:1 on 
 
 1. swaps the Kit's light and dark configs for the normal or increased contrast ones, then changes the theme mode. In this order, because the Kit treats a new config and a new mode in one update as already installed and keeps the old colors,
 2. sets the text size and the focus ring,
-3. sets the tokens behind `cx.ds()` and the mode of the palette shim,
+3. sets the tokens behind `cx.ds()`,
 4. sets reduce motion from macOS, which gpui-base otherwise reads only once at startup.
 
 Increase contrast, reduce motion and VoiceOver are read from `NSWorkspace` each time (`src/ui/ds/a11y_prefs.rs`). For now they are read when the appearance changes or the setting is used, not when only the accessibility setting changes.
 
-`src/ui/palette.rs` keeps its 22 accessors, but each returns a token now. The table in `design/README.md` lists which, and a test holds the accessors to that table in all four modes. The module is deprecated, and a test fails if code outside the old shell, screens and widgets names it. The one exception is the line in `ds::apply` that switches the palette mode, and the test also fails if that line is missing or there twice. The tests for the shim are in `src/ui/palette_tests.rs`.
+`src/ui/palette.rs`, which gave the old screens the same tokens under their former names, went with them, and so did its tests.
 
 ## The toolbar
 
@@ -84,12 +84,7 @@ Each probe broke one thing on purpose and ran the tests that should notice:
 | One theme set color off by one step | `kit_theme_matches_tokens` |
 | Theme mode changed before the configs were swapped | `hc_configs_switch_with_theme_change` |
 | Text size not set after the theme change | `hc_configs_switch_with_theme_change` |
-| `ds::apply` without the palette mode | `ds_apply_switches_the_palette`, `no_palette_outside_legacy` |
 | `ds::apply` without reduce motion | `apply_sets_every_piece` |
-| `palette::orange()` returning `accent.fill` | `palette_follows_the_readme_table` |
-| `kit_theme.rs` importing the palette | `no_palette_outside_legacy` |
-| A palette call added to `ds/mod.rs`, once in `apply` and once in its tests | `no_palette_outside_legacy`, naming both lines |
-| The palette switch in `ds::apply` written twice | `no_palette_outside_legacy` |
 | The appearance observer reading the theme from a settings file that says Light | `appearance_change_follows_the_choice_in_memory`, the System case |
 | The appearance observer reading System, as from a missing settings file | `appearance_change_follows_the_choice_in_memory`, the Dark case |
 | A hex string in `kit_theme.rs` | `no_raw_colors` |

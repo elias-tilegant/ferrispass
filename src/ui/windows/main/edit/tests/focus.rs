@@ -161,7 +161,7 @@ fn a_new_folder_does_not_move_the_mark(cx: &mut TestAppContext) {
     app.with(cx, |view, window, cx| view.move_in_places(home, window, cx));
     let top = app.view.read_with(cx, |view, cx| view.top_folder(cx));
     app.state.update(cx, |state, cx| {
-        state.create_group(&top, "Attic", cx).expect("a folder");
+        state.add_folder(&top, "Attic", cx).expect("a folder");
     });
     cx.run_until_parked();
     assert_eq!(row(cx, "Home"), Some(home + 1), "it has moved down");

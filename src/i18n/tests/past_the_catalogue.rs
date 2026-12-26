@@ -70,7 +70,6 @@ const NOT_FOR_PEOPLE: &str = r"(?x)
 /// Files of the old window. They go with it, and with them the entry here: one
 /// that has nothing more to find fails the test.
 const OLD_WINDOW: &[&str] = &[
-    "src/app/actions.rs",
     "src/app/state/binding.rs",
     "src/app/state/changed_file.rs",
     "src/app/state/connect.rs",
@@ -82,28 +81,7 @@ const OLD_WINDOW: &[&str] = &[
     "src/app/state/sync.rs",
     "src/app/sync_history.rs",
     "src/app/time.rs",
-    "src/ui/legacy/screens/about.rs",
-    "src/ui/legacy/screens/add_entry.rs",
-    "src/ui/legacy/screens/add_group.rs",
-    "src/ui/legacy/screens/add_vault.rs",
-    "src/ui/legacy/screens/conflict.rs",
-    "src/ui/legacy/screens/connect.rs",
-    "src/ui/legacy/screens/settings.rs",
-    "src/ui/legacy/screens/sync_settings.rs",
-    "src/ui/legacy/screens/vault.rs",
-    "src/ui/legacy/screens/welcome.rs",
-    "src/ui/legacy/screens/whats_new.rs",
-    "src/ui/legacy/shell/entry_edit.rs",
-    "src/ui/legacy/shell/forms.rs",
-    "src/ui/legacy/shell/handlers.rs",
     "src/ui/legacy/shell/inputs.rs",
-    "src/ui/legacy/shell/mod.rs",
-    "src/ui/legacy/shell/render.rs",
-    "src/ui/legacy/shell/secrets.rs",
-    "src/ui/legacy/shell/tasks.rs",
-    "src/ui/widgets/atoms.rs",
-    "src/ui/widgets/password.rs",
-    "src/ui/widgets/update_chip.rs",
 ];
 
 /// Which characters of `source` nobody reads: attributes, tests, what `Debug`

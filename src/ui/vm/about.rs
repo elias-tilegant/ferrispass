@@ -116,7 +116,7 @@ pub fn licenses(has_libraries: bool) -> Vec<Row> {
 pub fn license_of(part: Part) -> SharedString {
     match part {
         Part::FerrisPass => tr!("about.licenses.gpl"),
-        Part::Atkinson | Part::JetBrains => tr!("about.licenses.font"),
+        Part::Atkinson => tr!("about.licenses.font"),
         Part::Lucide => tr!("about.licenses.icons"),
     }
 }

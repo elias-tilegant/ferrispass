@@ -257,7 +257,6 @@ fn it_says_everything_once(cx: &mut TestAppContext) {
 /// both sizes of the text.
 #[gpui::test]
 fn the_page_fits_the_smallest_window(cx: &mut TestAppContext) {
-    let _mode = ds::tests::lock_mode();
     let questions = || {
         let mut questions = many(4);
         questions.push(deleted(true));

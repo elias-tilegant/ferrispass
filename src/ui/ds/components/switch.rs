@@ -281,7 +281,6 @@ mod tests {
 
     #[gpui::test]
     fn switch_on_is_never_copper(cx: &mut TestAppContext) {
-        let _lock = ds::tests::lock_mode();
         for mode in Mode::ALL {
             apply(cx, mode);
             let colors = mode.colors();

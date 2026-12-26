@@ -15,9 +15,7 @@ pub(super) enum Look {
     IfItChanged,
     /// After an upload that was refused. The file here can hold something of its
     /// own, or be another file with the same in it.
-    AtAllOfIt {
-        may_ask: bool,
-    },
+    AtAllOfIt,
 }
 
 impl AppState {
@@ -41,7 +39,6 @@ impl AppState {
         target: &Path,
         session: SyncSession,
         why: GraphError,
-        may_ask: bool,
         cx: &mut Context<Self>,
     ) {
         self.may_only_read.insert(target.to_path_buf(), session);
@@ -49,8 +46,7 @@ impl AppState {
         self.clear_sync_backoff(target);
         let status = self.note_sync_failure(target, ServiceError::MayNotChange(why));
         self.apply_sync_status_for_session(target, session, status, cx);
-        self.is_answered(target, cx);
-        self.look_there(target, session, Look::AtAllOfIt { may_ask }, cx);
+        self.look_there(target, session, Look::AtAllOfIt, cx);
     }
 
     /// Whether the interval only looks at the copy of this vault, and does not send
@@ -66,9 +62,9 @@ impl AppState {
 
     /// Whether what a look in the background has found still counts. Not after
     /// somebody has started a sync, nor if that has ended with Microsoft asking to
-    /// wait.
+    /// wait. Nor if somebody is asked about the file by now: no look begins then.
     pub(super) fn takes_a_look(&self, target: &Path, session: SyncSession) -> bool {
-        if self.sync_is_backing_off(target) {
+        if self.sync_is_backing_off(target) || self.decides_before_the_cloud(session.vault) {
             return false;
         }
         match self.sync_activity_for(target) {
@@ -82,7 +78,7 @@ impl AppState {
 
     /// Whether the copy there raises a question that nobody has answered yet.
     pub(super) fn waits_for_somebody(&self, target: &Path) -> bool {
-        self.deferred_conflicts.contains_key(target) || self.questioned_revision(target).is_some()
+        self.questioned_revision(target).is_some()
     }
 
     /// The account gets to the file. If it did not before, somebody has given it a
@@ -121,8 +117,6 @@ impl AppState {
         };
         self.waits_if_asked_to(target, session, &error);
         if stays && self.takes_a_look(target, session) {
-            // A question that waits comes back with the file.
-            self.deferred_conflicts.remove(target);
             let status = self.note_sync_failure(target, error);
             self.apply_sync_status_for_session(target, session, status, cx);
         }
@@ -156,7 +150,7 @@ impl AppState {
             Some(true) if self.may_only_read(target, session) => {
                 self.keeps_its_changes(target, session, cx);
             }
-            Some(true) => self.sync_now_for_path_inner(target, session, false, None, cx),
+            Some(true) => self.sync_now_for_path_inner(target, session, None, cx),
             None => self.next_look_says_it(target, session, cx),
         }
     }
@@ -260,7 +254,6 @@ impl AppState {
     }
 
     fn keeps_its_changes(&mut self, target: &Path, session: SyncSession, cx: &mut Context<Self>) {
-        self.is_answered(target, cx);
         if self.sync_failures.get(target) == Some(&SyncFailure::MayNotChange) {
             return;
         }

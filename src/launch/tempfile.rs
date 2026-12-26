@@ -62,8 +62,7 @@ pub struct TempLaunchFile {
 impl TempLaunchFile {
     /// Create a fresh launch file under our managed launch tempdir.
     /// `extension` is appended (no dot), e.g. `"sapc"`. Returns `Err`
-    /// on any I/O failure - the caller surfaces this as a toast and
-    /// aborts the launch.
+    /// on any I/O failure. The caller says so and does not launch.
     pub fn create(extension: &str, contents: &[u8]) -> io::Result<Self> {
         let dir = launch_dir()?;
         Self::create_in(&dir, extension, contents)

@@ -192,7 +192,7 @@ fn a_request_is_drawn_and_not_only_selected(cx: &mut TestAppContext) {
     // It is no favorite, so the place changes as well.
     let other = app.id(cx, "Mailbox");
     app.state
-        .update(cx, |state, cx| state.select_entry(other.as_str(), cx));
+        .update(cx, |state, cx| state.show_entry(other.as_str(), cx));
     cx.run_until_parked();
     let after = app.drawn(cx);
     assert_eq!(app.shown(cx).as_ref(), Some(&other));
@@ -204,6 +204,27 @@ fn a_request_is_drawn_and_not_only_selected(cx: &mut TestAppContext) {
         assert_eq!(page.drawn_entry.as_ref(), Some(&other), "what it drew");
         assert_eq!(page.drawn_entry.as_ref(), view.vm.selected());
     });
+}
+
+/// A vault that was made or fetched in another window comes in behind the one
+/// on screen. Whoever searches there goes on searching.
+#[gpui::test]
+fn a_vault_that_comes_in_behind_moves_nothing(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.keys(cx, "cmd-f n h q");
+    let shown = app.shown(cx);
+    assert!(shown.is_some());
+    app.state.update(cx, |state, cx| {
+        let now = std::time::SystemTime::now();
+        assert!(state.unlock_behind(path("Second"), household(), now, cx));
+    });
+    cx.run_until_parked();
+    app.view.read_with(cx, |view, cx| {
+        assert_eq!(view.vault_name().as_ref(), "Work");
+        assert_eq!(view.vm.query(), "nhq");
+        assert_eq!(view.search.read(cx).value().as_ref(), "nhq");
+    });
+    assert_eq!(app.shown(cx), shown);
 }
 
 /// Another unlocked vault takes the place of the first at once. Nothing of
@@ -224,7 +245,7 @@ fn nothing_of_one_vault_stays_in_the_next(cx: &mut TestAppContext) {
 
     let first = app.id(cx, "NHQ 100");
     app.state
-        .update(cx, |state, cx| state.select_entry(first.as_str(), cx));
+        .update(cx, |state, cx| state.show_entry(first.as_str(), cx));
     cx.run_until_parked();
     app.keys(cx, "cmd-f n h q");
     app.pick(cx, "NHQ 100");
@@ -250,7 +271,7 @@ fn nothing_of_one_vault_stays_in_the_next(cx: &mut TestAppContext) {
 
     let second = app.id(cx, "Garden");
     app.state
-        .update(cx, |state, cx| state.select_entry(second.as_str(), cx));
+        .update(cx, |state, cx| state.show_entry(second.as_str(), cx));
     cx.run_until_parked();
     assert_eq!(app.shown(cx), Some(second), "the first request here counts");
 }
@@ -464,9 +485,8 @@ fn only_a_code_that_can_be_seen_counts_down(cx: &mut TestAppContext) {
     assert!(page_in_three_seconds(&app, cx) > 20, "and moves again");
 }
 
-/// The old window counts a copy and a code down itself, and for that the
-/// shell and the state said once a second that they changed. Whoever shows
-/// the new view draws its own countdowns.
+/// A copy and a code count down by themselves. Neither the shell nor the state
+/// says once a second that it has changed.
 #[gpui::test]
 fn no_second_draws_the_whole_window(cx: &mut TestAppContext) {
     let app = open(cx, consultant());

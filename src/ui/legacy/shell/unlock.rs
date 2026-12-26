@@ -8,6 +8,26 @@ use crate::app::unlock::touch_id::{self, Answer};
 use gpui::App;
 
 impl AppShell {
+    pub fn password_input(&self) -> &Entity<InputState> {
+        &self.password_input
+    }
+
+    pub fn keyfile_input(&self) -> &Entity<InputState> {
+        &self.keyfile_input
+    }
+
+    pub(super) fn clear_unlock_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_typed_password(window, cx);
+        self.password_to_enroll = None;
+        self.keyfile_input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+    }
+
+    /// Empties the master password field, which shows dots again.
+    pub(super) fn clear_typed_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        SecretInput::empty(&self.password_input, window, cx);
+    }
+
     pub(crate) fn unlock_form_paused(&self, cx: &App) -> bool {
         // Switching to an already open vault can leave a request in flight.
         // Escape must still clear that vault's search.
@@ -49,7 +69,7 @@ impl AppShell {
     /// Turns secure event input on for the master password field, which has
     /// focus. A refusal is shown, not swallowed: the field still works, but
     /// one that only looks protected is worse than one that says it isn't.
-    pub(super) fn hold_secure_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn hold_secure_input(&mut self, cx: &mut Context<Self>) {
         if self.unlock_form_paused(cx) {
             return;
         }
@@ -64,13 +84,9 @@ impl AppShell {
             // `hold` has already logged the OSStatus.
             Err(_) => {
                 self.secure_input = None;
-                if self.has_the_new_window() {
-                    // Under the field, for as long as it is so.
-                    self.visit.shield_refused = true;
-                    cx.notify();
-                } else {
-                    Self::notify_error(window, crate::tr!("lock.secure_input_refused"), cx);
-                }
+                // Under the field, for as long as it is so.
+                self.visit.shield_refused = true;
+                cx.notify();
             }
         }
     }
@@ -156,8 +172,8 @@ impl AppShell {
                 && let Some((_, password)) = password_for_enroll
             {
                 // Vault is `Open` now, so `set_unlock_error` would be a
-                // silent no-op; surface enrolment failure as an in-app
-                // notification instead.
+                // silent no-op; the head of the list says that the
+                // enrolment failed instead.
                 let enroll_result = state.update(cx, |state, cx| {
                     state.complete_biometric_enrollment(path, keyfile, &password, cx)
                 });
@@ -166,8 +182,8 @@ impl AppShell {
                         "the password was not stored for Touch ID",
                         &error,
                     );
-                    let _ = this.update_in(cx, |shell, window, cx| {
-                        shell.tell(crate::tr!("lock.touch_id.enable_failed"), window, cx);
+                    let _ = this.update(cx, |shell, cx| {
+                        shell.tell(crate::tr!("lock.touch_id.enable_failed"), cx);
                     });
                 }
             }
@@ -338,26 +354,5 @@ impl AppShell {
         }
         self.kdf_check_started_for = Some(path.clone());
         password::check_cost(&self.state, path, cx);
-    }
-
-    /// "Allow and sync" on the Settings → Sync notice: remember the remote's
-    /// cost and run the sync again, interactively, so a real conflict behind
-    /// it can open the Conflict screen.
-    pub(crate) fn confirm_remote_kdf_cost(&mut self, cx: &mut Context<Self>) {
-        self.state.update(cx, |state, cx| {
-            if let Some(target) = state.current_vault_path() {
-                state.accept_cost(&target, cx);
-            }
-        });
-    }
-
-    /// "Not now": drop the notice. The question stands, and the next attempt
-    /// asks again.
-    pub(crate) fn dismiss_remote_kdf_cost(&mut self, cx: &mut Context<Self>) {
-        self.state.update(cx, |state, cx| {
-            if let Some(target) = state.current_vault_path() {
-                state.put_off_cost(&target, cx);
-            }
-        });
     }
 }

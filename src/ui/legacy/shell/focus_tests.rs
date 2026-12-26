@@ -149,6 +149,7 @@ fn cmd_l_locks_after_the_editor_closed_under_the_cursor(cx: &mut TestAppContext)
 /// another app, or put the cursor into a field.
 #[gpui::test]
 fn the_restored_focus_is_in_the_window_and_not_in_a_field(cx: &mut TestAppContext) {
+    use gpui_component::WindowExt as _;
     let harness = typing_the_password(cx);
     VisualTestContext::from_window(harness.window.into(), cx).deactivate_window();
     unlock(cx, &harness);

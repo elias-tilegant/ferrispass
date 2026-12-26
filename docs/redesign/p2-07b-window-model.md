@@ -1,6 +1,6 @@
 # P2.07b: The main window's model
 
-The new main window has its model: everything it shows and decides, as code that runs without a window. It is in `src/ui/vm/main/`, reads the vault through `src/app/state/read.rs` and has its texts in `locales/main.yml`. Nothing in the app uses it yet. The old window and quick access are unchanged.
+The main window has a model: everything it shows and decides, as code that runs without a window. It is in `src/ui/vm/main/`, reads the vault through `src/app/state/read.rs` and has its texts in `locales/main.yml`.
 
 Started from `rebuild` at `898cbf6` on 2026-12-23.
 
@@ -28,7 +28,7 @@ Started from `rebuild` at `898cbf6` on 2026-12-23.
 
 Inside a folder the way into the network comes first, then the system lines by name, each from development to production, then systems without a line, websites, servers, passwords, notes and the rest, each by title. Entries without a title come last in their kind. "All entries" stands by folder of the first level, in the order of the sidebar, and in that order inside each. What is in no folder has no row in the sidebar and comes last, under "Not in a folder". A folder with folders in it is grouped by those, any other place by kind. One kind alone needs no head.
 
-A search has no groups and no order of its own. It lists what `rank` finds, which is what the old window lists. `read.rs` has a second implementation of the old window's `entries_for_selection`, because that one copies every entry it returns, protected values included, and this one lends them. `lists_what_the_old_window_lists` compares the two for every place and 18 searches, and `the_old_window_shows_the_same_rows_for_the_same_words` compares the finished lists. Once the old window goes, so does the first implementation.
+A search has no groups and no order of its own. It lists what `rank` finds, in that order. `read.rs` lends the entries and copies none, protected values included. `a_search_lists_in_the_order_of_the_ranking` and `a_search_lists_what_was_found_in_the_order_of_the_ranking` hold the order.
 
 The second line of a row names the folders wherever nothing above the row does, from the customer or the folder of the first level down: "Nordhafen AG, SAP". Two customers can both have an NHP 100, and each can have it in a folder "SAP". Under a head the row names only the folders below that head. A folder "Kunden" is left out of the name, since every customer is in it. The page, the name VoiceOver reads, the head of the list and the question before a production system always have all of them. A folder without a name that can be shown is an "Untitled folder" everywhere, and a vault whose file has such a name is an "Untitled vault". Whether a name can be read is decided in one place for every window and for the editor, `can_be_read` in `src/domain/unseen.rs`, and `src/ui/vm/readable.rs` says what is shown of it: spaces, control characters, marks for the writing direction and characters that are drawn as nothing, such as U+200B, are no name. An entry with such a title is "Untitled", and a user name like that is left out.
 
@@ -129,7 +129,7 @@ The same holds for the fields of an SAP system and a remote access the page read
 
 These are guesses from known forms, and no list of them is complete. Whoever wants a field to be hidden for certain marks it as protected. The forms stand in one table in `tests/secrets.rs`, which goes through every field that is read; a new form belongs there first.
 
-A vault can store title, user, address and notes as protected too. They are shown all the same, as in the old window and in quick access: they are what the window is for.
+A vault can store title, user, address and notes as protected too. They are shown all the same, as in quick access: they are what the window is for.
 
 `no_text_of_the_model_is_a_secret` puts a marked value into 33 places, takes the window through everything it can show, in both languages, and looks for the marks in every text of the model. The walk takes each type apart field by field, so a new field does not compile until somebody decides on it. `debug_names_no_secret_and_nobodys_data` does the same for `Debug`, which also leaves out titles, users, addresses and notes.
 
@@ -209,7 +209,7 @@ Each rule was taken out once on 2026-12-23, and at least one test failed each ti
 | An outdated list still hands out an earlier password | `an_earlier_password_is_read_only_from_the_list_it_was_pointed_at_in` |
 | A late timer shows a secret for longer | `a_secret_is_shown_for_60_seconds_by_the_button_and_6_by_the_key` |
 | The list is built on every call | `a_call_without_a_change_builds_nothing_with_5000_entries` |
-| A search is sorted like a place | `the_old_window_shows_the_same_rows_for_the_same_words` |
+| A search is sorted like a place | `a_search_lists_what_was_found_in_the_order_of_the_ranking` |
 | Notes are cut like names | `a_note_is_cleaned_and_never_cut` |
 | Only the innermost folder is named | `two_customers_are_told_apart_when_their_systems_lie_deeper` |
 | The question leaves out whose system it is | `the_first_sign_in_to_a_production_system_is_asked_about`, `the_plain_question_names_the_customer_too` |

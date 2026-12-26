@@ -443,11 +443,11 @@ mod tests {
             ("random signs", "kGx7#pQ!v2Lm9"),
             ("a long one", &long),
         ] {
-            let (document, id) = with_password(password);
+            let (document, _) = with_password(password);
             let held = document.held_entries()[0].id();
             let (_, part) = document.password_to_estimate(held).expect("one");
-            let report = document.strength_for_entry(&id).expect("a report");
-            assert_eq!(part.strength(), report.strength, "{what}");
+            let whole = zxcvbn::zxcvbn(password, &[]).score() as u8;
+            assert_eq!(part.strength(), strength_of_score(whole), "{what}");
         }
     }
 

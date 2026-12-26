@@ -681,7 +681,6 @@ mod tests {
     /// alone is not enough, and none otherwise.
     #[gpui::test]
     fn the_selected_row_has_an_edge_with_increased_contrast(cx: &mut TestAppContext) {
-        let _lock = crate::ui::ds::tests::lock_mode();
         let cx = probe::window(cx, |_, _| {
             ActionList::new("actions", &on_panel(Some(sap(false))), |_, _, _, _| {})
                 .into_any_element()

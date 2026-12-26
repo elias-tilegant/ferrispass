@@ -482,7 +482,7 @@ fn more_choices(listed: &[&Indexed], filter: Option<&Narrow>) -> (Vec<KindCount>
 }
 
 /// The entries of the place or of the search, in the order of the list. A
-/// search keeps the order the ranking gives it, which is the old window's.
+/// search keeps the order the ranking gives it.
 fn listed<'i>(
     index: &'i Index,
     vault: &OpenVault<'_>,

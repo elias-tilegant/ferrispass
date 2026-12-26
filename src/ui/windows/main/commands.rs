@@ -1,12 +1,10 @@
 //! The keys and menu items of the window, while a vault shows in it.
 //!
 //! They hang on the root of the window, so they work wherever the focus is,
-//! and they come before the commands of the old window, which are on the same
+//! and they come before the commands of the shell, which are on the same
 //! element. A command means the entry that is shown and no other. What the
-//! view does itself ends here. What the old code still does, typing into
-//! another app for one, works on a selection of its own: that one is set to
-//! the entry that is shown first, and only then the command goes on
-//! ([`MainView::hand_over`]).
+//! view does itself ends here. Typing into another app is the shell's: it
+//! asks the view which entry that is ([`MainView::entry_to_type`]).
 //!
 //! While an entry is edited, the commands that use or change it do nothing.
 //! Those that lead away from it wait until nothing can be lost. The ones that
@@ -58,8 +56,8 @@ pub(super) enum Then {
     GoesOn,
 }
 
-/// The commands nobody listens for now. The old window has the same ones on the
-/// same element, for a selection of its own.
+/// The commands nobody listens for now. The shell has the same ones on the same
+/// element, to say why nothing happens while something covers the entry.
 #[derive(Default)]
 pub struct LeftOut {
     commands: Vec<TypeId>,
@@ -149,8 +147,8 @@ impl Frame {
 /// `root`, the root of the window, with the commands of `view`. The shell adds
 /// them only to a frame in which `view` shows and nothing lies over it, so
 /// under a dialog there are none. A dialog that opened after the last frame
-/// is what the way in asks for (`on_screen.rs`). The commands of the old window
-/// are added after these, all but the ones that are left out here.
+/// is what the way in asks for (`on_screen.rs`). The commands of the shell are
+/// added after these, all but the ones that are left out here.
 pub fn commands(root: Div, view: &Entity<MainView>, window: &Window, cx: &App) -> (Div, LeftOut) {
     let view = &Frame::now(view, window, cx);
     let mut context = KeyContext::default();
@@ -334,7 +332,7 @@ pub fn commands(root: Div, view: &Entity<MainView>, window: &Window, cx: &App) -
         Then::Done
     });
 
-    // The typing into another window is the old code's. A press of its key ends
+    // The typing into another window is the shell's. A press of its key ends
     // a countdown, also when the entry is not on the screen any more.
     let hands_over =
         |main: &mut MainView,
@@ -746,17 +744,22 @@ impl MainView {
         self.vm.undoable(now).is_some() && !typing
     }
 
-    /// Hands the entry that is shown to a command of the old window, which
-    /// acts on that window's selection. Without one, or with one that is in
-    /// the trash, the command ends here: it would take another entry.
+    /// Typing into another window is the shell's, and about the entry that is
+    /// shown. Without one, or with one that is in the trash, the command ends
+    /// here.
     fn hand_over(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Then {
-        let picked = self.vm.is_picked();
-        let handed = self.live_or_say(window, cx).is_some_and(|key| {
-            self.state.update(cx, |state, cx| {
-                state.hand_over_entry(key.as_str(), picked, cx)
-            })
-        });
-        if handed { Then::GoesOn } else { Then::Done }
+        match self.live_or_say(window, cx) {
+            Some(_) => Then::GoesOn,
+            None => Then::Done,
+        }
+    }
+
+    /// The entry such a command is about. Behind the form or the page about a
+    /// version there is none.
+    pub(crate) fn entry_to_type(&self) -> Option<String> {
+        let page = self.vm.page().and_then(Page::entry)?;
+        let types = self.page_is_on_screen() && !page.in_trash;
+        types.then(|| page.key.as_str().to_string())
     }
 
     /// What a new entry begins with: what was searched for without a match,

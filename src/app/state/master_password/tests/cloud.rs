@@ -44,7 +44,7 @@ pub(super) fn bind_to(app: &Bench, file: &File, cx: &mut TestAppContext) -> Test
 fn merge(app: &Bench, file: &File, copy: Vec<u8>, cx: &mut TestAppContext) {
     app.state.update(cx, |state, cx| {
         let session = state.sync_session_for(&file.path).expect("unlocked");
-        state.handle_remote_conflict_for(&file.path, session, copy, "etag-1".into(), true, cx);
+        state.handle_remote_conflict_for(&file.path, session, copy, "etag-1".into(), cx);
     });
     cx.run_until_parked();
 }
@@ -165,7 +165,6 @@ fn a_merge_from_before_the_change_is_worked_out_again(cx: &mut TestAppContext) {
             ours,
             generation,
             "etag-1".into(),
-            true,
             cx,
         );
     });
@@ -184,7 +183,7 @@ fn a_change_behind_a_merge_fails_alone(cx: &mut TestAppContext) {
     let copy = with_theirs(&fs::read(&file.path).expect("the file"), OLD);
     app.state.update(cx, |state, cx| {
         let session = state.sync_session_for(&file.path).expect("unlocked");
-        state.handle_remote_conflict_for(&file.path, session, copy, "etag-1".into(), true, cx);
+        state.handle_remote_conflict_for(&file.path, session, copy, "etag-1".into(), cx);
     });
     let writes = |cx: &TestAppContext, change_waits: bool| {
         app.state.read_with(cx, |state, _| {
@@ -222,7 +221,7 @@ fn a_change_behind_a_merge_keeps_its_turn(cx: &mut TestAppContext) {
         let copy = with_theirs(&fs::read(&file.path).expect("the file"), OLD);
         app.state.update(cx, |state, cx| {
             let session = state.sync_session_for(&file.path).expect("unlocked");
-            state.handle_remote_conflict_for(&file.path, session, copy, "etag-1".into(), true, cx);
+            state.handle_remote_conflict_for(&file.path, session, copy, "etag-1".into(), cx);
         });
         let writer = |cx: &TestAppContext| {
             app.state.read_with(cx, |state, _| {
@@ -467,9 +466,8 @@ fn a_conflict_that_they_win_still_gives_the_copy_the_new_password(cx: &mut TestA
     app.state.update(cx, |state, cx| state.sync_now(cx));
     cx.run_until_parked();
     app.state.update(cx, |state, cx| {
-        assert!(matches!(state.sync_status(), SyncStatus::Conflict(_)));
-        state.set_all_conflict_picks(Side::Remote, cx);
-        state.apply_conflict_resolution(cx);
+        assert!(matches!(state.sync_status(), SyncStatus::Waiting));
+        assert_eq!(state.answer_all_for_test(Side::Remote, cx), 1);
     });
     cx.run_until_parked();
     assert_eq!(file.username(NEW).as_deref(), Some("theirs"));

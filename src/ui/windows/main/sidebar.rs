@@ -299,7 +299,7 @@ impl MainView {
             }
             SyncState::SignInNeeded => Self::sign_in_at_the_foot,
             SyncState::NotSaved => |main, _, window, cx| main.about_the_failed_save(window, cx),
-            SyncState::Undecided | SyncState::DecisionNeeded => |main, _, window, cx| {
+            SyncState::Undecided => |main, _, window, cx| {
                 if !main.go_and_decide(window, cx) {
                     window.dispatch_action(Box::new(SyncNow), cx);
                 }
@@ -662,9 +662,7 @@ impl Render for SidebarPane {
                 SyncState::UpToDate(_) | SyncState::Silent => Mark::UpToDate,
                 SyncState::Running | SyncState::Saving => Mark::Running,
                 SyncState::SignInNeeded => Mark::SignInNeeded,
-                SyncState::DecisionNeeded | SyncState::Asks(SyncQuestion::Cost { .. }) => {
-                    Mark::DecisionNeeded
-                }
+                SyncState::Asks(SyncQuestion::Cost { .. }) => Mark::DecisionNeeded,
                 SyncState::Offline
                 | SyncState::Failed
                 | SyncState::Asks(SyncQuestion::OtherPassword) => Mark::Offline,

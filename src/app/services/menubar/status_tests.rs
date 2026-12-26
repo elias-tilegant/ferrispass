@@ -831,8 +831,8 @@ fn sync_now_starts_a_sync_in_the_background(cx: &mut TestAppContext) {
     assert!(settings_are_open(cx));
 }
 
-/// A question that came up in the background stands there as a sync that
-/// failed. The first pick already brings the window to it.
+/// The first pick already brings the window to a question that came up in the
+/// background.
 #[gpui::test]
 fn sync_now_brings_a_waiting_question_forward(cx: &mut TestAppContext) {
     let app = super::tests::setup(cx);
@@ -845,7 +845,7 @@ fn sync_now_brings_a_waiting_question_forward(cx: &mut TestAppContext) {
             if cost {
                 state.ask_about_cost_for_test(&path, cx);
             } else {
-                state.put_off_conflict_for_test(&path, cx);
+                state.wait_for_answers_for_test(&path, cx);
             }
         });
         cx.run_until_parked();

@@ -205,8 +205,6 @@ pub enum SyncState {
     /// The sync goes on after it.
     Saving,
     SignInNeeded,
-    /// Both sides changed an entry, and somebody has to choose.
-    DecisionNeeded,
     /// The sync has a question that the settings of the vault answer.
     Asks(SyncQuestion),
     /// It waits for the answers in "Differences". The row there says how many,
@@ -234,7 +232,6 @@ impl SyncState {
             SyncStatus::Waiting => Self::Waiting,
             SyncStatus::Connecting | SyncStatus::Restoring | SyncStatus::Syncing => Self::Running,
             SyncStatus::Synced { at, .. } => Self::UpToDate(*at),
-            SyncStatus::Conflict(_) => Self::DecisionNeeded,
             SyncStatus::Question { about, .. } => Self::Asks(*about),
             SyncStatus::Failed(_) if why == Some(SyncFailure::Offline) => Self::Offline,
             SyncStatus::Failed(_) => Self::Failed,
@@ -247,7 +244,7 @@ impl SyncState {
         match self {
             Self::Silent | Self::UpToDate(_) | Self::Running | Self::Saving => false,
             Self::Waiting | Self::Undecided | Self::Offline => false,
-            Self::SignInNeeded | Self::DecisionNeeded | Self::Asks(_) => true,
+            Self::SignInNeeded | Self::Asks(_) => true,
             Self::Failed | Self::NotSaved => true,
         }
     }
@@ -259,7 +256,7 @@ impl SyncState {
             Self::Running => tr!("main.sync.running"),
             Self::Saving => tr!("main.sync.saving"),
             Self::SignInNeeded => tr!("main.sync.sign_in_needed"),
-            Self::DecisionNeeded | Self::Asks(SyncQuestion::Cost { .. }) => {
+            Self::Asks(SyncQuestion::Cost { .. }) => {
                 tr!("main.sync.decision")
             }
             // Nobody can choose anything here: the copy has a password this

@@ -8,7 +8,6 @@ pub(crate) use history::append as append_version;
 pub mod limits;
 pub mod master_password;
 pub mod merge;
-pub mod password_gen;
 pub mod password_rule;
 pub(crate) mod repository;
 mod save_trouble;
@@ -21,8 +20,8 @@ pub use document::{
     FieldQuestion, FieldValue, FieldWrite, FileTrouble, GivenUp, Guess, HeldEntry, HistorySeen,
     KnownStrength, MutationError, OneTimeKey, OpenedEntry, OtpDisplay, PasswordStamp,
     PasswordState, PasswordToEstimate, PublishedBytes, SaveAbortHandle, SaveError, SavePayload,
-    SaveReceipt, StrengthReport, VaultDocument, VersionPart, WholeVersion, check_one_time_key,
-    is_reference, is_star, merge_edit, one_time_code_at, period_of_one_time_code,
+    SaveReceipt, VaultDocument, VersionPart, WholeVersion, check_one_time_key, is_reference,
+    is_star, merge_edit, one_time_code_at, period_of_one_time_code,
 };
 pub(crate) use document::{
     ChangedFile, DecodedDatabase, KeyNumber, NewKey, Unmergeable, history_cap, is_wrong_key,

@@ -190,7 +190,7 @@ pub(super) fn not_set() -> String {
 }
 
 /// A secret, or a text that may be one, by how long it is.
-pub fn hidden(characters: usize) -> String {
+pub(crate) fn hidden(characters: usize) -> String {
     tp!("save.two_versions.value.characters", characters).to_string()
 }
 
@@ -214,7 +214,7 @@ pub(super) fn never() -> String {
 }
 
 /// Where the folders of the vault begin.
-pub fn top_level() -> String {
+pub(super) fn top_level() -> String {
     tr!("save.two_versions.value.top_level").to_string()
 }
 
@@ -228,7 +228,7 @@ pub(super) fn no_folder() -> String {
 
 /// The names of folders one inside the other, the outermost first. That one is
 /// the vault itself and often has no name, so it is no step of its own then.
-pub fn steps<'a>(folders: impl Iterator<Item = &'a str>) -> Vec<Cow<'a, str>> {
+fn steps<'a>(folders: impl Iterator<Item = &'a str>) -> Vec<Cow<'a, str>> {
     folders
         .enumerate()
         .filter_map(|(depth, name)| match (depth, name) {

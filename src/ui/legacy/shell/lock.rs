@@ -1,5 +1,4 @@
-//! Cancelling an unlock, what the main window clears after a lock, and the
-//! search field.
+//! Cancelling an unlock, and what the main window clears after a lock.
 
 use super::*;
 
@@ -9,7 +8,6 @@ impl AppShell {
             return;
         }
         if self.state.read(cx).pending_unlock_path().is_none() {
-            self.clear_search(window, cx);
             return;
         }
 
@@ -24,9 +22,8 @@ impl AppShell {
             return;
         }
         // Nothing is open and nothing waits for its save, so there is nothing
-        // to lock either. The new window stays and shows the way on.
-        let state = self.state.read(cx);
-        if self.has_the_new_window() && !state.changes_wait_behind_the_lock() {
+        // to lock either. The window stays and shows the way on.
+        if !self.state.read(cx).changes_wait_behind_the_lock() {
             self.open_vault_switcher(window, cx);
             return;
         }
@@ -40,8 +37,7 @@ impl AppShell {
     /// in this view sees to both itself.
     pub(crate) fn before_lock(&mut self, cx: &App) -> bool {
         self.note_vault_on_screen(cx);
-        let view = self.main_view.as_ref();
-        self.entry_form_is_dirty(cx) || view.is_some_and(|view| view.read(cx).loses_at_a_lock(cx))
+        self.main_view.read(cx).loses_at_a_lock(cx)
     }
 
     /// The lock service has locked and wiped everything. This is what is left:
@@ -55,21 +51,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         self.secure_input = None;
-        self.hide_secrets(cx);
         self.clear_unlock_form(window, cx);
-        self.clear_entry_form(window, cx);
-        self.pending_perma_delete = None;
-        self.pending_group_delete = None;
-        self.disconnect_armed = false;
-        self.search_input
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        // If Settings was sitting on the Sync tab when the user locked,
-        // bounce them back to General - the sidebar will mark Sync
-        // disabled while locked, but the active-tab state should
-        // already match what's allowed.
-        if matches!(self.settings_tab, SettingsTab::Sync) {
-            self.settings_tab = SettingsTab::General;
-        }
         self.show_what_was_locked(cx);
         self.ride_the_lid_down(event.reason, cx);
         // An idle or screen lock doesn't wait for an answer, so the user is
@@ -82,49 +64,11 @@ impl AppShell {
         }
     }
 
-    /// Masks a revealed password again and ends a wait for the next one-time
-    /// code.
-    pub(super) fn hide_secrets(&mut self, cx: &mut Context<Self>) {
-        self.revealed_entry_id = None;
-        self.cancel_waiting_code(cx);
-    }
-
     /// Covers every secret this window shows, for the picture the Dock keeps
     /// of it. They are all still there, and their eyes show them again.
     pub(crate) fn cover_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.revealed_entry_id = None;
-        if let Some(view) = &self.main_view {
-            view.update(cx, |view, cx| view.cover_secrets(cx));
-        }
-        let own = self.new_entry_custom_fields.iter();
-        let own = own.filter(|row| row.protected).map(|row| &row.value_input);
-        let fields = [
-            &self.password_input,
-            &self.new_entry_password_input,
-            &self.new_entry_otp_input,
-        ];
-        for field in fields.into_iter().chain(own) {
-            field.update(cx, |field, cx| field.set_masked(true, window, cx));
-        }
-        self.entry_edit.cover_other_values();
+        (self.main_view).update(cx, |view, cx| view.cover_secrets(cx));
+        (self.password_input).update(cx, |field, cx| field.set_masked(true, window, cx));
         cx.notify();
-    }
-
-    /// Moves the focus into the vault search. Since GPUI Kit 0.7 a text field
-    /// passes Cmd+F on to the shell, so this also runs from inside a field; that
-    /// is intended, Cmd+F always searches. While an overlay is open the search
-    /// field is hidden or behind a modal, so the focus stays where it is.
-    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let state = self.state.read(cx);
-        if state.vault_browser().is_some() && !self.is_covered(cx) {
-            self.search_input
-                .update(cx, |input, cx| input.focus(window, cx));
-        }
-    }
-
-    pub(super) fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.search_input
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        self.state.update(cx, |state, cx| state.clear_search(cx));
     }
 }

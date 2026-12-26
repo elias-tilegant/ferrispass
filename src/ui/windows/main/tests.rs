@@ -1,5 +1,5 @@
-//! The new main window as the app shows it: the shell with a test vault, the
-//! view in the place of the old list, driven by keys and by the mouse.
+//! The main window as the app shows it: the shell with a test vault and the
+//! view in it, driven by keys and by the mouse.
 
 mod add_vault;
 mod after_an_update;
@@ -7,6 +7,7 @@ mod asked;
 mod asks_on_the_page;
 mod at_once;
 pub(super) mod blank_names;
+mod code;
 mod commands;
 mod damaged;
 mod decide;
@@ -311,7 +312,7 @@ pub(crate) fn open(cx: &mut TestAppContext, document: VaultDocument) -> App {
 pub(crate) fn window_says(cx: &mut TestAppContext) -> [Option<SharedString>; 2] {
     cx.update(|cx| {
         let answer = crate::app::with_shared_shell(cx, |shell, cx| {
-            let view = shell.main_view_for_test().expect("the view");
+            let view = shell.main_view_for_test();
             let view = view.read(cx);
             let news = view.news.clone();
             news.or_else(|| view.host.notices.read(cx).answer())
@@ -349,7 +350,6 @@ pub(crate) fn open_locked(cx: &mut TestAppContext) -> App {
             crate::app::with_shared_shell(cx, |shell, _| shell.main_view_for_test())
         })
         .expect("the window")
-        .flatten()
         .expect("its view");
     cx.run_until_parked();
     App {
@@ -397,12 +397,7 @@ impl App {
         change: impl FnOnce(&mut crate::keepass::EntryDraft),
     ) {
         self.state.update(cx, |state, cx| {
-            let opened = state.document_for_test().open_entry(key.as_str());
-            let opened = opened.expect("the entry");
-            let mut mine = opened.fields().clone();
-            change(&mut mine);
-            let saved = state.save_entry_edit(&opened, &mine, None, None, cx);
-            assert!(matches!(saved, Ok(crate::keepass::EditOutcome::Done(_))));
+            state.edit_for_test(key.as_str(), change, cx)
         });
         cx.run_until_parked();
     }

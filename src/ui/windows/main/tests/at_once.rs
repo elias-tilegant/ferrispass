@@ -392,7 +392,6 @@ fn the_list_says_what_waits(cx: &mut TestAppContext) {
 /// sizes of the text.
 #[gpui::test]
 fn the_page_fits_the_smallest_window(cx: &mut TestAppContext) {
-    let _mode = ds::tests::lock_mode();
     let app = asks(cx, one_of_each().1);
     for (width, height) in [LEAST_SIZE, (1200., 800.)] {
         app.see(cx)

@@ -1,4 +1,4 @@
-//! The same with the page "Differences", where a question waits for as long as
+//! The same with a question on the page "Differences", where it waits for as long as
 //! somebody likes. Meanwhile the copy it is about can go, and the answer has to be
 //! somewhere all the same.
 
@@ -28,7 +28,6 @@ impl Asked {
         let old = all.onedrive.file.borrow().clone();
         let (reader, onedrive) = (&all.reader, &all.onedrive);
         onedrive.may_write.set(may_write);
-        reader.act(cx, |state, _| state.ask_in_the_window());
         onedrive.go_offline(true);
         for title in titles {
             reader.edit(title, "mine", cx);
@@ -139,6 +138,29 @@ fn a_question_stays_while_nobody_gets_to_the_file(cx: &mut TestAppContext) {
         }
         end(reader);
     }
+}
+
+/// A sync that failed says why, also while a question is open: that is what somebody
+/// has to do something about. Once a look works again, the question is what is left.
+#[gpui::test]
+fn the_row_says_why_it_failed_until_a_look_works(cx: &mut TestAppContext) {
+    at_home!("the_row_says_why_it_failed_until_a_look_works");
+    let asked = Asked::new(true, cx);
+    let (reader, onedrive) = (&asked.all.reader, &asked.all.onedrive);
+    onedrive.go_offline(true);
+    reader.sync_now(cx);
+    let offline = SyncStage::Failed(SyncFailure::Offline);
+    for _ in 0..2 {
+        assert_eq!(asked.stage(cx), offline);
+        assert_eq!(open_questions(reader, cx), Some(1));
+        reader.interval(cx);
+    }
+    onedrive.go_offline(false);
+    onedrive.done();
+    reader.interval(cx);
+    assert_eq!(onedrive.done(), [Done::Looked]);
+    asked.asks(cx);
+    end(reader);
 }
 
 /// An answer goes into the vault and its file, also if nobody takes it there. The row
@@ -343,7 +365,6 @@ fn a_save_that_failed_is_no_question(cx: &mut TestAppContext) {
     let all = All::new(3, cx);
     let reader = &all.reader;
     reader.act(cx, |state, cx| {
-        state.ask_in_the_window();
         let vault = state.active_vault_session_id.expect("a vault");
         state.sync_status = SyncStatus::Syncing;
         let trouble = SaveTrouble::Other;
@@ -432,6 +453,58 @@ fn an_answer_that_waits_does_not_get_lost(cx: &mut TestAppContext) {
     }
 }
 
+/// A look was on its way when a save met another program's version. What it finds
+/// changes nothing then, as no look begins before the answer.
+#[gpui::test]
+fn a_look_does_not_count_beside_a_question_about_the_file(cx: &mut TestAppContext) {
+    at_home!("a_look_does_not_count_beside_a_question_about_the_file");
+    for is_another_there in [false, true] {
+        let all = All::new(3, cx);
+        let (reader, onedrive) = (&all.reader, &all.onedrive);
+        reader.edit("Entry 02", "mine", cx);
+        assert!(reader.keeps_something(cx));
+        onedrive.put(fs::read(&reader.vault).unwrap());
+        reader.interval(cx);
+        assert!(reader.is_up_to_date(cx));
+
+        let mut file = Database::parse(&fs::read(&reader.vault).unwrap(), key()).unwrap();
+        let mut entry = file.entry_mut(entry_called(&file, "Entry 01")).unwrap();
+        entry.history = None;
+        entry.set_protected(fields::PASSWORD, "theirs");
+        entry.times.last_modification = Some(keepass::db::Times::now());
+        fs::write(&reader.vault, bytes_of(&file)).unwrap();
+        reader.change(
+            "Entry 01",
+            |mine| mine.password = "mine".to_string().into(),
+            cx,
+        );
+        assert_eq!(open_questions(reader, cx), Some(1));
+        if is_another_there {
+            let mut bytes = Vec::new();
+            let another = DatabaseKey::new().with_password("another");
+            file.save(&mut bytes, another).unwrap();
+            onedrive.put(bytes);
+        }
+        onedrive.done();
+        reader.act(cx, |state, cx| {
+            let session = state.sync_session_for(&reader.vault).unwrap();
+            state.look_there(&reader.vault, session, Look::IfItChanged, cx);
+        });
+        let found = match is_another_there {
+            true => vec![Done::Looked, Done::Fetched],
+            false => vec![Done::Looked],
+        };
+        assert_eq!(onedrive.done(), found);
+        assert_eq!(open_questions(reader, cx), Some(1));
+        assert_eq!(reader.page(cx).stage, SyncStage::Conflict);
+        reader.state.read_with(cx, |state, _| {
+            let status = state.sync_status();
+            assert!(matches!(status, SyncStatus::Synced { .. }), "{status:?}");
+        });
+        end(reader);
+    }
+}
+
 /// Another vault lies there now, and an entry of it is one of this vault. The two
 /// cannot be put together, and that is what the row says, not what the last upload
 /// said.
@@ -440,7 +513,6 @@ fn another_vault_there_is_not_a_missing_permission(cx: &mut TestAppContext) {
     at_home!("another_vault_there_is_not_a_missing_permission");
     let all = All::new(3, cx);
     let (reader, onedrive) = (&all.reader, &all.onedrive);
-    reader.act(cx, |state, _| state.ask_in_the_window());
     reader.edit("Entry 01", "mine", cx);
     assert!(reader.keeps_something(cx));
     let (id, at) = reader.database(cx, |db| {

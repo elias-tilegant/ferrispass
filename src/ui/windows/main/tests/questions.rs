@@ -32,7 +32,7 @@ impl App {
     /// "Show in FerrisPass" in the quick access panel.
     fn request(&self, cx: &mut TestAppContext, key: &EntryKey) {
         self.state
-            .update(cx, |state, cx| state.select_entry(key.as_str(), cx));
+            .update(cx, |state, cx| state.show_entry(key.as_str(), cx));
         cx.run_until_parked();
     }
 }

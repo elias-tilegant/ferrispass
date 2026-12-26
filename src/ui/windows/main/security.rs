@@ -470,8 +470,6 @@ impl MainView {
             return;
         };
         match action {
-            // This view is there only in the new window, and the settings
-            // are a window of their own beside it.
             LeavingAction::ChangeTeamPassword => settings::open(Some(Place::Vault(path)), cx),
             // Not offered while the address of the file is not known.
             LeavingAction::OpenInBrowser => {}

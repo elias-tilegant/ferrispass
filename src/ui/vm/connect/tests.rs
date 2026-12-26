@@ -28,7 +28,6 @@ fn facts() -> Facts {
         is_listed: true,
         in_icloud: false,
         is_open: true,
-        has_a_page: false,
         has_password: true,
         key_file: None,
         sync: None,
