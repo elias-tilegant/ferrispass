@@ -5,7 +5,11 @@ use super::*;
 
 /// Three devices that never meet, only through one file. Everyone takes it in,
 /// one after the other, until a whole round changes nothing.
-fn come_to_rest(mut file: Database, macs: [Database; 3], knows_together: bool) -> Database {
+pub(super) fn come_to_rest(
+    mut file: Database,
+    macs: [Database; 3],
+    knows_together: bool,
+) -> Database {
     let mut macs = macs.map(|db| (db, Known::default()));
     for round in 0..8 {
         let mut has_changed = false;
@@ -44,7 +48,7 @@ fn emptied_without_knowing(limit: isize) -> ([Database; 3], EntryId) {
     ([first, second, third], id)
 }
 
-fn notes_that_it_has_stayed(db: &Database, id: EntryId) -> Vec<String> {
+pub(super) fn notes_that_it_has_stayed(db: &Database, id: EntryId) -> Vec<String> {
     let entry = db.entry(id).expect("the entry");
     let keys = entry.custom_data.keys();
     let mut notes: Vec<String> = keys
@@ -987,6 +991,24 @@ fn what_went_with_a_folder_stays_gone_if_the_folder_is_kept_for_something_else()
     for before in [&ours, &gone] {
         assert_eq!(diff(before, &kept).questions(), []);
         assert_eq!(diff(&kept, before).questions(), []);
+    }
+
+    // Of the folder too, no more records are read than this app writes.
+    for (made_up, is_asked) in [(199, false), (200, true)] {
+        let mut kept = kept.clone();
+        for minute in 100..100 + made_up {
+            let time = at(minute).and_utc().timestamp();
+            let item = CustomDataItem {
+                value: Some(CustomDataValue::String("version 0 moved 1".into())),
+                last_modification_time: None,
+            };
+            let key = format!("FerrisPass.Deleted.{}.{time}", work.uuid());
+            kept.meta.custom_data.insert(key, item);
+        }
+        let report = diff(&ours, &kept);
+        let mut questions = report.questions().iter();
+        let about_it = questions.any(|question| question.thing == Thing::Entry(other.uuid()));
+        assert_eq!(about_it, is_asked, "{made_up}");
     }
 }
 
