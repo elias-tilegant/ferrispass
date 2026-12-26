@@ -427,11 +427,17 @@ fn a_mark_that_was_taken_away_is_nobodys(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_mark_that_comes_back_through_the_file_is_nobodys(cx: &mut TestAppContext) {
     at_home!("a_mark_that_comes_back_through_the_file_is_nobodys");
-    for case in ["there", "there, before a lock", "with an earlier version"] {
+    let ways = ["there", "there, before a lock", "with an earlier version"];
+    for (case, is_shared) in ways.into_iter().flat_map(|way| [(way, true), (way, false)]) {
         let all = All::private(cx);
         let (mac, onedrive) = (&all.reader, &all.onedrive);
         mac.interval(cx);
         mac.hide("Entry 00", true, cx);
+        // The next answer is about a vault that has the mark.
+        mac.lock(cx);
+        mac.unlock(cx);
+        mac.interval(cx);
+        assert_eq!(mac.hidden(cx), ["Entry 00"], "{case}");
         if case == "with an earlier version" {
             mac.act(cx, |state, cx| {
                 let database = state.document_for_test().database();
@@ -462,14 +468,18 @@ fn a_mark_that_comes_back_through_the_file_is_nobodys(cx: &mut TestAppContext) {
         }
         assert_eq!(mac.database(cx, marked), ["Entry 00"], "{case}");
         assert_eq!(mac.hidden(cx), NOBODY, "{case}");
-        onedrive.list.replace(list(&[READER, OTHER]));
+        if is_shared {
+            onedrive.list.replace(list(&[READER, OTHER]));
+        }
         onedrive.go_offline(false);
         if is_locked {
             mac.act(cx, AppState::retry_sync_restore);
         }
         mac.interval(cx);
-        assert!(mac.is_shared(cx), "{case}");
-        assert_eq!(mac.hidden(cx), NOBODY, "{case}");
+        assert_eq!(mac.is_shared(cx), is_shared, "{case}");
+        // If nobody else gets to the file, only the owner can have set it.
+        let hidden: &[&str] = if is_shared { &[] } else { &["Entry 00"] };
+        assert_eq!(mac.hidden(cx), hidden, "{case}, {is_shared}");
         end(mac);
     }
 }

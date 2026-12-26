@@ -244,7 +244,8 @@ fn a_question_goes_with_an_older_copy(cx: &mut TestAppContext) {
 }
 
 /// The question has gone with an older copy. Later somebody changes the entry who has
-/// the version from here. That is nobody's question, whatever was asked before.
+/// the version from here, and their program keeps no earlier one. Then the later user
+/// name counts, whatever was asked before.
 #[gpui::test]
 fn a_question_that_has_gone_does_not_come_back(cx: &mut TestAppContext) {
     at_home!("a_question_that_has_gone_does_not_come_back");
@@ -257,9 +258,7 @@ fn a_question_that_has_gone_does_not_come_back(cx: &mut TestAppContext) {
     onedrive.file.replace(fs::read(&reader.vault).unwrap());
     asked.all.others(|db| {
         let mut entry = db.entry_mut(entry_called(db, "Entry 01")).unwrap();
-        let mut before = (*entry).clone();
-        before.history = None;
-        entry.history.get_or_insert_default().add_entry(before);
+        entry.history = None;
         entry.set_unprotected(fields::USERNAME, "theirs, later");
         let at = entry.times.last_modification.unwrap();
         entry.times.last_modification = Some(at + TimeDelta::seconds(1));
