@@ -53,7 +53,7 @@ The menu is built when it opens, so the seconds and the minutes are those of tha
 
 **Sync now** syncs every unlocked vault that can, in the background, and leaves Quick Access open. A vault that is syncing already is left alone. If the sign-in was not restored when a vault was unlocked, because there was no network for example, it is restored first, also for a vault that is not in view.
 
-A check in the background never asks anything. If it meets a conflict, or a cloud copy that now takes longer to unlock, it leaves the sync as failed and the question waits. "Sync now" looks for such a question first:
+A check in the background never asks anything. If it meets a conflict, or a cloud copy that now takes longer to unlock, it leaves the sync waiting for the answer. "Sync now" looks for such a question first:
 
 | What waits | "Sync now" |
 |---|---|
