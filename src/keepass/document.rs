@@ -56,8 +56,8 @@ use live::LiveDatabase;
 pub(crate) use master_key::{KeyNumber, NewKey, is_wrong_key, open_with_one_of};
 use open_steps::OpenSince;
 pub use versions::{
-    BroughtBack, Costs, Difference, EntryVersion, EntryVersions, FileNames, HistorySeen,
-    VersionPart, WholeVersion,
+    BroughtBack, Costs, Difference, EntryVersion, EntryVersions, HistorySeen, VersionPart,
+    WholeVersion,
 };
 
 /// Tag we use to mark favourites. Compared case-insensitively on read so
