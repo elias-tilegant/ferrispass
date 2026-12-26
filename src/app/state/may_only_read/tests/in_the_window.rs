@@ -450,6 +450,29 @@ fn nothing_is_sent_while_microsoft_wants_us_to_wait(cx: &mut TestAppContext) {
     }
 }
 
+/// Somebody presses "Sync now" within that time, and the account may only read. The
+/// upload is refused, which is no word about waiting, and what is there comes in.
+#[gpui::test]
+fn sync_now_brings_what_is_there_within_the_wait(cx: &mut TestAppContext) {
+    at_home!("sync_now_brings_what_is_there_within_the_wait");
+    let all = All::new(3, cx);
+    let (reader, onedrive) = (&all.reader, &all.onedrive);
+    reader.edit("Entry 01", "mine", cx);
+    assert!(reader.keeps_something(cx));
+    all.others_add("Theirs");
+    onedrive.is_busy.set(true);
+    reader.interval(cx);
+    onedrive.is_busy.set(false);
+    onedrive.done();
+    reader.interval(cx);
+    assert_eq!(onedrive.done(), []);
+    assert!(!reader.has("Theirs", cx));
+    reader.sync_now(cx);
+    assert!(reader.has("Theirs", cx));
+    assert_eq!(reader.username("Entry 01", cx), "mine");
+    assert!(reader.keeps_something(cx));
+}
+
 /// A look is on its way when somebody syncs, and Microsoft wants them to wait. What
 /// the look finds changes nothing about that.
 #[gpui::test]

@@ -38,6 +38,8 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         self.may_only_read.insert(target.to_path_buf(), session);
+        // Whoever says no does not ask to wait any more, and the look counts.
+        self.clear_sync_backoff(target);
         let status = self.note_sync_failure(target, ServiceError::MayNotChange(why));
         self.apply_sync_status_for_session(target, session, status, cx);
         self.is_answered(target, cx);
@@ -110,14 +112,27 @@ impl AppState {
             }
             _ => false,
         };
-        if let Some(wait) = error.throttle_retry_after() {
-            self.record_sync_throttle(target, wait);
-        }
+        self.waits_if_asked_to(target, session, &error);
         if stays && self.takes_a_look(target, session) {
             // A question that waits comes back with the file.
             self.deferred_conflicts.remove(target);
             let status = self.note_sync_failure(target, error);
             self.apply_sync_status_for_session(target, session, status, cx);
+        }
+    }
+
+    /// Something in the background did not work. If that was because Microsoft wants
+    /// us to wait, the interval does.
+    pub(super) fn waits_if_asked_to(
+        &mut self,
+        target: &Path,
+        session: SyncSession,
+        error: &ServiceError,
+    ) {
+        if let Some(wait) = error.throttle_retry_after()
+            && self.sync_session_is_current(target, session)
+        {
+            self.record_sync_throttle(target, wait);
         }
     }
 
