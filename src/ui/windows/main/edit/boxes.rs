@@ -18,7 +18,7 @@ use crate::keepass::EntryField;
 use crate::launch::sap::KEY_HOST;
 use crate::platform::key_repeat;
 use crate::tr;
-use crate::ui::ds::components::{fits_one_line, forget_refused_paste};
+use crate::ui::ds::components::{OneLine, fits_one_line, forget_refused_paste};
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::widgets::secret_input::SecretInput;
 
@@ -202,13 +202,19 @@ impl FieldBox {
     }
 
     fn put(&mut self, text: &str, window: &mut Window, cx: &mut App) {
-        let value = text.to_string();
         match &self.body {
             Body::Line(state) => {
+                // A secret with more than one line does not come here.
+                let holds = match &self.key {
+                    Key::Field(FormField::Entry(EntryField::Url)) => OneLine::Link,
+                    _ => OneLine::Words,
+                };
+                let value = holds.shows(text).to_string();
                 state.update(cx, |state, cx| state.set_value(value, window, cx));
                 forget_refused_paste(state, cx);
             }
             Body::Area(state) => {
+                let value = text.to_string();
                 state.update(cx, |state, cx| state.set_value(value, window, cx));
             }
             Body::Pick(_) => {}
@@ -280,7 +286,7 @@ impl Editor {
                 let key = Key::OwnValue(number);
                 let secret = self.is_hidden(&key);
                 // A line would lose the breaks.
-                let sort = if !secret && has_breaks(&self.text(&key)) {
+                let sort = if !secret && !fits_one_line(&self.text(&key)) {
                     Sort::Area(1)
                 } else {
                     Sort::Line
@@ -810,12 +816,6 @@ impl Editor {
         self.made_in_the_list = false;
         self._hides = None;
     }
-}
-
-/// Whether a text that anybody can read needs a field of several lines. Such a
-/// field breaks nowhere else. With a tab in it, it would only be higher.
-fn has_breaks(text: &str) -> bool {
-    text.contains(['\n', '\r'])
 }
 
 /// Puts `now` into an input that has `text`, and the cursor behind what stayed

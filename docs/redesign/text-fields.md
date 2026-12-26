@@ -20,7 +20,7 @@ A hidden field of somebody's own says only "This field holds a single line". All
 
 An entry from another program can have a password with a line break or a tab in it. It stays as it is until somebody types another one over the dots. With the eye open it shows as a text and takes no letters, because an input of one line would lose the break with the next one. The other line ends of Unicode count as well, as they do in a paste.
 
-What anybody can read is less strict. A field of somebody's own with a line break in it has several lines. One with a tab stays a field of one line, because several would only make it higher, and there the Kit from 1.0 on drops the tab as soon as somebody types.
+What anybody can read is less strict. A field of somebody's own with a line break or a tab in it has several lines and keeps both. Title, user name and link have one line. A break or a tab in them shows as one space, by the table above, and stays in the vault until somebody types there. The Kit would leave it out, and "Maria" and "Vogt" would be one word with the next letter.
 
 What macOS types itself, such as dictation, AutoFill and the emoji panel, does not come through here. The Kit drops line breaks from it.
 
