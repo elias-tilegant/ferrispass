@@ -169,7 +169,8 @@ impl AppState {
         }
         // A sync can have left the rest to this save. Without one nothing would end
         // it, and as long as it runs nobody looks at the copy. An upload from before
-        // the vault was locked says nothing to this session.
+        // the vault was locked says nothing to this session. The next interval takes it
+        // up like a sync that has failed.
         let session = self.sync_session_for(target);
         let is_on_its_way = self.remote_merges_in_flight.contains_key(target)
             || self.syncs_in_flight.get(target).is_some_and(|sync| {
