@@ -40,7 +40,9 @@ That is all on this Mac. macOS uploads the copy as soon as it is online.
 - FerrisPass looks for changes from the other Macs every 15 minutes, or as often as you choose in the settings of the vault. "Sync now" (⌘R) does it at once.
 - If you change different things on two Macs at the same time, both changes are kept. If you have changed the same password on both, FerrisPass asks which one counts. It also asks about anything else that only you can decide. Otherwise the newer change counts. Either way, the other one stays among the earlier versions of the entry.
 
-<!-- Differences: once the page "Differences" is in, say here how it asks, with a picture of it. -->
+  Nothing opens by itself. "Differences" then stands in the sidebar, with the number of open questions. Click it, look at both passwords and choose: "From this Mac" or "From iCloud Drive". If you are not sure, copy one and sign in with it first. Until you have decided, the vault does not sync. You can go on working in it, and what you save stays on this Mac until then.
+
+  <img src="./img/getting-started/differences-icloud.png" width="600" alt="The page Differences with both passwords and the question Which password should stay?">
 
 - You can move the file or give it another name in iCloud Drive. FerrisPass finds it again.
 - iCloud Drive is not a backup. What you delete on one Mac is deleted on the others too.

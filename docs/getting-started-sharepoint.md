@@ -72,7 +72,9 @@ When somebody leaves, take away their access to the file, change the master pass
 - FerrisPass looks for the changes of others every 15 minutes, or as often as you choose in the settings of the vault. "Sync now" (⌘R) does it at once.
 - If two people change different things at the same time, both changes are kept. If both have changed the same password, FerrisPass asks which one counts. It also asks about anything else that only you can decide. Otherwise the newer change counts. Either way, the other one stays among the earlier versions of the entry.
 
-<!-- Differences: once the page "Differences" is in, say here how it asks, with a picture of it. -->
+  Nothing opens by itself. "Differences" then stands in the sidebar, with the number of open questions. Click it, look at both passwords and choose: "From this Mac" or "From SharePoint". If you are not sure, copy one and sign in with it, or ask the others who changed it. Until you have decided, the vault does not sync on your Mac. Your answer counts for everybody who uses the vault.
+
+  <img src="./img/getting-started/differences-sharepoint.png" width="600" alt="The page Differences with both passwords and the question Which password should stay?">
 
 - Microsoft asks you to sign in again now and then. "Sign-in needed" then stands at the foot of the sidebar. Press it and use the same account as before. Until then what you change is only on your Mac, and nothing is lost.
 
