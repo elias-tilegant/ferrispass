@@ -87,8 +87,11 @@ pub(crate) fn open(about: About, vault: PathBuf, cx: &mut App) {
             let ground = cx.ds().colors.ground_bg.hsla;
             cx.new(|cx| Root::new(view, window, cx).bg(ground))
         });
-        let Ok(opened) = opened.await else {
-            return;
+        // Nothing remembers a window that is on its way, so whoever asks again
+        // gets one.
+        let opened = match opened.await {
+            Ok(opened) => opened,
+            Err(error) => return crate::app::did_not_open(&error),
         };
         cx.update(|cx| {
             let too_late = is_too_late(cx);
