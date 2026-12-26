@@ -582,6 +582,40 @@ fn a_wish_goes_with_the_question_it_waits_for(cx: &mut TestAppContext) {
     assert_eq!(username(&saved, file.mail).as_deref(), Some("from there"));
 }
 
+/// Mail is decided here, and on another Mac in the same way. So nobody is asked
+/// about it any more, and the edit it was decided for still begins.
+#[gpui::test]
+fn a_wish_stays_when_another_mac_decides_the_same(cx: &mut TestAppContext) {
+    let app = window(cx);
+    let file = app.open("work.kdbx", cx);
+    let vault = app.vault(cx);
+    app.change_two(&file, &file, cx);
+    app.save(cx);
+    let [bank, mail] = [file.bank, file.mail].map(about);
+    let entry = EntryInVault {
+        vault,
+        id: file.mail.to_string().into(),
+    };
+    let waits = app
+        .state
+        .update(cx, |state, cx| state.decide_first(&entry, Then::Edit, cx));
+    assert!(waits);
+    app.decide(&mail, Side::Local, cx);
+    let at = app.state.update(cx, |state, _| {
+        let ours = state.document_for_test().database();
+        let mail = ours.entry(file.mail).expect("the entry");
+        mail.times.last_modification.expect("a time")
+    });
+    file.change(|theirs| rename_user(theirs, file.mail, "ours", at));
+    app.save(cx);
+    assert_eq!(app.page(cx).expect("the other question").answers, [None]);
+    app.decide(&bank, Side::Local, cx);
+    cx.run_until_parked();
+    app.is_saved(&file, cx);
+    let ready = app.state.update(cx, |state, _| state.take_ready(vault));
+    assert_eq!(ready, Some((mail, Then::Edit)));
+}
+
 /// Something here has settled the question since it was put, and nobody has
 /// looked at it again. The edit begins at once then: a page would have nothing
 /// to ask.
@@ -717,6 +751,112 @@ fn an_answer_about_an_entry_does_not_go_over_one_that_waits(cx: &mut TestAppCont
     assert!(file.read() == elsewhere, "somebody has decided that");
 
     app.decide(&bank, Side::Local, cx);
+    cx.run_until_parked();
+    app.is_saved(&file, cx);
+    let saved = file.saved();
+    assert_eq!(username(&saved, file.bank).as_deref(), Some("ours"));
+    assert_eq!(username(&saved, file.mail).as_deref(), Some("theirs"));
+}
+
+/// The question has come back, and before anybody answers it something else is
+/// changed here. That does not settle it.
+#[gpui::test]
+fn a_question_that_has_come_back_stays_when_something_else_is_changed(cx: &mut TestAppContext) {
+    let app = window(cx);
+    let file = app.open("work.kdbx", cx);
+    app.change_two(&file, &file, cx);
+    let ours = app
+        .state
+        .update(cx, |state, _| state.document_for_test().database().clone());
+    app.save(cx);
+    let bank = about(file.bank);
+    app.decide(&bank, Side::Local, cx);
+    let elsewhere = file.write(&file.answered(&ours, Side::Local));
+    app.save(cx);
+    for name in ["one", "two"] {
+        app.change_here(file.papers, name, cx);
+        app.save(cx);
+        assert_eq!(app.page(cx).expect("the question").answers, [None]);
+        assert_eq!(app.again(&bank, cx), THERE);
+        assert!(file.read() == elsewhere, "somebody has decided that");
+    }
+}
+
+/// Bank is decided here, and somebody takes that back. By then another Mac has
+/// decided about everything, and that counts.
+#[gpui::test]
+fn an_answer_that_was_taken_back_does_not_wait(cx: &mut TestAppContext) {
+    let app = window(cx);
+    let file = app.open("work.kdbx", cx);
+    let vault = app.vault(cx);
+    app.change_two(&file, &file, cx);
+    let ours = app
+        .state
+        .update(cx, |state, _| state.document_for_test().database().clone());
+    app.save(cx);
+    let bank = about(file.bank);
+    app.decide(&bank, Side::Local, cx);
+    app.change_here(file.papers, "one", cx);
+    app.save(cx);
+    app.state.update(cx, |state, cx| {
+        state.take_back_answer(vault, &bank, cx);
+    });
+    file.write(&file.answered(&ours, Side::Local));
+    app.save(cx);
+    assert_eq!(app.page(cx), None);
+    app.is_saved(&file, cx);
+    let saved = file.saved();
+    assert_eq!(username(&saved, file.bank).as_deref(), Some("theirs"));
+}
+
+fn with_a_trash(database: &mut Database) -> GroupId {
+    let mut root = database.root_mut();
+    let bin = root.add_group().id();
+    database.meta.recyclebin_uuid = Some(bin.uuid());
+    database.meta.recyclebin_enabled = Some(true);
+    database.meta.recyclebin_changed = Some(Times::now());
+    bin
+}
+
+/// Bank and Mail are decided here one after the other, and Bank is in the trash
+/// there by now. Nobody is asked any more, and the answer is still not in the
+/// vault: it gets there before anything is written, so it stays if that fails.
+#[cfg(unix)]
+#[gpui::test]
+fn an_answer_goes_into_the_vault_also_if_nothing_is_asked_any_more(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let app = window(cx);
+    let folder = |mode| {
+        fs::set_permissions(app.folder.path(), fs::Permissions::from_mode(mode)).expect("chmod");
+    };
+    let file = app.open("work.kdbx", cx);
+    app.change_two(&file, &file, cx);
+    let ours = app
+        .state
+        .update(cx, |state, _| state.document_for_test().database().clone());
+    app.save(cx);
+    let bank = about(file.bank);
+    app.decide(&bank, Side::Local, cx);
+    file.write(&file.answered(&ours, Side::Local));
+    file.change(|theirs| {
+        let bin = with_a_trash(theirs);
+        let mut entry = theirs.entry_mut(file.bank).expect("the entry");
+        entry.move_to(bin).expect("the trash");
+        entry.times.location_changed = entry.times.last_modification;
+    });
+    folder(0o500);
+    app.save(cx);
+    cx.run_until_parked();
+    assert!(app.trouble(cx).is_some());
+    assert_eq!(app.page(cx), None);
+    let here = app.state.update(cx, |state, _| {
+        username(state.document_for_test().database(), file.bank)
+    });
+    assert_eq!(here.as_deref(), Some("ours"));
+
+    folder(0o700);
+    app.save(cx);
     cx.run_until_parked();
     app.is_saved(&file, cx);
     let saved = file.saved();

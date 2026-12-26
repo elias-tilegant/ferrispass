@@ -121,19 +121,16 @@ const CONTENT: Open = Open {
     content: true,
     place: false,
     deletion: false,
-    said: None,
 };
 const PLACE: Open = Open {
     content: false,
     place: true,
     deletion: false,
-    said: None,
 };
 const DELETION: Open = Open {
     content: false,
     place: false,
     deletion: true,
-    said: None,
 };
 
 /// As another program does it.

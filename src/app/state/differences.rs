@@ -158,6 +158,11 @@ impl Asked {
         self.answers.give(thing, side);
     }
 
+    fn take_back(&mut self, thing: &Thing) {
+        self.answers.take_back(thing);
+        self.report.forget_the_answer(thing);
+    }
+
     /// What is known for the next time: the same, what is asked now and what
     /// was answered to that.
     fn known_next(&self) -> Known {
@@ -215,6 +220,14 @@ struct Held {
     wish: Option<(Thing, Then)>,
 }
 
+impl Held {
+    /// The last question has gone, and an answer that waited is on its way
+    /// into the file. There is nothing to show.
+    fn asks_nothing(&self) -> bool {
+        self.asked.places.is_empty()
+    }
+}
+
 /// Everything about questions that wait for a person.
 #[derive(Default)]
 pub(super) struct Decisions {
@@ -261,6 +274,11 @@ impl Decisions {
         self.held.remove(&vault);
         self.settled.remove(&vault);
         self.ready.remove(&vault);
+    }
+
+    fn has_questions(&self, vault: &VaultSessionId) -> bool {
+        let held = self.held.get(vault);
+        held.is_some_and(|held| !held.asks_nothing())
     }
 
     /// What waits for an answer about the cloud copy of this vault, or about
@@ -384,7 +402,7 @@ impl AppState {
     /// the answers are in the file, and says so if they can't get there.
     pub fn show_differences(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
         let vault = self.vault_session_id_for(path);
-        let vault = vault.filter(|vault| self.decisions.held.contains_key(vault));
+        let vault = vault.filter(|vault| self.decisions.has_questions(vault));
         self.decisions.wanted = vault;
         if vault.is_some() {
             cx.notify();
@@ -398,13 +416,16 @@ impl AppState {
     pub fn take_wanted_differences(&mut self) -> bool {
         let wanted = self.decisions.wanted.take();
         wanted.is_some_and(|vault| {
-            self.active_vault_session_id == Some(vault) && self.decisions.held.contains_key(&vault)
+            self.active_vault_session_id == Some(vault) && self.decisions.has_questions(&vault)
         })
     }
 
     /// What is to be decided about this vault, until all of it is in the file.
     pub fn differences(&self, vault: OpenVaultId) -> Option<Differences<'_>> {
         let held = self.decisions.held.get(&vault.0)?;
+        if held.asks_nothing() {
+            return None;
+        }
         let phase = match held.way {
             Way::Asking => Phase::Asking,
             Way::InTheVault(_) => match self.trouble_of(vault.0) {
@@ -532,7 +553,7 @@ impl AppState {
         let stamp = self.decisions.next_stamp();
         let held = self.decisions.held.get_mut(&vault.0);
         if let Some(held) = held.filter(|held| held.way == Way::Asking) {
-            held.asked.answers.take_back(thing);
+            held.asked.take_back(thing);
             held.stamp = stamp;
             cx.notify();
         }
@@ -832,8 +853,9 @@ impl AppState {
             // Not if nobody is asked about it any more, and nobody here has
             // decided it.
             wish = before.wish.filter(|(thing, _)| {
+                let is_decided = before.asked.answers.of(thing).is_some();
                 let was_open = before.way == Way::Asking && before.asked.is_about(thing);
-                asked.is_about(thing) || !was_open
+                asked.is_about(thing) || is_decided || !was_open
             });
         }
         if stamp.is_none() {

@@ -7,7 +7,7 @@
 //! times only where those say nothing.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::{NaiveDateTime, TimeDelta};
 use keepass::db::{EntryId, EntryRef, GroupId, GroupRef, Times};
@@ -19,7 +19,8 @@ use super::parts::{
     Mix, Part, Weighed, differing, has_a_cover_of_its_own, is_hidden, is_kept, is_open, is_secret,
     parts, weigh,
 };
-use super::question::{Known, Open, Reason, Said, Thing, Why};
+use super::question::{Known, Reason, Thing, Why};
+use super::waiting::Waiting;
 use super::{
     Contents, MAX_CLOCK_SKEW, Side, entry_holds_the_same, expiry_equivalent, is_future_dated,
     timestamp_winner,
@@ -33,6 +34,10 @@ pub struct Plan {
     pub(super) entries: Vec<EntryPlan>,
     pub(super) gone: Vec<Gone>,
     pub(super) folders: Vec<FolderPlan>,
+    /// Whether something of this goes by an answer that waits, and what is left
+    /// of those answers.
+    pub(super) goes_by_answers: bool,
+    pub(super) waiting: HashMap<Thing, Waiting>,
 }
 
 /// Where a folder belongs, if something else than the time says so.
@@ -139,8 +144,10 @@ impl Judge<'_> {
         theirs: &EntryRef<'_>,
         is_live: [bool; 2],
     ) -> EntryPlan {
-        let open = self.known.open_about(&Thing::Entry(ours.id().uuid()));
-        let place = place(ours, theirs, is_live, open);
+        let thing = Thing::Entry(ours.id().uuid());
+        let is_open = self.known.open_about(&thing).place;
+        let is_overruled = self.known.is_place_overruled(&thing);
+        let place = place(ours, theirs, is_live, (is_open, is_overruled));
         let is_live = !self.ends_in_trash(ours, theirs, place.as_ref());
         EntryPlan {
             id: ours.id(),
@@ -215,9 +222,8 @@ impl Judge<'_> {
             },
         );
         let thing = Thing::Entry(ours.id().uuid());
-        let open = self.known.open_about(&thing);
         let mut still_open = false;
-        if open.content {
+        if self.known.open_about(&thing).content {
             let still = if let Some(before) = self.known.parts.get(&thing) {
                 // A star here gives this side the later time. That does not
                 // answer the part of the question that a time could settle.
@@ -235,15 +241,21 @@ impl Judge<'_> {
             };
             let is_settled = |part: &Part<&str>| {
                 let is_only_looks = matches!(part, Part::Tags | Part::Icon);
-                let winner = weighed.mix.picks.get(part);
-                is_only_looks
-                    || weighed.asked.contains(part)
-                    || settled_by_versions.contains(part)
-                        && !winner.is_some_and(|winner| open.is_against(*winner))
+                is_only_looks || weighed.asked.contains(part) || settled_by_versions.contains(part)
             };
             let still: Vec<_> = still.into_iter().filter(|part| !is_settled(part)).collect();
             still_open = !still.is_empty();
             weighed = weighed.ask(&still);
+        }
+        let overruled = self.known.against.get(&thing);
+        let taken = |part: &Part<&str>| {
+            let parts = overruled.map(|overruled| &overruled.parts);
+            parts.and_then(|parts| parts.get(&part.owned())).copied()
+        };
+        if overruled.is_some() {
+            let every = differing(&here, &there).into_iter();
+            let again: Vec<_> = every.filter(|part| taken(part).is_some()).collect();
+            weighed = weighed.ask(&again);
         }
         let entries = [ours, theirs];
         if !is_live && !weighed.asked.is_empty() {
@@ -252,6 +264,10 @@ impl Judge<'_> {
             // the other one stays among them.
             let is_told = lines.have_one_in_common();
             let mix = weighed.by_what_came_later(|part| {
+                let taken = taken(&part);
+                if taken.is_some() {
+                    return taken;
+                }
                 let by_the_entry = (!secret(part)).then_some(lead);
                 let later = is_told.then(|| lines.got_later(part)).flatten();
                 later.or(by_the_entry)
@@ -465,7 +481,7 @@ fn better_kept(ours: &EntryRef<'_>, theirs: &EntryRef<'_>) -> Side {
 
 /// The side with the later time, also one that nobody believes here. The device
 /// that wrote it believes it.
-fn claimed_later(times: [Option<NaiveDateTime>; 2]) -> Option<Side> {
+pub(super) fn claimed_later(times: [Option<NaiveDateTime>; 2]) -> Option<Side> {
     let [Some(ours), Some(theirs)] = times else {
         return None;
     };
@@ -505,11 +521,8 @@ impl Moves {
 
     /// Whether one of two people was asked about a deletion and has kept it,
     /// and the other one has agreed to it.
-    fn are_opposed([here, there]: [&Self; 2], open: Open) -> bool {
-        let [here, there] = [&here.answered, &there.answered];
-        here.is_against(there)
-            || there.is_against(here)
-            || (open.said == Some(Said::Keeps) && there.has_let_go())
+    fn is_against(&self, other: &Self) -> bool {
+        self.answered.is_against(&other.answered) || other.answered.is_against(&self.answered)
     }
 
     /// Whether somebody has answered here about the last move of the other
@@ -522,10 +535,9 @@ impl Moves {
 
     /// The side that knows the last move of the other one, and whether it has
     /// to be asked if there is none: also if both have an answer.
-    fn ahead([here, there]: [&Self; 2], open: Open) -> (Option<Side>, bool) {
-        let is_open = open.place;
+    fn ahead([here, there]: [&Self; 2], is_open: bool) -> (Option<Side>, bool) {
         let knows = [here.know(there, is_open), there.know(here, is_open)];
-        let (ahead, is_asked) = match knows {
+        match knows {
             _ if here.now == there.now => (None, is_open),
             [true, false] => (Some(Side::Local), false),
             [false, true] => (Some(Side::Remote), false),
@@ -540,11 +552,7 @@ impl Moves {
                     is_open || both.all(|side| side.answered.has_moved(side.now)),
                 )
             }
-        };
-        if is_open && ahead.is_some_and(|side| open.is_against(side)) {
-            return (None, true);
         }
-        (ahead, is_asked)
     }
 }
 
@@ -595,7 +603,7 @@ fn place(
     ours: &EntryRef<'_>,
     theirs: &EntryRef<'_>,
     is_live: [bool; 2],
-    open: Open,
+    (is_open, is_overruled): (bool, bool),
 ) -> Option<Place> {
     let folders = [ours, theirs].map(|entry| entry.parent().id().uuid());
     let times = [ours, theirs].map(|entry| told(entry.times.location_changed));
@@ -611,14 +619,17 @@ fn place(
         let sends = times[1] != Some(at);
         return Some(Place::Same { at, sends });
     }
+    if is_overruled {
+        return Some(Place::Asked(Why::of(times, true)));
+    }
     let later = timestamp_winner(times[0], times[1]);
     let [here, there] = [ours, theirs].map(Moves::of);
-    if Moves::are_opposed([&here, &there], open) {
+    if here.is_against(&there) {
         // Also if one of the two is in the trash. Nothing would be lost, but
         // two people have said opposite things.
         return Some(Place::Asked(Why::of(times, false)));
     }
-    let (known, is_open) = Moves::ahead([&here, &there], open);
+    let (known, is_open) = Moves::ahead([&here, &there], is_open);
     let winner = match known.or(later) {
         Some(winner) if known.is_some() || !is_open || is_live != [true; 2] => winner,
         still_open if is_live == [true; 2] => {
@@ -663,9 +674,10 @@ fn is_answered_in_two_ways(folders: [&GroupRef<'_>; 2]) -> bool {
     let [here, there] = folders.map(Answered::of_folder);
     let is_news = |time, to: &Answered, of: &Answered| {
         let known: Vec<_> = to.choices(time).collect();
-        // Later answers can have pushed that one out. The one that was about it
-        // still names it.
-        !to.is_about(time) && of.choices(time).any(|choice| !known.contains(&choice))
+        // That one can have had to make room. The one that was about it still
+        // names it.
+        let had = to.can_have_dropped(time) && to.is_about(time);
+        !had && of.choices(time).any(|choice| !known.contains(&choice))
     };
     is_news(times[0], &there, &here) && is_news(times[1], &here, &there)
 }
@@ -674,14 +686,19 @@ fn is_answered_in_two_ways(folders: [&GroupRef<'_>; 2]) -> bool {
 pub(super) fn place_of_folder(
     ours: &GroupRef<'_>,
     theirs: &GroupRef<'_>,
-    open: Open,
+    known: &Known,
 ) -> Option<Result<FolderPlan, Why>> {
     let times = [ours, theirs].map(|folder| told(folder.times.location_changed));
+    let thing = Thing::Folder(ours.id().uuid());
+    if known.is_place_overruled(&thing) {
+        return Some(Err(Why::of(times, true)));
+    }
+    let is_open = known.open_about(&thing).place;
     let [here, there] = [ours, theirs].map(Moves::of_folder);
-    if Moves::are_opposed([&here, &there], open) {
+    if here.is_against(&there) {
         return Some(Err(Why::of(times, false)));
     }
-    let (known, is_open) = Moves::ahead([&here, &there], open);
+    let (known, is_open) = Moves::ahead([&here, &there], is_open);
     if let Some(winner) = known {
         let plan = FolderPlan {
             id: ours.id(),
@@ -695,8 +712,8 @@ pub(super) fn place_of_folder(
 
 /// The side that has a folder where it is going to be, or nothing if somebody
 /// has to say it.
-pub(super) fn who_has_the_place([ours, theirs]: [&GroupRef<'_>; 2], open: Open) -> Option<Side> {
-    match place_of_folder(ours, theirs, open) {
+pub(super) fn who_has_the_place([ours, theirs]: [&GroupRef<'_>; 2], known: &Known) -> Option<Side> {
+    match place_of_folder(ours, theirs, known) {
         Some(Ok(plan)) => Some(plan.winner),
         Some(Err(_)) => None,
         None => claimed_later([ours, theirs].map(|folder| told(folder.times.location_changed))),

@@ -223,6 +223,33 @@ fn a_name_that_was_decided_on_is_not_asked_about_for_ever() {
     assert!(!is_asked(&there, &merged));
 }
 
+/// Two people have decided about two other pairs of names, and the versions of
+/// one pair are from the second in which the other pair was decided. Neither
+/// has heard of the other decision.
+#[test]
+fn an_answer_about_the_same_second_does_not_hide_a_decision() {
+    let (base, _) = vault();
+    let id = folder(&base, "Work");
+    let decided = |minute, names: [&str; 2], time| {
+        let [one, two] = names.map(|name| {
+            let mut db = base.clone();
+            rename_folder(&mut db, id, 0, name);
+            let mut folder = db.group_mut(id).expect("the folder");
+            folder.times.last_modification = time;
+            db
+        });
+        answered_at(minute, &one, &two, Side::Local)
+    };
+    let here = decided(30, ["A1", "A2"], Some(at(5)));
+    let folder = here.group(id).expect("the folder");
+    let there = decided(40, ["B1", "B2"], folder.times.last_modification);
+    for (one, two) in [(&here, &there), (&there, &here)] {
+        let report = diff(one, two);
+        let asked: Vec<_> = report.questions().iter().map(whats).collect();
+        assert_eq!(asked, [[What::Name]]);
+    }
+}
+
 /// A clock was ahead there once, so its times do not say when it got what it
 /// holds. A password that was changed and taken back is a decision all the
 /// same.

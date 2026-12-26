@@ -40,9 +40,11 @@
 //! What was read from the file goes away with the round, unless its question
 //! is on the screen. A vault behind the lock keeps nothing of it.
 
+use keepass::db::Entry;
+
 use super::merge_save::{MergeSave, MergeSaved, save_merge};
 use super::*;
-use crate::keepass::merge::{Known, Resolutions, apply_picks, can_be_merged, compare};
+use crate::keepass::merge::{Known, Resolutions, apply_picks, as_saved, can_be_merged, compare};
 use crate::keepass::{ChangedFile, SaveError, SaveReceipt, SaveTrouble, Unmergeable};
 
 /// How often one save starts over because the file has changed once more.
@@ -99,12 +101,20 @@ fn has_something_new(merged: &Database, vault: &Database) -> bool {
     merged.meta != vault.meta
         || merged.num_entries() != vault.num_entries()
         || merged.num_groups() != vault.num_groups()
-        || !merged
-            .iter_all_entries()
-            .all(|entry| vault.entry(entry.id()).is_some_and(|it| *it == *entry))
+        || !merged.iter_all_entries().all(|entry| {
+            vault
+                .entry(entry.id())
+                .is_some_and(|it| is_the_same(&it, &entry))
+        })
         || !merged
             .iter_all_groups()
             .all(|group| vault.group(group.id()).is_some_and(|it| *it == *group))
+}
+
+/// A new entry has fields with nothing in them until the vault is opened again.
+/// Those of the file have none, and that is not a change.
+fn is_the_same(one: &Entry, other: &Entry) -> bool {
+    one == other || as_saved(one) == as_saved(other)
 }
 
 impl AppState {
@@ -190,7 +200,7 @@ impl AppState {
         let base_generation = document.generation();
         let known = self.known_about_the_file(merge.vault);
         let report = compare(document.database(), file.database(), &known);
-        if self.asks_in_the_window() && !report.questions().is_empty() {
+        if self.asks_in_the_window() && report.needs_the_window() {
             if let Err(error) = can_be_merged(document.database(), file.database()) {
                 return self.merge_is_blocked(merge, &error, cx);
             }

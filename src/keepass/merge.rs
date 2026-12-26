@@ -48,6 +48,7 @@ use crate::keepass::limits::KdfCost;
 use crate::keepass::repository::{STANDARD_FIELDS, collect_custom_fields, find_group_id};
 
 pub(super) mod answered;
+mod as_saved;
 mod ask;
 mod carry_out;
 mod common;
@@ -62,13 +63,15 @@ mod random;
 mod rows;
 #[cfg(test)]
 mod rules;
+mod waiting;
 pub mod words;
 
-use decide::{Judge, Plan};
+pub(crate) use as_saved::as_saved;
+use decide::{EntryPlan, Judge, Plan};
 pub(crate) use parts::is_kept;
 pub use question::{
-    Answers, Both, Deletion, Difference, Kind, Known, Open, Question, Reason, Said, Shown, Text,
-    Thing, What, Which, Why,
+    Answers, Both, Deletion, Difference, Kind, Known, Open, Question, Reason, Shown, Text, Thing,
+    What, Which, Why,
 };
 
 pub use words::FieldName;
@@ -335,6 +338,13 @@ impl ConflictReport {
         &self.questions
     }
 
+    /// Whether somebody has to answer something, or has answered it and the
+    /// vault does not have that yet. Then it goes into the vault before
+    /// anything is written that can fail.
+    pub fn needs_the_window(&self) -> bool {
+        !self.questions.is_empty() || self.plan.goes_by_answers
+    }
+
     /// True when the diff produced nothing at all: no decision, no remote
     /// pull, no writeback. Production splits this into the two finer checks
     /// it actually needs (`conflicts.is_empty()` gates the overlay,
@@ -430,6 +440,17 @@ pub fn diff(local: &Database, remote: &Database) -> ConflictReport {
 
 /// Build a `ConflictReport` between two unlocked databases.
 pub fn compare(local: &Database, remote: &Database, known: &Known) -> ConflictReport {
+    let compared = side_by_side(local, remote, known);
+    if known.waiting.is_empty() {
+        return compared.0;
+    }
+    waiting::hold_the_answers([local, remote], known, compared)
+}
+
+/// With what was decided about each entry that has an answer that waits.
+type SideBySide = (ConflictReport, HashMap<EntryId, EntryPlan>);
+
+fn side_by_side(local: &Database, remote: &Database, known: &Known) -> SideBySide {
     let mut judge = Judge {
         known,
         contents: Default::default(),
@@ -437,6 +458,7 @@ pub fn compare(local: &Database, remote: &Database, known: &Known) -> ConflictRe
     };
     let [is_live_here, is_live_there] = [local, remote].map(|db| live_folders([db]));
     let mut plan = Plan::default();
+    let mut answered = HashMap::new();
     let mut questions = Vec::new();
     let mut conflicts = Vec::new();
     let mut auto_resolved = Vec::new();
@@ -474,6 +496,9 @@ pub fn compare(local: &Database, remote: &Database, known: &Known) -> ConflictRe
             }
             questions.push(question);
             conflicts.extend(rows::conflict(&ours, &theirs, &decided));
+        }
+        if known.waiting.contains_key(&Thing::Entry(ours.id().uuid())) {
+            answered.insert(ours.id(), decided.clone());
         }
         if decided.has_something_to_do() {
             plan.entries.push(decided);
@@ -525,7 +550,7 @@ pub fn compare(local: &Database, remote: &Database, known: &Known) -> ConflictRe
     auto_resolved.sort_by(|a, b| a.remote.title.cmp(&b.remote.title).then(a.id.cmp(&b.id)));
     future_dated.sort();
 
-    ConflictReport {
+    let report = ConflictReport {
         conflicts,
         future_dated,
         local_only,
@@ -538,7 +563,8 @@ pub fn compare(local: &Database, remote: &Database, known: &Known) -> ConflictRe
         metadata_conflict,
         questions,
         plan,
-    }
+    };
+    (report, answered)
 }
 
 /// The database's own settings when the two copies disagree and no change
@@ -2140,7 +2166,7 @@ fn group_conflicts(
                 .flatten();
             let moved = local_group.parent().map(|parent| parent.id())
                 != remote_group.parent().map(|parent| parent.id());
-            let place = || decide::place_of_folder(&local_group, &remote_group, open);
+            let place = || decide::place_of_folder(&local_group, &remote_group, known);
             let place = match moved.then(place).flatten() {
                 Some(Ok(plan)) => {
                     settled.push(plan);

@@ -1828,3 +1828,29 @@ fn a_file_beyond_the_limits_is_not_called_damaged(cx: &mut TestAppContext) {
     app.is_saved(&file, cx);
     assert!(titles(&file.saved()).contains("Theirs"));
 }
+
+/// Another program writes the file again and changes nothing in it. An entry made
+/// here before that has empty fields in the open vault, and its file has none.
+#[gpui::test]
+fn a_file_with_nothing_new_says_nothing(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    for with_new_entry in [false, true] {
+        let file = app.open(&format!("{with_new_entry}.kdbx"), cx);
+        if with_new_entry {
+            app.state.update(cx, |state, cx| {
+                let top = state.document_for_test().database().root().id().to_string();
+                let draft = crate::keepass::EntryDraft {
+                    title: "Mine".into(),
+                    ..Default::default()
+                };
+                state.create_entry(&top, draft, cx).expect("an entry");
+            });
+            cx.run_until_parked();
+        }
+        file.change(|_| ());
+        app.edit(file.bank, "ours", cx);
+        assert_eq!(app.trouble(cx), None);
+        let said = app.state.update(cx, |state, _| state.take_merged_files());
+        assert_eq!(said.len(), 0, "with a new entry: {with_new_entry}");
+    }
+}

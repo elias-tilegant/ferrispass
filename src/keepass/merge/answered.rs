@@ -238,11 +238,15 @@ impl Answered {
     /// Whether it knows all the `other` side has decided. What had to make
     /// room here for later answers does not count.
     pub(super) fn knows_all_of(&self, other: &Self) -> bool {
-        let is_full = self.given.len() >= MOST;
-        let first = self.given.keys().next().filter(|_| is_full);
         let times = other.given.keys();
-        let mut later = times.filter(|at| first.is_none_or(|first| *at >= first));
+        let mut later = times.filter(|at| !self.can_have_dropped(**at));
         later.all(|at| self.has_heard_of(other, *at))
+    }
+
+    /// Whether an answer of this time can have had to make room for later ones.
+    pub(super) fn can_have_dropped(&self, time: i64) -> bool {
+        let is_full = self.given.len() >= MOST;
+        is_full && self.given.keys().next().is_none_or(|first| time < *first)
     }
 
     /// What was answered here in one way and there in the other, and neither
@@ -314,11 +318,6 @@ impl Answered {
         kept.any(|deletion| {
             agreed(other, deletion) && !agreed(self, deletion) && !other.has_kept(deletion)
         })
-    }
-
-    /// Whether somebody has agreed here to a deletion.
-    pub(super) fn has_let_go(&self) -> bool {
-        self.all().any(|answer| answer.gone.is_some())
     }
 
     fn write(&self, data: &mut PluginData) {

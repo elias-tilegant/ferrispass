@@ -655,7 +655,7 @@ impl AppState {
                 let has_an_old_key = key > 0;
                 let known = self.known_about_the_cloud(target, session.vault);
                 let report = crate::keepass::merge::compare(&local_db, &remote_db, &known);
-                if self.asks_in_the_window() && !report.questions().is_empty() {
+                if self.asks_in_the_window() && report.needs_the_window() {
                     let theirs = (remote_db, remote_etag);
                     self.ask_about_the_cloud(target, session, theirs, report, known, cx);
                     return;
