@@ -92,7 +92,7 @@ jobs:
 
       # They are built by now. With the network, because some talk to this Mac.
       - name: Test
-        run: cargo test --locked --verbose
+        run: cargo test --locked --offline --verbose
 
       # UI copy, comments and docs use plain hyphens, never em or en dashes.
       # Every tracked file, not a list of directories: the list left out
