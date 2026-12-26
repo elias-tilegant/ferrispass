@@ -424,18 +424,26 @@ impl AppState {
     /// What is to be decided about this vault, until all of it is in the file.
     pub fn differences(&self, vault: OpenVaultId) -> Option<Differences<'_>> {
         let held = self.decisions.held.get(&vault.0)?;
-        if held.asks_nothing() {
-            return None;
-        }
-        let phase = match held.way {
+        let phase = self.phase_of(vault.0, held);
+        (!held.asks_nothing()).then_some(Differences { held, phase })
+    }
+
+    fn phase_of(&self, vault: VaultSessionId, held: &Held) -> Phase {
+        match held.way {
             Way::Asking => Phase::Asking,
-            Way::InTheVault(_) => match self.trouble_of(vault.0) {
+            Way::InTheVault(_) => match self.trouble_of(vault) {
                 // That was the save which met the question.
                 None | Some(SaveTrouble::BothChanged) => Phase::Saving,
                 Some(trouble) => Phase::Failed(trouble),
             },
-        };
-        Some(Differences { held, phase })
+        }
+    }
+
+    /// Whether the vault has its answers and they are on their way into the
+    /// file. That can be an answer that waited, and no question is left.
+    pub fn saves_the_answers(&self, vault: OpenVaultId) -> bool {
+        let held = self.decisions.held.get(&vault.0);
+        held.is_some_and(|held| self.phase_of(vault.0, held) == Phase::Saving)
     }
 
     /// Whether somebody is asked about this entry, answered or not.

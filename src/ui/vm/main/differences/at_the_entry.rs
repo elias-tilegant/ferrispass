@@ -108,8 +108,7 @@ fn about_the_vault(state: &AppState, shown: SnapshotId) -> Option<Differences<'_
 /// Whether the vault that is shown has its answers and the file does not. A
 /// save that failed before for the questions has not failed any more.
 pub(in super::super) fn are_being_saved(state: &AppState, shown: SnapshotId) -> bool {
-    let all = OpenVaultId::of(shown.session()).and_then(|vault| state.differences(vault));
-    all.is_some_and(|all| all.phase() == Phase::Saving)
+    OpenVaultId::of(shown.session()).is_some_and(|vault| state.saves_the_answers(vault))
 }
 
 /// How many of its questions nobody has answered. `None` without any question.

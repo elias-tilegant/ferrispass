@@ -122,6 +122,15 @@ impl AppState {
         }
     }
 
+    /// The last question has gone by itself. An answer that waited is all there
+    /// is, and it is on its way into the file.
+    pub(crate) fn only_an_answer_is_saved(&mut self, vault: OpenVaultId) {
+        let held = self.decisions.held.get_mut(&vault.0).expect("a question");
+        let generation = held.asked.generation;
+        held.asked = Asked::new(ConflictReport::default(), Known::default(), generation);
+        held.way = Way::InTheVault(LATER);
+    }
+
     /// The file has all answers now.
     pub(crate) fn made_up_is_saved(&mut self, vault: OpenVaultId) {
         assert!(self.decisions.is_in_the_file(vault.0, LATER));

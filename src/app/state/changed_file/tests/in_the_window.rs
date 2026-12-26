@@ -814,11 +814,31 @@ fn an_answer_goes_into_the_vault_also_if_nothing_is_asked_any_more(cx: &mut Test
         entry.move_to(bin).expect("the trash");
         entry.times.location_changed = entry.times.last_modification;
     });
+    let vault = app.vault(cx);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let _watch = cx.update(|cx| {
+        let seen = Rc::clone(&seen);
+        cx.observe(&app.state, move |state, cx| {
+            let state = state.read(cx);
+            let is_asking = state.differences(vault).is_some();
+            let is_saving = state.saves_the_answers(vault);
+            seen.borrow_mut()
+                .push((is_asking, is_saving, state.save_trouble()));
+        })
+    });
     folder(0o500);
     app.save(cx);
     cx.run_until_parked();
     assert!(app.trouble(cx).is_some());
     assert_eq!(app.page(cx), None);
+    // On the way there, the save that met the question still counts as failed.
+    let on_the_way = |is_saving| (false, is_saving, Some(SaveTrouble::BothChanged));
+    assert!(seen.borrow().contains(&on_the_way(true)), "{seen:?}");
+    assert!(!seen.borrow().contains(&on_the_way(false)), "{seen:?}");
+    assert!(
+        !app.state
+            .update(cx, |state, _| state.saves_the_answers(vault))
+    );
     let here = app.state.update(cx, |state, _| {
         username(state.document_for_test().database(), file.bank)
     });
