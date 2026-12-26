@@ -40,6 +40,24 @@ impl Start {
     }
 }
 
+/// The main window answers these, and here is no place for an answer. So nobody
+/// listens for them, and the menu bar has them gray.
+#[gpui::test]
+fn no_command_of_the_main_window_is_on_offer(cx: &mut TestAppContext) {
+    let app = start(cx);
+    let commands: [&dyn gpui::Action; 5] = [
+        &actions::NewEntry,
+        &actions::GeneratePassword,
+        &actions::ToggleTheme,
+        &actions::CopyCode,
+        &actions::CopyPassword,
+    ];
+    for command in commands {
+        let is_offered = app.with(cx, |_, window, cx| window.is_action_available(command, cx));
+        assert!(!is_offered, "{}", command.name());
+    }
+}
+
 /// One press goes one page on, also out of a field.
 #[gpui::test]
 fn a_held_return_is_one_return(cx: &mut TestAppContext) {

@@ -8,7 +8,10 @@
 use std::rc::Rc;
 use std::time::Instant;
 
-use super::super::apart::{Advised, Leaving, Seen};
+use super::super::apart::{Advised, Before, Differing, Leaving, Seen};
+use super::super::differences::{
+    DifferenceLine, DifferenceRow, OnThePage, Picture, ShownSide, Undecided,
+};
 use super::super::files::Unfolded;
 use super::super::folders::Deleted;
 use super::super::versions;
@@ -71,6 +74,7 @@ impl Texts {
             page,
             builds: _,
             reveal,
+            sides,
             undo,
             question,
             versions,
@@ -85,6 +89,14 @@ impl Texts {
             self.say(&update.version);
         }
         self.care(care);
+        for ShownSide {
+            what,
+            side: _,
+            until: _,
+        } in sides
+        {
+            self.say(format!("{what:?}"));
+        }
         if let Some(versions) = versions {
             self.versions(versions);
         }
@@ -136,6 +148,7 @@ impl Texts {
                 sap_gui: _,
                 typing: _,
                 unsaved: _,
+                asked: _,
                 question: _,
                 versions: _,
                 unfolded,
@@ -216,6 +229,7 @@ impl Texts {
             path,
             standing: _,
             signed_out: _,
+            decides: _,
         } in vaults
         {
             self.say(path.to_string_lossy());
@@ -345,6 +359,7 @@ impl Texts {
                 SidebarItem::Head(None | Some(Adds::Folder(None) | Adds::Vault))
                 | SidebarItem::NewFolder
                 | SidebarItem::Draft
+                | SidebarItem::Differences
                 | SidebarItem::Security => {}
                 SidebarItem::Place(place) => self.place(place),
                 SidebarItem::Vault { path, standing: _ } => self.say(path.to_string_lossy()),
@@ -411,6 +426,28 @@ impl Texts {
                     self.key(key);
                     self.say(name);
                 }
+                ListItem::Difference(row) => {
+                    let DifferenceRow {
+                        key,
+                        picture,
+                        line,
+                        is_meant: _,
+                        is_saved: _,
+                    } = &**row;
+                    self.key(key);
+                    self.difference(line);
+                    if let Some(Picture {
+                        kind: _,
+                        sid,
+                        icon: _,
+                        letter,
+                        production: _,
+                    }) = picture
+                    {
+                        self.sid(sid);
+                        self.say(format!("{letter:?}"));
+                    }
+                }
                 ListItem::End(ListEnd {
                     does: _,
                     words,
@@ -422,6 +459,18 @@ impl Texts {
                 }
             }
         }
+    }
+
+    fn difference(&mut self, line: &DifferenceLine) {
+        let DifferenceLine {
+            thing: _,
+            name,
+            what,
+            from,
+            says,
+        } = line;
+        [name, what, says].into_iter().for_each(|it| self.say(it));
+        self.may_say(from);
     }
 
     fn row(&mut self, row: &EntryRow) {
@@ -603,6 +652,7 @@ impl Texts {
             starred: _,
             in_trash: _,
             notice,
+            undecided,
             first_step,
             question,
             action,
@@ -660,6 +710,15 @@ impl Texts {
         if let Some(notice) = notice {
             self.say(notice.text());
             self.may_say(&notice.verb());
+        }
+        if let Some(Undecided {
+            thing: _,
+            headline,
+            says,
+        }) = undecided
+        {
+            self.say(headline);
+            says.iter().for_each(|sentence| self.say(sentence));
         }
         if let Some(FirstStep { key, name }) = first_step {
             self.key(key);
@@ -727,15 +786,42 @@ impl Texts {
         }
     }
 
-    /// The pages "Security" and "When someone leaves".
+    /// The pages "Security", "When someone leaves" and "Differences".
     fn care(&mut self, care: &Care) {
         let Care {
             shown: _,
             security,
             leaving,
             advised,
+            differences,
+            asked,
+            // `differences_at_once` looks through its page.
+            at_once: _,
+            // So does `differences_decided`.
+            decided: _,
+            before,
+            came_back: _,
             back_to,
         } = care;
+        for Before {
+            shown: _,
+            query,
+            filter,
+            before_search,
+            choice,
+            list,
+        } in before
+        {
+            self.say(query);
+            self.narrow(filter);
+            for choice in choice.iter().chain(before_search) {
+                self.choice(choice);
+            }
+            if let Some((key, list)) = list {
+                self.list_key(key);
+                self.list(list);
+            }
+        }
         let page = security.vm().into_iter();
         page.flat_map(|page| said::on_the_page(page))
             .for_each(|text| self.say(text));
@@ -758,6 +844,37 @@ impl Texts {
             }) = seen
             {
                 self.say(name);
+            }
+        }
+        if let Some(Differing {
+            vault: _,
+            language: _,
+            mark: _,
+            page,
+        }) = differences
+        {
+            // The rows are in the list.
+            self.say(&page.line);
+            self.say(&page.in_short);
+        }
+        if let Some(OnThePage {
+            vault: _,
+            key,
+            // Ids, and the name of a setting another program has made up. The
+            // question has the same.
+            thing: _,
+            language: _,
+            today: _,
+            mark: _,
+            number: _,
+            // Numbers no secret can be read from, and reasons.
+            about: _,
+            page,
+        }) = asked
+        {
+            self.key(key);
+            for said in super::differences::everything_said(page) {
+                self.say(&said);
             }
         }
         let Advised {
@@ -1073,7 +1190,7 @@ fn the_walk_over_the_texts_reaches_what_is_shown() {
 
 /// A vault can store titles, users, addresses and notes as protected, which
 /// is about the memory of the program that has it open. The window is there
-/// to show them, as the old window and quick access do. Password and
+/// to show them, as quick access does. Password and
 /// protected extra fields stay hidden in such a vault too.
 #[test]
 fn title_user_address_and_notes_are_shown_also_when_the_vault_protects_them() {

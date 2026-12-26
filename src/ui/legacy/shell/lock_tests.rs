@@ -1,18 +1,19 @@
 //! A lock takes away everything secret, whether the main window is there, has
 //! gone, or goes in the same update. The main window hears why it was locked
 //! and clears its own fields.
-use super::characterization_tests::take_error_notice;
 use super::*;
+use crate::app::services::clipboard::ClipboardService;
 use crate::app::services::lock::{IDLE_CHECK_SECS, fake_session_lock::FakeSessionLock};
 use crate::app::services::settings::change_in_memory;
-use crate::app::services::{activity, menubar};
+use crate::app::services::{activity, launches, menubar};
 use crate::app::{SaveStatus, VaultStatus};
 use crate::clipboard::fake::FakePasteboard;
 use crate::domain::{VaultGroup, VaultSnapshot};
-use crate::keepass::VaultDocument;
+use crate::keepass::{SaveTrouble, VaultDocument};
 use crate::launch::{LaunchHandle, TempLaunchFile};
 use crate::platform::key_repeat;
 use crate::platform::secure_input::fake::{Fake, FakeApi};
+use crate::ui::vm::lock_waits::{Stage, Way};
 use crate::ui::vm::switcher::Stop;
 use crate::ui::windows::panel::{
     self,
@@ -46,7 +47,6 @@ pub(super) fn bench(cx: &mut TestAppContext) -> Bench {
         });
     });
     cx.run_until_parked();
-    take_error_notice();
     Bench {
         state,
         pasteboard,
@@ -258,52 +258,9 @@ fn a_session_lock_clears_a_password_nobody_sent(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(typed_password(main, cx), "");
     assert!(!app.secure_input.held());
-    assert_eq!(take_error_notice(), None, "there was no draft to lose");
-}
-
-/// A lock by hand clears the editor, so it asks first: once, whichever way
-/// the user takes. Lock everything has a check of its own.
-#[gpui::test]
-fn a_lock_by_hand_waits_once_for_an_unsaved_entry(cx: &mut TestAppContext) {
-    let app = bench(cx);
-    let main = app.open_window(cx);
-    type Way<'a> = (&'a str, &'a dyn Fn(&mut TestAppContext));
-    let ways: [Way; 2] = [
-        ("Cmd+L", &|cx| cx.dispatch_action(main, LockVault)),
-        ("the lock button", &|cx| {
-            shell(main, cx, |shell, window, cx| {
-                shell.click_lock_vault(&ClickEvent::default(), window, cx)
-            })
-        }),
-    ];
-    let title = |cx: &mut TestAppContext| {
-        shell(main, cx, |shell, _, cx| {
-            shell.new_entry_title_input.read(cx).value().to_string()
-        })
-    };
-    for (way, lock) in ways {
-        app.unlock(cx);
-        cx.dispatch_action(main, NewEntry);
-        cx.run_until_parked();
-        cx.simulate_input(main, "Bank");
-        cx.run_until_parked();
-
-        lock(cx);
-        cx.run_until_parked();
-        assert!(
-            app.state.read_with(cx, |state, _| state.has_any_unlocked()),
-            "{way} threw the entry away without a question"
-        );
-        assert_eq!(title(cx), "Bank", "{way}");
-
-        lock(cx);
-        cx.run_until_parked();
-        assert!(
-            !app.state.read_with(cx, |state, _| state.has_any_unlocked()),
-            "{way} asked twice"
-        );
-        assert_eq!(title(cx), "", "{way}");
-    }
+    app.state.read_with(cx, |state, _| {
+        assert!(state.notice().is_none(), "there was no draft to lose");
+    });
 }
 
 /// Reports from macOS trail in after the Mac woke up. By then the user can
@@ -401,7 +358,7 @@ fn each_lock_says_why_once_everything_is_gone(cx: &mut TestAppContext) {
     });
 
     type Way<'a> = (LockReason, &'a dyn Fn(&mut TestAppContext));
-    let ways: [Way; 6] = [
+    let ways: [Way; 5] = [
         (LockReason::Click, &|cx| {
             shell(main, cx, |shell, window, cx| {
                 shell.click_lock_vault(&ClickEvent::default(), window, cx)
@@ -415,17 +372,6 @@ fn each_lock_says_why_once_everything_is_gone(cx: &mut TestAppContext) {
                 .advance_clock(Duration::from_secs(IDLE_CHECK_SECS));
         }),
         (LockReason::Session, &|_| app.session.lock()),
-        (LockReason::UnlockCancelled, &|cx| {
-            app.state.update(cx, |state, cx| {
-                let _ = state.lock_vault(cx);
-                state.request_password(vault("Second"), cx);
-            });
-            cx.run_until_parked();
-            cx.update(|cx| app.copy(cx));
-            shell(main, cx, |shell, window, cx| {
-                shell.cancel_unlock(window, cx)
-            })
-        }),
     ];
     for (reason, lock) in ways {
         app.unlock(cx);
@@ -434,37 +380,6 @@ fn each_lock_says_why_once_everything_is_gone(cx: &mut TestAppContext) {
         cx.run_until_parked();
         assert_eq!(heard.take(), [reason]);
     }
-}
-
-/// Another group picked for an entry is a draft like any other. Whether there
-/// is one can only be told while the vault is open.
-#[gpui::test]
-fn an_automatic_lock_reports_a_move_that_was_not_saved(cx: &mut TestAppContext) {
-    let app = bench(cx);
-    let main = app.open_window(cx);
-    app.state.update(cx, |state, cx| {
-        let entry_id = state
-            .vault_browser()
-            .expect("an open vault")
-            .snapshot
-            .live_entries()[0]
-            .id
-            .clone();
-        state.open_overlay(Overlay::EditEntry { entry_id }, cx);
-    });
-    cx.run_until_parked();
-    shell(main, cx, |shell, _, cx| {
-        shell.new_entry_target_group_id = Some("another group".into());
-        assert!(shell.entry_form_is_dirty(cx));
-    });
-
-    app.session.lock();
-    cx.run_until_parked();
-    let notice = take_error_notice().expect("the user has to be told");
-    assert!(
-        notice.contains("What was not saved in it is lost."),
-        "{notice}"
-    );
 }
 
 /// Locks while a save runs that cannot work: the folder does not exist.
@@ -578,25 +493,28 @@ fn a_discard_cannot_be_confirmed_while_a_try_publishes(cx: &mut TestAppContext) 
 fn a_save_that_fails_after_the_lock_waits_for_the_next_window(cx: &mut TestAppContext) {
     let app = bench(cx);
     app.unlock(cx);
+    let slip = |cx: &mut TestAppContext| {
+        app.state.read_with(cx, |state, _| {
+            let (notice, all) = state.notice()?;
+            assert_eq!(all, 1, "said twice");
+            Some(notice.text.clone())
+        })
+    };
     lock_over_a_save_that_fails(&app, cx);
-    assert_eq!(take_error_notice(), None, "there is no window to show it");
 
     let main = app.open_window(cx);
-    let notice = take_error_notice().expect("the next window has to say it");
-    assert_eq!(
-        notice,
-        crate::tr!("lock.not_saved", vault = "Work.kdbx").as_str()
-    );
+    let says = crate::tr!("lock.not_saved", vault = "Work.kdbx");
+    assert_eq!(slip(cx), Some(says.clone()));
     app.state.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
-    assert_eq!(take_error_notice(), None, "said twice");
+    assert_eq!(slip(cx), Some(says));
 
     // The window that is there shows the failed save itself, as before.
     app.state
         .update(cx, |state, cx| state.discard_deferred_saves_and_lock(cx));
     app.unlock(cx);
     lock_over_a_save_that_fails(&app, cx);
-    assert_eq!(take_error_notice(), None);
+    assert_eq!(slip(cx), None);
 
     // Once the changes are given up there is nothing left to say.
     main.update(cx, |_, window, _| window.remove_window())
@@ -608,7 +526,7 @@ fn a_save_that_fails_after_the_lock_waits_for_the_next_window(cx: &mut TestAppCo
         .update(cx, |state, cx| state.discard_deferred_saves_and_lock(cx));
     cx.run_until_parked();
     app.open_window(cx);
-    assert_eq!(take_error_notice(), None);
+    assert_eq!(slip(cx), None);
 }
 
 /// Each screen of a lock begins at its top, however far down somebody was in
@@ -695,9 +613,6 @@ fn return_never_gives_the_changes_up(cx: &mut TestAppContext) {
 fn a_waiting_lock_opens_no_other_vault(cx: &mut TestAppContext) {
     let app = bench(cx);
     let main = app.open_window(cx);
-    shell(main, cx, |shell, window, cx| {
-        shell.use_new_main_view(window, cx);
-    });
     app.unlock(cx);
     let leads_away = |cx: &mut TestAppContext, action: &dyn gpui::Action| {
         let mut window = gpui::VisualTestContext::from_window(main, cx);
@@ -720,11 +635,10 @@ fn a_waiting_lock_opens_no_other_vault(cx: &mut TestAppContext) {
     };
     // Only the shell keeps the file and the window for one more vault away.
     // The state refuses the others as well.
-    let ways: [(&dyn gpui::Action, &str); 5] = [
+    let ways: [(&dyn gpui::Action, &str); 4] = [
         (&OpenVault, "a file"),
         (&CreateVault, "a new vault"),
         (&OpenVaultSwitcher, "the switcher"),
-        (&OpenAddVault, "adding a vault"),
         (&AddSharePointVault, "SharePoint"),
     ];
     for (action, says) in ways {
@@ -795,6 +709,41 @@ fn a_waiting_lock_over_one_vault_says_its_name_once(cx: &mut TestAppContext) {
     assert_eq!(screen.whose("No room.".into()), "No room.");
 }
 
+/// Both sides have changed the same thing, and a save looks at it once more.
+/// Perhaps nothing is left to choose, so the screen only says that it saves.
+/// What was changed can still be given up: this is no save that takes long.
+#[gpui::test]
+fn a_waiting_lock_speaks_of_two_versions_after_its_save(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    app.unlock(cx);
+    lock_over_a_save_that_fails(&app, cx);
+    let both_changed = SaveTrouble::BothChanged;
+    app.state.update(cx, |state, cx| {
+        state.pretend_the_reason_is(both_changed, cx)
+    });
+    let facts = |cx: &mut TestAppContext| {
+        let screen = shell(main, cx, |shell, _, cx| shell.waiting_lock(cx));
+        screen.expect("the lock waits").facts
+    };
+    let has_ended = facts(cx);
+    assert_eq!(has_ended.trouble, Some(both_changed));
+    assert!(matches!(
+        has_ended.stage(),
+        Stage::Failed {
+            way: Way::Unlock,
+            ..
+        }
+    ));
+
+    app.state.update(cx, |state, cx| state.save_on_request(cx));
+    let runs = facts(cx);
+    assert_eq!(runs.stage(), Stage::Saving { slow: None });
+    assert!(runs.offers_to_discard());
+    cx.run_until_parked();
+    assert!(matches!(facts(cx).stage(), Stage::Failed { .. }));
+}
+
 /// A Return that is still held from somewhere else presses no button of the
 /// waiting lock. A fresh one presses the button somebody went to with Tab, and
 /// the keyboard does not stay on a button that goes.
@@ -862,12 +811,16 @@ fn nothing_is_chosen_in_a_switcher_that_is_gone(cx: &mut TestAppContext) {
     choose(cx, Stop::OpenFile);
     assert!(!asks_for_a_file(cx), "no switcher is there");
     app.state.update(cx, |state, cx| {
-        state.open_overlay(Overlay::Connect, cx);
+        state.open_overlay(Overlay::NotSaved, cx);
     });
     choose(cx, Stop::OpenFile);
     assert!(!asks_for_a_file(cx));
     app.state.read_with(cx, |state, _| {
-        assert_eq!(*state.overlay(), Overlay::Connect, "it closes nothing else");
+        assert_eq!(
+            *state.overlay(),
+            Overlay::NotSaved,
+            "it closes nothing else"
+        );
     });
     let open = |cx: &mut TestAppContext| {
         app.state.update(cx, |state, cx| {

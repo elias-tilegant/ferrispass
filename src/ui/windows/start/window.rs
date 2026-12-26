@@ -28,7 +28,6 @@ use crate::platform::on_display;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::start::WINDOW;
 use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
-use crate::ui::windows::main;
 
 const TITLE: &str = "FerrisPass";
 
@@ -50,19 +49,20 @@ pub(crate) fn is_wanted(state: &Entity<AppState>, cx: &App) -> bool {
 
 #[cfg(not(test))]
 fn comes_with_the_app(_: &App) -> bool {
-    main::new_main_window()
+    true
 }
 
-/// A test puts this there by hand, like the new main window.
+/// Most tests open the main window first and a vault after that. This window
+/// would take its place. A test that is about it puts this there.
 #[cfg(test)]
-pub(super) struct ComesWithTheApp;
+pub(crate) struct ComesWithTheApp;
 
 #[cfg(test)]
 impl Global for ComesWithTheApp {}
 
 #[cfg(test)]
 fn comes_with_the_app(cx: &App) -> bool {
-    main::new_main_window() || cx.has_global::<ComesWithTheApp>()
+    cx.has_global::<ComesWithTheApp>()
 }
 
 pub(crate) fn handle(cx: &App) -> Option<AnyWindowHandle> {
@@ -279,12 +279,7 @@ pub(crate) fn takes_the_place_of(main: AnyWindowHandle, state: &Entity<AppState>
 /// has asked for `file` in the main window, which is in front and says why
 /// nothing came.
 fn file_did_not_come(file: &Path, cx: &mut App) {
-    let Some(main) = actions::main_window(cx) else {
-        return;
-    };
-    let _ = main.update(cx, |_, window, cx| {
-        with_shared_shell(cx, |shell, cx| shell.file_did_not_come(file, window, cx));
-    });
+    with_shared_shell(cx, |shell, cx| shell.file_did_not_come(file, cx));
 }
 
 /// Opens the window or brings it to the front, with the keyboard or without.

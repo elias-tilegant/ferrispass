@@ -1,20 +1,33 @@
-//! The new main window as the app shows it: the shell with a test vault, the
-//! view in the place of the old list, driven by keys and by the mouse.
+//! The main window as the app shows it: the shell with a test vault and the
+//! view in it, driven by keys and by the mouse.
 
 mod add_vault;
+mod after_an_update;
 mod asked;
 mod asks_on_the_page;
+mod at_once;
 pub(super) mod blank_names;
+mod code;
 mod commands;
 mod damaged;
+mod decide;
+mod decide_keys;
+mod decided;
+mod differences;
+mod differences_elsewhere;
+mod differences_list;
 mod drag;
 mod drawing;
 mod files;
+mod first_frame;
 mod first_star;
 mod folders;
+mod follows;
 mod held_file;
 mod into_the_form;
 mod keys_in_the_sidebar;
+mod many;
+mod menu_bar;
 mod menus;
 mod much;
 mod no_entry;
@@ -30,11 +43,13 @@ mod security;
 mod security_by_hand;
 mod signed_out;
 mod switcher;
+mod to_the_questions;
 mod trash;
 pub(crate) mod unsaved;
 mod unseen;
 mod update_hint;
 mod versions;
+mod way_back;
 mod whats_new;
 
 use std::path::PathBuf;
@@ -274,7 +289,7 @@ pub(crate) fn consultant() -> VaultDocument {
     })
 }
 
-/// The app with its main window in the new shape.
+/// The app with its main window.
 pub(crate) struct App {
     pub state: Entity<AppState>,
     pub view: Entity<MainView>,
@@ -292,6 +307,24 @@ pub(crate) fn open(cx: &mut TestAppContext, document: VaultDocument) -> App {
     app
 }
 
+/// What the main window answers, wherever it has room for that, and what the
+/// notice of the app says.
+pub(crate) fn window_says(cx: &mut TestAppContext) -> [Option<SharedString>; 2] {
+    cx.update(|cx| {
+        let answer = crate::app::with_shared_shell(cx, |shell, cx| {
+            let view = shell.main_view_for_test();
+            let view = view.read(cx);
+            let news = view.news.clone();
+            news.or_else(|| view.host.notices.read(cx).answer())
+                .or_else(|| shell.answer_on_the_lock_screen())
+        });
+        let notice = crate::app::with_shared_state(cx, |state, _| {
+            state.notice().map(|(notice, _)| notice.text.clone())
+        });
+        [answer.flatten(), notice.flatten()]
+    })
+}
+
 /// The window before a vault is open.
 pub(crate) fn open_locked(cx: &mut TestAppContext) -> App {
     crate::autotype::hotkey::fake::reset();
@@ -303,7 +336,6 @@ pub(crate) fn open_locked(cx: &mut TestAppContext) -> App {
     cx.update(|cx| {
         gpui_component::init(cx);
         actions::init(cx);
-        actions::bind_main_window_keys(cx);
         ClipboardService::install_for_test(cx, Box::new(pasteboard.clone()));
     });
     let state = cx.new(|_| AppState::default());
@@ -315,10 +347,10 @@ pub(crate) fn open_locked(cx: &mut TestAppContext) -> App {
     let view = window
         .update(cx, |_, window, cx| {
             window.activate_window();
-            crate::app::with_shared_shell(cx, |shell, cx| shell.use_new_main_view(window, cx))
+            crate::app::with_shared_shell(cx, |shell, _| shell.main_view_for_test())
         })
         .expect("the window")
-        .expect("its shell");
+        .expect("its view");
     cx.run_until_parked();
     App {
         state,
@@ -365,12 +397,7 @@ impl App {
         change: impl FnOnce(&mut crate::keepass::EntryDraft),
     ) {
         self.state.update(cx, |state, cx| {
-            let opened = state.document_for_test().open_entry(key.as_str());
-            let opened = opened.expect("the entry");
-            let mut mine = opened.fields().clone();
-            change(&mut mine);
-            let saved = state.save_entry_edit(&opened, &mine, None, None, cx);
-            assert!(matches!(saved, Ok(crate::keepass::EditOutcome::Done(_))));
+            state.edit_for_test(key.as_str(), change, cx)
         });
         cx.run_until_parked();
     }

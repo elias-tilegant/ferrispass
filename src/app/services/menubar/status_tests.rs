@@ -22,6 +22,7 @@ use crate::keepass::{VaultDocument, repository::snapshot_from_database};
 use crate::platform::status_item::fake::{self, Step};
 use crate::platform::status_item::{Menu, MenuRow};
 use crate::tr;
+use crate::ui::windows::settings::tests::is_open as settings_are_open;
 use ::keepass::db::{Database, fields};
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -827,41 +828,34 @@ fn sync_now_starts_a_sync_in_the_background(cx: &mut TestAppContext) {
     set(SyncStatus::Reconnect { detail: None }, cx);
     choose(cx, CommandId::APP_SYNC_NOW);
     assert!(!cx.update(|cx| panel::is_open(cx)));
-    assert_eq!(SHOWS.get(), 1);
+    assert!(settings_are_open(cx));
 }
 
-/// A question that came up in the background stands there as a sync that
-/// failed. The first pick already brings the window to it.
+/// The first pick already brings the window to a question that came up in the
+/// background.
 #[gpui::test]
 fn sync_now_brings_a_waiting_question_forward(cx: &mut TestAppContext) {
     let app = super::tests::setup(cx);
     let path = app
         .state
         .read_with(cx, |state, _| state.unlocked_paths()[0].clone());
-    let settings = |cx: &mut TestAppContext| {
-        app.state.read_with(cx, |state, _| {
-            matches!(state.overlay(), crate::app::Overlay::Settings)
-        })
-    };
-    for (cost, shows) in [(false, 1), (true, 2)] {
+    for cost in [false, true] {
         app.state.update(cx, |state, cx| {
             state.sync_for_test(&path, SyncStatus::Idle, cx);
             if cost {
                 state.ask_about_cost_for_test(&path, cx);
             } else {
-                state.put_off_conflict_for_test(&path, cx);
+                state.wait_for_answers_for_test(&path, cx);
             }
         });
         cx.run_until_parked();
         app.open_panel(cx);
-        if !cost {
-            SHOWS.set(0);
-        }
+        SHOWS.set(0);
         choose(cx, CommandId::APP_SYNC_NOW);
         assert!(!cx.update(|cx| panel::is_open(cx)));
-        assert_eq!(SHOWS.get(), shows);
-        // The cost is allowed in the sync settings, and nowhere else.
-        assert_eq!(settings(cx), cost);
+        // The cost is allowed in the settings of the vault, and nowhere else.
+        assert_eq!(settings_are_open(cx), cost);
+        assert_eq!(SHOWS.get(), usize::from(!cost));
     }
 }
 

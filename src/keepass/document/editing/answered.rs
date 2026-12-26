@@ -11,7 +11,8 @@ use keepass::{Database, DatabaseKey};
 use super::super::files::Contents;
 use super::super::{CustomIcons, DecodedDatabase, VaultDocument};
 use crate::domain::{VaultGroup, VaultSnapshot};
-use crate::keepass::merge::{ApplyError, Resolutions, Side, apply_picks, diff};
+use crate::keepass::merge::question::Thing;
+use crate::keepass::merge::{Answers, ApplyError, Known, Side, apply, compare};
 
 #[cfg(test)]
 mod tests;
@@ -20,17 +21,19 @@ impl VaultDocument {
     /// What the vault becomes after a merge with a question in it, for
     /// [`Self::replace_database`]. The caller owes this:
     ///
-    /// - `merged` is what [`apply_picks`] has made of this very document as it
-    ///   is now, `theirs` and `picks`. If anything has changed since the person
-    ///   was asked, there is nothing to install.
-    /// - `picks` has a side for each question there was.
+    /// - `merged` is what [`apply`] has made of this very document as it is now,
+    ///   `theirs` and `answers`. If anything has changed since the person was
+    ///   asked, there is nothing to install.
+    /// - `answers` has a side for each question there was, and `known` is what
+    ///   the two were compared with.
     /// - It is put in place at once, before the document changes again.
     ///
     /// Nobody was asked what only the merge without the edits has to ask. One
     /// rule for that: `theirs` stands, and ours is an earlier version. The
     /// edit was the only reason to leave theirs out, and it is only without
     /// the edit that this counts. An answer that was given about the edit is
-    /// none about what the entry is without it.
+    /// none about what the entry is without it. Whether an entry stays that is
+    /// deleted elsewhere is no question about the edit, so that answer counts.
     ///
     /// The second merge can fail where the first works, for two changes of one
     /// second in the Trash for one. Then the entry without the edit is worked
@@ -42,33 +45,38 @@ impl VaultDocument {
         &self,
         merged: Database,
         theirs: &Database,
-        picks: &Resolutions,
-        known: CustomIcons,
+        answers: &Answers,
+        known: &Known,
+        icons: CustomIcons,
     ) -> DecodedDatabase {
         let is_plain = self.unsaved.is_empty();
         DecodedDatabase {
-            without: (!is_plain).then(|| self.merged_without_the_edits(theirs, picks)),
-            ..DecodedDatabase::of_known(merged, known)
+            without: (!is_plain).then(|| self.merged_without_the_edits(theirs, answers, known)),
+            ..DecodedDatabase::of_known(merged, icons)
         }
     }
 
     fn merged_without_the_edits(
         &self,
         theirs: &Database,
-        picks: &Resolutions,
+        answers: &Answers,
+        known: &Known,
     ) -> Result<Database, ApplyError> {
         let ours = self.without_the_edits();
-        let report = diff(&ours.database, theirs);
-        let mut picks = picks.clone();
-        for conflict in &report.conflicts {
-            let edit = self.unsaved.get(&conflict.id);
-            if edit.is_some_and(|edit| !edit.is_gone()) {
-                picks.entries.remove(&conflict.id);
+        let report = compare(&ours.database, theirs, known);
+        let mut answers = answers.clone();
+        for question in report.questions() {
+            let edit = match &question.thing {
+                Thing::Entry(id) => self.unsaved.get(&id.to_string()),
+                _ => None,
+            };
+            let is_about_the_edit =
+                question.deleted.is_none() && edit.is_some_and(|edit| !edit.is_gone());
+            if is_about_the_edit || answers.of(&question.thing).is_none() {
+                answers.settle(question.thing.clone(), Side::Remote);
             }
-            let id = conflict.id.clone();
-            picks.entries.entry(id).or_insert(Side::Remote);
         }
-        apply_picks(&ours.database, theirs, &picks, &report)
+        apply(&ours.database, theirs, &answers, &report)
     }
 
     /// The vault as it would be if every edit that its file lacks was given
@@ -109,6 +117,11 @@ impl VaultDocument {
             let result = without.as_ref();
             let mut entry = result.and_then(|it| it.look_at(id, &mut contents));
             if let Some(((held, versions), without)) = entry.as_mut().zip(result) {
+                // If the vault had no trash, each of the two merges has made one.
+                let trash = self.database.recycle_bin().map(|trash| trash.id());
+                if held.was_in_trash && self.database.group(held.group).is_none() {
+                    held.group = trash.unwrap_or(held.group);
+                }
                 let icons = versions.iter_mut().map(|version| &mut version.icon);
                 for icon in icons.chain([&mut held.rest.icon]) {
                     *icon = self.icon_from(&without.database, icon.take());

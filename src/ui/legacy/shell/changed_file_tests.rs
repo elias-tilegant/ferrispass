@@ -1,16 +1,17 @@
 //! What the window does about a vault whose file another program has changed:
 //! the notice, the question, and the way back from behind the lock. With the
 //! mouse and the keyboard, over a real file.
-use super::characterization_tests::take_error_notice;
 use super::*;
 use crate::app::services::lock::fake_session_lock::FakeSessionLock;
-use crate::app::{SaveStatus, VaultStatus};
+use crate::app::{OpenVaultId, SaveStatus, VaultStatus};
 use crate::keepass::KeePassRepository;
 use crate::platform::secure_input::fake::FakeApi;
+use crate::ui::ds::components::main_window::heard;
+use crate::ui::windows::main::MainView;
 use crate::ui::windows::panel::tests::{open_app_without_a_window, run_in_own_home};
 use ::keepass::DatabaseKey;
 use ::keepass::config::{DatabaseConfig, KdfConfig};
-use ::keepass::db::{Database, EntryId, Times, fields};
+use ::keepass::db::{Database, EntryId, fields};
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use gpui_base::test_support::ElementSnapshot;
 
@@ -54,7 +55,6 @@ fn bench(cx: &mut TestAppContext) -> Bench {
     main.update(cx, |_, window, _| window.activate_window())
         .unwrap();
     cx.run_until_parked();
-    take_error_notice();
     Bench {
         state,
         main,
@@ -103,12 +103,10 @@ impl Bench {
             .root_mut()
             .add_entry()
             .set_unprotected(fields::TITLE, "Theirs");
-        let mut entry = theirs.entry_mut(self.entry).expect("the entry");
         if same {
+            let mut entry = theirs.entry_mut(self.entry).expect("the entry");
             entry.set_unprotected(fields::USERNAME, "theirs");
             entry.times.last_modification = here;
-        } else {
-            entry.times.last_modification = Some(Times::epoch());
         }
         write(&self.path, &theirs);
     }
@@ -144,6 +142,33 @@ impl Bench {
         cx.run_until_parked();
     }
 
+    /// Decides the only question, on the page that the line above the list
+    /// leads to: "fp-answer-0" is what is on this Mac.
+    fn decide(&self, answer: &'static str, cx: &mut TestAppContext) {
+        // The lock screen fades, and an answer counts once somebody could
+        // read the question.
+        let a_moment = Duration::from_millis(400);
+        cx.executor().advance_clock(a_moment);
+        cx.run_until_parked();
+        let mut window = VisualTestContext::from_window(self.main, cx);
+        let line = window.debug_bounds("fp-list-voice").expect("the line");
+        let verb = gpui::point(line.right() - px(16.), line.center().y);
+        window.simulate_click(verb, Modifiers::none());
+        cx.run_until_parked();
+        cx.executor().advance_clock(a_moment);
+        cx.run_until_parked();
+        self.click(answer, cx);
+    }
+
+    /// Whether the vault in front has something to decide.
+    fn asks(&self, cx: &mut TestAppContext) -> bool {
+        self.state.read_with(cx, |state, _| {
+            let vault = state.open_vault().map(|vault| vault.id().session());
+            let vault = vault.and_then(OpenVaultId::of);
+            vault.is_some_and(|vault| state.differences(vault).is_some())
+        })
+    }
+
     fn type_in_the_password_field(&self, password: &str, cx: &mut TestAppContext) {
         self.main
             .update(cx, |_, window, cx| {
@@ -167,10 +192,9 @@ impl Bench {
         cx.run_until_parked();
     }
 
-    fn notices(&self, cx: &mut TestAppContext) -> usize {
-        self.main
-            .update(cx, |_, window, cx| window.notifications(cx).len())
-            .unwrap()
+    fn view(&self, cx: &mut TestAppContext) -> Entity<MainView> {
+        cx.update(|cx| crate::app::with_shared_shell(cx, |shell, _| shell.main_view_for_test()))
+            .expect("the shell")
     }
 
     fn is_saved(&self, cx: &mut TestAppContext) {
@@ -186,36 +210,29 @@ impl Bench {
 fn a_merge_is_told_once(cx: &mut TestAppContext) {
     let app = bench(cx);
     app.change_both(false, cx);
-    let before = app.notices(cx);
+    let merged = crate::tr!("save.merged", vault = "Work.kdbx");
+    let says_it = |cx: &mut TestAppContext| {
+        let mut window = VisualTestContext::from_window(app.main, cx);
+        let said = heard::again(&mut window);
+        said.iter().any(|node| node.texts().contains(&&*merged))
+    };
+    assert!(!says_it(cx));
     app.save(cx);
     app.is_saved(cx);
-    assert_eq!(app.notices(cx), before + 1);
-    assert_eq!(take_error_notice(), None);
+    assert!(says_it(cx));
+    app.state
+        .read_with(cx, |state, _| assert!(state.notice().is_none()));
+    app.view(cx)
+        .update(cx, |view, cx| view.says_no_longer(&merged, cx));
+    cx.run_until_parked();
+    assert!(!says_it(cx));
     app.state.update(cx, |_, cx| cx.notify());
     app.save(cx);
-    assert_eq!(app.notices(cx), before + 1, "said twice");
-}
-
-/// The question takes the window, "Later" gives it back, and the button in
-/// the status bar brings the question up again.
-#[gpui::test]
-fn the_question_can_wait_and_is_a_click_away(cx: &mut TestAppContext) {
-    let app = bench(cx);
-    app.change_both(true, cx);
-    app.save(cx);
-    assert!(app.there("apply-resolution", cx));
-    app.click("conflict-cancel", cx);
-    assert!(!app.there("apply-resolution", cx));
-    app.press(&crate::tr!("save.choose"), cx);
-    app.click("conflict-all-remote", cx);
-    app.click("apply-resolution", cx);
-    app.is_saved(cx);
-    assert_eq!(app.saved_username().as_deref(), Some("theirs"));
-    assert!(!app.there("status-save-help", cx));
+    assert!(!says_it(cx), "said twice");
 }
 
 /// "Save again" in the sheet about a save that failed can find two versions.
-/// Then the question takes the place of the sheet.
+/// Then the sheet goes, and the line above the list leads to the question.
 #[gpui::test]
 fn saving_again_from_the_sheet_leads_to_the_question(cx: &mut TestAppContext) {
     let app = bench(cx);
@@ -224,19 +241,19 @@ fn saving_again_from_the_sheet_leads_to_the_question(cx: &mut TestAppContext) {
     std::fs::rename(&app.path, &away).expect("the file moves");
     app.save(cx);
     std::fs::rename(&away, &app.path).expect("the file comes back");
-    app.press(&crate::tr!("save.what_to_do"), cx);
-    assert!(app.there("not-saved", cx));
+    app.state
+        .update(cx, |state, cx| state.open_overlay(Overlay::NotSaved, cx));
+    cx.run_until_parked();
+    assert!(app.there("not-saved", cx) && !app.asks(cx));
     app.press(&crate::tr!("save.again"), cx);
-    assert!(!app.there("not-saved", cx));
-    app.click("conflict-all-local", cx);
-    app.click("apply-resolution", cx);
+    assert!(!app.there("not-saved", cx) && app.asks(cx));
+    app.decide("fp-answer-0", cx);
     app.is_saved(cx);
     assert_eq!(app.saved_username().as_deref(), Some("ours"));
-    take_error_notice();
 }
 
 /// Behind the lock there is a way back into the vault next to the one that
-/// gives the changes up. The master password leads straight to the question.
+/// gives the changes up. The master password leads back to the question.
 #[gpui::test]
 fn the_password_leads_from_behind_the_lock_to_the_question(cx: &mut TestAppContext) {
     if !run_in_own_home(
@@ -260,7 +277,6 @@ fn the_password_leads_from_behind_the_lock_to_the_question(cx: &mut TestAppConte
         assert!(app.there("locked-unlock-unsaved", cx));
         assert!(app.there("locked-discard-arm", cx));
         assert!(!app.there("locked-retry-save", cx), "it can't help here");
-        assert!(!app.there("apply-resolution", cx));
     };
     waits(cx);
 
@@ -277,7 +293,7 @@ fn the_password_leads_from_behind_the_lock_to_the_question(cx: &mut TestAppConte
     type_the_password("pw", cx);
     cx.simulate_keystrokes(app.main, "enter");
     cx.run_until_parked();
-    app.click("apply-resolution", cx);
+    app.decide("fp-answer-0", cx);
     app.is_saved(cx);
     assert_eq!(app.saved_username().as_deref(), Some("ours"));
     assert_eq!(app.saved().num_entries(), 2);
@@ -304,7 +320,7 @@ fn the_password_alone_is_enough_beside_a_foreign_key_file(cx: &mut TestAppContex
     app.type_in_the_password_field("pw", cx);
     cx.simulate_keystrokes(app.main, "enter");
     cx.run_until_parked();
-    app.click("apply-resolution", cx);
+    app.decide("fp-answer-0", cx);
     app.is_saved(cx);
 }
 
@@ -399,6 +415,9 @@ fn the_lock_screen_leads_back_to_the_unsaved_changes(cx: &mut TestAppContext) {
     app.press(&back, cx);
     assert!(app.there("locked-unlock-unsaved", cx));
     assert!(app.there("locked-discard-arm", cx));
+    app.state.read_with(cx, |state, _| {
+        assert_eq!(*state.overlay(), Overlay::None, "not the other vaults");
+    });
 
     // Without its file there is no field to type a password into.
     let theirs = std::fs::read(&app.path).expect("the file");
@@ -415,36 +434,6 @@ fn the_lock_screen_leads_back_to_the_unsaved_changes(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read(&app.path).expect("the file"), theirs);
 }
 
-/// The new window stays on the lock screen where nothing is open and offers the
-/// other vaults. Not here: whoever goes back means the changes that wait.
-#[gpui::test]
-fn the_new_window_leads_back_to_the_unsaved_changes_too(cx: &mut TestAppContext) {
-    if !run_in_own_home(
-        module_path!(),
-        "the_new_window_leads_back_to_the_unsaved_changes_too",
-    ) {
-        return;
-    }
-    let app = bench(cx);
-    let new_window = app.main.update(cx, |_, window, cx| {
-        crate::app::with_shared_shell(cx, |shell, cx| {
-            shell.use_new_main_view(window, cx);
-        })
-    });
-    new_window.expect("the window").expect("its shell");
-    app.change_both(true, cx);
-    app.save(cx);
-    cx.update(|cx| lock_service::lock_all(LockReason::Idle, cx));
-    cx.run_until_parked();
-
-    app.click("locked-unlock-unsaved", cx);
-    app.press(&crate::tr!("common.back"), cx);
-    assert!(app.there("locked-unlock-unsaved", cx));
-    app.state.read_with(cx, |state, _| {
-        assert_eq!(*state.overlay(), crate::app::Overlay::None);
-    });
-}
-
 /// Closing the window locks, and the question goes with it. What it was about
 /// waits behind the lock.
 #[gpui::test]
@@ -455,10 +444,6 @@ fn the_question_goes_with_the_window(cx: &mut TestAppContext) {
     let app = bench(cx);
     app.change_both(true, cx);
     app.save(cx);
-    let asks = |cx: &mut TestAppContext| {
-        app.state
-            .read_with(cx, |state, _| state.file_conflict().is_some())
-    };
     // The first time it only warns, because the changes are not in the file.
     let closed = app
         .main
@@ -468,11 +453,11 @@ fn the_question_goes_with_the_window(cx: &mut TestAppContext) {
         .unwrap();
     assert!(!closed);
     cx.run_until_parked();
-    assert!(asks(cx));
+    assert!(app.asks(cx));
     // What the second time does before it hides the app, which a test can't.
     cx.update(|cx| lock_service::lock_all(LockReason::WindowClosed, cx));
     cx.run_until_parked();
-    assert!(!asks(cx));
+    assert!(!app.asks(cx));
     app.state.read_with(cx, |state, _| {
         assert!(matches!(
             state.vault_status(),

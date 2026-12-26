@@ -29,6 +29,7 @@ use crate::keepass::document::files::{FileWrites, are_exactly, by_name};
 use crate::keepass::document::{
     EntryDraft, EntryFile, OpenSince, VaultDocument, is_star, next_change_time,
 };
+use crate::keepass::merge::answered::drop_answers;
 use crate::keepass::repository::STANDARD_FIELDS;
 
 /// It goes with the document when the vault locks. The entry without the edit
@@ -371,6 +372,8 @@ impl Held {
         entry.times = self.times.clone();
         entry.previous_parent_group = self.previous_group;
         self.rest.put_into(&mut entry);
+        // As every change does it, see `history::append`.
+        drop_answers(&mut entry.custom_data);
         Version {
             entry,
             icon: self.rest.icon.clone(),
@@ -553,7 +556,7 @@ impl Unsaved {
         if let Some(without) = &mut self.without
             && without.times.last_modification <= newest
         {
-            without.times.last_modification = Some(next_change_time(newest));
+            without.times.last_modification = Some(next_change_time([newest]));
         }
     }
 
@@ -775,7 +778,7 @@ impl Unsaved {
         let mut times = before.times.clone();
         let last_change = times.last_modification;
         let last_move = times.location_changed.filter(|_| is_moved);
-        let changed_at = Some(next_change_time(last_change.max(last_move)));
+        let changed_at = Some(next_change_time([last_change, last_move]));
         if is_changed {
             times.last_modification = changed_at;
         }

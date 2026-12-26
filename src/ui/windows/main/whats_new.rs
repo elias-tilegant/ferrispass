@@ -29,7 +29,7 @@ use crate::update::UpdateStatus;
 pub(super) struct Opened {
     pub pane: Entity<NewsPane>,
     /// Where the keyboard was before.
-    came_from: Option<FocusHandle>,
+    pub came_from: Option<FocusHandle>,
 }
 
 impl MainView {
@@ -69,7 +69,7 @@ impl MainView {
             },
             covered: {
                 let state = self.state.clone();
-                Rc::new(move |cx| state.read(cx).overlay().lies_over_the_new_window())
+                Rc::new(move |cx| state.read(cx).overlay().lies_over_the_window())
             },
             back: {
                 let main = cx.weak_entity();
@@ -123,7 +123,7 @@ impl MainView {
         EntryShape::in_the_middle(entry_width(width, px(0.), sidebar), text_size)
     }
 
-    pub(super) fn shows_news(&self) -> bool {
+    pub(crate) fn shows_news(&self) -> bool {
         self.whats_new.is_some()
     }
 

@@ -1,6 +1,6 @@
 # The pages of the first start
 
-The window that comes up while FerrisPass knows no vault. It draws what [first-start.md](first-start.md) decides. For now it is behind the switch of the new main window: a debug build with `FERRISPASS_NEW_WINDOW=1` shows it, and a release build keeps the old welcome.
+The window that comes up while FerrisPass knows no vault. It draws what [first-start.md](first-start.md) decides.
 
 ## The window
 
@@ -50,7 +50,7 @@ They are in `src/ui/ds/components/start/`, and the design gallery shows every pa
 - If the shortcut could not be set up or is switched off, "Another shortcut…" opens the settings where it is chosen. The new one can be tried here at once. Without a shortcut the chest of the menu bar stands on the ground, and without both the sheet reaches nearly to the top, as on a page that has no picture.
 - What somebody changes in the settings beside this window counts here too: the size of the text, the shortcut, the icon in the menu bar, Touch ID.
 
-The password for a file that exists is asked for by the rules of the lock screen and opened by the same code, `src/app/unlock/password.rs`, which the old window uses too. There is no Touch ID on this page, since nothing is stored for a file that was never opened here.
+The password for a file that exists is asked for by the rules of the lock screen and opened by the same code, `src/app/unlock/password.rs`. There is no Touch ID on this page, since nothing is stored for a file that was never opened here.
 
 A file from the Finder goes to this window until there is a vault, and it opens the window if there is none. After that the main window opens beside it, and the last pages stay until somebody has read them.
 
@@ -82,8 +82,6 @@ What the pages are for is a value, `Purpose` in `src/app/start/purpose.rs`. It s
 - A vault that is on this Mac already is not fetched again. That is also so if its file is gone while it is unlocked, while it is being unlocked, or while a lock waits for its save. The main window shows it, or asks for its password.
 - If the copy is gone and the vault is locked, it is fetched again. A copy that was in the folder of FerrisPass comes back to its old place, with a new record and nothing of the old one. A copy that was somewhere else keeps its record, because its disk may only be unplugged, and the new one goes into the folder.
 - The name is filled in only if no vault has it yet.
-
-The old window keeps its own screen for a shared vault. Signing in again and connecting a vault that is there also use that screen for now.
 
 ## Different from the design
 

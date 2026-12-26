@@ -719,7 +719,7 @@ mod tests {
         assert_eq!(Combo::from_setting("not a shortcut"), None);
     }
 
-    /// The spelling is the one of the shortcuts the old settings offer.
+    /// The settings of 0.9.6 offered these, spelled like this.
     #[test]
     fn the_shortcuts_ferrispass_came_with_are_written_as_before() {
         for text in [

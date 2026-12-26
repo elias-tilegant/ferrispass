@@ -18,9 +18,14 @@ impl AppState {
     /// of JSON - cheap), prunes entries whose file no longer exists, and
     /// pre-populates the unlock screen with the head of the list.
     ///
-    /// Falls back to an empty AppState (Welcome screen) when the list is
-    /// empty or the file isn't readable.
+    /// Falls back to an empty AppState, and so to the first start, when the
+    /// list is empty or the file isn't readable.
     pub fn with_resume() -> Self {
+        Self::resumed(crate::biometric::default_store())
+    }
+
+    /// The same with another place for the passwords that Touch ID opens.
+    pub(crate) fn resumed(biometric: Arc<dyn BiometricStore>) -> Self {
         let recents = recents::load_pruned();
         let initial_vault = recents
             .entries
@@ -32,27 +37,16 @@ impl AppState {
             })
             .unwrap_or_default();
 
-        let pending_whats_new = crate::update::load_whats_new_for_version(crate::app::APP_VERSION);
-        let whats_new_info = pending_whats_new
-            .as_ref()
-            .map(|pending| pending.info.clone());
-        let overlay = pending_whats_new
-            .filter(|pending| !pending.auto_shown)
-            .map(|pending| Overlay::WhatsNew { info: pending.info })
-            .unwrap_or_default();
-
         let mut state = Self::default();
         state.vault = initial_vault;
-        state.overlay = overlay;
         state.recents = recents.entries;
         state.made_here = MadeHere::load();
-        state.whats_new_info = whats_new_info;
         state.last_update_look = crate::update::load_last_look();
         // Written down before anything is unlocked: a FerrisPass that is
         // updated before its first use has had no version before.
         state.greeting = crate::news::look_back();
         crate::news::write_down(&mut state.greeting);
-        state.biometric = crate::biometric::default_store();
+        state.biometric = biometric;
         state.biometric_registry = crate::biometric::registry::load_or_default();
         state
     }
@@ -80,11 +74,6 @@ impl AppState {
         self.vault = VaultStatus::Open {
             path,
             document: Box::new(document),
-            selection: LibrarySelection::AllItems,
-            selected_entry_id: None,
-            search_query: String::new(),
-            visible_entries: Rc::new(Vec::new()),
-            selected_strength: None,
             last_used: HashMap::new(),
         };
         self.active_vault_session_id = Some(VaultSessionId::next());
@@ -124,7 +113,7 @@ impl AppState {
         &self.recents
     }
 
-    /// Forget a vault from the Welcome screen's recent list and persist the
+    /// Forget a vault that was opened before and persist the
     /// updated list. This does not delete the vault or any related keychain or
     /// sync configuration.
     pub fn remove_recent(&mut self, path: &Path, cx: &mut Context<Self>) -> bool {
@@ -147,12 +136,7 @@ impl AppState {
     }
 
     pub fn open_overlay(&mut self, overlay: Overlay, cx: &mut Context<Self>) {
-        if matches!(self.vault, VaultStatus::LockedPendingSave)
-            && !matches!(
-                overlay,
-                Overlay::None | Overlay::Settings | Overlay::WhatsNew { .. } | Overlay::About
-            )
-        {
+        if matches!(self.vault, VaultStatus::LockedPendingSave) && overlay != Overlay::None {
             return;
         }
         if self.overlay == overlay {
@@ -166,7 +150,6 @@ impl AppState {
         // from.
         let leaving_connect = matches!(self.overlay, Overlay::Connect);
         self.overlay = overlay;
-        self.drop_file_conflict();
         if leaving_connect {
             self.unwind_connect_flow(cx);
         }
@@ -178,14 +161,9 @@ impl AppState {
             return false;
         }
         let leaving_connect = matches!(self.overlay, Overlay::Connect);
-        let leaving_whats_new = matches!(self.overlay, Overlay::WhatsNew { .. });
         self.overlay = Overlay::None;
-        self.drop_file_conflict();
         if leaving_connect {
             self.unwind_connect_flow(cx);
-        }
-        if leaving_whats_new {
-            let _ = crate::update::mark_whats_new_auto_shown(crate::app::APP_VERSION);
         }
         cx.notify();
         true

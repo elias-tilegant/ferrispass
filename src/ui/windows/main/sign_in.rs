@@ -157,7 +157,7 @@ impl MainView {
     }
 
     /// Runs a command as its key would, from the root of the window: there
-    /// the entry is handed over to the old window's code (`commands.rs`).
+    /// it goes on to the shell (`commands.rs`).
     pub(super) fn hand_on(
         &mut self,
         command: &dyn Action,
@@ -166,7 +166,14 @@ impl MainView {
     ) {
         // The button that was pressed may be gone before the command runs.
         self.take_focus(window, cx);
-        window.dispatch_action(command.boxed_clone(), cx);
+        let command = command.boxed_clone();
+        // The frame that is there may have left this command out: the keyboard
+        // was on a folder at the press, or in the name of one. GPUI draws
+        // before a key for the same reason.
+        window.defer(cx, move |window, cx| {
+            window.draw(cx).clear(cx);
+            window.dispatch_action(command, cx);
+        });
     }
 
     /// Signs in to an SAP system through SAP GUI. What is said afterwards has

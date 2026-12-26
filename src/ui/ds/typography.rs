@@ -95,6 +95,8 @@ pub enum TextStyle {
     Caption,
     /// A secret, in groups of four.
     Secret,
+    /// The same where two of them are compared.
+    SecretLg,
     /// A generated password.
     Generator,
     /// A host, a client or a number, beside text in [`TextStyle::Body`].
@@ -117,7 +119,7 @@ pub enum TextStyle {
 
 impl TextStyle {
     /// Every style, from the largest UI style down, then the mono ones.
-    pub const ALL: [TextStyle; 20] = [
+    pub const ALL: [TextStyle; 21] = [
         Self::Display,
         Self::Title1,
         Self::Search,
@@ -129,6 +131,7 @@ impl TextStyle {
         Self::Callout,
         Self::Caption,
         Self::Secret,
+        Self::SecretLg,
         Self::Generator,
         Self::Identifier,
         Self::MonogramLg,
@@ -155,6 +158,7 @@ impl TextStyle {
             Self::Callout => (12.0, 16.0, REGULAR, Ui),
             Self::Caption => (11.0, 14.0, MEDIUM, Ui),
             Self::Secret => (15.0, 20.0, REGULAR, Mono),
+            Self::SecretLg => (17.0, 24.0, REGULAR, Mono),
             Self::Generator => (20.0, 26.0, REGULAR, Mono),
             Self::Identifier => (13.0, 18.0, REGULAR, Mono),
             Self::MonogramLg => (19.0, 24.0, MONO_MEDIUM, Mono),
@@ -289,6 +293,7 @@ mod tests {
             TextStyle::Callout => "callout",
             TextStyle::Caption => "caption",
             TextStyle::Secret => "secret",
+            TextStyle::SecretLg => "secret.lg",
             TextStyle::Generator => "generator",
             TextStyle::Identifier => "identifier",
             TextStyle::MonogramLg => "monogram.lg",
@@ -487,6 +492,7 @@ mod tests {
         cx.update(|cx| assert_eq!(mono_family(cx), MONO_FALLBACK));
         for style in [
             TextStyle::Secret,
+            TextStyle::SecretLg,
             TextStyle::Generator,
             TextStyle::Monogram,
             TextStyle::Code,
@@ -546,9 +552,6 @@ mod tests {
         );
     }
 
-    /// The folders with the new UI.
-    const NEW_MODULES: [&str; 2] = ["src/ui/ds", "src/ui/windows"];
-
     fn rust_files(dir: &Path, files: &mut Vec<PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
@@ -563,12 +566,10 @@ mod tests {
         }
     }
 
-    /// Every Rust file in the new modules, in order.
-    fn new_module_files() -> Vec<PathBuf> {
+    /// Every Rust file of the interface, in order.
+    fn interface_files() -> Vec<PathBuf> {
         let mut files = Vec::new();
-        for dir in NEW_MODULES {
-            rust_files(&repo_file(dir), &mut files);
-        }
+        rust_files(&repo_file("src/ui"), &mut files);
         assert!(files.len() > 2, "the scan found no files: {files:?}");
         files.sort();
         files
@@ -582,15 +583,12 @@ mod tests {
             .to_string()
     }
 
-    /// Lines in the new modules that contain one of `needles`, as
+    /// Lines of the interface that contain one of `needles`, as
     /// `file:line: text`, leaving out the files in `skip`.
     fn lines_with(needles: &[&str], skip: &[&str]) -> Vec<String> {
         let skip: Vec<PathBuf> = skip.iter().map(|file| repo_file(file)).collect();
         let mut found = Vec::new();
-        for file in new_module_files()
-            .iter()
-            .filter(|file| !skip.contains(file))
-        {
+        for file in interface_files().iter().filter(|file| !skip.contains(file)) {
             let text = std::fs::read_to_string(file).expect("read source");
             for (number, line) in text.lines().enumerate() {
                 if needles.iter().any(|needle| line.contains(needle)) {
@@ -654,7 +652,7 @@ mod tests {
         // Built from pieces so the scan does not find itself.
         const METHOD: &str = concat!("font_", "family");
         let mut calls = Vec::new();
-        for file in new_module_files() {
+        for file in interface_files() {
             let text = std::fs::read_to_string(&file).expect("read source");
             for (start, _) in text.match_indices(METHOD) {
                 // Part of a longer name, such as the Kit's mono font field.
@@ -676,7 +674,7 @@ mod tests {
         calls
     }
 
-    /// What the new modules may set as a font family, written as the scan
+    /// What the interface may set as a font family, written as the scan
     /// reads it: a family of this module, named through it. Mono text goes
     /// through `Family::Mono` or `mono_family`, which follow the startup
     /// check; `MONO_FAMILY` or `MONO_FALLBACK` passed on their own would not.
@@ -694,7 +692,7 @@ mod tests {
     #[test]
     fn no_mono_literal_in_new_modules() {
         let found = lines_with(
-            &["\"JetBrains Mono\"", "\"Atkinson Hyperlegible Mono\""],
+            &["\"Atkinson Hyperlegible Mono\""],
             &["src/ui/ds/typography.rs"],
         );
         assert!(
@@ -704,7 +702,7 @@ mod tests {
         );
     }
 
-    /// Every font family the new modules set comes from this module, however
+    /// Every font family the interface sets comes from this module, however
     /// the argument is written. A literal, a `SharedString` made from one, a
     /// constant of another module or a variable could each name a family the
     /// text system does not have, and GPUI draws that in Helvetica.
@@ -740,7 +738,9 @@ mod tests {
         // The one letter on the tile of a website is a capital, as at the
         // beginning of a name.
         let tile = "src/ui/ds/components/main_window/tile.rs";
-        let found = lines_with(&[UPPERCASE], &[tile]);
+        // So is a letter on a key, as it is printed there.
+        let keys = "src/ui/vm/news.rs";
+        let found = lines_with(&[UPPERCASE], &[tile, keys]);
         assert!(
             found.is_empty(),
             "the design has no capitals, write the text as it is shown:\n{}",

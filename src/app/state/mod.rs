@@ -14,16 +14,16 @@ use crate::biometric::{
 };
 use crate::domain::{VaultEntry, VaultSnapshot};
 use crate::keepass::limits::KdfCost;
-use crate::keepass::merge::{ConflictKind, ConflictReport, Side};
+use crate::keepass::merge::{ConflictReport, Side};
 use crate::keepass::{
     DecodedDatabase, Deleted, EditDone, EditOutcome, EntryDraft, KeyNumber, MutationError,
-    OpenedEntry, OtpDisplay, PublishedBytes, SavePayload, StrengthReport, VaultDocument,
+    OtpDisplay, PublishedBytes, SavePayload, VaultDocument,
 };
 use crate::sync::auth::{AccessToken, AuthError, DeviceCodeChallenge};
-use crate::sync::config::SyncConfig;
+use crate::sync::config::{LastExchange, SyncConfig};
 use crate::sync::graph::DriveItemHit;
 use crate::sync::service::ServiceError;
-use crate::update::{LastLook, UpdateInfo, UpdateStatus};
+use crate::update::{LastLook, UpdateStatus};
 use chrono::{DateTime, Local};
 use gpui::{AppContext as _, Context};
 use keepass::{DatabaseKey, db::Database};
@@ -45,6 +45,7 @@ mod binding;
 mod browse;
 mod changed_file;
 mod connect;
+pub mod differences;
 pub(crate) use beside::Fetching;
 pub use connect::CopyNumber;
 use connect::CopyOnItsWay;
@@ -56,10 +57,12 @@ mod held;
 mod launch_file;
 mod lock;
 mod master_password;
+mod may_only_read;
 mod merge_save;
 mod mutate;
 mod news;
 mod notices;
+mod only_mine;
 mod open;
 mod present;
 pub mod read;
@@ -78,7 +81,6 @@ mod updates;
 mod vault_page;
 mod versions;
 
-pub use changed_file::FileConflict;
 pub use editor::{EditorDiscard, EditorSave, EditorState, PreviousCopy};
 pub(crate) use failed_saves::UnsavedVault;
 pub use health::{
@@ -326,17 +328,10 @@ pub(crate) fn stalled_save_vaults() -> Vec<String> {
 #[derive(Debug)]
 pub struct AppState {
     vault: VaultStatus,
-    /// The entry the user last picked by hand, with the list it was picked
-    /// in; see `selection_is_explicit`. Cleared by a new or cleared search, a
-    /// new group or view, and a change of the active vault (`park_active`,
-    /// `begin_open`), so nothing carries over to another vault or session.
-    /// Edits, deletes and sync merges leave it set, but they rebuild the list,
-    /// so the choice no longer matches and stops counting.
-    explicit_selection: Option<select::ExplicitChoice>,
-    /// The entry the new main window was asked to show and has not shown yet.
-    /// It goes with the vault, like the choice above.
+    /// The entry the main window was asked to show and has not shown yet. It
+    /// goes with the vault, so that nothing carries over to another one.
     show_request: Option<String>,
-    /// Whether the editor of the new main window has something to lose
+    /// Whether the editor of the main window has something to lose
     /// (`removal.rs`).
     unsaved_form: Option<removal::UnsavedForm>,
     /// The page about a version that the main window is asked for.
@@ -374,8 +369,7 @@ pub struct AppState {
     sync_binding_generations: HashMap<PathBuf, u64>,
     /// How often somebody has signed in again. See `was_refused_before`.
     sign_ins: u64,
-    /// User-facing sync state. Drives the status pill, the SyncSettings card
-    /// content, and whether the Conflict overlay opens.
+    /// How the sync of the vault in front stands.
     sync_status: SyncStatus,
     /// When each vault was last in step with its cloud copy, by path. Kept
     /// apart from the status, which forgets the time as soon as the next sync
@@ -435,16 +429,12 @@ pub struct AppState {
     favicon_session: Option<VaultSessionId>,
     /// Auto-update flow state. Idle by default; transitions through
     /// Checking → Available → Downloading → ReadyToRestart on the happy path.
-    /// Drives the welcome banner + the Settings → Updates row.
+    /// The sidebar, the page about the version and the settings show it.
     update_status: UpdateStatus,
     /// The last look for updates that got an answer.
     last_update_look: Option<LastLook>,
     /// The line about the version that runs, see `news`.
     greeting: crate::news::Greeting,
-    /// Release notes for the currently-running version, loaded from the
-    /// post-update handoff file. Used by Settings → "View What's New" even
-    /// after the one-shot startup overlay has been dismissed.
-    whats_new_info: Option<UpdateInfo>,
     /// Already-unlocked vaults that aren't the active one. Lets the user
     /// switch back without re-entering the master password. Populated by
     /// `park_active` whenever the active vault is bumped off-screen (⌘O
@@ -466,10 +456,6 @@ pub struct AppState {
     /// Sessions with a failed save that was to be followed by a push to the
     /// cloud. The last save of the vault brings it along.
     owed_pushes: HashSet<VaultSessionId>,
-    /// The question about a file that another program changed, while
-    /// [`Overlay::FileConflict`] shows it. It holds what was read from the
-    /// file, so it goes with the overlay and with every lock.
-    file_conflict: Option<Box<FileConflict>>,
     /// The vaults that were merged with their file, until the window has said
     /// so.
     merged_files: Vec<PathBuf>,
@@ -566,18 +552,20 @@ pub struct AppState {
     /// racy status writes. We insert before spawning and remove on
     /// completion; the auto-sync tick skips any path already present.
     auto_sync_in_flight: HashSet<PathBuf>,
-    /// Vaults whose conflict is waiting for the user rather than for the
-    /// network. A deferred conflict reports itself as failed, and a failed
-    /// sync is retried with a full push, so without this every tick pushed
-    /// the same bytes, took the same 412, downloaded the same remote and
-    /// deferred again. Cleared as soon as either side moves or the user gets
-    /// to answer. The value is the remote revision it was deferred against,
-    /// so the tick that follows can tell "still the same disagreement" from
-    /// "something new to say" without paying for the whole file again.
-    deferred_conflicts: HashMap<PathBuf, String>,
     /// Why the sync of a vault is `Failed`, for the page of the vault. Goes
     /// with that status.
     sync_failures: HashMap<PathBuf, SyncFailure>,
+    /// The vaults whose last upload was refused because the account may not change
+    /// the file there. See [`may_only_read`].
+    may_only_read: HashMap<PathBuf, SyncSession>,
+    /// What was asked about the others who get to the file of a vault. See
+    /// [`only_mine`].
+    who_gets_to_it: HashMap<PathBuf, (SyncSession, only_mine::Access)>,
+    /// The vaults whose file was not there at the last look.
+    gone_once: HashMap<PathBuf, SyncSession>,
+    /// Of a vault in which folders were opened or closed: up to which state the file
+    /// that was sent as this revision has all of it but that.
+    only_folders_moved: HashMap<VaultSessionId, (u64, String)>,
     /// Disk-save serialization per vault path. A key being present means a
     /// background `save_to` is running for that path; the value records
     /// whether another save was requested in the meantime. Only one writer
@@ -611,6 +599,8 @@ pub struct AppState {
     sync_backoff: HashMap<PathBuf, SyncBackoff>,
     /// What the page "Security" remembers while vaults are open.
     health: health::Health,
+    /// What two copies of a vault differ in and somebody has to decide.
+    decisions: differences::Decisions,
     /// Lets a test look into `lock_vault_now` at the moment the active
     /// document is dropped, to see what had already been revoked by then.
     #[cfg(test)]
@@ -663,51 +653,6 @@ impl QueuedSave {
     }
 }
 
-/// What the completion of a remote pull should do with the merge report.
-///
-/// A pure decision, split out because the branch it replaced lived inside a
-/// spawn closure where nothing could reach it: a fix to it was silently lost
-/// to a stray `git checkout` and only an outside reviewer noticed. The cases
-/// it distinguishes are the ones where getting it wrong loses an edit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum RemoteMergePlan {
-    /// Nothing to decide. Merge silently and push if the local side
-    /// contributed anything.
-    AutoMerge,
-    /// Open the conflict screen.
-    Ask,
-    /// Something has to be decided, but not now: the vault is parked, the
-    /// user is mid-edit, or this is a background pull that must not seize the
-    /// screen. Report and wait for an explicit "Sync now".
-    Defer,
-}
-
-impl RemoteMergePlan {
-    fn of(
-        report: &ConflictReport,
-        target_is_active: bool,
-        interactive: bool,
-        editing: bool,
-    ) -> Self {
-        // Group conflicts count here as much as entry ones. Falling through
-        // to the silent merge with one applies the default side and uploads
-        // it, which is the loss the conflict screen exists to prevent.
-        if !report.needs_a_decision() {
-            return Self::AutoMerge;
-        }
-        // The conflict screen is single-vault by design: it edits the user's
-        // active focus. And replacing an open entry editor with it throws
-        // away whatever they had typed, while the interactive push that lands
-        // here fires on every save, so an unlucky 412 can arrive at any
-        // moment. A background pull must not seize the screen either.
-        if target_is_active && interactive && !editing {
-            Self::Ask
-        } else {
-            Self::Defer
-        }
-    }
-}
-
 /// What `AppState::apply_sync_binding_restore` decided, so its caller can run
 /// the two effects that need a gpui context.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -732,7 +677,6 @@ struct QueuedSync {
 #[derive(Clone, Debug)]
 struct QueuedSyncRequest {
     session: SyncSession,
-    interactive: bool,
     bytes: Option<PublishedBytes>,
 }
 
@@ -759,18 +703,9 @@ impl QueuedSync {
         }
     }
 
+    /// The latest one counts, with nothing of one from before: a reopened
+    /// vault at the same path is a different owner.
     fn queue(&mut self, request: QueuedSyncRequest) {
-        if let Some(pending) = &mut self.pending
-            && pending.session == request.session
-        {
-            pending.interactive |= request.interactive;
-            pending.bytes = request.bytes;
-            return;
-        }
-
-        // A reopened vault at the same display path is a different owner.
-        // Replace every bit of queued state so old bytes/interactivity cannot
-        // bleed into the new session's follow-up.
         self.pending = Some(request);
     }
 }
@@ -820,7 +755,6 @@ impl Default for AppState {
         // this in `with_resume` via `default_store()`.
         Self {
             vault: VaultStatus::default(),
-            explicit_selection: None,
             show_request: None,
             unsaved_form: None,
             asked_news: None,
@@ -850,7 +784,6 @@ impl Default for AppState {
             update_status: UpdateStatus::default(),
             last_update_look: None,
             greeting: crate::news::Greeting::none(),
-            whats_new_info: None,
             made_here: MadeHere::default(),
             being_removed: Vec::new(),
             held_elsewhere: Vec::new(),
@@ -859,7 +792,6 @@ impl Default for AppState {
             unpersisted_vault_sessions: HashSet::new(),
             failed_saves: HashMap::new(),
             owed_pushes: HashSet::new(),
-            file_conflict: None,
             merged_files: Vec::new(),
             key_changes: HashMap::new(),
             password_changes: HashMap::new(),
@@ -883,13 +815,17 @@ impl Default for AppState {
             biometric_answered: None,
             biometric_failure: None,
             auto_sync_in_flight: HashSet::new(),
-            deferred_conflicts: HashMap::new(),
             sync_failures: HashMap::new(),
+            may_only_read: HashMap::new(),
+            who_gets_to_it: HashMap::new(),
+            gone_once: HashMap::new(),
+            only_folders_moved: HashMap::new(),
             saves_in_flight: HashMap::new(),
             syncs_in_flight: HashMap::new(),
             pushes_awaiting_restore: HashMap::new(),
             sync_backoff: HashMap::new(),
             health: health::Health::default(),
+            decisions: differences::Decisions::default(),
             #[cfg(test)]
             wipe_witness: None,
         }
@@ -910,18 +846,13 @@ impl Drop for AppState {
 
 /// A vault that the user has unlocked at some point during this session
 /// but isn't currently looking at. Holds the full decrypted document plus
-/// every piece of per-vault UI state that would otherwise be lost on
-/// switch (selection, search, save lifecycle, sync binding). On switch-back
+/// what would otherwise be lost on switch (what was used, save lifecycle,
+/// sync binding). On switch-back
 /// it's drained into `VaultStatus::Open` byte-for-byte - no second KDF.
 #[derive(Debug)]
 pub struct ParkedSession {
     session_id: VaultSessionId,
     pub document: Box<VaultDocument>,
-    pub selection: LibrarySelection,
-    pub selected_entry_id: Option<String>,
-    pub search_query: String,
-    pub visible_entries: Rc<Vec<VaultEntry>>,
-    pub selected_strength: Option<StrengthReport>,
     pub last_used: HashMap<String, DateTime<Local>>,
     pub save_status: SaveStatus,
     pub sync: Option<SyncBinding>,
@@ -951,17 +882,15 @@ pub enum SaveStatus {
     Saving,
     /// The most recent save succeeded.
     Saved,
-    /// The most recent save failed; message is suitable for a toast.
+    /// The most recent save failed. The sheet "Not saved" shows the message.
     Failed(String),
 }
 
 /// What a background tick needs to know about a vault's sync state, without
-/// copying the state itself. `SyncStatus::Conflict` owns two decrypted
-/// databases; a tick that only wants to ask "is this busy?" must not pay for
-/// them.
+/// copying the state itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncActivity {
-    /// An operation is running, or a conflict is waiting for the user.
+    /// An operation is running.
     Busy,
     /// The last operation failed or stopped before its end, and the tick owns
     /// the next try.
@@ -977,10 +906,9 @@ pub enum SyncActivity {
 impl SyncActivity {
     pub(crate) fn of(status: &SyncStatus) -> Self {
         match status {
-            SyncStatus::Syncing
-            | SyncStatus::Connecting
-            | SyncStatus::Restoring
-            | SyncStatus::Conflict(_) => SyncActivity::Busy,
+            SyncStatus::Syncing | SyncStatus::Connecting | SyncStatus::Restoring => {
+                SyncActivity::Busy
+            }
             SyncStatus::Failed(_) | SyncStatus::Waiting => SyncActivity::Failed,
             SyncStatus::Question { .. } => SyncActivity::Waiting,
             SyncStatus::Synced { .. } | SyncStatus::Idle => SyncActivity::Resting,
@@ -1004,8 +932,7 @@ struct PendingSync {
     binding: SyncBinding,
 }
 
-/// User-facing sync lifecycle. Mirrors the SaveStatus shape so the UI
-/// status pill can read both with the same vocabulary.
+/// How the sync of a vault stands.
 #[derive(Clone, Debug, Default)]
 pub enum SyncStatus {
     /// No sync configured for this vault, or no vault open.
@@ -1023,16 +950,12 @@ pub enum SyncStatus {
     Syncing,
     /// Last operation succeeded at the given time. `chrono::Local` for the
     /// "Synced 2 minutes ago" UI string. `auto_merged` is the number of
-    /// remote-only entries that got pulled in during a git-style silent
-    /// merge - non-zero only when `handle_remote_conflict` short-circuited
-    /// past the overlay; zero for normal saves and manual conflict resolution.
+    /// remote-only entries that got pulled in during a merge nobody had to
+    /// decide anything about. Zero for normal saves and after an answer.
     Synced {
         at: chrono::DateTime<chrono::Local>,
         auto_merged: usize,
     },
-    /// Server returned 412 - local + remote diverged. UI opens the Conflict
-    /// overlay; resolution clears this back to Synced.
-    Conflict(Box<ConflictState>),
     /// The sync rests until somebody has answered. `revision` is the copy in
     /// the cloud that the question is about. Never answered by a background
     /// sync: a raised cost is what a tampered copy would look like.
@@ -1079,51 +1002,6 @@ pub enum FaviconDownloadStatus {
 impl FaviconDownloadStatus {
     pub fn is_running(&self) -> bool {
         matches!(self, FaviconDownloadStatus::Running { .. })
-    }
-}
-
-/// Heavy state owned by `SyncStatus::Conflict`. Holds both decrypted
-/// databases, the report computed by `keepass::merge::diff`, the user's
-/// per-entry picks, and the remote ETag we need to send back when uploading
-/// the merged result.
-///
-/// Clone-ability is required because `SyncStatus` is `Clone` (the renderer
-/// snapshots it). The two `Database` clones inside aren't free but they're
-/// the same memcpy `save_payload` already does on every save - acceptable.
-#[derive(Clone)]
-pub struct ConflictState {
-    pub local_db: Database,
-    pub remote_db: Database,
-    pub remote_etag: String,
-    /// Shared with the screen, which reads it in every frame.
-    pub report: Arc<ConflictReport>,
-    pub picks: crate::keepass::merge::Resolutions,
-    /// `VaultDocument::generation` from before the remote was decrypted, which
-    /// is also before `local_db` was cloned. `commit_merged_for` compares against the live document before
-    /// installing the merged result - if the user edited while this
-    /// conflict sat open, the merge is recomputed instead of silently
-    /// discarding those edits.
-    pub base_generation: u64,
-    /// Exact unlocked session, and the exact sync relationship, that produced
-    /// this report. A path can be reopened, and a provider swapped, while
-    /// async conflict work is in flight.
-    session: SyncSession,
-}
-
-impl std::fmt::Debug for ConflictState {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("ConflictState")
-            .field("has_remote_etag", &!self.remote_etag.is_empty())
-            .field("conflict_count", &self.report.conflicts.len())
-            .field("local_only_count", &self.report.local_only.len())
-            .field("remote_only_count", &self.report.remote_only.len())
-            .field("auto_resolved_count", &self.report.auto_resolved.len())
-            .field("entry_pick_count", &self.picks.entries.len())
-            .field("group_pick_count", &self.picks.groups.len())
-            .field("base_generation", &self.base_generation)
-            .field("session", &self.session)
-            .finish()
     }
 }
 
@@ -1184,18 +1062,6 @@ pub enum VaultStatus {
     Open {
         path: PathBuf,
         document: Box<VaultDocument>,
-        selection: LibrarySelection,
-        selected_entry_id: Option<String>,
-        search_query: String,
-        /// Pre-computed result of `entries_for_selection(selection, search_query)`,
-        /// rebuilt only when selection / search changes. Sharing via `Rc` makes
-        /// `vault_browser()` cheap on every render frame, which keeps scrolling
-        /// smooth on large vaults (3 500+ entries).
-        visible_entries: Rc<Vec<VaultEntry>>,
-        /// Real `zxcvbn` score for the currently-selected entry. Computed once
-        /// per selection change so the detail view can render an accurate bar
-        /// without paying the ~1-5 ms zxcvbn cost on every frame.
-        selected_strength: Option<StrengthReport>,
         /// In-memory access log: entry-id → wall-clock time of the last
         /// password/username copy. Drives the "Recently used" library
         /// filter. Intentionally session-scoped - closing the vault drops
@@ -1240,70 +1106,23 @@ impl LibrarySelection {
             _ => None,
         }
     }
-
-    pub fn is_all_items(&self) -> bool {
-        matches!(self, LibrarySelection::AllItems)
-    }
-    pub fn is_favorites(&self) -> bool {
-        matches!(self, LibrarySelection::Favorites)
-    }
-    pub fn is_recently_used(&self) -> bool {
-        matches!(self, LibrarySelection::RecentlyUsed)
-    }
-    pub fn is_trash(&self) -> bool {
-        matches!(self, LibrarySelection::Trash)
-    }
-    pub fn is_totp_enabled(&self) -> bool {
-        matches!(self, LibrarySelection::TotpEnabled)
-    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Overlay {
     #[default]
     None,
-    /// Cloud provider picker (welcome → connect flow).
+    /// The pages of the first start wait for a file from iCloud Drive. They
+    /// have a window of their own and say so there.
     Connect,
-    /// Unified Settings overlay - full window. Tabs (General, Sync, …)
-    /// are tracked in AppShell as UI-local state. Universally available
-    /// (no vault-open gate), matching the Mac ⌘, convention.
-    Settings,
-    /// New entry modal - appears over the vault.
-    AddEntry,
-    /// Edit existing entry. Carries the entry id so the Save handler knows
-    /// what to update; same modal layout as `AddEntry`, just a different
-    /// header + save action.
-    EditEntry { entry_id: String },
-    /// Add a new group under `parent_group_id`. When the parent is the
-    /// database root id the modal is presented as "New group"; otherwise
-    /// "New subgroup".
-    AddGroup { parent_group_id: String },
-    /// Rename an existing group. Carries the id so the Save handler
-    /// knows which document method to call.
-    RenameGroup { group_id: String },
-    /// Conflict resolution between this copy and the cloud one.
-    Conflict,
-    /// The same between the open vault and its file, which another program
-    /// has changed.
-    FileConflict,
     /// What to do about the vault in front, whose last save failed. It goes
     /// once the vault is saved.
     NotSaved,
-    /// Quick vault picker - recents list + filter + "Browse other…" row.
-    /// Universal like `Settings`: reachable from any vault state, including
-    /// Welcome and Unlock screens.
+    /// The list of the vaults FerrisPass knows, and the ways to one it does
+    /// not know. Reachable from the lock screen as well.
     VaultSwitcher,
-    /// Separate entrypoint for opening another vault. Keeps switching
-    /// between known vaults distinct from adding local / SharePoint vaults.
-    AddVault,
-    /// Release notes for the version that was just installed. Universal like
-    /// Settings so it can appear on first launch before any vault is open.
-    WhatsNew { info: UpdateInfo },
     /// The page about a version, while no vault shows that it could be in.
     News(crate::news::About),
-    /// "About FerrisPass" modal - version, tagline, repo link. Universal
-    /// like Settings so it's reachable from any vault state.
-    About,
 }
 
 impl Overlay {
@@ -1311,10 +1130,10 @@ impl Overlay {
         !matches!(self, Overlay::None)
     }
 
-    /// Whether it lies over the vault or the lock screen in the new window.
+    /// Whether it lies over the vault or the lock screen in the main window.
     /// Connecting does not: another window shows it, and it can wait for
     /// minutes there.
-    pub fn lies_over_the_new_window(&self) -> bool {
+    pub fn lies_over_the_window(&self) -> bool {
         self.is_active() && *self != Overlay::Connect
     }
 }
@@ -1378,108 +1197,6 @@ pub struct VaultSummary {
     pub auto_merged: Option<usize>,
 }
 
-#[derive(Clone, Debug)]
-pub struct VaultBrowserModel {
-    /// Cheap `Arc` clone of the current snapshot - held so renderers can read
-    /// the group tree, recently-used count, etc. without re-cloning.
-    pub snapshot: Arc<VaultSnapshot>,
-    pub selection: LibrarySelection,
-    pub selected_entry_id: Option<String>,
-    /// Currently-visible entries (after selection + search filter), shared by
-    /// `Rc` so the virtual list, scroll handler, and detail-pane all read from
-    /// the same allocation.
-    pub entries: Rc<Vec<VaultEntry>>,
-    pub selected_entry: Option<ShownEntry>,
-    pub selected_strength: Option<StrengthReport>,
-    pub search_query: String,
-    pub showing_search_results: bool,
-}
-
-/// An entry of the list that is shown. It shares the list: a copy of the entry
-/// in every frame, and for every click handler, can be hundreds of megabytes.
-#[derive(Clone, Debug)]
-pub struct ShownEntry {
-    entries: Rc<Vec<VaultEntry>>,
-    place: usize,
-}
-
-impl std::ops::Deref for ShownEntry {
-    type Target = VaultEntry;
-
-    fn deref(&self) -> &VaultEntry {
-        &self.entries[self.place]
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CopyValueKind {
-    Username,
-    Url,
-    Password,
-}
-
-fn entries_for_selection(
-    snapshot: &VaultSnapshot,
-    selection: &LibrarySelection,
-    search_query: &str,
-    last_used: &HashMap<String, DateTime<Local>>,
-) -> Vec<VaultEntry> {
-    let query = search_query.trim();
-
-    if !query.is_empty() {
-        use super::search::rank::{RankInput, rank};
-        return rank(RankInput::new(snapshot, query, last_used))
-            .into_iter()
-            .map(|ranked| ranked.entry.clone())
-            .collect();
-    }
-
-    match selection {
-        // Selecting a group includes everything below it - entries directly
-        // in the group *plus* every entry in any nested subgroup. Without
-        // this the entry-count chip in the sidebar (which is recursive,
-        // see `VaultGroup::entry_count`) and the visible list disagree:
-        // clicking "Personal" with a "Personal/Banking" subgroup would
-        // show "57" as the count but only the direct hits in the list.
-        // Matches KeePassXC's behaviour.
-        LibrarySelection::Group(id) => snapshot
-            .find_group(id)
-            .unwrap_or(&snapshot.root)
-            .live_entries_recursive()
-            .into_iter()
-            .cloned()
-            .collect(),
-        LibrarySelection::AllItems => snapshot.live_entries().into_iter().cloned().collect(),
-        LibrarySelection::Favorites => snapshot.entries_starred().into_iter().cloned().collect(),
-        LibrarySelection::RecentlyUsed => {
-            // Session-scoped: only entries the user has actually copied
-            // a password/username from since unlock. Newest first.
-            let mut entries: Vec<VaultEntry> = snapshot
-                .live_entries()
-                .into_iter()
-                .filter(|entry| last_used.contains_key(&entry.id))
-                .cloned()
-                .collect();
-            entries.sort_by(|a, b| last_used.get(&b.id).cmp(&last_used.get(&a.id)));
-            entries
-        }
-        // The whole bin subtree, not just its direct children: deleting a
-        // group nests its entries one level deeper, and they were unreachable
-        // from the UI entirely.
-        LibrarySelection::Trash => snapshot.trashed_entries().into_iter().cloned().collect(),
-        LibrarySelection::Tag(name) => snapshot
-            .entries_with_tag(name)
-            .into_iter()
-            .cloned()
-            .collect(),
-        LibrarySelection::TotpEnabled => snapshot.entries_with_otp().into_iter().cloned().collect(),
-    }
-}
-
-fn non_empty_copy(value: &str) -> Option<Zeroizing<String>> {
-    (!value.is_empty()).then(|| Zeroizing::new(value.to_string()))
-}
-
 fn file_name(path: &Path) -> String {
     path.file_name()
         .and_then(|name| name.to_str())
@@ -1508,7 +1225,6 @@ fn sync_status_label(status: &SyncStatus) -> Option<String> {
             *at,
             Local::now(),
         )),
-        SyncStatus::Conflict(_) => Some("Conflict".into()),
         SyncStatus::Failed(_) | SyncStatus::Question { .. } => Some("Sync failed".into()),
         SyncStatus::Waiting => Some(crate::tr!("main.sync.waiting").to_string()),
         SyncStatus::Reconnect { .. } => Some("Sign-in expired".into()),
@@ -1539,10 +1255,9 @@ fn sync_status_tone(status: &SyncStatus) -> SyncTone {
         SyncStatus::Connecting | SyncStatus::Restoring | SyncStatus::Syncing => {
             SyncTone::Connecting
         }
-        SyncStatus::Reconnect { .. }
-        | SyncStatus::Failed(_)
-        | SyncStatus::Question { .. }
-        | SyncStatus::Conflict(_) => SyncTone::Attention,
+        SyncStatus::Reconnect { .. } | SyncStatus::Failed(_) | SyncStatus::Question { .. } => {
+            SyncTone::Attention
+        }
         SyncStatus::Waiting => SyncTone::Waiting,
         SyncStatus::Disconnected => SyncTone::Neutral,
     }
@@ -1559,9 +1274,6 @@ mod biometric_tests;
 
 #[cfg(test)]
 mod selection_tests;
-
-#[cfg(test)]
-mod search_tests;
 
 #[cfg(test)]
 mod merge_icon_tests;

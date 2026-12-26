@@ -1,7 +1,5 @@
 //! The list: its order, its groups, its rows and its search.
 
-use gpui::AppContext as _;
-
 use super::*;
 use crate::app::settings::ListDensity;
 
@@ -273,7 +271,7 @@ fn a_date_of_expiry_is_counted_in_days_of_the_calendar() {
 }
 
 #[test]
-fn a_search_lists_what_the_old_window_lists_in_the_same_order() {
+fn a_search_lists_what_was_found_in_the_order_of_the_ranking() {
     let mut window = open(consultant());
     let used = window.key("Brenner GmbH/NHP 100");
     window.state.use_entry_for_test(used.as_str(), now());
@@ -292,7 +290,7 @@ fn a_search_lists_what_the_old_window_lists_in_the_same_order() {
         "nothing like it",
     ] {
         window.search(query);
-        let old: Vec<String> = window
+        let ranked: Vec<String> = window
             .state
             .open_vault()
             .expect("open")
@@ -300,8 +298,8 @@ fn a_search_lists_what_the_old_window_lists_in_the_same_order() {
             .into_iter()
             .map(|entry| entry.id.clone())
             .collect();
-        let new: Vec<&str> = window.list().rows().map(|row| row.key.as_str()).collect();
-        assert_eq!(new, old, "{query}");
+        let listed: Vec<&str> = window.list().rows().map(|row| row.key.as_str()).collect();
+        assert_eq!(listed, ranked, "{query}");
         assert!(
             window
                 .list()
@@ -310,51 +308,9 @@ fn a_search_lists_what_the_old_window_lists_in_the_same_order() {
                 .all(|item| item.entry().is_some()),
             "a ranking has no groups"
         );
-        found += new.len();
+        found += listed.len();
     }
     assert!(found > 30, "the comparison has something to compare");
-}
-
-/// The same comparison through the old window itself, typing and all.
-#[gpui::test]
-fn the_old_window_shows_the_same_rows_for_the_same_words(cx: &mut gpui::TestAppContext) {
-    let window = open(consultant());
-    let Window {
-        state,
-        mut vm,
-        around,
-    } = window;
-    let state = cx.new(|_| state);
-    for query in ["nhp", "nordhafen", "brenner nhp 100", "weiss", ""] {
-        state.update(cx, |state, cx| {
-            state.set_search_query(query, cx);
-            let old: Vec<String> = state
-                .vault_browser()
-                .expect("open")
-                .entries
-                .iter()
-                .map(|entry| entry.id.clone())
-                .collect();
-            vm.set_query(query);
-            vm.refresh(state, &around);
-            let mut new: Vec<String> = vm
-                .list()
-                .expect("a list")
-                .rows()
-                .map(|row| row.key.as_str().to_string())
-                .collect();
-            if query.is_empty() {
-                // A place has an order of its own in the new window. The
-                // entries are the same.
-                let mut old = old.clone();
-                old.sort();
-                new.sort();
-                assert_eq!(new, old);
-            } else {
-                assert_eq!(new, old, "{query}");
-            }
-        });
-    }
 }
 
 #[test]

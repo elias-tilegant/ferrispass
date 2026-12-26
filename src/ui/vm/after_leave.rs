@@ -35,8 +35,8 @@ use crate::{tp, tr};
 /// word with is not there.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Abilities {
-    /// Opens the file in SharePoint, in the browser.
-    pub open_in_sharepoint: bool,
+    /// Opens the file in the browser, where others get to it.
+    pub open_in_browser: bool,
     /// Changes the password of the vault.
     pub change_team_password: bool,
 }
@@ -132,7 +132,7 @@ pub struct Step {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StepAction {
-    OpenInSharePoint,
+    OpenInBrowser,
     ChangeTeamPassword,
 }
 
@@ -189,9 +189,7 @@ fn page<Tz: TimeZone>(
     now: &DateTime<Tz>,
 ) -> Option<AfterLeaveVm> {
     let passwords = state.vault_passwords(vault)?;
-    if !state.is_shared(passwords.path) {
-        return None;
-    }
+    let place = state.shared_in(passwords.path)?.name();
     let zone = now.timezone();
     let in_words = |day: NaiveDate| {
         if day.year() == now.year() {
@@ -304,14 +302,14 @@ fn page<Tz: TimeZone>(
         },
         steps: [
             Step {
-                verb: abilities.open_in_sharepoint.then(|| {
-                    let word = tr!("after_leave.step.access.open");
-                    (word, StepAction::OpenInSharePoint)
+                verb: abilities.open_in_browser.then(|| {
+                    let word = tr!("after_leave.step.access.open", place = place);
+                    (word, StepAction::OpenInBrowser)
                 }),
                 ..step(
                     1,
                     tr!("after_leave.step.access.title"),
-                    tr!("after_leave.step.access.why"),
+                    tr!("after_leave.step.access.why", place = place),
                 )
             },
             team_password(
@@ -322,7 +320,7 @@ fn page<Tz: TimeZone>(
             entries_step(&counts, since.as_deref(), passwords.keeps_versions, not_yet),
             step(
                 4,
-                tr!("after_leave.step.versions.title"),
+                tr!("after_leave.step.versions.title", place = place),
                 tr!("after_leave.step.versions.why"),
             ),
         ],

@@ -53,13 +53,13 @@ The menu is built when it opens, so the seconds and the minutes are those of tha
 
 **Sync now** syncs every unlocked vault that can, in the background, and leaves Quick Access open. A vault that is syncing already is left alone. If the sign-in was not restored when a vault was unlocked, because there was no network for example, it is restored first, also for a vault that is not in view.
 
-A check in the background never asks anything. If it meets a conflict, or a cloud copy that now takes longer to unlock, it leaves the sync as failed and the question waits. "Sync now" looks for such a question first:
+A check in the background never asks anything. If it meets a conflict, or a cloud copy that now takes longer to unlock, it leaves the sync waiting for the answer. "Sync now" looks for such a question first:
 
 | What waits | "Sync now" |
 |---|---|
-| The vault in view has a conflict | brings the main window forward, where the conflict screen is or opens as soon as the sync has fetched the cloud copy |
+| The vault in view has something to decide | brings the main window forward, where it waits under "Differences", and does not sync: another try would only meet the same questions. A sync that failed is tried again beside a question about the cloud copy. Beside one about the file nothing is sent before the answer |
 | The vault in view needs a new sign-in, or its cloud copy takes longer to unlock | opens the sync settings, where both are answered, and does not sync |
-| A vault that is not in view waits for any of these | leaves that vault alone. The main window comes forward only if no other vault can sync |
+| A vault that is not in view waits for any of these | leaves that vault alone, but tries one again that waits for a save. The main window comes forward only if no other vault can sync |
 
 While everything is locked, the row is there and grey if one of the vaults opened recently has a sync set up. The follower looks for the file with the sync settings and does not read it. The grey row gives its reason when the pointer rests on it: "Unlock a vault to sync".
 
@@ -100,11 +100,12 @@ The menu is built from `Facts`: how many vaults are unlocked, whether one syncs 
 | `the_name_stays_while_the_seconds_are_the_value`, `a_new_value_is_never_announced` | the name changes with the seconds, or the module posts a notification |
 | `the_item_never_has_a_title` | the button is given any text |
 | `the_menu_reads_from_top_to_bottom_in_both_languages`, `the_menu_gives_the_seconds_left_at_the_moment_it_opens` | a line or a row is missing, moves or gives an old time |
-| `sync_now_brings_a_waiting_question_forward`, `a_conflict_that_was_put_off_brings_the_window_and_its_screen`, `a_cost_question_in_view_leads_to_the_settings_and_stays` | a question that came up in the background is taken for a sync that can be tried again |
-| `a_parked_vault_with_a_question_waits_and_is_not_pushed` | a vault that is not in view is uploaded again only to meet the same question |
+| `sync_now_brings_a_waiting_question_forward`, `a_cost_question_in_view_leads_to_the_settings_and_stays` | a question that came up in the background is taken for a sync that can be tried again |
+| `a_vault_in_view_that_asks_something_is_not_pushed`, `a_parked_vault_with_a_question_waits_and_is_not_pushed` | a vault is uploaded again only to meet the same question |
+| `a_failed_sync_is_tried_again_beside_a_question` | an open question about the cloud copy keeps a sync that failed from another try |
+| `a_parked_vault_that_waits_for_a_save_is_tried_again` | "Sync now" passes over a vault that is not in view although its save can have gone through, or brings the main window forward for it while another vault syncs |
 | `sync_now_restores_the_sign_in_of_a_parked_vault`, `sync_now_finds_out_that_a_parked_vault_never_synced` | "Sync now" is offered for a vault that is not in view and does nothing for it |
 | `what_is_wrong_with_the_sync_takes_the_place_of_its_time`, `a_failed_sync_is_told_and_leaves_the_last_time` | the menu gives a time while a change has not reached the cloud |
-| `only_a_question_that_waited_may_open_its_screen` | a new conflict opens its screen in a window nobody looks at |
 | `no_name_from_a_vault_reaches_the_item_or_its_menu` | a marker shows up |
 
 These rules were taken out one at a time, and each time a test failed:
@@ -125,13 +126,13 @@ These rules were taken out one at a time, and each time a test failed:
 | Offer "Sync now" where nothing syncs, or enable it while locked | `a_vault_without_sync_and_an_empty_clipboard_leave_nothing_behind`, `the_lines_follow_the_vaults` |
 | Give the newest of several sync times, or keep quiet about the sync of a parked vault | `the_overview_gives_the_time_that_holds_for_every_vault`, `observers_hear_about_a_parked_vault_too` |
 | Make all steps equally high | `every_step_of_the_level_fills_the_shell_further` |
-| Take a put-off conflict, or a question about the unlock cost, for a sync that failed | `sync_now_brings_a_waiting_question_forward` and the three tests on a waiting question in `sync_all.rs` |
+| Take a put-off conflict, or a question about the unlock cost, for a sync that failed | `sync_now_brings_a_waiting_question_forward` and the tests on a waiting question in `sync_all.rs` |
 | Restore the sign-in of the vault in view only | `sync_now_restores_the_sign_in_of_a_parked_vault` |
 | Go on offering "Sync now" for a vault that turned out to have no sync set up | `sync_now_finds_out_that_a_parked_vault_never_synced` |
 
 ## Limits
 
-- A question that only comes up during the sync does not take the screen from the app in front. It is put off, as in a check in the background, the line in the menu says that the sync waits, and the next "Sync now" brings the window forward. The conflict screen never opens in a hidden window, where it would hold up the background syncs of every vault.
+- A question that only comes up during the sync does not take the screen from the app in front. It waits under "Differences", as after a check in the background, the line in the menu says that the sync waits, and the next "Sync now" brings the window forward.
 - When the main window comes forward for a vault that is not in view, it does not say which vault waits. While another vault can sync, it does not come forward for the waiting one at all; the line in the menu says that one waits.
 - When another app copies something, the row "Clear clipboard now" can stand in a menu opened within the same second. Picking it then clears nothing.
 - "Synced ... ago" counts from this start of the app. A vault that was synced yesterday and has not been since has no line.

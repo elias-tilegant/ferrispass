@@ -2,7 +2,7 @@
 
 FerrisPass can say which entries of the open vaults need care: expired, expires within 14 days, one password for several logins, easy to guess. For a vault other people read as well it can say which passwords somebody still knows who has left.
 
-Both are pages of the [new main window](p2-07d-main-window.md), which is still behind its switch: a list in the middle, and on the right what to begin with, or the entry with what to do about it.
+Both are pages of the [main window](p2-07d-main-window.md): a list in the middle, and on the right what to begin with, or the entry with what to do about it.
 
 | Where | What |
 |---|---|
@@ -43,9 +43,15 @@ The results are a part of the vault's document in memory. When a vault is closed
 
 `AppState::hide_notice` hides an entry with all its reasons. In a vault of one's own it writes `QualityCheck`, a field of KDBX 4.1 that KeePass has for this. FerrisPass writes it into a 4.0 file too and leaves the version of the file as it is. The password still counts for the other entries that share it.
 
-For a shared vault the choice stays on this Mac, in `security/<hash>.json` next to the sync settings, by the id of the entry. An entry somebody else has marked in the vault can be shown again here without changing it for them.
+For a shared vault the choice stays on this Mac, in `security/<hash>.json` next to the sync settings, by the id of the entry. A mark in the vault hides nothing there. Whoever set it did not decide for the others, or set it before the vault was shared. When a private vault turns out to be shared, this Mac takes over the marks that are in it, once. So nothing its owner has hidden comes back for them. Not every mark is the owner's, though: one that somebody else has set comes in with a merge, which can be over before Microsoft is asked. So a mark in a private vault counts only once Microsoft has been asked after it came in and has said that nobody else gets to the file. Until then its notice is shown. Which marks count is kept in the same file, so that nothing changes for them after an unlock. A mark that has gone, also with an earlier version or with its entry, does not count any more once the vault is saved.
 
-**Shared** means that the vault comes from SharePoint. A folder in iCloud Drive or on a network disk can be shared too, and FerrisPass does not hear of it. When the sync settings cannot be read, the vault counts as shared.
+**Shared** means that the vault comes from OneDrive or SharePoint, unless Microsoft says that nobody else gets to the file. FerrisPass asks for that once after each unlock and each new connection, with the first sync that works, and again after one that has brought a new mark into a private vault. The file has to lie in the OneDrive of the account itself, and the list of its permissions may name nobody but that account. Whatever FerrisPass does not know in that list counts as somebody else, also a field beside the name of the owner. An account that is told it has no OneDrive, or may not ask for it, has its answer: the file is in the drive of somebody else. The look at every interval asks for `shared` along with the version of the file, so a file that is shared later counts as shared at the next interval. The code is in `sync/graph/who_else.rs` and `app/state/only_mine.rs`.
+
+The last answer is kept in the sync settings, as `only_mine`. With it a private vault does not look like a shared one after an unlock until the new answer comes. A hidden notice goes into the vault only after an answer since the unlock. Before that it stays on this Mac.
+
+One gap is left. Somebody can share a folder above the file while the vault is open. Microsoft does not write whether the file shows that. If it does not, FerrisPass learns it with the first mark somebody sets there, or after the next unlock.
+
+A folder in iCloud Drive or on a network disk can be shared too, and FerrisPass does not hear of it. When the sync settings cannot be read, the vault counts as shared.
 
 ## What the page may say
 
@@ -80,7 +86,7 @@ The page is about one vault. With several shared ones the list of "Security" end
 
 The last day stays on this Mac, in the same file as the hidden notices. In the vault it would tell everybody that somebody leaves. No name is asked for.
 
-The password of the vault gets a check mark when `MasterKeyChanged` is after that day. Taking away access and the earlier versions in SharePoint never get one, because FerrisPass cannot see them.
+The password of the vault gets a check mark when `MasterKeyChanged` is after that day. Taking away access and the earlier versions in SharePoint or OneDrive never get one, because FerrisPass cannot see them. Both steps name the place the file is in.
 
 ## In the window
 
@@ -94,7 +100,7 @@ The row "Security" stands at the foot of the sidebar, with the number of entries
 
 **No entry is chosen by itself.** When the one that is selected goes away, hidden, deleted or taken by a sync, the overview comes back. A neighbor would have another notice, and a Return on its way would mean that one.
 
-**Escape** goes from an entry to the overview, and from "When someone leaves" to "Security". A search goes through the vault as everywhere, and clearing it comes back to the page and its entry.
+**Escape** goes from an entry to the overview, from "When someone leaves" to "Security" and from there to what was in the window before: the place with its search and the entry, as far down as the list was, and the keyboard where it was. If the entry is gone by then, the one next to it is selected. When a vault is locked and "When someone leaves" ends with it, the way is the same. It ends where the window shows another vault. A search goes through the vault as everywhere, and clearing it comes back to the page and its entry.
 
 "Hide notice" is in both menus of the entry, the "…" of the page and the one of the right mouse button, and only where the entry has a notice. A hidden one has a check mark there, and the same command shows it again. "Sign in" stands in the menu without a key here. When someone leaves, an entry with an old or unknown password has the same two steps under the name of its group, and one with a new password is an ordinary page.
 
@@ -126,6 +132,12 @@ Every rule was taken out once, and each time a test failed. Among them:
 | Entries in the Trash are not checked | `the_page_says_what_is_so`, the random test |
 | A lock forgets the estimates, also while a save is still running | `a_lock_ends_the_run_and_forgets_every_estimate` |
 | A shared vault is not written when a notice is hidden | `a_notice_is_hidden_in_the_vault_or_on_this_mac` |
+| A mark in a shared vault hides nothing | `what_was_hidden_in_a_private_vault_is_shown_in_a_shared_one`, `what_others_hid_in_a_shared_vault_is_shown_here` |
+| Only the owner alone in the list makes a vault private | `only_the_owner_alone_is_nobody_else` |
+| A mark of somebody else is not taken over when a vault turns out to be shared | `only_the_marks_of_the_owner_are_taken_over` |
+| A mark that has gone and comes back is nobody's | `a_mark_that_comes_back_through_the_file_is_nobodys`, `a_mark_that_was_gone_before_the_vault_was_closed_is_nobodys` |
+| An account without a OneDrive is not asked at every interval | `an_account_without_a_onedrive_has_its_answer` |
+| Without an answer since the unlock nothing goes into the vault | `without_an_answer_nothing_is_decided_for_others` |
 | Sync settings that cannot be read mean shared | `the_settings_on_disk_say_whether_a_vault_is_shared` |
 | Nothing is called done while an estimate is missing | `while_it_is_checking_nothing_is_called_done` |
 | Nothing is called done while a vault is not in its file | `nothing_is_called_done_while_a_vault_is_not_in_its_file` |
@@ -144,7 +156,7 @@ Every rule was taken out once, and each time a test failed. Among them:
 
 ## How to check this on a Mac
 
-These need a debug build with `FERRISPASS_NEW_WINDOW=1` and copies of vaults.
+These need copies of vaults.
 
 1. Hide a notice in a vault of your own, save, and open the file in KeePassXC: the entry is excluded from its reports. Exclude another one there: FerrisPass counts it as hidden.
 2. With 2,000 entries, open the page and scroll the list while it still says "Still checking…". Nothing stalls. Lock during it: the lock is as quick as always.
@@ -154,3 +166,5 @@ These need a debug build with `FERRISPASS_NEW_WINDOW=1` and copies of vaults.
 6. With two vaults open, go through the list with the arrow keys into the other vault and back. The list stays where it is and nothing flickers.
 7. With VoiceOver, go through the list and an entry with a notice: a row says its reason, a step its number and its buttons, and after a new password "New password saved" is read out.
 8. Leave the page open over midnight, or until an entry expires: the list and the number in the sidebar follow by themselves.
+9. Once with a private Microsoft account and once with one of an organization, put a vault into your own OneDrive and sync it. "When someone leaves" is not there, and a notice hidden here is hidden on your other Mac as well. Then share the file with somebody: after the next interval "When someone leaves" is there.
+10. The same, but share a folder above the file. If "When someone leaves" only comes after the next unlock, Microsoft does not show it at the file. Do it with a private Microsoft account as well, and lock and unlock. If "When someone leaves" is not there even then, the list of a private OneDrive does not have the permissions of the folders above the file, and an empty list must not count as private.

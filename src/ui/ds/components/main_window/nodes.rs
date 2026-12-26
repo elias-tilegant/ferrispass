@@ -246,25 +246,24 @@ mod tests {
     /// its own.
     #[test]
     fn every_node_of_the_parts_can_be_heard_by_a_test() {
-        for parts in ["main_window", "security", "settings"] {
-            let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("src/ui/ds/components")
-                .join(parts);
-            let mut files = Vec::new();
-            probe::rust_files(&folder, &mut files);
-            assert!(files.len() > 8, "{files:?}");
-            for path in files {
-                let name = path.file_name().expect("a name").to_string_lossy();
-                if ["nodes.rs", "tests.rs"].contains(&&*name) {
-                    continue;
-                }
-                let file = format!("{parts}/{name}");
-                let mut roles = probe::calls_in(&file, ".role(").len();
-                roles += probe::calls_in(&file, ".make(").len();
-                roles -= probe::calls_in(&file, ".role(self.role)").len();
-                let heard = probe::calls_in(&file, "spoken(").len();
-                assert_eq!(roles, heard, "{file}");
+        let parts = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui/ds/components");
+        let mut files = Vec::new();
+        for folder in ["main_window", "security", "settings"] {
+            let before = files.len();
+            probe::rust_files(&parts.join(folder), &mut files);
+            assert!(files.len() > before + 7, "{files:?}");
+        }
+        for path in files {
+            if path.ends_with("main_window/nodes.rs") || path.ends_with("tests.rs") {
+                continue;
             }
+            let file = path.strip_prefix(&parts).expect("a part");
+            let file = file.to_str().expect("a plain name");
+            let mut roles = probe::calls_in(file, ".role(").len();
+            roles += probe::calls_in(file, ".make(").len();
+            roles -= probe::calls_in(file, ".role(self.role)").len();
+            let heard = probe::calls_in(file, "spoken(").len();
+            assert_eq!(roles, heard, "{file}");
         }
     }
 

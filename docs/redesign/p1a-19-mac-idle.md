@@ -57,8 +57,6 @@ Tests reach the idle time through the `App`: `idle_for(cx)` reads a fake that th
 
 The rules of the lock decision, the idle reading, the `unsafe` code, the settings file and the auto-lock and session lock tasks were each checked by taking one out; the changed lines and the failing output are in [PR #27](https://github.com/elias-tilegant/ferrispass/pull/27).
 
-The two settings screen tests are not among them. They test what the screen is built from, not the screen: the presets and labels of the Mac idle row, `auto_lock_description` for either state, and `set_auto_lock` and `set_mac_idle_lock`. Neither renders the screen, so both stay green if it stops showing the Mac idle row, hands the auto-lock row the wrong state, or a click in one row writes the other row's field. That wiring is left to the check by hand on a preview build before the merge, see below.
-
 | Test | What it holds |
 |---|---|
 | `mac_idle_wins_when_the_alternative_is_set` | with the Mac idle threshold set, only the Mac's idle time counts |
@@ -81,8 +79,7 @@ The two settings screen tests are not among them. They test what the screen is b
 | `a_session_lock_event_still_locks_with_the_alternative` | a lock event from the session lock locks at once while the Mac idle row is on |
 | `mac_idle_lock_secs_is_off_by_default_and_round_trips`, `an_older_settings_file_reads_the_field_as_off` | the field is off by default, survives a save and load, and an older file parses with it off |
 | `a_settings_file_with_the_mac_idle_field_loads_into_092` | a file with the field, set or off, loads into 0.9.2 with every other choice as written |
-| `the_mac_idle_row_offers_off_5_15_and_30_minutes` | the presets the Mac idle row is built from, and their labels |
-| `the_auto_lock_row_says_it_is_the_fallback_while_mac_idle_is_set` | `auto_lock_description` with and without the Mac idle setting, and that `set_auto_lock` and `set_mac_idle_lock` each keep the other field's value |
+| `locking_is_one_sentence`, `never_has_no_place_and_still_locks_at_once`, `a_choice_reaches_the_settings` | the two settings are one sentence on the page "Security", with the times each of them offers, and a choice writes the one that is in force |
 
 The shell tests above build the real `AppShell` and set both settings themselves. `activity_is_touched_only_where_listed`, `tests/idle_clock.rs` and the characterization tests are unchanged and pass. Outside tests, this step adds no call of `activity::touch` or `activity::reset`; the new shell tests set the app's clock with `activity::reset`, as the tests before them do.
 

@@ -247,7 +247,7 @@ impl AppState {
         crate::ui::vm::lock::shown_name(target, listed)
     }
 
-    /// Sets who knows whether the editor of the new main window has something
+    /// Sets who knows whether the editor of the main window has something
     /// to lose, and of which vault. It is asked while this state is being
     /// changed, so it must not read it.
     pub fn ask_for_an_unsaved_form(
@@ -293,15 +293,8 @@ impl AppState {
     /// Whether somebody edits something in the vault in front. What is typed
     /// there goes when another vault takes its place.
     pub(super) fn has_open_editor(&self, cx: &App) -> bool {
-        let is_in_an_old_one = matches!(
-            self.overlay,
-            Overlay::AddEntry
-                | Overlay::EditEntry { .. }
-                | Overlay::AddGroup { .. }
-                | Overlay::RenameGroup { .. }
-        );
         let in_front = self.active_vault_session_id;
-        is_in_an_old_one || in_front.is_some_and(|vault| self.has_an_unsaved_form_of(vault, cx))
+        in_front.is_some_and(|vault| self.has_an_unsaved_form_of(vault, cx))
     }
 
     /// Takes one vault out of memory. Another unlocked one comes to the front
@@ -309,6 +302,8 @@ impl AppState {
     pub(super) fn close_vault(&mut self, target: &Path) {
         let was_in_front = self.is_active_vault(target);
         if let Some(session) = self.vault_session_id_for(target) {
+            self.decisions.forget_vault(session);
+            self.only_folders_moved.remove(&session);
             let session = read::VaultSession(Some(session));
             self.confirmed.forget_vault(session);
         }
@@ -317,6 +312,9 @@ impl AppState {
         }
         self.parked_order.retain(|path| path != target);
         self.merged_files.retain(|path| path != target);
+        self.may_only_read.remove(target);
+        self.who_gets_to_it.remove(target);
+        self.gone_once.remove(target);
         if self.parked.remove(target).is_some() {
             self.rotate_auto_type_context();
         }

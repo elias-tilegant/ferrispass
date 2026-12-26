@@ -40,6 +40,11 @@ a11y:
   not_available:
     en: not available
     de: nicht verfügbar
+  # What VoiceOver reads before a sentence that has the warning sign: something
+  # is gone afterwards.
+  attention:
+    en: Attention
+    de: Achtung
   # The description of a button whose action is running.
   in_progress:
     en: in progress

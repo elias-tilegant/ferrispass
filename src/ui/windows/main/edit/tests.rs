@@ -15,6 +15,7 @@ mod kinds;
 mod leaving;
 mod lists;
 mod news;
+mod pasted;
 mod random;
 mod room;
 mod saving;
@@ -85,6 +86,13 @@ impl MainView {
         name.expect("a line").clone().update(cx, |state, cx| {
             state.replace_text_in_range(None, text, window, cx);
         });
+    }
+
+    /// The password in the form, if one is open.
+    pub(in crate::ui::windows::main) fn password_in_the_form(&self) -> Option<String> {
+        let editor = self.editor.as_ref()?;
+        let password = FormField::Entry(EntryField::Password);
+        Some(editor.session.text(password).to_string())
     }
 }
 

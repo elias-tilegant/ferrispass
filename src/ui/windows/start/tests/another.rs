@@ -27,7 +27,6 @@ pub(super) fn main_with_a_vault(cx: &mut TestAppContext) -> Main {
     cx.update(|cx| {
         secure_input::fake::install(cx, FakeApi::new());
         cx.set_global(Prepared);
-        actions::bind_settings_keys(cx);
     });
     main
 }
@@ -684,26 +683,18 @@ fn the_vault_in_front_needs_no_notice(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_question_that_came_up_meanwhile_stays(cx: &mut TestAppContext) {
-    for (n, question) in [Overlay::Conflict, Overlay::FileConflict, Overlay::NotSaved]
-        .into_iter()
-        .enumerate()
-    {
-        let mut cx = cx.new_app();
-        let cx = &mut cx;
-        let app = another(Way::New, cx);
-        let name = format!("Frage {n}");
-        app.with_a_vault(cx, &name);
-        app.main.state.update(cx, |state, cx| {
-            state.open_overlay(question.clone(), cx);
-        });
-        cx.run_until_parked();
-        app.start.on(cx, Step::Sheet);
-        app.start.with(cx, |view, _, cx| view.sheet_done(cx));
-        app.is_over(cx);
-        assert_eq!(app.main.overlay(cx), question);
-        assert_eq!(app.on_screen(cx), (Some(WORK.into()), true));
-        assert_eq!(app.notices(cx), 1);
-    }
+    let app = another(Way::New, cx);
+    app.with_a_vault(cx, "Frage");
+    app.main.state.update(cx, |state, cx| {
+        state.open_overlay(Overlay::NotSaved, cx);
+    });
+    cx.run_until_parked();
+    app.start.on(cx, Step::Sheet);
+    app.start.with(cx, |view, _, cx| view.sheet_done(cx));
+    app.is_over(cx);
+    assert_eq!(app.main.overlay(cx), Overlay::NotSaved);
+    assert_eq!(app.on_screen(cx), (Some(WORK.into()), true));
+    assert_eq!(app.notices(cx), 1);
 }
 
 /// What nobody has touched gives way to the new vault.
@@ -828,6 +819,9 @@ fn up_to_the_password(app: &Another, cx: &mut TestAppContext) {
 /// A real vault in place of what the server of the test sends.
 pub(super) fn make_it_real(copy: &Path, name: &str) {
     let real = home().join(format!("{name} echt.kdbx"));
+    for file in [real.as_path(), copy] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+    }
     let vault = create_vault(&real, name, String::from("ihr Passwort").into());
     drop(vault.expect("a vault"));
     fs::copy(&real, copy).unwrap();

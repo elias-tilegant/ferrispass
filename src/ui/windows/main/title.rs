@@ -3,8 +3,8 @@
 //!
 //! The window has no title bar of its own. The first line of the list, of the
 //! entry and of the sidebar take its place, and what lies behind them moves
-//! the window. The screens that are still the old ones know nothing about
-//! that, so they stand below a strip of the same height.
+//! the window. The lock screen and what is shown in its place know nothing
+//! about that, so they stand below a strip of the same height.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -22,8 +22,8 @@ use crate::ui::ds::typography::u;
 const SIDEBAR_LINE: f32 = 44.;
 const LIST_LINE: f32 = ListZone::HEIGHT;
 
-/// How much of the upper edge the screens that are still the old ones leave
-/// free for the buttons of the window, in points.
+/// How much of the upper edge the lock screen leaves free for the buttons of
+/// the window, in points.
 pub const STRIP: f32 = GROUND_MARGIN + SIDEBAR_LINE - 8.;
 
 /// The lowest size of the window. The list and the entry have their least

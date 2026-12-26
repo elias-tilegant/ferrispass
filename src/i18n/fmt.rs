@@ -8,8 +8,13 @@
 use chrono::{DateTime, Datelike as _, NaiveDate, TimeZone};
 use gpui::SharedString;
 
-use super::Language;
+use super::{Language, current_language};
 use crate::tr;
+
+/// How many there are, as the window writes it: "5,012".
+pub fn count(count: usize) -> String {
+    integer(count as u64, current_language())
+}
 
 /// Names in a sentence: "A", "A and B", "A, B and C".
 pub fn names(names: &[SharedString]) -> SharedString {

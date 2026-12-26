@@ -39,7 +39,6 @@ use gpui::{
 use gpui_component::Root;
 
 use crate::app::actions;
-use crate::app::services::menubar;
 use crate::autotype::CancellationToken;
 use crate::platform::floating;
 use crate::tr;
@@ -80,6 +79,8 @@ struct Display {
     newest: u64,
     /// The run of the last countdown there was.
     counted: u64,
+    /// When that one ends, or has ended.
+    counts_until: Option<Instant>,
     shown: Option<Shown>,
 }
 
@@ -120,8 +121,10 @@ pub fn say(run: Run, said: Said, cx: &mut App) {
 /// countdown began.
 pub fn count_down(lasts: Duration, cancellation: CancellationToken, cx: &mut App) -> Run {
     let run = begin(cx);
-    cx.global_mut::<Display>().counted = run.0;
     let ends = cx.background_executor().now() + lasts;
+    let display = cx.global_mut::<Display>();
+    display.counted = run.0;
+    display.counts_until = Some(ends);
     cx.spawn(async move |cx| {
         while cx.update(|cx| counts(run, ends, &cancellation, cx)) {
             cx.background_executor().timer(TICK).await;
@@ -207,6 +210,15 @@ pub fn is_newest(run: Run, cx: &App) -> bool {
 pub fn is_the_last_countdown(run: Run, cx: &App) -> bool {
     cx.try_global::<Display>()
         .is_some_and(|display| display.counted == run.0)
+}
+
+/// Whether a countdown runs that nobody has called off. So long the shortcut
+/// means something without an entry too: a press of it ends the countdown.
+pub fn counts_down(cx: &App) -> bool {
+    let now = cx.background_executor().now();
+    cx.try_global::<Display>().is_some_and(|display| {
+        display.newest == display.counted && display.counts_until.is_some_and(|ends| now < ends)
+    })
 }
 
 /// Takes the display away. What it was about goes on, and can still be told
@@ -318,10 +330,7 @@ fn carry_out(run: Run, press: Press, cx: &mut App) {
         // One that is open already stays open.
         Press::Help(Help::QuickAccess) => panel::open(cx),
         Press::Help(Help::Settings) => {
-            let place = Place::App(Page::Quick);
-            if !settings::open_beside_the_new_window(Some(place), cx) {
-                menubar::open_settings(cx);
-            }
+            settings::open(Some(Place::App(Page::Quick)), cx);
         }
     }
 }

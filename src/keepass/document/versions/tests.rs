@@ -550,10 +550,6 @@ fn a_version_is_read_like_the_entry_of_today() {
     assert!(!version.entry.in_recycle_bin && version.entry.has_otp);
     assert_eq!(version.times.expires_at, Some(at(90_000).and_utc()));
     assert_eq!(version.times.changed_at, Some(at(0).and_utc()));
-    assert_eq!(
-        (version.files.count, version.files.first),
-        (1, vec!["receipt.txt".into()])
-    );
     // What is covered in it has no value here either.
     let shown = format!("{:?}", version.entry);
     assert!(!shown.contains("pw-one") && !shown.contains("0815"));
@@ -860,7 +856,6 @@ fn a_name_that_goes_on_and_on_is_cut() {
     let endless = "ä".repeat(500_000);
     let (document, id) = grown(&[|entry| {
         entry.set_unprotected("ä".repeat(500_000), "1");
-        entry.add_attachment("ä".repeat(500_000), Value::protected(vec![1]));
         history::append(entry);
     }]);
     let list = listed(&document, &id).list;
@@ -869,9 +864,8 @@ fn a_name_that_goes_on_and_on_is_cut() {
         VersionPart::Field(name) => Some(name.len()),
         _ => None,
     });
-    let files = document.version(&id, 0).expect("the version").files.first;
-    let lengths: Vec<usize> = lengths.chain(files.iter().map(String::len)).collect();
-    assert!(lengths.len() >= 2, "a field and a file");
+    let lengths: Vec<usize> = lengths.collect();
+    assert!(!lengths.is_empty(), "the field is named");
     assert!(lengths.iter().all(|length| *length < endless.len() / 10));
 }
 
@@ -936,32 +930,6 @@ fn a_copy_of_what_comes_back_goes_before_any_other() {
         let earlier = earlier.map(|it| it.get_password().unwrap_or_default().to_string());
         let earlier: Vec<String> = earlier.collect();
         assert!(earlier == expected, "{case}: {} stay", earlier.len());
-    }
-}
-
-/// The first few by the alphabet, whatever order the file has them in, and how
-/// many there are.
-#[test]
-fn only_the_first_files_are_named() {
-    for files in [0, 1, 5, 6, 40] {
-        let (document, id) = grown(&[|entry| {
-            entry.remove_attachment_by_name("receipt.txt");
-        }]);
-        let mut document = document;
-        edit(&mut document, &id, |entry| {
-            for at in 0..files {
-                // Not in the order of the alphabet.
-                let name = format!("{:02}.pdf", at * 7 % 41);
-                entry.add_attachment(name, Value::protected(vec![1]));
-            }
-        });
-        let names = document.file_names(&id);
-        let mut expected: Vec<_> = (0..files)
-            .map(|at| format!("{:02}.pdf", at * 7 % 41))
-            .collect();
-        expected.sort();
-        expected.truncate(FILES_NAMED);
-        assert_eq!((names.count, names.first), (files, expected));
     }
 }
 

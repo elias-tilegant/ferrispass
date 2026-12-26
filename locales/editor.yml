@@ -47,14 +47,6 @@ editor:
     extra_removed_here:
       en: You removed the field “%{field}”. Elsewhere it was changed.
       de: Du hast das Feld „%{field}“ entfernt. Woanders wurde es geändert.
-    # Above the questions when there is more than one: how many are open.
-    open_questions:
-      one:
-        en: "%{count} question left before this is saved."
-        de: "Noch %{count} Frage, bevor gesichert wird."
-      other:
-        en: "%{count} questions left before this is saved."
-        de: "Noch %{count} Fragen, bevor gesichert wird."
     # In front of the other value.
     there:
       en: Elsewhere
@@ -62,9 +54,6 @@ editor:
     there_empty:
       en: It is empty there now.
       de: Dort ist es jetzt leer.
-    keep_mine:
-      en: Keep mine
-      de: Meins behalten
     take_other:
       en: Take the other version
       de: Andere Fassung übernehmen
@@ -72,12 +61,6 @@ editor:
     remove_field:
       en: Remove the field
       de: Feld entfernen
-    show_other:
-      en: Show the other value
-      de: Den anderen Wert zeigen
-    hide_other:
-      en: Hide the other value
-      de: Den anderen Wert verbergen
   # In front of the fields, and in the line that offers what can be added.
   label:
     website:
@@ -340,10 +323,6 @@ editor:
     twice:
       en: Two custom fields are called “%{field}”. Give one of them another name.
       de: Zwei eigene Felder heißen „%{field}“. Gib einem davon einen anderen Namen.
-  # In the dialog that renames a folder.
-  folder_renamed:
-    en: This folder is called “%{folder}” by now. Save again to use your name.
-    de: Dieser Ordner heißt inzwischen „%{folder}“. Sichere noch einmal, um deinen Namen zu nehmen.
   # Under the password field: how strong it is, how long, and what it is made
   # of. One that was typed or pasted is called weak or nothing, never strong.
   password:

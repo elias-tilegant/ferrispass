@@ -61,7 +61,7 @@ const NAMES: &[&str] = &[
 
 /// What a string is handed to that shows it to nobody, or compares it.
 const NOT_FOR_PEOPLE: &str = r"(?x)
-    \b(?:tr|tp|trace|debug|info|warn|error|eprintln|anyhow|panic|unreachable
+    \b(?:trace|debug|info|warn|error|eprintln|anyhow|panic|unreachable
         |(?:debug_)?assert(?:_eq|_ne)?|matches|prints)\s*!\s*\(
     |\b(?:expect|note_failure|contains|starts_with|ends_with|strip_prefix
         |strip_suffix|eq_ignore_ascii_case|debug_struct|debug_tuple
@@ -70,7 +70,6 @@ const NOT_FOR_PEOPLE: &str = r"(?x)
 /// Files of the old window. They go with it, and with them the entry here: one
 /// that has nothing more to find fails the test.
 const OLD_WINDOW: &[&str] = &[
-    "src/app/actions.rs",
     "src/app/state/binding.rs",
     "src/app/state/changed_file.rs",
     "src/app/state/connect.rs",
@@ -82,28 +81,7 @@ const OLD_WINDOW: &[&str] = &[
     "src/app/state/sync.rs",
     "src/app/sync_history.rs",
     "src/app/time.rs",
-    "src/ui/legacy/screens/about.rs",
-    "src/ui/legacy/screens/add_entry.rs",
-    "src/ui/legacy/screens/add_group.rs",
-    "src/ui/legacy/screens/add_vault.rs",
-    "src/ui/legacy/screens/conflict.rs",
-    "src/ui/legacy/screens/connect.rs",
-    "src/ui/legacy/screens/settings.rs",
-    "src/ui/legacy/screens/sync_settings.rs",
-    "src/ui/legacy/screens/vault.rs",
-    "src/ui/legacy/screens/welcome.rs",
-    "src/ui/legacy/screens/whats_new.rs",
-    "src/ui/legacy/shell/entry_edit.rs",
-    "src/ui/legacy/shell/forms.rs",
-    "src/ui/legacy/shell/handlers.rs",
     "src/ui/legacy/shell/inputs.rs",
-    "src/ui/legacy/shell/mod.rs",
-    "src/ui/legacy/shell/render.rs",
-    "src/ui/legacy/shell/secrets.rs",
-    "src/ui/legacy/shell/tasks.rs",
-    "src/ui/widgets/atoms.rs",
-    "src/ui/widgets/password.rs",
-    "src/ui/widgets/update_chip.rs",
 ];
 
 /// Which characters of `source` nobody reads: attributes, tests, what `Debug`
@@ -305,6 +283,7 @@ fn the_scan_finds_words_and_nothing_else() {
             let name = format!("{} {}", "OneDrive", "Num 0");
             match error {
                 Error::Gone => tr!("save.gone", name = "a name").into(),
+                Error::Open => tr!("save.open", what = "Your vault").into(),
                 Error::Locked => "Locked".into(),
                 _ => format!("It did not work: {error}"),
             }
@@ -335,12 +314,13 @@ fn the_scan_finds_words_and_nothing_else() {
         found,
         [
             (2, "\"Open website\"".to_owned()),
-            (11, "\"Locked\"".to_owned()),
-            (12, "\"It did not wo".to_owned()),
-            (18, "\"{error}\"".to_owned()),
-            (20, "\"The vault is ".to_owned()),
-            (24, "\"This Mac\"".to_owned()),
-            (31, "r#\"the \"very\" ".to_owned()),
+            (11, "\"Your vault\"".to_owned()),
+            (12, "\"Locked\"".to_owned()),
+            (13, "\"It did not wo".to_owned()),
+            (19, "\"{error}\"".to_owned()),
+            (21, "\"The vault is ".to_owned()),
+            (25, "\"This Mac\"".to_owned()),
+            (32, "r#\"the \"very\" ".to_owned()),
         ]
     );
 }

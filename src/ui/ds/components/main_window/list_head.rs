@@ -25,10 +25,10 @@ use gpui::{
 use gpui_component::FocusableExt as _;
 use gpui_component::input::{Input, InputState};
 
-use super::super::AccessibilityId;
 use super::super::button::{ClickHandler, PRESSED_OPACITY};
 use super::super::copy_thread::{CopyThread, ThreadState};
 use super::super::keycap::{keys_text, parse_keys};
+use super::super::{AccessibilityId, InputKeys as _, OneLine};
 use super::control::{
     Press, QuietVerb, Tool, Underlay, VerbSize, VerbTone, inside_ring, keep_press, outside_ring,
 };
@@ -37,6 +37,7 @@ use super::measure::lines_in;
 use super::name::{CutValue, FadingName, Fitting, Yielding};
 use super::nodes::{announced, spoken};
 use super::prose::prose;
+use crate::i18n::fmt;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
@@ -126,6 +127,7 @@ impl RenderOnce for SearchCapsule {
         keep_press(div(), focus.clone())
             .cursor_text()
             .debug_selector(|| "fp-search-capsule".into())
+            .keys_of_one_line(&self.state, OneLine::Words)
             .relative()
             .flex()
             .flex_1()
@@ -334,7 +336,8 @@ impl RenderOnce for KindWord {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
         let word = self.press.name.clone();
-        self.press.name = format!("{word} {}", self.count).into();
+        let count = fmt::count(self.count);
+        self.press.name = format!("{word} {count}").into();
         let body = div()
             .debug_selector(|| "fp-kind-word".into())
             .relative()
@@ -365,7 +368,7 @@ impl RenderOnce for KindWord {
                     .when(self.chosen, |this| {
                         this.text_color(colors.text_primary.hsla)
                     })
-                    .child(self.count.to_string()),
+                    .child(count),
             ));
         let (button, ringed) = self.press.make(body, window, cx);
         spoken(
@@ -396,8 +399,9 @@ pub enum Voice {
     /// A sentence, such as "In all open vaults".
     Words(SharedString),
     /// A sentence with a way from here: "115 old, 42 new" and "Back". It is
-    /// not news, so VoiceOver does not read it out by itself.
-    Leads(SharedString, Box<QuietVerb>),
+    /// not news, so VoiceOver does not read it out by itself. Where the first
+    /// wording has no room beside the verb it is the second.
+    Leads([SharedString; 2], Box<QuietVerb>),
     /// What happened, with what to do about it: "3 new since 9:10" and
     /// "Show". VoiceOver reads it out when it comes up and when it changes.
     News(SharedString, Option<Box<QuietVerb>>),
@@ -496,7 +500,7 @@ impl ListHead {
 
     pub fn count(mut self, entries: usize) -> Self {
         if let Title::Named(_, count) = &mut self.title {
-            *count = Some(entries.to_string().into());
+            *count = Some(fmt::count(entries).into());
         }
         self
     }
@@ -592,14 +596,15 @@ impl RenderOnce for VoiceLine {
                     .into_any_element()
             }
             Voice::Leads(words, verb) => {
+                let high = u(TextStyle::Callout.line_height());
                 let sentence = div()
                     .id(self.id)
                     .role(Role::Label)
-                    .aria_value(words.clone())
+                    .aria_value(words[0].clone())
                     .flex()
                     .flex_1()
                     .min_w(px(0.))
-                    .child(FadingName::new(words, surface).fill());
+                    .child(Fitting::new(words, high).saying_less());
                 line.child(spoken(sentence))
                     .child(at_the_end(verb))
                     .into_any_element()
@@ -1052,7 +1057,7 @@ mod tests {
             div()
                 .child(
                     ListHead::new("one", "Nordhafen AG")
-                        .count(10)
+                        .count(1_210)
                         .voice(Voice::Legend(vec![(VaultMark::own(), "Personal 1".into())])),
                 )
                 .child(ListHead::new("two", "All entries").voice(Voice::News(
@@ -1075,7 +1080,7 @@ mod tests {
         assert_eq!(
             said,
             [
-                (Role::Heading, "Nordhafen AG, 10"),
+                (Role::Heading, "Nordhafen AG, 1,210"),
                 (Role::Label, ""),
                 (Role::Heading, "All entries"),
                 (Role::Label, ""),
@@ -1101,7 +1106,7 @@ mod tests {
                 .child(VoiceLine::new(
                     "leads",
                     Voice::Leads(
-                        "13 old, 3 new".into(),
+                        ["13 old, 3 new".into(), "13 old".into()],
                         Box::new(QuietVerb::new("back", "Back")),
                     ),
                 ))
@@ -1124,6 +1129,25 @@ mod tests {
         let last = [&said[3], &said[4]].map(|node| node.name.as_str());
         assert_eq!(last, ["Back", "12"]);
         assert_eq!(heard::read_out(&said), []);
+    }
+
+    /// Beside the verb the sentence says less before it is cut.
+    #[gpui::test]
+    fn a_line_that_leads_says_less_without_room(cx: &mut TestAppContext) {
+        for (wide, short) in [(400., false), (240., true)] {
+            let cx = probe::window(cx, move |_, _| {
+                let words = ["13 of 5,012 answered".into(), "13 done".into()];
+                let verb = Box::new(QuietVerb::new("all", "All at once"));
+                let line = VoiceLine::new("leads", Voice::Leads(words, verb));
+                div().w(px(wide)).child(line).into_any_element()
+            });
+            let whole = cx.debug_bounds("fp-wording-0").is_some();
+            let less = cx.debug_bounds("fp-wording-last");
+            assert_eq!((whole, less.is_some()), (!short, short), "{wide}");
+            if let Some(less) = less {
+                assert!(less.size.width < px(70.), "all of it");
+            }
+        }
     }
 
     /// A legend shows whole names, as many as there is room for, and says how

@@ -123,11 +123,6 @@ pub(crate) fn lock_all(cx: &mut App) {
     run(CommandId::APP_LOCK_ALL, false, cx);
 }
 
-/// Opens the settings as the menu does. Not from inside a window's update.
-pub(crate) fn open_settings(cx: &mut App) {
-    run(CommandId::APP_SETTINGS, false, cx);
-}
-
 /// The menu of the Dock stays open for as long as somebody likes, and the timer
 /// of the lock waits for it, as it does for the menu of the item.
 pub(crate) fn run_from_the_dock(command: CommandId, cx: &mut App) {
@@ -146,11 +141,11 @@ fn run(command: CommandId, just_locked: bool, cx: &mut App) {
     // A veto must be visible even when the editor was hidden behind
     // Quick Access. Successful locks need not bring the app forward.
     panel::close(cx);
-    if command == CommandId::APP_SETTINGS && settings::open_beside_the_new_window(None, cx) {
-        return;
+    if command == CommandId::APP_SETTINGS {
+        return settings::open(None, cx);
     }
     let needs_main = match command {
-        CommandId::APP_OPEN | CommandId::APP_SETTINGS | CommandId::APP_NEW_ENTRY => true,
+        CommandId::APP_OPEN | CommandId::APP_NEW_ENTRY => true,
         CommandId::APP_LOCK_ALL => {
             if !just_locked {
                 if an_unsaved_entry_blocks_it(cx) {
@@ -173,17 +168,14 @@ fn run(command: CommandId, just_locked: bool, cx: &mut App) {
     };
     if needs_main {
         show_main(cx);
-        match command {
-            CommandId::APP_SETTINGS => dispatch(actions::OpenSettings, cx),
-            CommandId::APP_NEW_ENTRY => dispatch(actions::NewEntry, cx),
-            _ => {}
+        if command == CommandId::APP_NEW_ENTRY {
+            dispatch(actions::NewEntry, cx);
         }
     }
 }
 
-/// Asks the editor in the main window, which refuses once and says why. The
-/// one of the new view locks by itself once it has its answer.
-/// Without that window there is no editor, and nothing to ask.
+/// Asks the editor in the main window, which locks by itself once it has its
+/// answer. Without that window there is no editor, and nothing to ask.
 fn an_unsaved_entry_blocks_it(cx: &mut App) -> bool {
     let Some(main) = actions::main_window(cx) else {
         return false;
@@ -191,7 +183,7 @@ fn an_unsaved_entry_blocks_it(cx: &mut App) -> bool {
     let blocks = main.update(cx, |_, _, cx| {
         crate::app::with_shared_shell(cx, |shell, cx| {
             let lock = |cx: &mut App| lock::lock_all(LockReason::Menu, cx);
-            shell.entry_draft_blocks_close(cx) || shell.unsaved_entry_holds_back(lock, cx)
+            shell.draft_keeps_the_vault(lock, cx)
         })
     });
     blocks.ok().flatten() == Some(true)
@@ -206,12 +198,9 @@ fn sync_now(cx: &mut App) {
         return;
     };
     panel::close(cx);
-    if needs == SyncNeeds::Settings && settings::open_for_the_vault_in_front(cx) {
-        return;
-    }
-    show_main(cx);
-    if needs == SyncNeeds::Settings {
-        dispatch(actions::OpenSyncSettings, cx);
+    match needs {
+        SyncNeeds::Settings => settings::open_for_the_vault_in_front(cx),
+        _ => show_main(cx),
     }
 }
 

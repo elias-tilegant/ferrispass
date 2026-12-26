@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use ::keepass::Database;
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use gpui_component::WindowExt as _;
 
 use super::*;
 use crate::app::actions;
@@ -31,6 +30,7 @@ use crate::ui::ds::tokens::TEXT_SIZE_LARGE;
 use crate::ui::vm::settings::new_password::{self, Field};
 use crate::ui::vm::settings::quick::OrderChoice;
 use crate::ui::windows::connect;
+use crate::ui::windows::main::tests::unsaved;
 
 const PASSWORD: &str = "SENTINEL-MASTER";
 
@@ -60,7 +60,6 @@ fn bench(cx: &mut TestAppContext) -> Bench {
         gpui_component::init(cx);
         keep_in_memory(cx);
         actions::init(cx);
-        actions::bind_settings_keys(cx);
         ClipboardService::install_for_test(cx, Box::new(pasteboard));
         secure_input::install(cx, FakeApi::new())
     });
@@ -127,6 +126,11 @@ impl Bench {
 
 pub(crate) fn is_open(cx: &mut TestAppContext) -> bool {
     cx.update(|cx| cx.has_global::<SettingsWindow>())
+}
+
+/// The page that is shown.
+pub(crate) fn shows(cx: &mut TestAppContext) -> Place {
+    with(cx, |view, _, _| view.place.clone())
 }
 
 pub(crate) fn handle(cx: &mut TestAppContext) -> AnyWindowHandle {
@@ -327,6 +331,7 @@ fn it_locks_like_the_main_window(cx: &mut TestAppContext) {
 #[gpui::test]
 fn it_is_as_large_as_its_text(cx: &mut TestAppContext) {
     let app = bench(cx);
+    on_display::fake::take_looked_at();
     app.open(cx, None);
     let bounds = |cx: &mut TestAppContext| see(cx).update(|window, _| window.bounds().size);
     assert_eq!(bounds(cx), size(px(800.), px(660.)));
@@ -908,52 +913,6 @@ fn the_buttons_of_a_vault_do_something(cx: &mut TestAppContext) {
     });
 }
 
-/// While the main window asks where the first copy of a vault goes, this one
-/// brings another vault there. The offer goes with the vault it was for, and
-/// the place that somebody chooses then is still for that one.
-#[gpui::test]
-fn a_first_copy_is_of_the_vault_it_was_chosen_for(cx: &mut TestAppContext) {
-    use vault_vm::Act;
-    let app = bench(cx);
-    app.unlock(cx, "Home");
-    app.unlock(cx, "Work");
-    app.open(cx, vault("Work"));
-    let run = |act, name, cx: &mut TestAppContext| {
-        with(cx, |view, window, cx| {
-            view.run(act, &path(name), window, cx)
-        });
-    };
-    run(Act::SetUpSync, "Work", cx);
-    app.main
-        .update(cx, |_, window, cx| {
-            crate::app::with_shared_shell(cx, |shell, cx| {
-                let state = shell.state().clone();
-                state.update(cx, |state, cx| state.start_icloud_connect(cx));
-                shell.prompt_for_icloud_publish(window, cx);
-            })
-        })
-        .expect("the main window");
-    // This one has no sync either, so there is nothing to look at.
-    app.open(cx, vault("Home"));
-    run(Act::LookAtVersions, "Home", cx);
-    let overlay =
-        |cx: &mut TestAppContext| app.state.read_with(cx, |state, _| state.overlay().clone());
-    assert_eq!(overlay(cx), crate::app::Overlay::None);
-    cx.simulate_new_path_selection(|_| Some("/nowhere/Work.kdbx".into()));
-    cx.run_until_parked();
-    // There is no file behind these vaults, so nothing comes of it. The dialog
-    // is gone, so the main window says it another way.
-    let notices = |_, window: &mut Window, cx: &mut App| window.notifications(cx).len();
-    assert_eq!(app.main.update(cx, notices).expect("the main window"), 1);
-    for name in ["Home", "Work"] {
-        app.state.update(cx, |state, cx| {
-            assert!(state.switch_to_unlocked(&path(name), cx));
-            let status = state.sync_status();
-            assert!(matches!(status, SyncStatus::Disconnected), "{status:?}");
-        });
-    }
-}
-
 /// "Unlock …" shows the lock screen of the main window for this vault.
 #[gpui::test]
 fn a_locked_vault_is_unlocked_in_the_main_window(cx: &mut TestAppContext) {
@@ -991,10 +950,7 @@ fn a_warning_of_the_main_window_comes_to_the_front(cx: &mut TestAppContext) {
     };
     let ways: [&dyn Fn(&mut TestAppContext); 2] = [&close, &quit];
     for go in ways {
-        cx.dispatch_action(app.main, actions::NewEntry);
-        cx.run_until_parked();
-        cx.simulate_input(app.main, "Bank");
-        cx.run_until_parked();
+        unsaved::begin(cx, app.main);
         app.open(cx, None);
         assert!(!app.main_is_in_front(cx));
         activation::fake::came_forward();
@@ -1002,35 +958,29 @@ fn a_warning_of_the_main_window_comes_to_the_front(cx: &mut TestAppContext) {
         assert!(app.main_is_in_front(cx));
         assert!(activation::fake::came_forward(), "also of another app");
         assert!(app.is_unlocked(cx, "Work"));
-        // Escape twice gives the entry up.
-        for _ in 0..2 {
-            cx.simulate_keystrokes(app.main, "escape");
-            cx.run_until_parked();
-        }
+        unsaved::keep(cx, app.main);
+        unsaved::leave(cx, app.main);
     }
 }
 
-/// Rule 6: an entry that is not saved holds it up once, as it does with every
-/// other way out of the vault on screen.
+/// Rule 6: an entry that is not saved holds it up, as it does with every other
+/// way out of the vault on screen.
 #[gpui::test]
 fn an_unsaved_entry_holds_it_up(cx: &mut TestAppContext) {
     let app = bench(cx);
     app.unlock(cx, "Work");
     app.state
         .update(cx, |state, _| state.remember_for_test(path("Old")));
-    cx.dispatch_action(app.main, actions::NewEntry);
-    cx.run_until_parked();
-    cx.simulate_input(app.main, "Bank");
-    cx.run_until_parked();
+    unsaved::begin(cx, app.main);
     let asks = |cx: &mut TestAppContext| {
         app.state.read_with(cx, |state, _| {
             matches!(state.vault_status(), VaultStatus::AwaitingPassword { .. })
         })
     };
-    for goes_through in [false, true] {
-        app.open(cx, vault("Old"));
-        press_on(cx, &Stop::Act(vault_vm::Act::Unlock));
-        assert!(app.main_is_in_front(cx));
-        assert_eq!(asks(cx), goes_through);
-    }
+    app.open(cx, vault("Old"));
+    press_on(cx, &Stop::Act(vault_vm::Act::Unlock));
+    assert!(app.main_is_in_front(cx));
+    assert!(!asks(cx));
+    unsaved::give_up(cx, app.main);
+    assert!(asks(cx));
 }

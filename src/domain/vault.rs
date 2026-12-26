@@ -201,7 +201,7 @@ pub struct Favicon {
 const SMALLEST_ICON: f32 = 12.;
 
 /// The share of a place smaller than 16 points that is enough there, so that
-/// an icon that is not quite square shows in the old window's small places.
+/// an icon that is not quite square shows in small places too.
 const SMALLEST_SHARE: f32 = 0.75;
 
 /// A custom icon of a vault, decoded and ready to draw. Only
@@ -280,22 +280,6 @@ pub enum Strength {
 }
 
 impl Strength {
-    pub fn label(self) -> &'static str {
-        match self {
-            Strength::Weak => "Weak",
-            Strength::Fair => "Fair",
-            Strength::Strong => "Strong",
-        }
-    }
-
-    pub fn fill_segments(self, total: usize) -> usize {
-        match self {
-            Strength::Weak => (total / 3).max(1),
-            Strength::Fair => (total * 2 / 3).max(2),
-            Strength::Strong => total.saturating_sub(1).max(1),
-        }
-    }
-
     pub fn from_password_length(length: usize) -> Self {
         match length {
             0..=7 => Strength::Weak,
@@ -325,7 +309,8 @@ impl VaultSnapshot {
     }
 
     /// Id of the group that directly holds the entry.
-    pub fn find_entry_group_id(&self, entry_id: &str) -> Option<String> {
+    #[cfg(test)]
+    pub(crate) fn find_entry_group_id(&self, entry_id: &str) -> Option<String> {
         self.root
             .find_entry_parent(entry_id)
             .map(|group| group.id.clone())
@@ -381,41 +366,6 @@ impl VaultSnapshot {
             .filter(|entry| entry.has_otp)
             .collect()
     }
-
-    /// Walk the tree once and return the counts the sidebar header
-    /// chips render every frame. Replaces calling `entries_starred().len()`
-    /// + `entries_with_otp().len()` from the renderer, which allocated
-    ///
-    /// two `Vec<&VaultEntry>`s and walked the tree twice on every tick.
-    pub fn library_counts(&self) -> LibraryCounts {
-        fn walk(group: &VaultGroup, counts: &mut LibraryCounts) {
-            for entry in &group.entries {
-                if entry.in_recycle_bin {
-                    continue;
-                }
-                if entry.starred {
-                    counts.starred += 1;
-                }
-                if entry.has_otp {
-                    counts.with_otp += 1;
-                }
-            }
-            for child in &group.groups {
-                if !child.in_recycle_bin {
-                    walk(child, counts);
-                }
-            }
-        }
-        let mut counts = LibraryCounts::default();
-        walk(&self.root, &mut counts);
-        counts
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LibraryCounts {
-    pub starred: usize,
-    pub with_otp: usize,
 }
 
 impl VaultGroup {

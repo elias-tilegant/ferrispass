@@ -36,10 +36,10 @@ use crate::app::{
 };
 use crate::i18n::fmt;
 use crate::keepass::limits::KdfCost;
-use crate::sync::config::SyncProvider;
+use crate::sync::config::{CloudPlace, SyncProvider};
 use crate::sync::icloud;
 use crate::sync::other::OtherSync;
-use crate::ui::vm::connect::{ICLOUD, ONEDRIVE, place_of};
+use crate::ui::vm::connect::{ICLOUD, ONEDRIVE};
 use crate::ui::vm::lock::cost_settings;
 use crate::ui::vm::panel::{display_untrusted, vault_name};
 use crate::{tp, tr};
@@ -72,8 +72,8 @@ pub struct Facts {
     pub password_change: Option<PasswordChange>,
     /// It is locked with changes that are not in its file.
     pub unsaved_behind_the_lock: bool,
-    /// The main window asks about its file.
-    pub asks_elsewhere: bool,
+    /// Something about it waits on the page "Differences".
+    pub decides: bool,
     pub stored: StoredForVault,
     /// Touch ID still has the master password from before the last change.
     pub touch_id_is_outdated: bool,
@@ -214,8 +214,9 @@ pub enum Act {
     SyncNow,
     /// The window that signs in again.
     SignIn,
-    /// The conflict in the main window: `AppState::sync_now_for_path`, with
-    /// this vault in front.
+    /// The questions in the main window, with this vault in front:
+    /// `AppState::show_differences`, or where the window has no page for them
+    /// the conflict that comes up with `AppState::sync_now_for_path`.
     LookAtVersions,
     /// Unfolds [`Facts::cost`].
     LookAtCost,
@@ -366,7 +367,7 @@ impl Facts {
             open,
             password_change: state.password_change(path),
             unsaved_behind_the_lock: state.holds_unsaved_changes_of(path),
-            asks_elsewhere: state.asks_about_the_file(path),
+            decides: state.has_to_decide(path),
             touch_id_is_outdated: state.touch_id_is_outdated(path),
             sensor: touch_id::has_sensor(state),
             place,
@@ -527,7 +528,7 @@ impl Facts {
         let now = Now {
             locked: self.open.is_none(),
             unsaved_behind_the_lock: self.unsaved_behind_the_lock,
-            asks_elsewhere: self.asks_elsewhere,
+            decides: self.decides,
             touch_id: self.stored.touch_id,
             touch_id_is_outdated: self.touch_id_is_outdated,
             sensor: self.sensor,
@@ -648,19 +649,11 @@ impl Facts {
             .map(|at| tr!("vault_settings.sync.last", when = self.when(&at)));
         // While it runs, that is just about to change.
         let is_moving = matches!(sync.stage, SyncStage::Connecting | SyncStage::Running);
-        let ahead = (sync.ahead && self.file_is_there && !is_moving)
+        // Who may only read hears that among what helps.
+        let may_only_read = sync.stage == SyncStage::Failed(SyncFailure::MayNotChange);
+        let ahead = (sync.ahead && self.file_is_there && !is_moving && !may_only_read)
             .then(|| tr!("vault_settings.sync.ahead"));
         let not_synced = || tr!("vault_settings.sync.failed");
-        // Somebody else can change that, and then another try works at once.
-        let refused = |what, ask| {
-            let then = tr!("vault_settings.sync.then_again");
-            (
-                not_synced(),
-                Sign::Attention,
-                vec![Some(what), Some(ask), Some(then)],
-                Some(Act::SyncNow),
-            )
-        };
         let decision = || tr!("vault_settings.sync.decision");
         let (name, sign, about, act) = match sync.stage {
             // What FerrisPass has sent waits in iCloud Drive on this Mac. The
@@ -751,7 +744,15 @@ impl Facts {
                     account = account,
                     place = place
                 );
-                refused(what, tr!("connect.no_access.ask"))
+                // Somebody else can change that, and then another try works at once.
+                let ask = tr!("connect.no_access.ask");
+                let then = tr!("vault_settings.sync.then_again");
+                (
+                    not_synced(),
+                    Sign::Attention,
+                    vec![Some(what), Some(ask), Some(then)],
+                    Some(Act::SyncNow),
+                )
             }
             SyncStage::Failed(SyncFailure::MayNotChange) => {
                 let account = display_untrusted(account);
@@ -760,7 +761,12 @@ impl Facts {
                     account = account,
                     place = place
                 );
-                refused(what, tr!("vault_settings.sync.ask_to_edit"))
+                (
+                    not_synced(),
+                    Sign::Attention,
+                    vec![Some(what), Some(tr!("vault_settings.sync.only_here"))],
+                    Some(Act::SyncNow),
+                )
             }
             SyncStage::Failed(SyncFailure::NoRoom) => (
                 not_synced(),
@@ -848,10 +854,7 @@ impl Facts {
                 | SyncStage::Question(_)
                 | SyncStage::Waiting
                 | SyncStage::Failed(
-                    SyncFailure::FileGone
-                        | SyncFailure::NoAccess
-                        | SyncFailure::MayNotChange
-                        | SyncFailure::NoRoom
+                    SyncFailure::FileGone | SyncFailure::NoAccess | SyncFailure::NoRoom
                 )
         );
         let what_follows = match self.often {
@@ -1067,7 +1070,7 @@ fn is_full_for_the_copy_of(vault: &Path) -> bool {
 fn is_in_onedrive(vault: &Path) -> bool {
     // Replaced as a whole, so nobody has to wait for the one who writes them.
     let settings = crate::sync::config::load_unlocked(vault).ok().flatten();
-    settings.is_some_and(|settings| place_of(&settings) == ONEDRIVE)
+    settings.is_some_and(|settings| settings.place() == CloudPlace::OneDrive)
 }
 
 fn file_name(path: &Path) -> SharedString {

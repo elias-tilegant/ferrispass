@@ -197,7 +197,7 @@ src/
   keepass/    keepass-rs adapter, document, password generator, two-file merge
   sync/       SharePoint device-code auth and Graph API, iCloud Drive adapter,
               sync service, keychain tokens
-  ui/         GPUI views, screens, widgets, palette, theme
+  ui/         the windows and what they are made of: design system, view models
 examples/
   dump_xml.rs interop diagnostic - prints the decoded KDBX inner XML
 ```

@@ -324,7 +324,39 @@ fn a_deleted_entry_comes_back(cx: &mut TestAppContext) {
     assert!(!app.is_editing(cx));
     assert_eq!(app.in_trash(cx, &key), Some(false));
     assert_eq!(app.titles(cx), ["Alarm", "Mailbox", "SavingsX"]);
-    assert!(app.says(cx).is_some(), "it says where the entry is");
+    let says = app.says(cx).expect("it says where the entry is");
+    assert_eq!(says, "Saved. The entry is out of the trash and in “Bank”.");
+}
+
+/// Somebody moves the entry on another Mac while it is edited here. It stays
+/// where it was moved to, and the save says so.
+#[gpui::test]
+fn a_move_elsewhere_is_said_after_the_save(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    let key = app.edit_entry(cx, "Mailbox");
+    app.typed(cx, " 2");
+    app.state.update(cx, |state, cx| {
+        let bank = &state.open_vault().expect("open").snapshot().root.groups[0];
+        let bank = bank.id.clone();
+        state.move_entry(key.as_str(), &bank, cx).expect("moved");
+    });
+    cx.run_until_parked();
+    app.keys(cx, "cmd-s");
+    assert!(!app.is_editing(cx));
+    let says = app.says(cx).expect("it says where the entry is");
+    assert_eq!(
+        says,
+        "Saved. The entry was moved in the meantime and is in “Bank” now."
+    );
+
+    // Nobody has moved it since.
+    app.wait(cx, QUESTION_RESTS);
+    app.edit_entry(cx, "Mailbox 2");
+    app.typed(cx, "3");
+    app.keys(cx, "cmd-s");
+    assert!(!app.is_editing(cx));
+    assert_ne!(app.says(cx), Some(says));
 }
 
 /// After a new password the page says where else to change it, with the way
@@ -346,8 +378,8 @@ fn a_rolled_password_leaves_a_step_open(cx: &mut TestAppContext) {
     assert!(step(cx).is_some_and(|step| step.has_previous));
     app.with(cx, |view, window, cx| view.copy_previous(&key, window, cx));
     assert_eq!(app.copied().as_deref(), Some("pw-mail"));
-    app.view.read_with(cx, |view, _| {
-        let (copied, _) = view.copy_elsewhere().expect("the head says so");
+    app.view.read_with(cx, |view, cx| {
+        let (copied, _) = view.copy_elsewhere(cx).expect("the head says so");
         assert_eq!(copied.label, crate::tr!("main.password.previous"));
         let at_the_line = view.copy_at(&key, &crate::ui::vm::main::FieldId::Password, None);
         assert!(!at_the_line.1, "the new one was not copied");
@@ -454,6 +486,22 @@ fn a_failed_save_is_said_before_the_open_step(cx: &mut TestAppContext) {
     let verb = gpui::point(notice.right() - gpui::px(16.), notice.top() + gpui::px(14.));
     app.click(cx, verb);
     assert!(!failure(cx).is_the_same_failure(&first));
+}
+
+/// The other Mac has changed the password too. Which one stays comes before
+/// what the last save left to do, as the new one may be the one that goes.
+#[gpui::test]
+fn two_passwords_are_said_before_the_open_step(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    let key = app.edit_entry(cx, "Mailbox");
+    app.with(cx, |view, window, cx| view.roll(window, cx));
+    app.keys(cx, "cmd-s");
+    assert!(app.at(cx, "fp-notice").is_some(), "what is still to do");
+    app.is_asked_about(cx, &key);
+    assert!(app.at(cx, "fp-asked-what").is_some());
+    assert!(app.at(cx, "fp-notice").is_none());
+    assert!(app.keyboard_is_on_something(cx));
 }
 
 /// SAP GUI would get a password the system does not know yet, so Return in

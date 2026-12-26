@@ -1,6 +1,6 @@
 # About FerrisPass
 
-A small window that says which version this is and leads on: to what is new, to a report, to the source code and to the licenses. It opens from the menu of the app while the switch for the new main window is on. The old window keeps its dialog.
+A small window that says which version this is and leads on: to what is new, to a report, to the source code and to the licenses. It opens from the menu of the app.
 
 | Where | What |
 |---|---|

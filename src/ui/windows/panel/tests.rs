@@ -17,12 +17,11 @@ use gpui::{
     AnyWindowHandle, Entity, RenderOnce, Role, SharedString, TestAppContext, WeakEntity,
     WindowBackgroundAppearance, WindowKind,
 };
-use gpui_component::WindowExt as _;
 
 use super::parts::{action_bar, rows_of, search_group};
 use super::*;
 use crate::app::actions::{
-    self, ClosePanel, MinimizeWindow, NewEntry, PanelMoveDown, PanelMoveUp, PanelSelect,
+    self, ClosePanel, MinimizeWindow, PanelMoveDown, PanelMoveUp, PanelSelect,
 };
 use crate::app::registry::CommandId;
 use crate::app::services::activity;
@@ -42,6 +41,7 @@ use crate::ui::ds::components::{
     BarNotice, BarStatus, CopyThread, SearchGroup, ThreadState, probe,
 };
 use crate::ui::vm::panel::{BarModel, BarNote, PanelVm, PressedBy};
+use crate::ui::windows::main::tests::{unsaved, window_says};
 
 /// The vault the tests open. Its folder does not exist, so nothing is ever
 /// written there.
@@ -228,13 +228,18 @@ fn start_app(
 }
 
 impl Harness {
+    /// Whether the main window has a form open.
+    pub(crate) fn is_editing(&self, cx: &mut TestAppContext) -> bool {
+        unsaved::view(cx).read_with(cx, |view, _| view.is_editing())
+    }
+
     /// The id of the entry titled `title`.
     pub(crate) fn id(&self, cx: &mut TestAppContext, title: &str) -> String {
         self.state.read_with(cx, |state, _| {
             state
-                .vault_browser()
+                .open_vault()
                 .expect("an open vault")
-                .snapshot
+                .snapshot()
                 .live_entries()
                 .into_iter()
                 .find(|entry| entry.title == title)
@@ -310,11 +315,11 @@ impl Harness {
                 .collect()
         });
         self.state.read_with(cx, |state, _| {
-            let browser = state.vault_browser().expect("an open vault");
+            let vault = state.open_vault().expect("an open vault");
             ids.iter()
                 .map(|id| {
-                    browser
-                        .snapshot
+                    vault
+                        .snapshot()
                         .find_entry(id)
                         .map(|entry| entry.title.clone())
                         .unwrap_or_default()
@@ -342,19 +347,26 @@ impl Harness {
 
     /// The entries the main window lists as recently used.
     fn recently_used(&self, cx: &mut TestAppContext) -> Vec<String> {
-        self.state.update(cx, |state, cx| {
-            let before = state.vault_browser().expect("open").selection;
-            state.select_library(LibrarySelection::RecentlyUsed, cx);
-            let titles = state
-                .vault_browser()
-                .expect("open")
-                .entries
-                .iter()
-                .map(|entry| entry.title.clone())
-                .collect();
-            state.select_library(before, cx);
-            titles
+        self.state.read_with(cx, |state, _| {
+            let vault = state.open_vault().expect("open");
+            let used = vault.entries_in(&LibrarySelection::RecentlyUsed, "");
+            used.iter().map(|entry| entry.title.clone()).collect()
         })
+    }
+
+    /// The entry on the page of the main window.
+    fn main_shows(&self, cx: &mut TestAppContext) -> Option<String> {
+        let title = unsaved::view(cx).read_with(cx, |view, _| view.shown_title());
+        title.map(|title| title.to_string())
+    }
+
+    /// Shows an entry in the main window, as a click on its row does.
+    fn show_in_main(&self, cx: &mut TestAppContext, title: &str) {
+        let id = self.id(cx, title);
+        self.state
+            .update(cx, |state, cx| assert!(state.show_entry(&id, cx)));
+        cx.run_until_parked();
+        assert_eq!(self.main_shows(cx).as_deref(), Some(title));
     }
 }
 
@@ -872,21 +884,7 @@ fn panel_actions_use_the_panel_selection_not_the_main_windows(cx: &mut TestAppCo
             entry("Bravo").user("panel-user").password("sp-panel-B"),
         ],
     );
-    let alpha = app.id(cx, "Alpha");
-    let bravo = app.id(cx, "Bravo");
-    app.state.update(cx, |state, cx| {
-        state.select_library(LibrarySelection::Favorites, cx);
-        state.select_library(LibrarySelection::AllItems, cx);
-        state.select_entry(alpha.clone(), cx);
-    });
-    let main_selection = |cx: &mut TestAppContext| {
-        app.state.read_with(cx, |state, _| {
-            state
-                .vault_browser()
-                .and_then(|browser| browser.selected_entry_id)
-        })
-    };
-    assert_eq!(main_selection(cx), Some(alpha.clone()));
+    app.show_in_main(cx, "Alpha");
 
     let panel = app.open_panel(cx);
     type_into(cx, panel, "bravo");
@@ -894,8 +892,8 @@ fn panel_actions_use_the_panel_selection_not_the_main_windows(cx: &mut TestAppCo
     keys(cx, panel, "cmd-shift-c");
     assert_eq!(app.copied(), (1, Some("sp-panel-B".to_string())));
     assert_eq!(
-        main_selection(cx),
-        Some(alpha.clone()),
+        app.main_shows(cx).as_deref(),
+        Some("Alpha"),
         "the main window's selection moved"
     );
     assert_eq!(app.recently_used(cx), ["Bravo"], "Bravo counts as used");
@@ -906,11 +904,57 @@ fn panel_actions_use_the_panel_selection_not_the_main_windows(cx: &mut TestAppCo
     keys(cx, panel, "cmd-o");
     assert!(!panel_is_open(cx), "show in FerrisPass closes the panel");
     assert_eq!(
-        main_selection(cx),
-        Some(bravo),
+        app.main_shows(cx).as_deref(),
+        Some("Bravo"),
         "the main window shows the panel's entry"
     );
     assert_eq!(app.recently_used(cx), ["Bravo"], "Alpha was not touched");
+}
+
+/// The key counts for the entry that was in the panel when it was pressed. If
+/// that one is gone by then, or the vault is locked, the main window comes as
+/// it is, and nothing is shown later that somebody asked for now.
+#[gpui::test]
+fn an_entry_that_is_gone_or_locked_away_is_not_shown(cx: &mut TestAppContext) {
+    let entries = [
+        entry("Alpha").user("nora").password("sp-main-A"),
+        entry("Bravo").user("nora").password("sp-panel-B"),
+    ];
+    let app = open_app(cx, &entries);
+    type Change<'a> = &'a dyn Fn(&mut AppState, &mut gpui::Context<AppState>);
+    let show_after = |cx: &mut TestAppContext, change: Change| {
+        app.show_in_main(cx, "Alpha");
+        let panel = app.open_panel(cx);
+        type_into(cx, panel, "bravo");
+        assert_eq!(app.selected_title(cx).as_deref(), Some("Bravo"));
+        // Both in one go: the panel has not heard of the change yet.
+        cx.update(|cx| {
+            app.state.update(cx, |state, cx| change(state, cx));
+            let key = gpui::Keystroke::parse("cmd-o").expect("a key");
+            let taken = panel.update(cx, |_, window, cx| window.dispatch_keystroke(key, cx));
+            assert!(taken.expect("the panel"));
+        });
+        cx.run_until_parked();
+        assert!(!panel_is_open(cx));
+    };
+
+    show_after(cx, &|state, cx| {
+        state.lock_for_test();
+        cx.notify();
+    });
+    assert!(!app.vault_is_open(cx));
+    app.state.update(cx, |state, cx| {
+        state.open_for_test(PathBuf::from(VAULT), document(&entries));
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert_eq!(app.main_shows(cx), None, "that was before the lock");
+
+    let bravo = app.id(cx, "Bravo");
+    show_after(cx, &|state, cx| {
+        state.delete_entry_permanent(&bravo, cx).expect("deleted");
+    });
+    assert_eq!(app.main_shows(cx).as_deref(), Some("Alpha"));
 }
 
 // ---------------------------------------------------------- names and bar --
@@ -1995,7 +2039,7 @@ fn escape_clears_the_search_before_it_closes(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn quit_and_notifications_from_the_panel_go_to_the_main_window(cx: &mut TestAppContext) {
+fn quit_from_the_panel_goes_to_the_main_window(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
     cx.update(|cx| {
         crate::platform::secure_input::fake::install(
@@ -2003,20 +2047,11 @@ fn quit_and_notifications_from_the_panel_go_to_the_main_window(cx: &mut TestAppC
             crate::platform::secure_input::fake::FakeApi::new(),
         )
     });
-    let notices = |cx: &mut TestAppContext, window: AnyWindowHandle| {
-        window
-            .update(cx, |_, window, cx| window.notifications(cx).len())
-            .expect("the window")
-    };
 
-    // An unsaved entry in the main window holds Quit back with a notice.
-    cx.dispatch_action(app.main, NewEntry);
-    cx.run_until_parked();
-    cx.simulate_input(app.main, "Bank");
-    cx.run_until_parked();
+    // An unsaved entry in the main window holds Quit back with a question.
+    unsaved::begin(cx, app.main);
     let panel = app.open_panel(cx);
     activate(cx, panel);
-    let main_before = notices(cx, app.main);
     actions::stored_geometry::take();
 
     cx.update(actions::quit_from_anywhere);
@@ -2026,16 +2061,12 @@ fn quit_and_notifications_from_the_panel_go_to_the_main_window(cx: &mut TestAppC
         [app.main],
         "Quit from the panel stored the main window's geometry, and only that"
     );
-    assert_eq!(
-        notices(cx, app.main),
-        main_before + 1,
-        "the notice went to the main window"
-    );
+    assert!(unsaved::is_asked_about(cx));
     let is_in_front = |cx: &mut TestAppContext, window: AnyWindowHandle| {
         window.update(cx, |_, window, _| window.is_window_active())
     };
     assert_eq!(is_in_front(cx, app.main).ok(), Some(true));
-    assert!(!panel_is_open(cx), "it covers the notice");
+    assert!(!panel_is_open(cx), "it covers the question");
 
     // Without a main window nothing happens to it, and nothing panics.
     app.open_panel(cx);
@@ -2052,36 +2083,21 @@ fn quit_and_notifications_from_the_panel_go_to_the_main_window(cx: &mut TestAppC
 
 /// Cmd+W and Cmd+Q pressed in the main window reach the main window. GPUI
 /// runs the app's handlers while the window the keys came from is busy
-/// dispatching them. An unsaved entry holds both back with a notice, so the
+/// dispatching them. An unsaved entry holds both back with a question, so the
 /// app is neither hidden nor quit.
 #[gpui::test]
 fn close_window_and_quit_reach_the_main_window_from_inside_it(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
-    let notices = |cx: &mut TestAppContext| {
-        app.main
-            .update(cx, |_, window, cx| window.notifications(cx).len())
-            .expect("the main window")
-    };
-    cx.dispatch_action(app.main, NewEntry);
-    cx.run_until_parked();
-    cx.simulate_input(app.main, "Bank");
-    cx.run_until_parked();
+    unsaved::begin(cx, app.main);
     activate(cx, app.main);
-    let before = notices(cx);
     actions::stored_geometry::take();
 
     cx.simulate_keystrokes(app.main, "cmd-w");
     cx.run_until_parked();
-    assert_eq!(
-        notices(cx),
-        before + 1,
-        "Cmd+W in the main window did not reach it"
-    );
+    assert!(unsaved::is_asked_about(cx), "Cmd+W did not reach it");
     assert!(app.vault_is_open(cx));
+    unsaved::keep(cx, app.main);
 
-    // Typing asks again before the next close.
-    cx.simulate_input(app.main, "s");
-    cx.run_until_parked();
     cx.simulate_keystrokes(app.main, "cmd-q");
     cx.run_until_parked();
     assert_eq!(
@@ -2089,11 +2105,7 @@ fn close_window_and_quit_reach_the_main_window_from_inside_it(cx: &mut TestAppCo
         [app.main],
         "Cmd+Q in the main window did not store its geometry"
     );
-    assert_eq!(
-        notices(cx),
-        before + 2,
-        "Cmd+Q in the main window did not reach it"
-    );
+    assert!(unsaved::is_asked_about(cx), "Cmd+Q did not reach it");
 }
 
 /// Cmd+M pressed in the main window reaches the main window, which goes to the
@@ -2416,11 +2428,6 @@ fn return_promises_only_what_the_entry_has(cx: &mut TestAppContext) {
             entry("Nordhafen VPN").user("nweiss"),
         ],
     );
-    // The test vault opens without a list in the main window; this fills it.
-    app.state.update(cx, |state, cx| {
-        state.select_library(LibrarySelection::Favorites, cx);
-        state.select_library(LibrarySelection::AllItems, cx);
-    });
     let copy = (
         CommandId::ENTRY_COPY_PASSWORD,
         tr!("quick.footer.copy_password"),
@@ -2479,12 +2486,7 @@ fn return_promises_only_what_the_entry_has(cx: &mut TestAppContext) {
             }
         }
         if command == CommandId::ENTRY_SHOW_IN_APP {
-            let shown = app.state.read_with(cx, |state, _| {
-                state
-                    .vault_browser()
-                    .and_then(|browser| browser.selected_entry_id)
-            });
-            assert_eq!(shown, Some(app.id(cx, title)), "{title} in the main window");
+            assert_eq!(app.main_shows(cx).as_deref(), Some(title), "main window");
         }
         vm.update(cx, |vm, _| vm.forget());
         cx.run_until_parked();
@@ -2784,12 +2786,6 @@ fn what_the_panel_says_stays_in_its_bar(cx: &mut TestAppContext) {
     entries.push(entry("Locker").user("nobody"));
     entries.push(entry("Script portal").url("javascript:alert(1)"));
     let app = open_app(cx, &entries);
-    let notices = |cx: &mut TestAppContext, window: AnyWindowHandle| {
-        window
-            .update(cx, |_, window, cx| window.notifications(cx).len())
-            .expect("the window")
-    };
-    let in_main = notices(cx, app.main);
     let panel = app.open_panel(cx);
     let vm = app.vm(cx);
     for (query, keystrokes, said, failed) in [
@@ -2843,12 +2839,7 @@ fn what_the_panel_says_stays_in_its_bar(cx: &mut TestAppContext) {
             failed.map(|error| BarNotice::Failed(error.text())),
             "{step}: the bar says what failed"
         );
-        assert_eq!(notices(cx, panel), 0, "{step}: a notification in the panel");
-        assert_eq!(
-            notices(cx, app.main),
-            in_main,
-            "{step}: a notification in the main window"
-        );
+        assert_eq!(window_says(cx), [None, None], "{step}: the main window");
 
         // The rows and the group, drawn with that sentence in the bar.
         let model = vm.read_with(cx, |vm, _| vm.clone());
@@ -2880,11 +2871,8 @@ fn what_the_panel_says_stays_in_its_bar(cx: &mut TestAppContext) {
     type_into(cx, panel, "nhq");
     keys(cx, panel, "enter");
     assert!(!panel_is_open(cx));
-    assert_eq!(
-        notices(cx, app.main),
-        in_main,
-        "signing in from the panel: a notification in the main window"
-    );
+    let says = window_says(cx);
+    assert_eq!(says, [None, None], "signing in from the panel");
 }
 
 /// No notification and no live region in the panel's code either, so a
@@ -3542,20 +3530,12 @@ fn the_hint_stays_dismissed_when_the_settings_write_fails(cx: &mut TestAppContex
     let dir = crate::sync::config::app_support_dir().unwrap();
     assert!(dir.starts_with(std::env::var_os("HOME").unwrap()));
     std::fs::create_dir_all(dir.join("settings.json.tmp")).unwrap();
-    let notices = |cx: &mut TestAppContext| {
-        app.main
-            .update(cx, |_, window, cx| window.notifications(cx).len())
-            .unwrap()
+    let slip = |cx: &mut TestAppContext| {
+        let [_, slip] = window_says(cx);
+        slip
     };
-    let before = notices(cx);
-    let handle = open_with_overflow_hint(cx, app.state);
-    assert_eq!(notices(cx), before, "the implicit save should stay quiet");
-    assert_eq!(
-        handle
-            .update(cx, |_, window, cx| window.notifications(cx).len())
-            .unwrap(),
-        0
-    );
+    open_with_overflow_hint(cx, app.state);
+    assert_eq!(slip(cx), None, "the implicit save should stay quiet");
     assert!(shown(cx));
     assert!(!crate::app::settings::load().notch_hint_shown);
     quick_key(cx);
@@ -3573,7 +3553,7 @@ fn the_hint_stays_dismissed_when_the_settings_write_fails(cx: &mut TestAppContex
         });
     });
     cx.run_until_parked();
-    assert_eq!(notices(cx), before + 1);
+    assert_eq!(slip(cx), Some(tr!("notice.settings_not_saved")));
     assert!(shown(cx));
 }
 

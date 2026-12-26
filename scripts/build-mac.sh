@@ -344,7 +344,7 @@ if [ -f "${ICON_OUT}/AppIcon.icns" ]; then
     cp "${ICON_OUT}/AppIcon.icns" "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
 fi
 rm -rf "${ICON_OUT}"
-# The OFL (JetBrains Mono) and the ISC license (Lucide icons) require their
+# The OFL (Atkinson Hyperlegible Mono) and the ISC license (Lucide icons) require their
 # texts to travel with every copy, and so do the GPL and the licenses of the Rust
 # libraries. Copied before signing, so the seal covers them.
 mkdir -p "${APP_BUNDLE}/Contents/Resources/Licenses"

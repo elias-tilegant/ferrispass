@@ -65,8 +65,8 @@ pub fn init(choice: ThemeChoice, text_size: TextSize, cx: &mut App) {
     apply(cx, Appearance::current(choice, text_size));
 }
 
-/// Puts `appearance` into effect: the Kit theme, the tokens behind `cx.ds()`,
-/// the colors the old screens read, and reduce motion.
+/// Puts `appearance` into effect: the Kit theme, the tokens behind `cx.ds()`
+/// and reduce motion.
 pub fn apply(cx: &mut App, appearance: Appearance) {
     apply_in(appearance, None, cx);
 }
@@ -96,9 +96,6 @@ fn apply_in(appearance: Appearance, window: Option<&mut Window>, cx: &mut App) {
         cx,
     );
     cx.set_global(DsTokens::new(mode, appearance.text_size));
-    // The old screens read their colors without a context, through this.
-    #[allow(deprecated)]
-    crate::ui::palette::set_mode(mode);
     // gpui-base reads the system setting once at startup and never again, so
     // it is set here on every change.
     cx.set_reduce_motion(appearance.prefs.reduce_motion);
@@ -119,7 +116,6 @@ fn window_appearance(choice: ThemeChoice) -> Option<WindowAppearance> {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::path::Path;
-    use std::sync::{Mutex, MutexGuard};
 
     use gpui::{IntoElement as _, TestAppContext};
     use gpui_component::Theme;
@@ -127,22 +123,10 @@ pub(crate) mod tests {
     use super::components::probe;
     use super::*;
 
-    /// `apply` also sets the mode of the old screens' colors, which is one
-    /// flag for the whole process. Tests that call `apply` or read those
-    /// colors hold this, so they don't switch the flag under each other.
-    pub(crate) fn lock_mode() -> MutexGuard<'static, ()> {
-        static MODE_LOCK: Mutex<()> = Mutex::new(());
-        MODE_LOCK
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
     /// `ds::apply` sets the Kit theme, `cx.ds()` and reduce motion for each
-    /// combination it can be given. That it also switches the colors of the
-    /// old screens is checked next to them, in `ui::palette_tests`.
+    /// combination it can be given.
     #[gpui::test]
     fn apply_sets_every_piece(cx: &mut TestAppContext) {
-        let _lock = lock_mode();
         cx.update(|cx| {
             gpui_component::init(cx);
             assert_eq!(cx.ds().mode, Mode::Light, "light before the first apply");
@@ -214,7 +198,6 @@ pub(crate) mod tests {
     /// from the setting alone: every theme choice takes it along.
     #[gpui::test]
     fn large_text_sets_fifteen_points_in_the_kit_theme_and_the_tokens(cx: &mut TestAppContext) {
-        let _lock = lock_mode();
         assert_eq!(text_size_points(TextSize::Standard), 13.0);
         assert_eq!(text_size_points(TextSize::Large), 15.0);
         cx.update(|cx| {
@@ -236,7 +219,6 @@ pub(crate) mod tests {
     /// rems follows. Back and forth, without opening the window again.
     #[gpui::test]
     fn switching_the_text_size_applies_without_a_restart(cx: &mut TestAppContext) {
-        let _lock = lock_mode();
         let cx = probe::window(cx, |_, _| gpui::div().into_any_element());
         for (size, points) in [
             (TextSize::Large, 15.0),
@@ -274,16 +256,14 @@ pub(crate) mod tests {
     }
 
     /// The text size is a number in the tokens and the setting only. No
-    /// component and no window of the new screens sets 13 or 15 pixels: a
-    /// fixed size would stay put when the text size changes. Comments and
-    /// inline test modules do not count; the old screens are left out.
+    /// component and no window sets 13 or 15 pixels: a fixed size would stay
+    /// put when the text size changes. Comments and inline test modules do not
+    /// count.
     #[test]
     fn no_fixed_text_size_outside_tokens() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let mut files = Vec::new();
-        for dir in ["src/ui/ds", "src/ui/windows"] {
-            probe::rust_files(&root.join(dir), &mut files);
-        }
+        probe::rust_files(&root.join("src/ui"), &mut files);
         files.sort();
         assert!(files.len() > 10, "the scan found {} files", files.len());
         let found: Vec<String> = files

@@ -6,7 +6,6 @@ use crate::app::registry::CommandId;
 use crate::app::services::first_start;
 use crate::app::start::flow::Step;
 use crate::ui::vm::main::Zone;
-use crate::ui::windows::panel::tests::{entry, open_app};
 
 /// Which page of the window for one more vault is there.
 pub(super) fn page_for_a_vault(cx: &mut TestAppContext) -> Option<Step> {
@@ -46,20 +45,6 @@ fn the_plus_over_the_vaults_has_three_ways(cx: &mut TestAppContext) {
     assert_eq!(page_for_a_vault(cx), Some(Step::Join));
     assert_eq!(cx.update(|cx| cx.windows().len()), 2, "the same window");
     assert_eq!(app.overlay(cx), Overlay::None, "not the old screen");
-}
-
-/// The old window has no way to a new vault, and its own to a shared one.
-#[gpui::test]
-fn the_old_window_offers_what_it_can_do(cx: &mut TestAppContext) {
-    let app = open_app(cx, &[entry("Bank")]);
-    let mut window = VisualTestContext::from_window(app.main, cx);
-    window.simulate_keystrokes("cmd-o");
-    let at = |window: &mut VisualTestContext, way| window.debug_bounds(way).is_some();
-    assert!(at(&mut window, "vault-switcher-file"));
-    assert!(at(&mut window, "vault-switcher-sharepoint"));
-    assert!(!at(&mut window, "vault-switcher-new"));
-    window.simulate_keystrokes("enter");
-    assert!(cx.did_prompt_for_paths(), "the first way there is");
 }
 
 /// The plus is a stop for Tab. Its menu opens with the first way marked then,

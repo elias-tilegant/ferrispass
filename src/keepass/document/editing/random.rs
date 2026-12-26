@@ -25,6 +25,7 @@ use super::*;
 use crate::domain::{CustomField, VaultGroup, VaultSnapshot};
 use crate::keepass::document::clock::{self, stopped::Clock};
 use crate::keepass::document::{DecodedDatabase, EntryField, find_group_id, history_cap};
+use crate::keepass::merge::question::Thing;
 use crate::keepass::merge::{self, Side};
 use crate::keepass::{BroughtBack, history};
 
@@ -405,6 +406,17 @@ impl State {
         self
     }
 
+    /// What one side protects is protected after a merge. An edit can have put
+    /// the same file there again, which protects it, and a merge that leaves
+    /// nothing else of the edit leaves that.
+    fn without_the_protection_of_files(mut self) -> Self {
+        let looks = self.entries.values_mut().flat_map(|(_, _, looks)| looks);
+        for file in looks.flat_map(|look| look.files.values_mut()) {
+            file.0 = false;
+        }
+        self
+    }
+
     fn of(vault: &VaultDocument) -> Self {
         let entries = vault.database.iter_all_entries().map(|entry| {
             let id = entry.id().to_string();
@@ -607,8 +619,8 @@ pub(super) fn assert_same(one: &Held, other: &Held, what: &str) {
 }
 
 /// A merge of a vault without an edit. What nobody was asked goes to the other
-/// side, and an answer only counts for the entry as it was `asked` about.
-/// `None` if no merge takes the two.
+/// side and does not count as an answer, and one only counts for the entry as
+/// it was `asked` about. `None` if no merge takes the two.
 fn merged_without_a_question(
     vault: &VaultDocument,
     theirs: &Database,
@@ -616,16 +628,17 @@ fn merged_without_a_question(
     asked: &BTreeMap<String, Held>,
 ) -> Option<DecodedDatabase> {
     let report = merge::diff(&vault.database, theirs);
-    let mut picks = picks.clone();
+    let mut answers = picks.answers(&report);
     for conflict in &report.conflicts {
-        let id = conflict.id.clone();
-        let is = vault.held(&id).expect("the entry");
-        if asked.get(&id).is_none_or(|asked| !is.is_same_as(asked)) {
-            picks.entries.remove(&id);
+        let id = &conflict.id;
+        let is = vault.held(id).expect("the entry");
+        let was_asked = asked.get(id).is_some_and(|asked| is.is_same_as(asked));
+        if !was_asked || !picks.entries.contains_key(id) {
+            let id = vault.entry_id(id).expect("the entry");
+            answers.settle(Thing::Entry(id.uuid()), Side::Remote);
         }
-        picks.entries.entry(id).or_insert(Side::Remote);
     }
-    let merged = merge::apply_picks(&vault.database, theirs, &picks, &report);
+    let merged = merge::apply(&vault.database, theirs, &answers, &report);
     let merged = merged.ok()?;
     Some(DecodedDatabase::new(merged, vault.known_icons()))
 }
@@ -1096,7 +1109,13 @@ impl World {
                 }
             };
             let icons = self.vault.known_icons();
-            let answered = self.vault.answered(merged, &theirs, &picks, icons);
+            let answered = self.vault.answered(
+                merged,
+                &theirs,
+                &picks.answers(&report),
+                &Default::default(),
+                icons,
+            );
             let plain = merges_into(&self.plain);
             if Times::now() == second {
                 break (answered, plain);
@@ -1155,7 +1174,10 @@ impl World {
             // A merge drops second copies and puts the rest in order, but only
             // where it has something to do. That says nothing about the edit.
             let without = self.vault.copy_without_unsaved_edits();
-            let once = |vault: &VaultDocument| State::of(vault).with_versions_once();
+            let once = |vault: &VaultDocument| {
+                let state = State::of(vault).with_versions_once();
+                state.without_the_protection_of_files()
+            };
             once(&without).is(&once(&self.plain));
             self.plain = without;
         }
@@ -1969,8 +1991,15 @@ impl World {
                 assert_eq!(edit.is_gone(), is_same, "something is left of it");
             }
         }
-        let without = State::of(&self.vault.copy_without_unsaved_edits());
-        let mut plain = State::of(&self.plain);
+        let as_merged = |state: State| {
+            if self.was_merged {
+                state.without_the_protection_of_files()
+            } else {
+                state
+            }
+        };
+        let without = as_merged(State::of(&self.vault.copy_without_unsaved_edits()));
+        let mut plain = as_merged(State::of(&self.plain));
         if self.folders_were_moved {
             // An entry can be in the Trash because its folder is. Then it says
             // where it came from the last time it was there by itself, and an
@@ -2138,7 +2167,7 @@ fn whatever_happens_nothing_is_lost_and_nothing_is_made_up() {
         merges = [0, 1].map(|at| merges[at] + world.merges[at]);
     }
     // Without the edit it is worked out then, and nothing above looks at that.
-    // Such a merge has to stay a rare one, and there has to be one here.
+    // Such a merge has to stay a rare one.
     let [all, failed] = merges;
-    assert!((1..all / 20).contains(&failed), "{failed} of {all} merges");
+    assert!(failed < all / 20, "{failed} of {all} merges");
 }

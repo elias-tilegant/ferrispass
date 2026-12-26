@@ -9,6 +9,7 @@ use crate::domain::{VaultGroup, VaultSnapshot};
 use crate::keepass::VaultDocument;
 use crate::platform::secure_input::OsStatus;
 use crate::platform::secure_input::fake::{Fake, FakeApi};
+use crate::ui::vm::lock::Stage;
 use gpui::{TestAppContext, VisualTestContext, WindowHandle};
 use gpui_component::Root;
 use std::cell::RefCell;
@@ -114,14 +115,6 @@ fn shell_holds(cx: &mut TestAppContext, harness: &Harness) -> bool {
     harness
         .shell
         .read_with(cx, |shell, _| shell.secure_input.is_some())
-}
-
-/// Notifications on the window. Their text cannot be read back from a
-/// headless window, but their number can.
-fn notices(cx: &mut TestAppContext, harness: &Harness) -> usize {
-    AnyWindowHandle::from(harness.window)
-        .update(cx, |_, window, cx| window.notifications(cx).len())
-        .unwrap()
 }
 
 #[gpui::test]
@@ -266,16 +259,20 @@ fn unlock_leaves_nothing_held(cx: &mut TestAppContext) {
 #[gpui::test]
 fn failed_hold_is_reported_not_swallowed(cx: &mut TestAppContext) {
     let harness = unlock_screen(cx, FakeApi::refusing(HoldError::Os(OsStatus(-50))));
-    let before = notices(cx, &harness);
-
     focus_password(cx, &harness);
     assert!(!shell_holds(cx, &harness));
     assert!(!harness.fake.held());
-    assert_eq!(
-        notices(cx, &harness),
-        before + 1,
-        "a refused hold has to be shown to the user"
-    );
+    let shell = harness.shell.clone();
+    let is_said = AnyWindowHandle::from(harness.window)
+        .update(cx, |_, window, cx| {
+            let screen = shell.read(cx).lock_screen(window, cx);
+            let Some(Stage::Ask(ask)) = screen.map(|screen| screen.stage) else {
+                panic!("the lock screen waits");
+            };
+            ask.password.is_some_and(|field| field.others_can_read)
+        })
+        .unwrap();
+    assert!(is_said, "a refused hold has to be shown to the user");
     assert!(
         harness
             .fake
@@ -296,8 +293,6 @@ fn unsupported_hold_is_logged_once_and_never_shown(cx: &mut TestAppContext) {
         harness.fake.notes(),
         ["secure event input is not available on this platform"]
     );
-    let before = notices(cx, &harness);
-
     focus_password(cx, &harness);
     focus_keyfile(cx, &harness);
     focus_password(cx, &harness);
@@ -306,11 +301,10 @@ fn unsupported_hold_is_logged_once_and_never_shown(cx: &mut TestAppContext) {
 
     assert!(!shell_holds(cx, &harness));
     assert!(!harness.fake.held());
-    assert_eq!(
-        notices(cx, &harness),
-        before,
-        "there is nothing to tell the user at every focus"
-    );
+    let says = harness.shell.read_with(cx, |shell, _| {
+        shell.visit.shield_refused || shell.answer_on_the_lock_screen().is_some()
+    });
+    assert!(!says, "there is nothing to tell the user at every focus");
     assert_eq!(
         harness.fake.notes().len(),
         1,

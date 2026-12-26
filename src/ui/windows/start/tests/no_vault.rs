@@ -12,16 +12,16 @@ use crate::app::{Held, Overlay};
 
 const NAMES: [&str; 3] = ["Haushalt", "Verein", "Reisen"];
 
-struct Main {
-    state: Entity<AppState>,
-    window: AnyWindowHandle,
+pub(super) struct Main {
+    pub state: Entity<AppState>,
+    pub window: AnyWindowHandle,
     /// Every vault the window has asked for, in order.
     asked: Rc<RefCell<Vec<PathBuf>>>,
 }
 
 /// The main window on the lock screen of the first of these vaults, as after a
 /// launch.
-fn main_window(cx: &mut TestAppContext, names: &[&str]) -> Main {
+pub(super) fn main_window(cx: &mut TestAppContext, names: &[&str]) -> Main {
     let state = with_all_windows(cx);
     fs::create_dir_all(file(names[0]).parent().unwrap()).unwrap();
     state.update(cx, |state, cx| {
@@ -60,7 +60,7 @@ impl Main {
         cx.run_until_parked();
     }
 
-    fn unlock(&self, cx: &mut TestAppContext, name: &str) {
+    pub fn unlock(&self, cx: &mut TestAppContext, name: &str) {
         self.state.update(cx, |state, cx| {
             state.request_password(file(name), cx);
             state.open_for_test(file(name), empty_vault());
@@ -84,7 +84,7 @@ impl Main {
     }
 
     /// Whose lock screen it is.
-    fn asks_for(&self, cx: &TestAppContext) -> Option<PathBuf> {
+    pub fn asks_for(&self, cx: &TestAppContext) -> Option<PathBuf> {
         self.state
             .read_with(cx, |state, _| state.pending_unlock_path())
     }
@@ -279,8 +279,8 @@ fn the_window_for_one_more_vault_becomes_the_first_start(cx: &mut TestAppContext
     }
 }
 
-/// The old window has a page that says so. This one has the lock screen of a
-/// vault that opens.
+/// No page of its own says so. What is there is the lock screen of a vault
+/// that opens.
 #[gpui::test]
 fn one_that_cannot_be_chosen_leads_back_to_the_list(cx: &mut TestAppContext) {
     let main = main_window(cx, &["Gemeint", "Daneben"]);

@@ -2,7 +2,7 @@ use gpui::{
     Action as _, AnyWindowHandle, App, Global, KeyBinding, Menu, MenuItem, OsAction, SharedString,
     Unbind, Window, actions,
 };
-use gpui_component::{WindowExt as _, input};
+use gpui_component::input;
 
 use super::services::lock::{self, LockReason};
 use super::services::settings::SettingsStore;
@@ -39,9 +39,9 @@ pub const SETTINGS_CONTEXT: &str = "Settings";
 /// that the other windows have, and Return and Escape of its own.
 pub const START_CONTEXT: &str = "FirstStart";
 
-/// The key context of the main window in its new shape, while a vault shows
-/// in it and nothing covers it. The window's root has it beside
-/// [`APP_CONTEXT`], so its keys work wherever the focus is.
+/// The key context of the main window while a vault shows in it and nothing
+/// covers it. The window's root has it beside [`APP_CONTEXT`], so its keys work
+/// wherever the focus is.
 pub const MAIN_CONTEXT: &str = "MainWindow";
 
 /// Its search field. A single-line Kit input binds Home, End and Cmd+C
@@ -62,7 +62,6 @@ actions!(
     [
         OpenVault,
         OpenVaultSwitcher,
-        OpenAddVault,
         AddSharePointVault,
         SubmitPassword,
         /// Triggered by the "Unlock with Touch ID" button on the Unlock
@@ -100,14 +99,8 @@ actions!(
         /// Copy the one-time code of the selected entry, or the next one
         /// when this one is about to end.
         CopyCode,
-        OpenConnect,
-        /// Re-authenticate an *existing* synced vault whose refresh token
-        /// expired. Unlike `OpenConnect` (which runs the full provider →
-        /// device-code → file-picker flow and writes a brand-new local
-        /// copy), this reuses the active vault's on-disk `SyncConfig` and
-        /// only swaps in a fresh access/refresh token - no new file, no
-        /// duplicate binding. Dispatched by the "Reconnect" button on the
-        /// Sync settings card and the sidebar's expired-sign-in affordance.
+        /// Sign in again for the synced vault on the screen, whose sign-in has
+        /// expired. It keeps its file and its settings.
         OpenReconnect,
         OpenSettings,
         OpenSyncSettings,
@@ -119,7 +112,6 @@ actions!(
         /// app menu for as long as it is not there.
         InstallTerminalCommand,
         SyncNow,
-        DownloadFavicons,
         NewEntry,
         /// Start a new entry with a password from the generator in it. From
         /// the quick access panel, which has no generator of its own.
@@ -267,16 +259,6 @@ pub(crate) fn real_main_window(cx: &App) -> Option<AnyWindowHandle> {
     main_window(cx).filter(|main| start::handle(cx) != Some(*main))
 }
 
-/// Whether anybody can see the main window. Closing it only hides it, and a
-/// vault can be unlocked from the quick access panel then. Not from inside an
-/// update of the main window, where the answer is no.
-pub(crate) fn main_window_is_visible(cx: &mut App) -> bool {
-    real_main_window(cx).is_some_and(|main| {
-        main.update(cx, |_root, window, _cx| window.is_visible())
-            .unwrap_or(false)
-    })
-}
-
 /// Runs a command of the main window there. It may have waited for a save, and
 /// another window or another app can be in front by now.
 pub(crate) fn run_in_the_main_window(action: &impl gpui::Action, cx: &mut App) {
@@ -308,12 +290,8 @@ pub(crate) fn notify_main_window(
 /// Once whoever is at work with the main window's shell is done: it is the one
 /// that knows where its window says something.
 fn tell(window: &mut Window, message: SharedString, cx: &mut App) {
-    window.defer(cx, move |window, cx| {
-        let words = message.clone();
-        let told = super::with_shared_shell(cx, |shell, cx| shell.tell(words, window, cx));
-        if told.is_none() {
-            window.push_notification(message, cx);
-        }
+    window.defer(cx, move |_, cx| {
+        super::with_shared_shell(cx, |shell, cx| shell.tell(message, cx));
     });
 }
 
@@ -345,36 +323,6 @@ fn say_what_holds_it_back(
             }
         });
     });
-}
-
-/// Open the "New group" modal targeting the database root. Dispatched by
-/// the `+` button next to the "Groups" section heading.
-#[derive(Clone, PartialEq, Default, Debug, gpui::Action)]
-#[action(namespace = ferrispass, no_json)]
-pub struct NewGroup;
-
-/// Open the "New subgroup" modal targeting a specific parent group.
-/// Dispatched from the right-click context menu on a group row.
-#[derive(Clone, PartialEq, Default, Debug, gpui::Action)]
-#[action(namespace = ferrispass, no_json)]
-pub struct NewSubgroup {
-    pub parent_group_id: String,
-}
-
-/// Open the "Rename group" modal for a specific group. Suffixed with `Op`
-/// to keep the action name out of the way of `Overlay::RenameGroup`.
-#[derive(Clone, PartialEq, Default, Debug, gpui::Action)]
-#[action(namespace = ferrispass, no_json)]
-pub struct RenameGroupOp {
-    pub group_id: String,
-}
-
-/// Soft-delete a group: move the subtree to the Recycle Bin. Dispatched
-/// from the group row context menu.
-#[derive(Clone, PartialEq, Default, Debug, gpui::Action)]
-#[action(namespace = ferrispass, no_json)]
-pub struct DeleteGroup {
-    pub group_id: String,
 }
 
 /// What holds quitting back, in words.
@@ -413,27 +361,18 @@ pub(crate) fn quit_waits_for_a_save(cx: &mut App) -> bool {
 /// tells the app once it ends. The entry is lost then, and so are changes
 /// whose save had not replaced the vault's file yet.
 ///
-/// Returns `true` when the caller must stand down. The first attempt arms the
-/// discard banner in the editor and refuses; repeating the gesture goes
-/// through, the same two-step Escape has always used.
-///
-/// The editor of the new main window asks in its own bar. It does `then` once
-/// it has an answer, so nobody has to repeat anything.
+/// Returns `true` when the caller must stand down. The editor asks in its own
+/// bar and does `then` once it has an answer, so nobody has to repeat anything.
 fn block_lifecycle_action_over_dirty_editor(
     window: Option<&mut Window>,
     then: impl FnOnce(&mut App) + 'static,
     cx: &mut App,
 ) -> bool {
-    let asks = super::with_shared_shell(cx, |shell, cx| shell.unsaved_entry_holds_back(then, cx));
-    if asks == Some(true) {
-        say_what_holds_it_back(window, None, cx);
-        return true;
-    }
-    if super::with_shared_shell(cx, |shell, cx| shell.entry_draft_blocks_close(cx)) != Some(true) {
+    let asks = super::with_shared_shell(cx, |shell, cx| shell.draft_keeps_the_vault(then, cx));
+    if asks != Some(true) {
         return false;
     }
-    let message = "This entry has unsaved changes. Save it, or repeat this to discard it.";
-    say_what_holds_it_back(window, Some(message.into()), cx);
+    say_what_holds_it_back(window, None, cx);
     true
 }
 
@@ -613,8 +552,9 @@ fn in_the_key_window(cx: &mut App, f: impl Fn(&mut Window, &mut App)) -> bool {
 
 /// Cmd+M: minimize the main window or the first start while it is the key
 /// window. With the quick access panel in front it does nothing; the panel is
-/// not minimized either. No password and no word of one is on the picture that
-/// the Dock shows.
+/// not minimized either. "About" stays where it is too: its yellow button is
+/// gray, because it is a small window that is read and closed. No password and
+/// no word of one is on the picture that the Dock shows.
 pub(crate) fn minimize_main_window(cx: &mut App) {
     if connect::minimize_in_front(cx) || crate::ui::windows::settings::minimize_in_front(cx) {
         return;
@@ -663,10 +603,8 @@ pub fn init(cx: &mut App) {
     });
 
     cx.bind_keys([
-        // ⌘O opens the vault switcher (recents + filter + Browse…). The
-        // raw file-dialog action `OpenVault` is still wired so the
-        // switcher's "Browse other vault…" row, the Welcome screen, and
-        // the Unlock screen's fallback can dispatch it directly.
+        // ⌘O opens the vault switcher. `OpenVault` goes straight to the file
+        // dialog, for the menus.
         KeyBinding::new("cmd-o", OpenVaultSwitcher, Some(APP_CONTEXT)),
         KeyBinding::new("enter", SubmitPassword, Some(APP_CONTEXT)),
         KeyBinding::new("escape", CancelUnlock, Some(APP_CONTEXT)),
@@ -708,18 +646,14 @@ pub fn init(cx: &mut App) {
     ]);
     bind_panel_keys(cx);
     bind_switcher_keys(cx);
-    if crate::ui::windows::main::new_main_window() {
-        bind_main_window_keys(cx);
-        bind_settings_keys(cx);
-        // The main window does it itself. This is for when another one is in
-        // front, or none.
-        cx.on_action(|_: &OpenWhatsNew, cx: &mut App| {
-            crate::ui::windows::news::show(crate::news::About::Running, cx);
-        });
-        cx.on_action(|_: &OpenAbout, cx: &mut App| {
-            crate::ui::windows::about::open_beside_the_new_window(cx);
-        });
-    }
+    bind_main_window_keys(cx);
+    bind_settings_keys(cx);
+    // The main window does it itself. This is for when another one is in
+    // front, or none.
+    cx.on_action(|_: &OpenWhatsNew, cx: &mut App| {
+        crate::ui::windows::news::show(crate::news::About::Running, cx);
+    });
+    cx.on_action(|_: &OpenAbout, cx: &mut App| crate::ui::windows::about::open(cx));
 
     install_app_menus(cx);
     let command = terminal_command::CommandService::handle(cx);
@@ -806,10 +740,8 @@ fn bind_panel_keys(cx: &mut App) {
     }));
 }
 
-/// The keys of the main window in its new shape. They are bound only while
-/// the switch for it is on, so the keys and the menus of the old window stay
-/// as they are.
-pub fn bind_main_window_keys(cx: &mut App) {
+/// The keys of the main window while a vault shows in it.
+fn bind_main_window_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("up", MainMoveUp, Some(MAIN_CONTEXT)),
         KeyBinding::new("down", MainMoveDown, Some(MAIN_CONTEXT)),
@@ -846,9 +778,8 @@ pub fn bind_main_window_keys(cx: &mut App) {
 
 /// The keys of the settings window, and what opens it from the one of the
 /// first start, which locks as well, or brings it back to the front from
-/// the menu while it is not the main window that has the keyboard. They come
-/// with the main window in its new shape; the old one shows a dialog.
-pub fn bind_settings_keys(cx: &mut App) {
+/// the menu while it is not the main window that has the keyboard.
+fn bind_settings_keys(cx: &mut App) {
     cx.on_action(|_: &OpenSettings, cx: &mut App| crate::ui::windows::settings::open(None, cx));
     cx.bind_keys([
         KeyBinding::new("cmd-,", OpenSettings, Some(SETTINGS_CONTEXT)),
@@ -888,49 +819,41 @@ pub fn menus_follow_the_language(cx: &mut App) {
 fn install_app_menus(cx: &mut App) {
     cx.set_global(MenusIn(current_language()));
     let app_menu = app_menu(cx);
-    // What only the new window can do has no item without it.
-    let new_folder = crate::ui::windows::main::new_main_window()
-        .then(|| MenuItem::action(tr!("menu.edit.new_folder"), MainNewFolder));
     let windows = tr!("menu.window.title");
     let help = tr!("menu.help.title");
     cx.set_menus([
         app_menu,
-        file_menu(crate::ui::windows::main::new_main_window()),
+        file_menu(),
         // The standard editing commands work in every text field through
         // gpui-component's own bindings, but without menu items macOS shows
         // no shortcuts for them and VoiceOver cannot reach them at all.
-        Menu::new(tr!("menu.edit.title")).items(
-            [
-                MenuItem::os_action(tr!("menu.edit.undo"), input::Undo, OsAction::Undo),
-                MenuItem::os_action(tr!("menu.edit.redo"), input::Redo, OsAction::Redo),
-                MenuItem::separator(),
-                MenuItem::os_action(tr!("menu.edit.cut"), input::Cut, OsAction::Cut),
-                MenuItem::os_action(tr!("menu.edit.copy"), input::Copy, OsAction::Copy),
-                MenuItem::os_action(tr!("menu.edit.paste"), input::Paste, OsAction::Paste),
-                MenuItem::os_action(
-                    tr!("menu.edit.select_all"),
-                    input::SelectAll,
-                    OsAction::SelectAll,
-                ),
-                MenuItem::separator(),
-                MenuItem::action(tr!("menu.edit.new_entry"), NewEntry),
-            ]
-            .into_iter()
-            .chain(new_folder)
-            .chain([
-                MenuItem::action(tr!("menu.edit.edit_entry"), EditEntry),
-                MenuItem::action(tr!("menu.edit.duplicate_entry"), DuplicateEntry),
-                MenuItem::action(tr!("menu.edit.move_entry"), MoveEntryToGroup),
-                MenuItem::action(tr!("menu.edit.entry_to_trash"), DeleteEntry),
-                MenuItem::separator(),
-                MenuItem::action(tr!("menu.edit.copy_user"), CopyUsername),
-                MenuItem::action(tr!("menu.edit.copy_password"), CopyPassword),
-                MenuItem::action(tr!("menu.edit.copy_code"), CopyCode),
-                MenuItem::action(tr!("menu.edit.copy_address"), CopyUrl),
-                MenuItem::separator(),
-                MenuItem::action(tr!("menu.edit.type_elsewhere"), PerformAutoTypeForSelected),
-            ]),
-        ),
+        Menu::new(tr!("menu.edit.title")).items([
+            MenuItem::os_action(tr!("menu.edit.undo"), input::Undo, OsAction::Undo),
+            MenuItem::os_action(tr!("menu.edit.redo"), input::Redo, OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action(tr!("menu.edit.cut"), input::Cut, OsAction::Cut),
+            MenuItem::os_action(tr!("menu.edit.copy"), input::Copy, OsAction::Copy),
+            MenuItem::os_action(tr!("menu.edit.paste"), input::Paste, OsAction::Paste),
+            MenuItem::os_action(
+                tr!("menu.edit.select_all"),
+                input::SelectAll,
+                OsAction::SelectAll,
+            ),
+            MenuItem::separator(),
+            MenuItem::action(tr!("menu.edit.new_entry"), NewEntry),
+            MenuItem::action(tr!("menu.edit.new_folder"), MainNewFolder),
+            MenuItem::action(tr!("menu.edit.edit_entry"), EditEntry),
+            MenuItem::action(tr!("menu.edit.duplicate_entry"), DuplicateEntry),
+            MenuItem::action(tr!("menu.edit.move_entry"), MoveEntryToGroup),
+            MenuItem::action(tr!("menu.edit.entry_to_trash"), DeleteEntry),
+            MenuItem::separator(),
+            MenuItem::action(tr!("menu.edit.copy_user"), CopyUsername),
+            MenuItem::action(tr!("menu.edit.copy_password"), CopyPassword),
+            MenuItem::action(tr!("menu.edit.copy_code"), CopyCode),
+            MenuItem::action(tr!("menu.edit.copy_address"), CopyUrl),
+            MenuItem::separator(),
+            MenuItem::action(tr!("menu.edit.type_elsewhere"), PerformAutoTypeForSelected),
+        ]),
         Menu::new(tr!("menu.view.title")).items([
             MenuItem::action(tr!("menu.view.find"), FocusSearch),
             MenuItem::action(tr!("menu.view.light_or_dark"), ToggleTheme),
@@ -949,18 +872,15 @@ fn install_app_menus(cx: &mut App) {
     super::services::dock::put_up(cx);
 }
 
-/// A new vault comes from a window that only the new main window opens. The
-/// old one has no item for it, since that would only say so.
-fn file_menu(in_the_new_window: bool) -> Menu {
-    let new_vault =
-        in_the_new_window.then(|| MenuItem::action(tr!("menu.file.new_vault"), CreateVault));
-    Menu::new(tr!("menu.file.title")).items(new_vault.into_iter().chain([
+fn file_menu() -> Menu {
+    Menu::new(tr!("menu.file.title")).items([
+        MenuItem::action(tr!("menu.file.new_vault"), CreateVault),
         MenuItem::action(tr!("menu.file.switch_vault"), OpenVaultSwitcher),
         MenuItem::separator(),
         MenuItem::action(tr!("menu.file.save_vault"), SaveVault),
         MenuItem::separator(),
         MenuItem::action(tr!("menu.file.close_window"), CloseWindow),
-    ]))
+    ])
 }
 
 /// The menu with the name of the app. The command for Terminal is on it until
@@ -1085,19 +1005,17 @@ mod tests {
         assert!(menus(cx) == english, "and back again");
     }
 
-    /// Only where the item leads somewhere.
     #[gpui::test]
-    fn a_new_vault_is_in_the_menu_of_the_new_window(_cx: &mut TestAppContext) {
-        let first = |in_the_new_window| match file_menu(in_the_new_window).items.remove(0) {
+    fn a_new_vault_is_the_first_item_of_the_file_menu(_cx: &mut TestAppContext) {
+        let first = || match file_menu().items.remove(0) {
             MenuItem::Action { name, action, .. } => {
                 (name.to_string(), action.partial_eq(&CreateVault))
             }
             _ => panic!("an item with a command"),
         };
-        assert_eq!(first(true), ("New Vault…".to_owned(), true));
-        assert!(!first(false).1);
+        assert_eq!(first(), ("New Vault…".to_owned(), true));
         shown_in::with(Language::German, || {
-            assert_eq!(first(true).0, "Neuer Tresor …");
+            assert_eq!(first().0, "Neuer Tresor …");
         });
     }
 

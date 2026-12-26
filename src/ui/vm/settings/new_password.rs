@@ -82,9 +82,8 @@ pub struct Now {
     pub locked: bool,
     /// It is, and changes to it that are not in its file wait there.
     pub unsaved_behind_the_lock: bool,
-    /// The main window asks about the file of the vault, and the change waits
-    /// for the answer.
-    pub asks_elsewhere: bool,
+    /// Something waits on the page "Differences".
+    pub decides: bool,
     pub touch_id: bool,
     pub touch_id_is_outdated: bool,
     /// Without a sensor Touch ID can only be turned off.
@@ -97,10 +96,6 @@ pub struct Now {
 /// copy it says only what is still so.
 pub fn outcome(change: PasswordChange, now: &Now) -> Note {
     let touch_id = match change {
-        // The question may be behind this window.
-        PasswordChange::Running if now.asks_elsewhere => {
-            return Note::of(Tone::Attention, tr!("vault_settings.new_password.asks"));
-        }
         PasswordChange::Running => {
             return Note::plain(tr!("vault_settings.new_password.saving"));
         }
@@ -139,16 +134,21 @@ pub fn outcome(change: PasswordChange, now: &Now) -> Note {
 /// Why the new password is not in the file, and what to do where trying again
 /// is not enough.
 fn failed(trouble: SaveTrouble, now: &Now) -> SharedString {
-    let not_saved = not_saved(trouble, now.locked);
     let unchanged = tr!("vault_settings.new_password.unchanged");
+    let not_saved = not_saved(trouble, now.locked);
+    let again = || tr!("vault_settings.new_password.then_again");
     match (trouble, now.locked) {
-        (SaveTrouble::BothChanged, false) => {
-            let choose = tr!("vault_settings.new_password.choose");
-            say([not_saved.said, unchanged, choose])
+        (SaveTrouble::BothChanged, false) if now.decides => {
+            let decide = tr!("vault_settings.new_password.decide");
+            say([not_saved.said, unchanged, decide, again()])
+        }
+        // The changes come back with the vault, and so does the question.
+        (SaveTrouble::BothChanged, true) if now.unsaved_behind_the_lock => {
+            say([not_saved.said, unchanged, not_saved.next, again()])
         }
         (SaveTrouble::BothChanged, true) => {
-            let choose = tr!("vault_settings.new_password.choose_locked");
-            say([not_saved.said, unchanged, choose])
+            let unlocked = tr!("vault_settings.new_password.choose_locked");
+            say([not_saved.said, unchanged, unlocked])
         }
         // The file has another password, only not this one.
         (SaveTrouble::OtherKey, false) => {
@@ -282,22 +282,11 @@ mod tests {
         );
     }
 
-    /// While the main window asks which version stays, nothing is being saved.
     #[test]
-    fn a_change_that_waits_for_an_answer_says_where() {
-        let running = |asks_elsewhere| {
-            let now = Now {
-                asks_elsewhere,
-                ..Now::default()
-            };
-            outcome(PasswordChange::Running, &now)
-        };
-        let saving = running(false);
+    fn a_change_on_its_way_says_so() {
+        let saving = outcome(PasswordChange::Running, &Now::default());
         assert_eq!(saving.tone, Tone::Plain);
         assert_eq!(saving.text, "Saving the new master password…");
-        let asks = running(true);
-        assert_eq!(asks.tone, Tone::Attention);
-        assert!(asks.text.starts_with("In the main window"), "{asks:?}");
     }
 
     /// Where trying again is not enough, a change that failed says what to do,
@@ -314,15 +303,34 @@ mod tests {
         };
         let both = "Not saved. The same thing was changed here and in the file. \
                     The password has not changed.";
+        // The same try fails until everything there is decided.
+        let on_the_page = |locked, unsaved_behind_the_lock, decides| {
+            let now = Now {
+                locked,
+                unsaved_behind_the_lock,
+                decides,
+                ..Now::default()
+            };
+            let failed = PasswordChange::Failed(SaveTrouble::BothChanged);
+            String::from(outcome(failed, &now).text)
+        };
         assert_eq!(
-            failed(SaveTrouble::BothChanged, false),
+            on_the_page(false, false, true),
             format!(
-                "{both} Bring the vault to the front in the main window and try again. \
-                 FerrisPass may ask there which version stays."
+                "{both} First decide under “Differences” in the main window what stays. \
+                 Then try again."
+            )
+        );
+        assert_eq!(on_the_page(false, false, false), both);
+        assert_eq!(
+            on_the_page(true, true, false),
+            format!(
+                "{both} Unlock the vault and decide under “Differences” what stays. \
+                 Then try again."
             )
         );
         assert_eq!(
-            failed(SaveTrouble::BothChanged, true),
+            on_the_page(true, false, false),
             format!("{both} Try again once the vault is unlocked.")
         );
         let other = "Not saved. The file’s password or key file was changed elsewhere.";

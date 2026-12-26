@@ -44,8 +44,9 @@ impl AppShell {
         }
         let vaults = state.vaults_behind_the_lock();
         let facts = Facts {
-            trouble: state.save_trouble(),
+            trouble: state.save_trouble_to_say(),
             saving: !matches!(state.save_status(), SaveStatus::Failed(_)),
+            is_slow: state.deferred_save_is_stuck(),
             may_discard: state.deferred_discard_is_offered(),
             discards: state.discard_deferred_armed(),
             publishing: state.deferred_save_is_publishing(),
@@ -63,14 +64,10 @@ impl AppShell {
 
     /// Whether a lock waits for a save. Nothing leads away from its screen, and
     /// whoever tries is told what comes first.
-    pub(super) fn the_save_comes_first(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub(super) fn the_save_comes_first(&mut self, cx: &mut Context<Self>) -> bool {
         let waits = self.waiting_lock(cx).is_some();
-        if waits && self.has_the_new_window() {
-            self.answer(tr!("lock.waiting.comes_first"), window, cx);
+        if waits {
+            self.answer(tr!("lock.waiting.comes_first"), cx);
         }
         waits
     }

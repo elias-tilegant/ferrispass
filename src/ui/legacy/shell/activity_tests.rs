@@ -5,11 +5,11 @@
 //! threshold when macOS cannot report it. With it off, the Mac's idle time
 //! plays no part.
 use super::*;
+use crate::app::VaultStatus;
 use crate::app::services::activity;
 use crate::app::services::clipboard::ClipboardService;
 use crate::app::services::lock::{IDLE_CHECK_SECS, idle_check_runs};
 use crate::app::services::settings::change_in_memory;
-use crate::app::{LibrarySelection, VaultStatus};
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::keepass::VaultDocument;
 use crate::platform::system_idle;
@@ -18,8 +18,6 @@ use gpui::{
     VisualTestContext, WindowHandle, point,
 };
 use gpui_component::Root;
-use std::cell::Cell;
-use std::rc::Rc;
 use std::time::SystemTime;
 
 const VAULT: &str = "/tmp/activity-clock.kdbx";
@@ -84,15 +82,16 @@ fn open_vault_with(
         Root::new(view, window, cx)
     });
     cx.run_until_parked();
-    let shell = shell.expect("shell view");
-    // Showing the TOTP entries selects the only one.
-    state.update(cx, |state, cx| {
-        state.select_library(LibrarySelection::TotpEnabled, cx)
-    });
+    // Whoever opens a vault says so.
+    state.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
-    shell.read_with(cx, |shell, _| {
-        assert!(shell.totp_tick.is_some(), "the TOTP tick has to run");
-    });
+    let shell = shell.expect("shell view");
+    // The arrow shows the only entry, whose code counts down.
+    cx.simulate_keystrokes(window.into(), "down");
+    cx.run_until_parked();
+    let view = shell.read_with(cx, |shell, _| shell.main_view_for_test());
+    let shown = view.read_with(cx, |view, _| view.shown_title());
+    assert_eq!(shown.as_deref(), Some("Two factor"));
     assert_eq!(
         cx.update(|cx| idle_check_runs(cx)),
         auto_lock_secs.is_some() || mac_idle_lock_secs.is_some(),
@@ -140,26 +139,18 @@ fn key_press_in_the_window_resets_the_clock(cx: &mut TestAppContext) {
 fn background_tick_does_not_reset_the_clock(cx: &mut TestAppContext) {
     // The auto-lock check runs too, with a threshold far off.
     let harness = open_vault(cx, Some(24 * 60 * 60));
-    let notifications = Rc::new(Cell::new(0));
-    cx.update({
-        let notifications = notifications.clone();
-        |cx| {
-            cx.observe(&harness.state, move |_, _| {
-                notifications.set(notifications.get() + 1);
-            })
-            .detach();
-        }
-    });
+    let view = harness
+        .shell
+        .read_with(cx, |shell, _| shell.main_view_for_test());
+    let drawn = |cx: &TestAppContext| view.read_with(cx, |view, cx| view.drawings_of_the_page(cx));
+    let before = drawn(cx);
     let last_input = SystemTime::now() - TEN_MINUTES;
     activity::reset(last_input);
 
     advance(cx, 30);
 
-    assert!(
-        notifications.get() >= 30,
-        "the TOTP tick ran {} times in 30 seconds",
-        notifications.get()
-    );
+    let ticks = drawn(cx) - before;
+    assert!(ticks >= 30, "the code counted {ticks} times in 30 seconds");
     let now = SystemTime::now();
     assert_eq!(
         activity::idle_for(now),
@@ -211,9 +202,6 @@ fn auto_lock_locks_once_the_clock_passes_the_threshold(cx: &mut TestAppContext) 
     activity::reset(SystemTime::now() - Duration::from_secs(241));
     advance(cx, IDLE_CHECK_SECS);
     assert!(!is_open(cx, &harness), "still open after four idle minutes");
-    harness
-        .shell
-        .read_with(cx, |shell, _| assert!(shell.totp_tick.is_none()));
 }
 
 #[gpui::test]
@@ -287,13 +275,10 @@ fn pointer_over_a_dialog_resets_the_clock(cx: &mut TestAppContext) {
         .unwrap();
     // The dialog blocks the pointer for everything below it, the window's
     // root element included.
-    cx.dispatch_action(harness.window.into(), OpenAbout);
+    harness.state.update(cx, |state, cx| {
+        state.open_overlay(Overlay::VaultSwitcher, cx)
+    });
     cx.run_until_parked();
-    assert!(
-        harness
-            .state
-            .read_with(cx, |state, _| matches!(state.overlay(), Overlay::About))
-    );
     activity::reset(SystemTime::now() - TEN_MINUTES);
 
     move_pointer(cx, &harness);

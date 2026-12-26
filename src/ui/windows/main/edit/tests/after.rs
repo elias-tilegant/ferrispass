@@ -220,7 +220,7 @@ fn no_command_reaches_the_entry_behind_a_dialog(cx: &mut TestAppContext) {
     ];
     let key = app.pick(cx, "Mailbox");
     for edited in [false, true] {
-        for over in [Overlay::Conflict, Overlay::VaultSwitcher] {
+        for over in [Overlay::NotSaved, Overlay::VaultSwitcher] {
             for command in commands {
                 let name = command.name();
                 if edited && !app.is_editing(cx) {
@@ -255,7 +255,7 @@ fn a_request_from_the_panel_is_asked_where_it_shows(cx: &mut TestAppContext) {
     app.open_dialog(cx);
     let asks_for_it = |cx: &mut TestAppContext| {
         app.state.update(cx, |state, cx| {
-            state.select_entry(alarm.as_str().to_string(), cx);
+            state.show_entry(alarm.as_str(), cx);
         });
         cx.run_until_parked();
     };

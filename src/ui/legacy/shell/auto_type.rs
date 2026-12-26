@@ -3,8 +3,8 @@
 use std::sync::{Arc, Weak};
 
 use super::*;
+use crate::ui::shown::line;
 use crate::ui::vm::hud::{Said, Why};
-use crate::ui::widgets::line;
 use crate::ui::windows::hud;
 use crate::{tp, tr};
 
@@ -26,10 +26,8 @@ fn is_typing(cx: &gpui::App) -> bool {
 impl AppShell {
     /// Global-hotkey route. Reads the window in front, finds the one entry
     /// that matches it (`autotype::matcher`), and types the configured
-    /// sequence into it. All preconditions surface as
-    /// a toast notification - silent failure here would have the
-    /// feature looking broken (the user pressed the hotkey, nothing
-    /// happened, no clue why).
+    /// sequence into it. When it types nothing, it says why: without a word
+    /// the shortcut would look broken.
     pub(super) fn on_action_perform_auto_type(
         &mut self,
         _: &PerformAutoType,
@@ -54,6 +52,8 @@ impl AppShell {
             cx.stop_propagation();
         } else {
             hud::close(cx);
+            // Without an entry only a countdown gave this a meaning.
+            cx.notify();
         }
     }
 
@@ -65,11 +65,11 @@ impl AppShell {
     pub(super) fn on_action_perform_auto_type_for_selected(
         &mut self,
         _: &PerformAutoTypeForSelected,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(entry_id) = self.selected_entry_id(cx) else {
-            self.tell(tr!("main.action.select_first"), window, cx);
+        // The view lets the command go on only with an entry in it.
+        let Some(entry_id) = self.main_view.read(cx).entry_to_type() else {
             return;
         };
         // Quick preconditions check before we surface a countdown the
@@ -77,17 +77,17 @@ impl AppShell {
         // are the load-bearing ones; foreground is deferred to the
         // moment the typing happens (it'll have changed by then).
         if !autotype::permissions::is_trusted() {
-            self.tell(tr!("typing.needs_permission"), window, cx);
+            self.tell(tr!("typing.needs_permission"), cx);
             return;
         }
         if !matches!(
             self.state.read(cx).vault_status(),
             crate::app::VaultStatus::Open { .. }
         ) {
-            self.tell(tr!("typing.unlock_first"), window, cx);
+            self.tell(tr!("typing.unlock_first"), cx);
             return;
         }
-        self.tell(starts_in(), window, cx);
+        self.tell(starts_in(), cx);
         self.auto_type_after_countdown(entry_id, cx);
     }
 
@@ -104,10 +104,9 @@ impl AppShell {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(lasts).await;
             let _ = this.update_in(cx, |shell, window, cx| {
-                if hud::is_the_last_countdown(run, cx)
-                    && let Some(view) = &shell.main_view
-                {
-                    view.update(cx, |view, cx| view.says_no_longer(&words, cx));
+                cx.notify();
+                if hud::is_the_last_countdown(run, cx) {
+                    (shell.main_view).update(cx, |view, cx| view.says_no_longer(&words, cx));
                 }
                 // Somebody may have called it off, or typed something else.
                 if hud::is_newest(run, cx) {
@@ -246,11 +245,8 @@ impl AppShell {
         .detach();
     }
 
-    /// Translate an `autotype::Outcome` into a single user-facing
-    /// toast. Centralised so the success and every failure path land
-    /// through the same wording table, which makes copy-edits a
-    /// one-place change and stops the UI from claiming success on a
-    /// typer error.
+    /// Says what became of a run. Every end goes through here and has its
+    /// words in one place, so none can claim a success that was none.
     pub(super) fn notify_auto_type_outcome(
         &mut self,
         run: hud::Run,
@@ -259,18 +255,13 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Whoever watched it type in front of the new window needs no word that
-        // it did.
-        let is_seen = self.has_the_new_window()
-            && window.is_window_active()
-            && matches!(outcome, autotype::Outcome::Typed { .. });
+        // Whoever watched it type in front of this window needs no word that it
+        // did.
+        let is_seen =
+            window.is_window_active() && matches!(outcome, autotype::Outcome::Typed { .. });
         let words = what_became_of(&outcome, foreground).filter(|_| !is_seen);
         if let Some((words, said)) = words.zip(Said::of(&outcome, foreground)) {
             self.tell_in_front(run, words, said, window, cx);
-        }
-        // The old settings say what is wrong with it.
-        if let autotype::Outcome::BadSequence(error) = outcome {
-            self.auto_type_sequence_error = Some(error);
         }
     }
 
@@ -287,7 +278,7 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) {
         if window.is_window_active() {
-            self.tell(words, window, cx);
+            self.tell(words, cx);
         } else {
             hud::say(run, said, cx);
         }
@@ -390,6 +381,7 @@ mod tests {
     use gpui::TestAppContext;
 
     use super::*;
+    use crate::app::services::clipboard::ClipboardService;
     use crate::app::services::hotkeys;
     use crate::app::services::settings::change_in_memory;
     use crate::autotype::hotkey::fake;
@@ -615,12 +607,6 @@ mod tests {
             .update(|cx| crate::app::with_shared_shell(cx, |_, cx| cx.entity()))
             .expect("the main window's shell");
         let main_window = shell.read_with(cx, |shell, _| shell.window_handle);
-        let notices = |cx: &mut TestAppContext| {
-            main_window
-                .update(cx, |_, window, cx| window.notifications(cx).len())
-                .expect("the main window")
-        };
-        let before = notices(cx);
 
         // The countdown for an entry the vault does not hold: a run that
         // went on anyway would find nothing to type.
@@ -647,7 +633,8 @@ mod tests {
         assert_eq!(runs().len(), 2);
         assert_eq!(held_back(), 2, "a run went on while the panel was open");
         assert_eq!(cx.update(|cx| hud::said_for_test(cx)), why);
-        assert_eq!(notices(cx), before, "it is said once");
+        let says = crate::ui::windows::main::tests::window_says(cx);
+        assert_eq!(says, [None, None], "it is said once");
     }
 
     /// Opening quick access stops an Auto-Type run that is still typing,
@@ -713,24 +700,23 @@ mod tests {
         let type_now = |cx: &mut TestAppContext| {
             cx.update(|cx| AppShell::dispatch_global_auto_type(shell.clone(), cx));
             cx.run_until_parked();
-            let notices = app
-                .main
-                .update(cx, |_, window, cx| window.notifications(cx).len())
-                .expect("the main window");
+            let [answer, _] = crate::ui::windows::main::tests::window_says(cx);
             let said = cx.update(|cx| hud::said_for_test(cx));
-            (notices, said.is_some())
+            (answer.is_some(), said.is_some())
         };
         let to_the_front = |cx: &mut TestAppContext| {
             let front = app.main.update(cx, |_, window, _| window.activate_window());
             front.expect("the main window");
             cx.run_until_parked();
         };
-        to_the_front(cx);
-        assert_eq!(type_now(cx), (1, false));
         gpui::VisualTestContext::from_window(app.main, cx).deactivate_window();
-        assert_eq!(type_now(cx), (1, true), "the main window says it as well");
+        assert_eq!(
+            type_now(cx),
+            (false, true),
+            "the main window says it as well"
+        );
         to_the_front(cx);
-        assert_eq!(type_now(cx), (2, false), "the display is still there");
+        assert_eq!(type_now(cx), (true, false), "the display is still there");
     }
 
     /// The button "Cancel" ends a countdown without a word, whatever is open

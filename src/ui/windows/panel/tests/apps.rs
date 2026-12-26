@@ -10,7 +10,6 @@ use std::time::Duration;
 use gpui::{IntoElement as _, ParentElement as _, Styled as _, TestAppContext, VisualTestContext};
 
 use super::*;
-use crate::app::Overlay;
 use crate::app::settings::{TextSize, ThemeChoice};
 use crate::platform::activation::fake as shown;
 use crate::ui::ds::components::fitted_text::tests::drawn_texts;
@@ -571,13 +570,17 @@ fn the_preview_shows_the_user_and_hides_the_secret_and_the_code(cx: &mut TestApp
     );
     let render = function(&view, "fnrender_open(");
     assert!(!render.contains("totp_for_entry"), "{render}");
-    // The scan covers both windows. The main one reads a value where it
-    // copies it, draws it or signs in with it.
-    let main_window = ["copy.rs", "entry.rs", "sign_in.rs"].map(|file| format!("main/{file}"));
+    // The scan covers both windows. The main one reads a password where it
+    // copies it, draws it or signs in with it, and a code only for a copy.
+    let readers: [(&str, &[&str]); 2] = [
+        ("password_for_entry", &["copy.rs", "entry.rs", "sign_in.rs"]),
+        ("totp_for_entry", &["copy.rs"]),
+    ];
     for (file, code) in panel_sources() {
-        for reader in ["password_for_entry", "totp_for_entry"] {
-            let allowed = file.ends_with("panel/view.rs")
-                || main_window.iter().any(|reads| file.ends_with(reads));
+        for (reader, main_window) in readers {
+            let mut main_window = main_window.iter().map(|file| format!("main/{file}"));
+            let allowed =
+                file.ends_with("panel/view.rs") || main_window.any(|reads| file.ends_with(&reads));
             assert!(allowed || !code.contains(reader), "{file} calls {reader}");
         }
     }
@@ -669,25 +672,15 @@ fn the_preview_reads_the_entry_of_the_hit_not_the_main_selection(cx: &mut TestAp
             entry("Bravo").user("panel-user").password("sp-panel-B"),
         ],
     );
-    let alpha = app.id(cx, "Alpha");
     let bravo = app.id(cx, "Bravo");
-    app.state.update(cx, |state, cx| {
-        state.select_library(LibrarySelection::Favorites, cx);
-        state.select_library(LibrarySelection::AllItems, cx);
-        state.select_entry(alpha.clone(), cx);
-    });
+    app.show_in_main(cx, "Alpha");
     let panel = app.open_panel(cx);
     type_into(cx, panel, "bravo");
     let shown = app.vm(cx).read_with(cx, |vm, _| vm.preview());
     assert_eq!(shown.map(|preview| preview.entry_id), Some(bravo));
     click(cx, panel, "fp-preview-password");
     assert_eq!(app.copied(), (1, Some("sp-panel-B".to_string())));
-    let main_selection = app.state.read_with(cx, |state, _| {
-        state
-            .vault_browser()
-            .and_then(|browser| browser.selected_entry_id)
-    });
-    assert_eq!(main_selection, Some(alpha), "the main window's selection");
+    assert_eq!(app.main_shows(cx).as_deref(), Some("Alpha"), "it stays");
 }
 
 /// Each card of the preview copies through the clipboard service with its
@@ -1430,11 +1423,29 @@ fn no_match_names_the_vault_and_offers_unlock_only_with_a_parked_vault(cx: &mut 
 
     keys(cx, panel, "cmd-n");
     assert!(!panel_is_open(cx), "Cmd+N closes the panel");
-    assert_eq!(
-        app.state.read_with(cx, |state, _| state.overlay().clone()),
-        Overlay::AddEntry,
-        "the main window starts a new entry"
-    );
+    assert!(app.is_editing(cx), "the main window starts a new entry");
+}
+
+/// The main window is not always there. It comes with a new entry in it, and
+/// with the generator open if that is what was asked for.
+#[gpui::test]
+fn a_new_entry_brings_the_main_window_with_it(cx: &mut TestAppContext) {
+    let app = open_app(cx, &sample());
+    for key in ["cmd-n", "alt-cmd-g"] {
+        cx.update(|cx| {
+            let main = actions::main_window(cx).expect("the main window");
+            let _ = main.update(cx, |_, window, _| window.remove_window());
+        });
+        cx.run_until_parked();
+        assert!(cx.windows().is_empty(), "{key}");
+        let panel = app.open_panel(cx);
+        keys(cx, panel, key);
+        assert!(!panel_is_open(cx), "{key}");
+        assert_eq!(cx.windows().len(), 1, "{key}");
+        assert!(app.is_editing(cx), "{key}");
+        let has_a_password = unsaved::password(cx).is_some_and(|it| !it.is_empty());
+        assert_eq!(has_a_password, key == "alt-cmd-g", "{key}");
+    }
 }
 
 /// A website that does not open says so in the bar: an alert, in the words
@@ -1836,10 +1847,7 @@ fn the_keys_in_the_action_list_work_in_the_panel(cx: &mut TestAppContext) {
     activate(cx, panel);
     keys(cx, panel, "cmd-,");
     assert!(!panel_is_open(cx), "Cmd+, hands over");
-    assert_eq!(
-        app.state.read_with(cx, |state, _| state.overlay().clone()),
-        Overlay::Settings
-    );
+    assert!(crate::ui::windows::settings::tests::is_open(cx));
 
     let panel = app.open_panel(cx);
     activate(cx, panel);
@@ -1909,8 +1917,5 @@ fn the_locked_panel_answers_only_the_keys_it_has(cx: &mut TestAppContext) {
     }
     keys(cx, panel, "cmd-,");
     assert!(!panel_is_open(cx), "Cmd+, hands over");
-    assert_eq!(
-        app.state.read_with(cx, |state, _| state.overlay().clone()),
-        Overlay::Settings
-    );
+    assert!(crate::ui::windows::settings::tests::is_open(cx));
 }

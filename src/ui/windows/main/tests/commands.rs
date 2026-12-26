@@ -1,11 +1,10 @@
 //! The keys and menu items of the window. A command means the entry that is
-//! shown, wherever the focus is, and never the one the old window's code has
-//! selected.
+//! shown, wherever the focus is.
 
 use super::*;
 use crate::app::actions::{
-    CopyUrl, CopyUsernameFormerKey, DuplicateEntry, MainPrimary, MoveEntryToGroup, NewEntry,
-    PerformAutoTypeForSelected,
+    CopyUrl, CopyUsernameFormerKey, DuplicateEntry, EditEntry, MainPrimary, MoveEntryToGroup,
+    NewEntry, OpenWhatsNew, PerformAutoTypeForSelected,
 };
 use crate::autotype::typer::fake::take_typed;
 use crate::tp;
@@ -98,8 +97,7 @@ const CHANGES: [&str; 5] = [
     TRASH,
 ];
 
-/// What a command of the first step does to NHQ 100, while the old window's
-/// code has the mailbox selected.
+/// What each command does to NHQ 100, the entry that is shown.
 const CASES: [Case; 12] = [
     Case {
         name: "copy the user",
@@ -211,6 +209,28 @@ const CASES: [Case; 12] = [
     },
 ];
 
+/// Whoever takes the user or the password is about to sign in. An address that
+/// is passed on is no use of the entry, and neither is a code.
+#[gpui::test]
+fn only_what_signs_in_counts_as_a_use(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.pick(cx, "NHQ 100");
+    app.dispatch(cx, &CopyUrl);
+    let address = app.copied().expect("the address is copied");
+    assert!(app.used(cx).is_empty(), "after the address");
+    app.keys(cx, "alt-cmd-c");
+    app.wait(cx, Duration::from_secs(6));
+    assert_ne!(app.copied(), Some(address), "the code is copied");
+    assert!(app.used(cx).is_empty(), "after the code");
+    app.keys(cx, "cmd-c");
+    assert_eq!(app.used(cx), ["NHQ 100"]);
+    app.pick(cx, "Mailbox");
+    app.keys(cx, "cmd-shift-c");
+    let mut used = app.used(cx);
+    used.sort();
+    assert_eq!(used, ["Mailbox", "NHQ 100"]);
+}
+
 /// ⇧⌘T that types nothing says why, and then nothing is typed: also not the
 /// entry whose countdown was still running, wherever the press is turned away.
 #[gpui::test]
@@ -218,16 +238,27 @@ fn a_press_that_types_nothing_ends_the_countdown_before_it(cx: &mut TestAppConte
     let app = open(cx, consultant());
     take_typed();
     type GetThere = fn(&App, &mut TestAppContext);
-    let turned_away: [(&str, GetThere); 3] = [
+    let turned_away: [(&str, GetThere); 5] = [
         ("a dialog lies over it", |app, cx| app.open_dialog(cx)),
         ("no entry is shown", |app, cx| {
             app.with(cx, |view, window, cx| view.go_to(Place::Trash, window, cx));
             assert_eq!(app.shown(cx), None);
         }),
+        ("the entry is edited", |app, cx| {
+            app.dispatch(cx, &EditEntry);
+            assert!(app.is_editing(cx));
+        }),
+        ("it is behind the page about a version", |app, cx| {
+            app.dispatch(cx, &OpenWhatsNew);
+            assert!(app.at(cx, "fp-news").is_some());
+        }),
         ("the vault is locked", |app, cx| app.lock(cx)),
     ];
     for (name, get_there) in turned_away {
         for again in [false, true] {
+            if app.is_editing(cx) {
+                app.leave_the_editor(cx);
+            }
             app.close_dialog(cx);
             app.with(cx, |view, window, cx| {
                 view.go_to(Place::AllItems, window, cx)
@@ -248,6 +279,34 @@ fn a_press_that_types_nothing_ends_the_countdown_before_it(cx: &mut TestAppConte
             }
         }
     }
+}
+
+/// The form and the page about a version have the place of the entry. What
+/// nobody sees is not typed, whoever asks for it. The command is not on offer there
+/// either, as the others for an entry are not.
+#[gpui::test]
+fn only_an_entry_on_the_screen_can_be_typed(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.lock_screen_is_gone(cx);
+    app.pick(cx, "NHQ 100");
+    take_typed();
+    let types = |cx: &mut TestAppContext| {
+        let entry = app.view.read_with(cx, |view, _| view.entry_to_type());
+        let is_offered = app.with(cx, |_, window, cx| {
+            window.is_action_available(&PerformAutoTypeForSelected, cx)
+        });
+        app.keys(cx, "cmd-shift-t");
+        app.wait(cx, Duration::from_secs(4));
+        [entry.is_some(), is_offered, !take_typed().is_empty()]
+    };
+    assert_eq!(types(cx), [true; 3]);
+    app.dispatch(cx, &EditEntry);
+    assert!(app.is_editing(cx));
+    assert_eq!(types(cx), [false; 3], "while it is edited");
+    app.leave_the_editor(cx);
+    assert_eq!(types(cx), [true; 3]);
+    app.dispatch(cx, &OpenWhatsNew);
+    assert_eq!(types(cx), [false; 3], "behind the page about a version");
 }
 
 /// "FerrisPass starts typing in 3 seconds" stands where every answer does, and
@@ -311,8 +370,7 @@ fn every_command_means_the_entry_that_is_shown(cx: &mut TestAppContext) {
             }
             // The view follows this, so the entry is picked afterwards.
             app.state.update(cx, |state, cx| {
-                state.select_library(Place::AllItems, cx);
-                state.select_entry(other.as_str(), cx);
+                state.show_entry(other.as_str(), cx);
             });
             cx.update(crate::app::services::clipboard::clear_owned);
             cx.run_until_parked();
@@ -511,6 +569,8 @@ fn the_keys_mean_the_neighbor_of_a_deleted_entry(cx: &mut TestAppContext) {
     assert_eq!(app.shown(cx).as_ref(), Some(&neighbor));
     app.keys(cx, "cmd-shift-c");
     assert_eq!(app.copied().as_deref(), Some("pw-nhp"));
+    // This vault has no file, and the notice about that has moved the button.
+    app.wait(cx, QUESTION_RESTS);
     app.keys(cx, "enter");
     assert!(app.asks(cx), "it asks before production, as always");
     app.keys(cx, "cmd-z");

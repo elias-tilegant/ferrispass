@@ -27,17 +27,18 @@ use crate::platform::secure_input::{self, fake::FakeApi};
 use crate::sync::shared_vault::{Account, Stop};
 use crate::sync::{http, tokens};
 use crate::ui::ds::components::start::BACK;
-use crate::ui::windows::main::new_main_window;
 
 mod another;
 #[cfg(target_os = "macos")]
 mod fetched;
 mod keys;
 mod no_vault;
+mod not_there_yet;
 #[cfg(target_os = "macos")]
 mod on_its_way;
 mod one_more;
 mod outside;
+mod pasted;
 mod room;
 mod secret_keys;
 mod together;
@@ -574,12 +575,12 @@ fn another_file_opens_beside_the_last_pages(cx: &mut TestAppContext) {
     app.on(cx, Step::Ready);
     let other = home().join("Aus dem Finder.kdbx");
     fs::write(&other, b"some vault").unwrap();
-    let can_ask = |cx: &mut TestAppContext| cx.update(actions::main_window_is_visible);
-    assert!(!can_ask(cx), "nothing the main window asks is seen here");
+    let main_window = |cx: &mut TestAppContext| cx.update(|cx| actions::real_main_window(cx));
+    assert!(main_window(cx).is_none(), "the pages are no main window");
     cx.update(|cx| incoming::open(other.clone(), cx));
     cx.run_until_parked();
-    assert!(app.is_there(cx) && can_ask(cx));
-    let main = cx.update(|cx| actions::main_window(cx)).expect("beside it");
+    assert!(app.is_there(cx));
+    let main = main_window(cx).expect("beside it");
     assert_ne!(main, app.window);
     app.keys(cx, "enter enter");
     cx.run_until_parked();
@@ -995,10 +996,4 @@ fn the_last_page_names_the_shortcut_from_the_settings(cx: &mut TestAppContext) {
     assert_eq!(held, ["Control", "Option", "Command"]);
     assert_eq!((key.as_str(), signs.as_str()), ("P", "⌃⌥⌘P"));
     assert!(!worked);
-}
-
-/// The first window is part of the new main window and comes with it.
-#[test]
-fn the_window_waits_for_the_new_main_window() {
-    assert!(!new_main_window());
 }

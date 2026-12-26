@@ -67,6 +67,7 @@ impl AppState {
         self.show_request = None;
         self.discard_deferred_armed = false;
         self.health = health::Health::default();
+        self.decisions.forget();
     }
 
     /// Revoke all user access immediately while retaining only documents that
@@ -77,9 +78,6 @@ impl AppState {
             return;
         }
 
-        // While its vault is still where it was: it may have nothing left to
-        // save then, and doesn't wait behind the lock.
-        self.drop_file_conflict();
         self.forget_what_was_said();
         self.forget_new_passwords();
         self.deferred_lock_since = Some(std::time::Instant::now());
@@ -129,7 +127,6 @@ impl AppState {
         self.merged_files.clear();
         self.sync = None;
         self.sync_status = SyncStatus::Disconnected;
-        self.deferred_conflicts.clear();
         self.sync_history.clear();
         self.connect_operations.advance();
         self.no_copy_begins_any_more();
@@ -165,16 +162,12 @@ impl AppState {
     pub(super) fn lock_vault_now(&mut self) {
         debug_assert!(!self.has_unpersisted_save_work());
         self.forget_what_was_said();
-        // Nothing is waiting for an answer once there is nothing to answer
-        // about: the next unlock starts from whatever the file says then.
-        self.deferred_conflicts.clear();
         #[cfg(test)]
         characterization_tests::WipeWitness::observe(self.wipe_witness.as_ref());
         self.vault = VaultStatus::Empty;
         self.active_vault_session_id = None;
         self.overlay = Overlay::None;
         self.greeting.page_left();
-        self.drop_file_conflict();
         self.merged_files.clear();
         self.save_status = SaveStatus::Idle;
         self.sync = None;
@@ -190,8 +183,8 @@ impl AppState {
         // A run belonging to the vault being locked. Leaving it Running made
         // `start_favicon_download` early-return for the next vault opened.
         self.favicon_status = FaviconDownloadStatus::Idle;
-        // A stale "not a valid KDBX" message would otherwise reappear on the
-        // next Welcome screen. The notices stay: nobody has read them yet.
+        // A stale "not a valid KDBX" message would otherwise come up later.
+        // The notices stay: nobody has read them yet.
         self.vault_selection_error = None;
         self.lock_has_ended();
         self.deferred_lock_since = None;
@@ -203,14 +196,18 @@ impl AppState {
         // a single idle timeout sweeps every decrypted session at once.
         self.parked.clear();
         self.parked_order.clear();
+        self.may_only_read.clear();
+        self.who_gets_to_it.clear();
+        self.gone_once.clear();
+        self.only_folders_moved.clear();
         self.deferred_lock_sessions.clear();
         self.failed_saves.clear();
         self.owed_pushes.clear();
         self.give_up_key_changes();
         self.lock_requested_after_save = false;
         // Touch ID UI bits are session-scoped; drop them so the next
-        // unlock screen starts clean rather than re-showing a stale
-        // "Touch ID cancelled" toast from minutes ago.
+        // unlock screen starts clean and does not say that Touch ID was
+        // cancelled, minutes after it was.
         self.clear_biometric_attempt();
         self.pending_biometric_enrollment = false;
     }
@@ -289,10 +286,13 @@ impl AppState {
         // FerrisPass tries again by itself, and that must not take the way
         // out away again.
         let failed_before = self.only_repeats_run();
-        let stuck = self
-            .deferred_lock_since
-            .is_some_and(|since| since.elapsed() >= DEFERRED_LOCK_STUCK_AFTER);
-        failed_and_settled || failed_before || stuck
+        failed_and_settled || failed_before || self.deferred_save_is_stuck()
+    }
+
+    /// The lock waits longer than any save should take.
+    pub fn deferred_save_is_stuck(&self) -> bool {
+        self.deferred_lock_since
+            .is_some_and(|since| since.elapsed() >= DEFERRED_LOCK_STUCK_AFTER)
     }
 
     /// A writer has crossed the last abortable point and may already have
@@ -374,9 +374,6 @@ impl AppState {
     /// Returns `true` only when the lock completed synchronously.
     #[must_use]
     pub fn lock_vault(&mut self, cx: &mut Context<Self>) -> bool {
-        // First of all: without its question a vault may have nothing left to
-        // save.
-        self.drop_file_conflict();
         if self.has_unpersisted_save_work() {
             self.lock_requested_after_save = true;
             self.quarantine_sessions_for_deferred_lock();

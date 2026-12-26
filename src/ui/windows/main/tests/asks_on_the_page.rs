@@ -290,7 +290,6 @@ fn a_folder_is_asked_about_from_security_too(cx: &mut TestAppContext) {
 /// answers.
 #[gpui::test]
 fn a_question_under_a_long_reason_comes_into_view(cx: &mut TestAppContext) {
-    let _mode = ds::tests::lock_mode();
     let app = open_locked(cx);
     let window = size(px(LEAST_SIZE.0), px(LEAST_SIZE.1));
     app.see(cx).simulate_resize(window);
@@ -320,7 +319,8 @@ fn a_question_under_a_long_reason_comes_into_view(cx: &mut TestAppContext) {
                     state.pretend_the_reason_is(SaveTrouble::OtherKey, cx);
                     cx.notify();
                 });
-                cx.run_until_parked();
+                // It has moved the buttons.
+                app.wait(cx, QUESTION_RESTS);
                 let signed_in = launches().len();
                 match asks {
                     Asks::ToDelete => app.keys(cx, "cmd-backspace"),
@@ -364,7 +364,6 @@ fn a_question_under_a_long_reason_comes_into_view(cx: &mut TestAppContext) {
 /// second line where it has to, over the system and the way out.
 #[gpui::test]
 fn the_question_about_production_ends_where_the_page_does(cx: &mut TestAppContext) {
-    let _mode = ds::tests::lock_mode();
     let app = open(cx, consultant());
     let window = size(px(LEAST_SIZE.0), px(LEAST_SIZE.1));
     app.see(cx).simulate_resize(window);

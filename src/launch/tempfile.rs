@@ -62,8 +62,7 @@ pub struct TempLaunchFile {
 impl TempLaunchFile {
     /// Create a fresh launch file under our managed launch tempdir.
     /// `extension` is appended (no dot), e.g. `"sapc"`. Returns `Err`
-    /// on any I/O failure - the caller surfaces this as a toast and
-    /// aborts the launch.
+    /// on any I/O failure. The caller says so and does not launch.
     pub fn create(extension: &str, contents: &[u8]) -> io::Result<Self> {
         let dir = launch_dir()?;
         Self::create_in(&dir, extension, contents)
@@ -122,8 +121,8 @@ impl Drop for TempLaunchFile {
 
 /// Resolve (and lazily create) the per-user launch tempdir. All launch
 /// payloads land here, and `sweeper::purge_all()` wipes the whole
-/// thing on lock/quit. Idempotent - safe to call from `AppShell::new`
-/// before we know if we'll ever launch anything.
+/// thing on lock/quit. Idempotent - safe to call at the start, before we
+/// know if we'll ever launch anything.
 pub fn launch_dir() -> io::Result<PathBuf> {
     let mut path = launch_base_dir();
     path.push(format!("ferrispass-launch-{}", instance_tag()));

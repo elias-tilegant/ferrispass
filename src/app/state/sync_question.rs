@@ -79,24 +79,12 @@ impl AppState {
         }
     }
 
-    /// The cost to ask about in the old window, which asks once and is quiet
-    /// after "Not now".
-    pub fn remote_kdf_confirmation_for_active(&self) -> Option<KdfCost> {
-        match self.sync_question(&self.current_vault_path()?)? {
-            SyncQuestion::Cost {
-                there,
-                put_off: false,
-                ..
-            } => Some(there),
-            _ => None,
-        }
-    }
-
-    /// The copy in the cloud that the sync of `target` has a question about.
+    /// The copy in the cloud that somebody is asked about: before the sync of
+    /// `target` can open it, or because the two differ.
     pub(super) fn questioned_revision(&self, target: &Path) -> Option<&str> {
         match self.sync_status_for(target)? {
             SyncStatus::Question { revision, .. } => Some(revision),
-            _ => None,
+            _ => self.revision_in_question(target),
         }
     }
 

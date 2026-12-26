@@ -15,7 +15,7 @@ You need a Mac with Apple Silicon and macOS 26 or later, and a Microsoft account
 
 ## Somebody shares a vault with you
 
-Ask that person for two things: the link to the file, and the master password of the vault. The master password is not the one of your Microsoft account.
+Ask that person for two things: the link to the file, and the master password of the vault. The master password is not the one of your Microsoft account. A few vaults need a key file as well. Then ask for that too, and have it sent another way than the link.
 
 **1. Open FerrisPass and choose "Join a shared vault".** If you already have a vault, press ⌘O and choose "Join a shared vault…" there.
 
@@ -31,7 +31,7 @@ Ask that person for two things: the link to the file, and the master password of
 
 <img src="./img/getting-started/found.png" width="345" alt="The page Is this the right one with the name of the vault, its place and the account">
 
-**5. Type the master password of the vault.** That is all. The next time you need only that password, or Touch ID if you turn it on.
+**5. Type the master password of the vault.** If there is a key file, choose it with "Choose key file…". That is all. The next time you need only that password, or Touch ID if you turn it on.
 
 If you have no link, press "I don't have a link" in step 2. After the sign-in FerrisPass lists the vaults your account has access to.
 
@@ -64,13 +64,13 @@ Everybody who shares a vault has the same master password and sees all of it. So
 3. Send them the link. Tell them the master password another way, for example on the phone.
 4. If you have uploaded the file yourself, join it too, with the same link. Then remove the one you had before from the list: "Stop showing this vault" in its settings. Its file stays, but nothing you change in it would reach the others.
 
-When somebody leaves, take away their access to the file and change the master password. They may still have a copy that opens with the old one, so the passwords in it have to be changed as well. "When someone leaves" on the page "Security" lists them, in the order that matters.
+When somebody leaves, take away their access to the file, change the master password and tell the others the new one. They may still have a copy that opens with the old one, so the passwords in it have to be changed as well. "When someone leaves" on the page "Security" lists them, in the order that matters.
 
 ## From then on
 
 - What you save goes to SharePoint or OneDrive right away. If there is no network, it goes there later by itself.
 - FerrisPass looks for the changes of others every 15 minutes, or as often as you choose in the settings of the vault. "Sync now" (⌘R) does it at once.
-- If two people change different things at the same time, both changes are kept. If both have changed the same thing, FerrisPass asks which one counts. The other one stays among the earlier versions of the entry.
+- If two people change different things at the same time, both changes are kept. If both have changed the same password, FerrisPass asks which one counts. It also asks about anything else that only you can decide. Otherwise the newer change counts. Either way, the other one stays among the earlier versions of the entry.
 
 <!-- Differences: once the page "Differences" is in, say here how it asks, with a picture of it. -->
 

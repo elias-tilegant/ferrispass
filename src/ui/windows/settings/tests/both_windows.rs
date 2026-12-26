@@ -1,35 +1,24 @@
-//! The settings beside the main window in its new shape: what a key, a lock
-//! and a password field mean while there are two windows.
-
-use std::cell::Cell;
+//! The settings beside the main window: what a key, a lock and a password
+//! field mean while there are two windows.
 
 use ::keepass::db::fields;
 use gpui::Modifiers;
 
 use super::*;
-use crate::app::{ConnectFlow, Overlay, PasswordChange};
-use crate::keepass::KeePassRepository;
+use crate::app::differences::Answered;
+use crate::app::{OpenVaultId, Overlay, PasswordChange};
 use crate::keepass::merge::Side;
-use crate::sync::config::{self, SyncConfig, SyncProvider};
-use crate::sync::http;
-use crate::ui::AppShell;
+use crate::keepass::{KeePassRepository, SaveTrouble};
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::windows::main::tests::unsaved;
 
 const OF_THE_ENTRY: &str = "SENTINEL-ENTRY";
 
-/// The app with a main window in the new shape and a vault with one entry.
+/// The app with a main window and a vault with one entry.
 fn both(cx: &mut TestAppContext) -> Bench {
     let app = bench(cx);
-    cx.update(actions::bind_main_window_keys);
-    let made = app.main.update(cx, |_, window, cx| {
-        window.activate_window();
-        let shape = |shell: &mut AppShell, cx: &mut Context<AppShell>| {
-            shell.use_new_main_view(window, cx);
-        };
-        crate::app::with_shared_shell(cx, shape)
-    });
-    made.expect("the main window").expect("its shell");
+    let front = (app.main).update(cx, |_, window, _| window.activate_window());
+    front.expect("the main window");
     let mut database = Database::new();
     let mut root = database.root_mut();
     let mut entry = root.add_entry();
@@ -137,68 +126,85 @@ impl Bench {
     }
 }
 
-/// A new master password while another program has changed the same entry. The
-/// question is in the main window, and may be hidden behind this one, so the
-/// page says where it is.
+/// A new master password while another program has changed the same entry. That
+/// change does not wait for the answer: it fails, and the page says where to
+/// decide first. Then it works.
 #[gpui::test]
-fn a_question_behind_the_settings_is_spoken_of(cx: &mut TestAppContext) {
+fn a_new_password_waits_for_no_answer(cx: &mut TestAppContext) {
     const NEW: &str = "harbour quilt seven lantern";
     let app = both(cx);
     let (_folder, file) = app.unlock_one_that_asks(cx);
     app.open(cx, Place::Vault(file.clone()));
-    let new = zeroize::Zeroizing::new(NEW.to_string());
-    let judge = |_: &str, _: &[&str]| Ok::<_, ()>(());
-    let begun = app.state.update(cx, |state, cx| {
-        state.change_master_password(&file, PASSWORD, new, &[], judge, cx)
-    });
-    begun.expect("it begins");
-    cx.run_until_parked();
-    assert_eq!(app.overlay(cx), Overlay::FileConflict);
-    let asks = tr!("vault_settings.new_password.asks");
-    assert!(says(cx, &asks) && !says(cx, &tr!("vault_settings.new_password.saving")));
+    let change = |cx: &mut TestAppContext| {
+        let new = zeroize::Zeroizing::new(NEW.to_string());
+        let judge = |_: &str, _: &[&str]| Ok::<_, ()>(());
+        let begun = app.state.update(cx, |state, cx| {
+            state.change_master_password(&file, PASSWORD, new, &[], judge, cx)
+        });
+        begun.expect("it begins");
+        cx.run_until_parked();
+        app.state
+            .read_with(cx, |state, _| state.password_change(&file))
+    };
+    let failed = PasswordChange::Failed(SaveTrouble::BothChanged);
+    assert_eq!(change(cx), Some(failed));
+    assert_eq!(app.overlay(cx), Overlay::None);
+    let decide = tr!("vault_settings.new_password.decide");
+    assert!(says(cx, &decide));
 
-    app.state.update(cx, |state, cx| {
-        state.set_all_conflict_picks(Side::Local, cx);
-        state.apply_file_conflict(cx);
+    let answered = app.state.update(cx, |state, cx| {
+        let shown = state.open_vault().expect("a vault").id();
+        let vault = OpenVaultId::of(shown.session()).expect("a vault");
+        let all = state.differences(vault).expect("a question");
+        let (thing, stamp) = (all.questions()[0].thing.clone(), all.stamp());
+        state.answer_difference(vault, &thing, Side::Local, stamp, cx)
     });
+    assert_eq!(answered, Answered::Saves);
     cx.run_until_parked();
-    let change = app
-        .state
-        .read_with(cx, |state, _| state.password_change(&file));
-    assert!(
-        matches!(change, Some(PasswordChange::Done { .. })),
-        "{change:?}"
-    );
-    assert!(says(cx, &tr!("vault_settings.new_password.done")) && !says(cx, &asks));
+    assert!(!says(cx, &decide), "there is nothing to decide any more");
+    assert!(matches!(change(cx), Some(PasswordChange::Done { .. })));
+    assert!(says(cx, &tr!("vault_settings.new_password.done")));
 }
 
-/// The settings bring another vault to the front while something lies over the
-/// one that is there. It goes with its vault: a question without one would
-/// leave the main window empty.
+/// "Choose…" brings the vault to the front, and its questions with it.
 #[gpui::test]
-fn what_lies_over_a_vault_goes_with_it(cx: &mut TestAppContext) {
+fn the_settings_lead_to_the_questions(cx: &mut TestAppContext) {
     let app = both(cx);
     let (_folder, file) = app.unlock_one_that_asks(cx);
     app.state.update(cx, |state, cx| state.save_on_request(cx));
     cx.run_until_parked();
-    assert_eq!(app.overlay(cx), Overlay::FileConflict);
-    let bring = |cx: &mut TestAppContext, vault: &PathBuf| {
-        app.open(cx, Place::Vault(vault.clone()));
-        with(cx, |view, window, cx| {
-            view.run(vault_vm::Act::GetIcons, vault, window, cx);
-        });
-    };
-    bring(cx, &path("Work"));
-    assert_eq!(app.overlay(cx), Overlay::None);
-    assert!(app.main_says(cx, "Work") && app.main_says(cx, "Mailbox"));
+    app.state.update(cx, |state, cx| {
+        assert!(state.switch_to_unlocked(&path("Work"), cx));
+    });
+    cx.run_until_parked();
+    assert!(app.main_says(cx, "Work"));
+    app.open(cx, Place::Vault(file.clone()));
+    with(cx, |view, window, cx| {
+        view.run(vault_vm::Act::LookAtVersions, &file, window, cx);
+    });
+    assert!(app.main_is_in_front(cx));
+    let heading = tr!("differences.name");
+    assert!(app.main_says(cx, "Harbor") && app.main_says(cx, &heading));
+    let page = app.main(cx).debug_bounds("fp-answer-0");
+    assert!(page.is_some(), "the question is on the page");
+}
 
+/// The settings bring another vault to the front while something lies over the
+/// one that is there. It goes with its vault.
+#[gpui::test]
+fn what_lies_over_a_vault_goes_with_it(cx: &mut TestAppContext) {
+    let app = both(cx);
+    let (_folder, _file) = app.unlock_one_that_asks(cx);
     app.state
         .update(cx, |state, cx| state.open_overlay(Overlay::NotSaved, cx));
     cx.run_until_parked();
     assert_eq!(app.overlay(cx), Overlay::NotSaved);
-    bring(cx, &file);
+    app.open(cx, Place::Vault(path("Work")));
+    with(cx, |view, window, cx| {
+        view.run(vault_vm::Act::GetIcons, &path("Work"), window, cx);
+    });
     assert_eq!(app.overlay(cx), Overlay::None);
-    assert!(app.main_says(cx, "Harbor") && app.main_says(cx, "Mailbox"));
+    assert!(app.main_says(cx, "Work") && app.main_says(cx, "Mailbox"));
 }
 
 /// An entry with something typed in it keeps its vault on the screen until that
@@ -247,89 +253,6 @@ fn the_form_in_the_main_window_holds_it_up(cx: &mut TestAppContext) {
         matches!(status, VaultStatus::AwaitingPassword { path: asks, .. } if *asks == path("Old"))
     });
     assert!(asks_for, "it goes on to the vault somebody wanted");
-}
-
-/// The dialog of the old window stays while a vault gets its first copy,
-/// whichever vault comes to the front. It says which one it is about then.
-#[gpui::test]
-fn the_connect_dialog_names_a_vault_that_is_not_in_front(cx: &mut TestAppContext) {
-    let app = bench(cx);
-    app.unlock(cx, "Work");
-    app.unlock(cx, "Home");
-    let names_it = |cx: &mut TestAppContext| {
-        let line = app.main(cx).debug_bounds("connects-another-vault");
-        assert_eq!(app.overlay(cx), Overlay::Connect);
-        line.is_some()
-    };
-    app.state.update(cx, |state, cx| {
-        state.open_overlay(Overlay::Connect, cx);
-        state.begin_connect_flow(cx);
-        state.start_icloud_connect(cx);
-        // There is no such place. It ends with the next turn.
-        state.publish_to_icloud(path("Home"), "/nowhere/Home.kdbx".into(), cx);
-    });
-    assert!(!names_it(cx));
-    app.state.update(cx, |state, cx| {
-        assert!(state.switch_to_unlocked(&path("Work"), cx));
-    });
-    assert!(names_it(cx));
-}
-
-/// A sign-in in the old window that did not work is tried again for the same
-/// vault, at the same place at Microsoft. Only a new vault goes back to the
-/// providers.
-#[gpui::test]
-fn a_new_sign_in_is_tried_again_for_its_own_vault(cx: &mut TestAppContext) {
-    let asked = Rc::new(Cell::new(0));
-    let hears = asked.clone();
-    let _server = http::fake::serve(move |request| {
-        let is_its_own = request.url.contains("/nordhafen.onmicrosoft.com/");
-        hears.set(hears.get() + if is_its_own { 1 } else { 100 });
-        (400, r#"{"error": "temporarily_unavailable"}"#.into())
-    });
-    let app = bench(cx);
-    let vault = path("Meldet sich neu an");
-    app.unlock(cx, "Meldet sich neu an");
-    let none = String::new();
-    let config = SyncConfig {
-        provider: SyncProvider::SharePoint,
-        tenant: Some("nordhafen.onmicrosoft.com".into()),
-        ..SyncConfig::new_icloud(vault.clone(), vault.clone(), none.clone(), none)
-    };
-    config::save(&config).expect("on record");
-    let failed = |cx: &mut TestAppContext| {
-        cx.run_until_parked();
-        app.state.read_with(cx, |state, _| {
-            assert!(matches!(state.connect_flow(), Some(ConnectFlow::Failed(_))));
-            state.connects_for().map(Path::to_path_buf)
-        })
-    };
-    let press = |cx: &mut TestAppContext| {
-        let mut main = app.main(cx);
-        let button = main.debug_bounds("connect-again").expect("the button");
-        main.simulate_click(button.center(), Modifiers::default());
-        cx.run_until_parked();
-    };
-    app.state
-        .update(cx, |state, cx| state.start_sharepoint_reconnect(cx));
-    config::delete(&vault).expect("off the record");
-    assert_eq!((failed(cx), asked.get()), (Some(vault.clone()), 1));
-    press(cx);
-    assert_eq!((failed(cx), asked.get()), (Some(vault), 2));
-
-    app.state.update(cx, |state, cx| {
-        state.begin_connect_flow(cx);
-        state.start_sharepoint_connect(cx);
-    });
-    assert_eq!((failed(cx), asked.get()), (None, 102));
-    press(cx);
-    app.state.read_with(cx, |state, _| {
-        assert!(matches!(
-            state.connect_flow(),
-            Some(ConnectFlow::PickProvider)
-        ));
-    });
-    assert_eq!(asked.get(), 102);
 }
 
 /// ⌘L with the settings in front is about everything: what is typed there,

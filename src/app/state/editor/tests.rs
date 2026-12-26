@@ -8,7 +8,7 @@ use crate::app::services::settings::change_in_memory;
 use crate::clipboard::AccessBehavior;
 use crate::clipboard::fake::FakePasteboard;
 use crate::domain::{CustomField, VaultGroup};
-use crate::keepass::merge::{self, Resolutions};
+use crate::keepass::merge::{self, Resolutions, Side};
 use crate::keepass::password_rule::{PasswordRule, RuleKind};
 use crate::keepass::{EntryField, EntryFile, KeePassRepository};
 
@@ -199,7 +199,7 @@ fn giving_up_saves_what_else_is_waiting(cx: &mut TestAppContext) {
     let mut bench = bench(cx);
     bench.state.update(cx, |state, cx| {
         let root = state.document_for_test().database().root().id().to_string();
-        state.create_group(&root, "Added", cx).expect("a folder");
+        state.add_folder(&root, "Added", cx).expect("a folder");
     });
     cx.run_until_parked();
     bench.save(cx);
@@ -476,7 +476,6 @@ fn a_merge_brings_the_edit_into_the_file(cx: &mut TestAppContext) {
             true,
             Vec::new(),
             generation.expect("the vault"),
-            true,
             cx,
         );
     });
@@ -541,25 +540,16 @@ fn a_new_entry_is_shown_and_goes_when_it_is_given_up(cx: &mut TestAppContext) {
     bench.save(cx);
     let titles = |cx: &mut TestAppContext| {
         bench.state.read_with(cx, |state, _| {
-            let VaultStatus::Open {
-                visible_entries, ..
-            } = &state.vault
-            else {
-                panic!("the vault is open");
-            };
-            let mut titles: Vec<_> = visible_entries.iter().map(|it| it.title.clone()).collect();
+            let vault = state.open_vault().expect("the vault is open");
+            let entries = vault.snapshot().live_entries().into_iter();
+            let mut titles: Vec<_> = entries.map(|it| it.title.clone()).collect();
             titles.sort();
             titles
         })
     };
     assert_eq!(titles(cx), ["Mail", "New"]);
-    let selected = bench.state.read_with(cx, |state, _| match &state.vault {
-        VaultStatus::Open {
-            selected_entry_id, ..
-        } => selected_entry_id.clone(),
-        _ => None,
-    });
-    assert_eq!(selected.as_deref(), bench.editor.entry_id());
+    let asked = bench.state.update(cx, |state, _| state.take_show_request());
+    assert_eq!(asked.as_deref(), bench.editor.entry_id());
     cx.run_until_parked();
     let discarded = bench
         .state
@@ -774,13 +764,6 @@ fn a_new_folder_is_picked_in_the_editor(cx: &mut TestAppContext) {
         let list = state.folders_for_editor(editor, "").expect("the vault");
         assert!(list.folders.is_empty());
         assert_eq!(editor.folder(), list.top);
-        let selection = |state: &AppState| {
-            let VaultStatus::Open { selection, .. } = &state.vault else {
-                panic!("the vault is open");
-            };
-            selection.clone()
-        };
-        let before = selection(state);
 
         let made = state.create_folder_for_editor(editor, &list.top, " North ", cx);
         assert!(made.is_ok());
@@ -792,7 +775,7 @@ fn a_new_folder_is_picked_in_the_editor(cx: &mut TestAppContext) {
         assert_eq!(list.folders[0].id, editor.folder());
         assert_eq!(list.folders[0].inside, "North");
         assert!(editor.is_changed(&EntryField::Folder.into()));
-        assert_eq!(selection(state), before);
+        assert_eq!(state.take_show_request(), None);
     });
     cx.run_until_parked();
     let file = KeePassRepository::open_with_password(bench.there(), "pw").expect("it opens");
@@ -836,25 +819,6 @@ fn an_editor_makes_no_folder_in_another_vault(cx: &mut TestAppContext) {
         let snapshot = state.document_for_test().snapshot();
         assert!(snapshot.root.groups.is_empty());
     });
-}
-
-fn selected(state: &AppState) -> Option<String> {
-    let VaultStatus::Open {
-        selected_entry_id,
-        selected_strength,
-        ..
-    } = &state.vault
-    else {
-        panic!("the vault is open");
-    };
-    let has_password = selected_entry_id.as_ref().and_then(|id| {
-        let VaultStatus::Open { document, .. } = &state.vault else {
-            return None;
-        };
-        document.strength_for_entry(id)
-    });
-    assert_eq!(*selected_strength, has_password);
-    selected_entry_id.clone()
 }
 
 /// A try that can't even be made changes nothing about where the last one is.
@@ -946,30 +910,6 @@ fn giving_up_does_not_confirm_the_save_before(cx: &mut TestAppContext) {
         .update(cx, |state, cx| state.save_on_request(cx));
     cx.run_until_parked();
     assert_eq!(trouble(cx), None);
-}
-
-/// A new entry that is given up is gone, so nothing may go on pointing at it.
-#[gpui::test]
-fn nothing_points_at_a_new_entry_that_was_given_up(cx: &mut TestAppContext) {
-    let mut bench = bench(cx);
-    let root = bench.editor.folder().to_string();
-    let mut editor = bench.state.read_with(cx, |state, _| {
-        let editor = state.open_new_editor(EditKind::Login, &root);
-        editor.expect("the vault is open")
-    });
-    editor.set_text(EntryField::Title, "New");
-    std::mem::swap(&mut editor, &mut bench.editor);
-    bench.save(cx);
-    cx.run_until_parked();
-    let new = bench.editor.entry_id().map(str::to_string);
-    bench
-        .state
-        .update(cx, |state, _| assert_eq!(selected(state), new));
-    bench.discard(cx);
-    let mail = Some(bench.entry.clone());
-    bench.state.update(cx, |state, _| {
-        assert_eq!(selected(state), mail, "the list has only this one");
-    });
 }
 
 /// An entry that was deleted for good and is wanted back is another one, and
@@ -1152,8 +1092,8 @@ impl Bench {
 impl AppState {
     /// A sync brings another copy of the vault on screen, which has none of the
     /// edits that are not saved here. There, somebody has made `change` to the
-    /// entry ten seconds later, so that it wins without a question. The file
-    /// does not get the result by itself.
+    /// entry ten seconds later, so it wins. Where somebody is asked, they take
+    /// the other side. The file does not get the result by itself.
     pub(crate) fn pretend_a_sync_came(
         &mut self,
         entry_id: &str,
@@ -1167,10 +1107,14 @@ impl AppState {
         theirs.change_entry_later(entry_id, change);
         let (ours, theirs) = (document.database(), theirs.database());
         let report = merge::diff(ours, theirs);
-        assert!(!report.needs_a_decision(), "it would ask: {report:?}");
-        let merged = merge::apply_picks(ours, theirs, &Resolutions::default(), &report);
-        let (merged, picks) = (merged.expect("a merge"), Resolutions::default());
-        let merged = document.answered(merged, theirs, &picks, document.known_icons());
+        let asked = report.conflicts.iter();
+        let picks = asked.map(|it| (it.id.clone(), Side::Remote)).collect();
+        let picks = Resolutions::for_entries(picks);
+        let merged = merge::apply_picks(ours, theirs, &picks, &report).expect("a merge");
+        let merged = {
+            let (answers, icons) = (picks.answers(&report), document.known_icons());
+            document.answered(merged, theirs, &answers, &Default::default(), icons)
+        };
         let (path, session) = (path.clone(), self.active_vault_session_id);
         let session = session.expect("an open vault");
         self.mark_vault_session_unpersisted(session);

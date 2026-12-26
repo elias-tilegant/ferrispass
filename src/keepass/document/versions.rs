@@ -87,25 +87,6 @@ impl<Name> std::fmt::Debug for VersionPart<Name> {
 /// can have a hundred thousand fields.
 const NAMED: usize = 3;
 
-/// How many files of an entry are named, for the same reason.
-const FILES_NAMED: usize = 5;
-
-/// The files of an entry, as far as a page names them.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct FileNames {
-    /// The first [`FILES_NAMED`], in the order of the alphabet.
-    pub first: Vec<String>,
-    /// How many files there are.
-    pub count: usize,
-}
-
-/// The name of a file is the person's own text, like that of a field.
-impl std::fmt::Debug for FileNames {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "FileNames({})", self.count)
-    }
-}
-
 /// What is not the same in two versions.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Difference {
@@ -211,7 +192,6 @@ pub struct WholeVersion {
     /// is in the trash.
     pub entry: VaultEntry,
     pub times: EntryTimes,
-    pub files: FileNames,
     /// What of the entry would change. Its folder and its star never do.
     pub changes: Difference,
     pub costs: Costs,
@@ -280,12 +260,6 @@ impl VaultDocument {
         })
     }
 
-    pub fn file_names(&self, entry_id: &str) -> FileNames {
-        let entry = find_entry_id(&self.database, entry_id);
-        let entry = entry.and_then(|id| self.database.entry(id));
-        entry.map(|entry| file_names(&entry)).unwrap_or_default()
-    }
-
     /// One earlier version by its number.
     pub fn version(&self, entry_id: &str, number: usize) -> Option<WholeVersion> {
         let entry = self
@@ -309,7 +283,6 @@ impl VaultDocument {
                 expires_at: expires_at(&version.times),
                 earlier_versions: 0,
             },
-            files: file_names(&version),
             changes: Difference::of(&to_bring_back(&version, &entry)),
             costs: costs(&entry, number),
         })
@@ -381,8 +354,7 @@ impl VaultDocument {
         // would be there twice if the entry got its time with all it holds.
         let versions = entry.history.iter().flat_map(|it| it.get_entries());
         let times = versions.map(|version| version.times.last_modification);
-        let after_the_entry = next_change_time(entry.times.last_modification);
-        let changed_at = times.map(next_change_time).fold(after_the_entry, Ord::max);
+        let changed_at = next_change_time(times.chain([entry.times.last_modification]));
 
         if new_password {
             self.strengths.forget(id);
@@ -443,22 +415,6 @@ fn some_of(name: &str) -> String {
     match whole(name) {
         Some(name) => name.to_string(),
         None => format!("{}\u{2026}", start_of(name)),
-    }
-}
-
-/// An entry can have a hundred thousand files, and only the few that are named
-/// are copied.
-fn file_names(entry: &EntryRef<'_>) -> FileNames {
-    let mut names: Vec<&str> = entry.named_attachments().map(|(name, _)| name).collect();
-    let count = names.len();
-    if count > FILES_NAMED {
-        names.select_nth_unstable(FILES_NAMED);
-        names.truncate(FILES_NAMED);
-    }
-    names.sort_unstable();
-    FileNames {
-        first: names.into_iter().map(some_of).collect(),
-        count,
     }
 }
 

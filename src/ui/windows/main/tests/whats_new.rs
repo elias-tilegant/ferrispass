@@ -50,7 +50,7 @@ impl App {
         shows
     }
 
-    fn line(&self, cx: &mut TestAppContext) -> Option<String> {
+    pub(super) fn line(&self, cx: &mut TestAppContext) -> Option<String> {
         self.view.read_with(cx, |view, _| {
             let line = view.vm.sidebar().expect("the sidebar").news.as_ref()?;
             Some(line.words().to_string())
@@ -208,7 +208,7 @@ fn a_way_into_the_vault_closes_it(cx: &mut TestAppContext) {
         // A link that leads to an entry.
         &|cx| {
             app.state.update(cx, |state, cx| {
-                state.select_entry(id.as_str(), cx);
+                state.show_entry(id.as_str(), cx);
             });
             cx.run_until_parked();
         },
@@ -1311,20 +1311,18 @@ fn ferris_keeps_still_under_a_dialog(cx: &mut TestAppContext) {
 fn nothing_is_lost_for_the_page(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     app.lock_screen_is_gone(cx);
-    for overlay in [Overlay::NotSaved, Overlay::FileConflict, Overlay::Conflict] {
-        app.state
-            .update(cx, |state, cx| state.open_overlay(overlay.clone(), cx));
-        cx.run_until_parked();
-        app.dispatch(cx, &OpenWhatsNew);
-        assert_eq!(app.overlay(cx), overlay);
-        assert_eq!(app.news_pane(cx), None);
-        // Nor does it come up under the dialog.
-        app.with(cx, |view, window, cx| {
-            view.open_news(About::Running, window, cx);
-        });
-        assert_eq!(app.news_pane(cx), None);
-        app.close_dialog(cx);
-    }
+    app.state
+        .update(cx, |state, cx| state.open_overlay(Overlay::NotSaved, cx));
+    cx.run_until_parked();
+    app.dispatch(cx, &OpenWhatsNew);
+    assert_eq!(app.overlay(cx), Overlay::NotSaved);
+    assert_eq!(app.news_pane(cx), None);
+    // Nor does it come up under the dialog.
+    app.with(cx, |view, window, cx| {
+        view.open_news(About::Running, window, cx);
+    });
+    assert_eq!(app.news_pane(cx), None);
+    app.close_dialog(cx);
     app.keys(cx, "cmd-n");
     app.keys(cx, "a b c");
     for _ in 0..3 {
@@ -1372,23 +1370,6 @@ fn a_failed_save_is_still_said(cx: &mut TestAppContext) {
 }
 
 // ---------------------------------------------------------- while locked --
-
-/// The dialog of the old window opens by itself after an update. Here the line
-/// says it.
-#[gpui::test]
-fn the_old_dialog_does_not_open_by_itself(cx: &mut TestAppContext) {
-    let app = open(cx, consultant());
-    app.state.update(cx, |state, cx| {
-        let info = fake::info("1.0.0");
-        state.open_overlay(Overlay::WhatsNew { info }, cx);
-    });
-    app.window
-        .update(cx, |_, window, cx| {
-            crate::app::with_shared_shell(cx, |shell, cx| shell.use_new_main_view(window, cx))
-        })
-        .expect("the window");
-    assert_eq!(app.overlay(cx), Overlay::None);
-}
 
 /// The menu shows the page over the lock screen, "Back" leads back there, and
 /// a vault that opens meanwhile gets the page beside its sidebar.

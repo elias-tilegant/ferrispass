@@ -31,7 +31,6 @@ fn prepare(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
         actions::init(cx);
-        actions::bind_settings_keys(cx);
         secure_input::install(cx, FakeApi::new());
     });
 }

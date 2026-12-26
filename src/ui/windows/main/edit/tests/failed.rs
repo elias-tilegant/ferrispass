@@ -508,3 +508,73 @@ fn nothing_is_left_of_what_was_given_up(cx: &mut TestAppContext) {
     let left = left.into_iter().filter(|(_, is_left)| *is_left);
     assert_eq!(left.map(|(name, _)| name).collect::<Vec<_>>(), [""; 0]);
 }
+
+/// An entry without an address, which a name could come from.
+fn mailbox(cx: &mut TestAppContext) -> App {
+    let mailbox = vault(|root| {
+        new("Mailbox").login("nora@example.org", "pw").add(root);
+    });
+    open(cx, mailbox)
+}
+
+impl App {
+    fn empties_the_name(&self, cx: &mut TestAppContext) {
+        self.go(cx, EntryField::Title);
+        self.keys(cx, "cmd-a backspace");
+        assert_eq!(self.value(cx, EntryField::Title), "");
+    }
+}
+
+/// Without a name nothing is saved, and what is asked waits for its own
+/// answer.
+#[gpui::test]
+fn a_missing_name_answers_no_question(cx: &mut TestAppContext) {
+    let app = mailbox(cx);
+    let key = app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "1");
+    app.go(cx, EntryField::Username);
+    app.typed(cx, "1");
+    app.edit(cx, &key, |mine| {
+        mine.title = "Post".into();
+        mine.username = "elsewhere".into();
+    });
+    app.keys(cx, "cmd-s");
+    let asked = |cx: &mut TestAppContext| app.form(cx, |form| form.questions.len());
+    assert_eq!(asked(cx), 2);
+    app.empties_the_name(cx);
+    app.answers(cx, "cmd-s");
+    assert_eq!(asked(cx), 2);
+    assert_eq!(app.titles(cx), ["Post"]);
+    // The other name fills the empty one.
+    app.wait(cx, QUESTION_RESTS);
+    app.with(cx, |view, window, cx| {
+        let other = Answer::TakeOther(EntryField::Title);
+        view.answer(other, None, window, cx);
+    });
+    assert_eq!(app.value(cx, EntryField::Title), "Post");
+    app.answers(cx, "cmd-s");
+    assert_eq!(asked(cx), 0);
+}
+
+/// Nor does one that was deleted come back without a name.
+#[gpui::test]
+fn a_missing_name_brings_nothing_back(cx: &mut TestAppContext) {
+    let app = mailbox(cx);
+    let key = app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    app.state.update(cx, |state, cx| {
+        state.delete_entry(key.as_str(), cx).expect("it is deleted");
+    });
+    cx.run_until_parked();
+    app.keys(cx, "cmd-s");
+    let is_asked = |cx: &mut TestAppContext| app.form(cx, |form| form.deleted.is_some());
+    assert!(is_asked(cx));
+    app.empties_the_name(cx);
+    app.answers(cx, "cmd-s");
+    assert!(is_asked(cx) && app.in_trash(cx, &key) == Some(true));
+    app.typed(cx, "Mine");
+    app.answers(cx, "cmd-s");
+    assert!(!is_asked(cx));
+    assert_eq!(app.in_trash(cx, &key), Some(false));
+    assert_eq!(app.titles(cx), ["Mine"]);
+}

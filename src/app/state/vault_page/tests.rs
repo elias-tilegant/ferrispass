@@ -4,10 +4,12 @@ use gpui::{Entity, TestAppContext};
 use keepass::config::{DatabaseConfig, KdfConfig};
 
 use super::*;
+use crate::app::differences::made_up::MadeUp;
 use crate::keepass::KeePassRepository;
 use crate::sync::auth::AuthError;
 use crate::sync::config::local_revision;
 use crate::sync::http::NetworkErrorKind;
+use crate::ui::vm::main::tests::differences::two_passwords;
 use crate::ui::windows::panel::tests::run_in_own_home;
 
 const PASSWORD: &str = "SENTINEL-MASTER";
@@ -286,14 +288,39 @@ fn why_it_failed_lasts_as_long_as_the_failure(cx: &mut TestAppContext) {
         state.apply_sync_status(&path, over, cx);
         assert_eq!(stage(state), SyncStage::SignInNeeded);
 
-        // Put off, a decision between two versions is still that decision.
-        state.put_off_conflict_for_test(&path, cx);
-        assert_eq!(stage(state), SyncStage::Conflict);
-
         // Without a binding, for a sign-in that could not be restored.
         state.sync = None;
         let offline = network(NetworkErrorKind::Connect);
         state.apply_sync_binding_restore(&path, session, Err(offline));
         assert_eq!(state.sync_failures.get(&path), Some(&SyncFailure::Offline));
+    });
+}
+
+/// A sync that waits goes on by itself with the next save. One that waits for
+/// an answer in the main window does not, and the page has to say so. But a try
+/// that failed says why: that is what somebody has to do something about.
+#[gpui::test]
+fn a_sync_that_waits_for_an_answer_is_a_decision(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "a_sync_that_waits_for_an_answer_is_a_decision",
+    ) {
+        return;
+    }
+    let folder = tempfile::tempdir().expect("a folder");
+    let (state, path) = unlocked(folder.path(), cx);
+    state.update(cx, |state, cx| {
+        state.sync = Some(binding(&path, None));
+        let stage = |state: &AppState| {
+            let open = state.unlocked_vault(&path).expect("unlocked");
+            open.sync.expect("it syncs").stage
+        };
+        state.apply_sync_status(&path, SyncStatus::Waiting, cx);
+        assert_eq!(stage(state), SyncStage::Waiting);
+        let vault = OpenVaultId(state.active_vault_session_id.expect("an open vault"));
+        state.make_up(vault, MadeUp::new(vec![two_passwords()]));
+        assert_eq!(stage(state), SyncStage::Conflict);
+        state.apply_sync_status(&path, SyncStatus::Failed("no network".into()), cx);
+        assert_eq!(stage(state), SyncStage::Failed(SyncFailure::Other));
     });
 }

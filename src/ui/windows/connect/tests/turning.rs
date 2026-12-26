@@ -4,8 +4,11 @@ use gpui::MouseButton;
 
 use super::*;
 use crate::app::connect::again;
-use crate::app::{SyncQuestion, SyncStatus, VaultStatus};
+use crate::app::differences::made_up::MadeUp;
+use crate::app::{OpenVaultId, SyncQuestion, SyncStatus, VaultStatus};
 use crate::keepass::limits::{Argon2Variant, KdfCost};
+use crate::ui::vm::main::tests::differences::two_passwords;
+use crate::ui::windows::main::tests::unsaved;
 
 /// Stops as soon as the window has turned to `next`.
 fn until(next: At, cx: &mut TestAppContext) {
@@ -189,6 +192,22 @@ fn a_decision_leads_to_the_main_window(cx: &mut TestAppContext) {
     app.end();
 }
 
+/// Connecting has a window of its own, so nothing in the main window ends it.
+#[gpui::test]
+fn a_new_entry_in_the_main_window_leaves_it_alone(cx: &mut TestAppContext) {
+    let app = haus("turning-new-entry", cx);
+    let first = page(cx);
+    cx.update(crate::app::show_main_window);
+    cx.run_until_parked();
+    let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
+    unsaved::begin(cx, main);
+    cx.run_until_parked();
+    assert!(page(cx) == first);
+    unsaved::leave(cx, main);
+    to_the_sign_in(cx);
+    app.end();
+}
+
 /// The text for the IT is part of a page, and "Back" leads to that.
 #[gpui::test]
 fn the_text_for_the_it_has_a_way_back(cx: &mut TestAppContext) {
@@ -257,4 +276,24 @@ pub(super) fn shows_again(page: AgainPage, cx: &mut TestAppContext) {
         let again = again.expect("the page");
         service.update(cx, |service, cx| service.show_for_test(again, cx));
     });
+}
+
+/// Two versions wait for an answer. The main window shows its page for them.
+#[gpui::test]
+fn two_versions_lead_to_the_questions(cx: &mut TestAppContext) {
+    let app = haus("turning-versions", cx);
+    ask_for(About::SignInAgain, app.vault(), cx);
+    app.state.update(cx, |state, _| {
+        let shown = state.open_vault().expect("a vault").id();
+        let vault = OpenVaultId::of(shown.session()).expect("a vault");
+        state.make_up(vault, MadeUp::new(vec![two_passwords()]));
+    });
+    ends_with(SyncStatus::Waiting, &app, cx);
+    shows_again(AgainPage::Done, cx);
+    read(cx);
+    assert_eq!(page(cx).acts(), [Act::MainWindow, Act::Done]);
+    click(cx, "fp-main-action");
+    assert_eq!(handle(cx), None);
+    assert!(unsaved::is_at_the_questions(cx));
+    app.end();
 }

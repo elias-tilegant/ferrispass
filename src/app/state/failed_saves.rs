@@ -167,6 +167,22 @@ impl AppState {
                 self.owed_pushes.insert(session_id);
             }
         }
+        // A sync can have left the rest to this save. Without one nothing would end
+        // it, and as long as it runs nobody looks at the copy. An upload from before
+        // the vault was locked says nothing to this session. The next interval takes it
+        // up like a sync that has failed.
+        let session = self.sync_session_for(target);
+        let is_on_its_way = self.remote_merges_in_flight.contains_key(target)
+            || self.syncs_in_flight.get(target).is_some_and(|sync| {
+                let waits = sync.pending.as_ref().map(|pending| pending.session);
+                session == Some(sync.owner) || (session.is_some() && session == waits)
+            });
+        if session.is_some_and(|session| session.vault == session_id)
+            && !is_on_its_way
+            && let Some(status @ SyncStatus::Syncing) = self.sync_status_mut_for(target)
+        {
+            *status = SyncStatus::Waiting;
+        }
         self.apply_save_status_for_session(target, session_id, SaveStatus::Failed(message), cx);
         cx.notify();
     }
@@ -223,11 +239,11 @@ impl AppState {
 
     /// A save is in the file for good, so whatever failed before it is over,
     /// also if a later change is still on its way. Returns whether something
-    /// had failed.
+    /// had failed, or somebody has waited for it.
     pub(super) fn save_worked(&mut self, session_id: VaultSessionId) -> bool {
         let had_failed = self.failed_saves.remove(&session_id).is_some();
         self.drop_outdated_advice();
-        had_failed
+        self.answers_are_saved(session_id) || had_failed
     }
 
     /// Whether a save that failed was to be followed by a push to the cloud.
@@ -241,6 +257,16 @@ impl AppState {
         self.failed_saves
             .get(&session_id)
             .map(|failed| failed.trouble)
+    }
+
+    /// The same, as far as there is something to say about it. That both sides
+    /// have changed is over once nothing is left to choose. A save that fails
+    /// after that has a reason of its own. The vault is not saved before it is
+    /// through, so quitting and the lock ask [`Self::trouble_of`].
+    pub(super) fn trouble_to_say(&self, session_id: VaultSessionId) -> Option<SaveTrouble> {
+        let trouble = self.trouble_of(session_id)?;
+        let is_over = trouble == SaveTrouble::BothChanged && self.nothing_to_choose(session_id);
+        (!is_over).then_some(trouble)
     }
 
     pub(super) fn save_has_failed_before(&self, session_id: VaultSessionId) -> bool {
@@ -291,16 +317,29 @@ impl AppState {
     /// vault, or one the lock waits for. `None` while nothing has failed.
     /// The reason stays while a repeat runs, so that nothing in the window
     /// jumps with every try. [`Self::save_status`] says whether one does.
+    /// Whatever says something about it asks [`Self::save_trouble_to_say`].
     pub fn save_trouble(&self) -> Option<SaveTrouble> {
-        let session = match &self.vault {
+        let session = self.session_the_window_shows_as_failed()?;
+        Some(self.trouble_of(session).unwrap_or_default())
+    }
+
+    /// What there is to say about that save, see [`Self::trouble_to_say`].
+    pub fn save_trouble_to_say(&self) -> Option<SaveTrouble> {
+        let session = self.session_the_window_shows_as_failed()?;
+        match self.trouble_of(session) {
+            Some(_) => self.trouble_to_say(session),
+            None => Some(SaveTrouble::default()),
+        }
+    }
+
+    fn session_the_window_shows_as_failed(&self) -> Option<VaultSessionId> {
+        match &self.vault {
             VaultStatus::LockedPendingSave => self.failed_session_behind_the_lock(),
             VaultStatus::Open { .. } => self
                 .active_vault_session_id
                 .filter(|session| self.save_is_stalled(*session)),
             _ => None,
-        }?;
-        let failed = self.failed_saves.get(&session);
-        Some(failed.map(|failed| failed.trouble).unwrap_or_default())
+        }
     }
 
     /// Why the last save of the vault in front failed, and the error in its
@@ -505,8 +544,7 @@ mod tests {
         state.read_with(cx, |state, _| {
             assert_eq!(state.save_status, SaveStatus::Saved);
             let push = state.syncs_in_flight[&there].pending.as_ref();
-            let push = push.expect("the push was forgotten");
-            assert!(!push.interactive, "it would open a question");
+            assert!(push.is_some(), "the push was forgotten");
             assert!(!state.owes_a_push(session));
         });
     }
@@ -606,12 +644,11 @@ mod tests {
             "quitting lost an edit nobody was told about"
         );
         cx.run_until_parked();
-        // The push that the first failure left behind is not forgotten, and
-        // it still opens no question.
+        // The push that the first failure left behind is not forgotten.
         state.read_with(cx, |state, _| {
             assert_eq!(state.save_status, SaveStatus::Saved);
             let push = state.syncs_in_flight[&there].pending.as_ref();
-            assert!(!push.expect("the push was forgotten").interactive);
+            assert!(push.is_some(), "the push was forgotten");
         });
     }
 
@@ -682,7 +719,6 @@ mod tests {
             true,
             Vec::new(),
             generation,
-            true,
             cx,
         );
     }

@@ -1,7 +1,6 @@
 //! What the readers answer, and that they leave the state as it was.
 use super::read::{KnownVault, VaultStanding};
 use super::*;
-use crate::domain::VaultGroup;
 use crate::keepass::FAVORITE_TAG;
 use crate::keepass::repository::{find_entry_id, snapshot_from_database};
 use crate::keepass::{BroughtBack, VersionPart};
@@ -43,6 +42,19 @@ impl AppState {
             panic!("no vault is open");
         };
         last_used.insert(id.to_string(), at);
+    }
+
+    /// Changes an entry and saves, as another window does.
+    pub(crate) fn edit_for_test(
+        &mut self,
+        id: &str,
+        change: impl FnOnce(&mut EntryDraft),
+        cx: &mut Context<Self>,
+    ) {
+        let changed = self.document_for_test().change_entry(id, change);
+        changed.expect("an entry of the vault");
+        cx.notify();
+        self.save_async(cx);
     }
 
     /// Makes a vault one that was opened before.
@@ -224,102 +236,21 @@ fn open(document: VaultDocument) -> AppState {
     state
 }
 
-/// Everything a reader could move by mistake.
-fn footprint(state: &AppState) -> String {
+/// Everything a reader could change by mistake.
+fn footprint(state: &AppState) -> (u64, HashMap<String, DateTime<Local>>, bool) {
     let VaultStatus::Open {
         document,
-        selection,
-        selected_entry_id,
-        search_query,
-        visible_entries,
         last_used,
         ..
     } = &state.vault
     else {
         panic!("no vault is open");
     };
-    format!(
-        "{} {selection:?} {selected_entry_id:?} {search_query:?} {:?} {}",
+    (
         document.generation(),
-        visible_entries
-            .iter()
-            .map(|entry| entry.id.as_str())
-            .collect::<Vec<_>>(),
-        last_used.len(),
+        last_used.clone(),
+        state.show_request.is_some(),
     )
-}
-
-/// The two implementations stay together for every place and for searches
-/// that hit titles, users, addresses, folders, tags, system ids and typing
-/// mistakes.
-#[test]
-fn lists_what_the_old_window_lists() {
-    let mut state = open(mixed_vault());
-    let now = Local::now();
-    for (at, title) in ["NHQ 100", "Mail", "Ticketportal"].iter().enumerate() {
-        let id = id_of(state.document_for_test(), title);
-        state.use_entry_for_test(&id, now + chrono::Duration::seconds(at as i64));
-    }
-    let groups: Vec<String> = {
-        let snapshot = state.document_for_test().snapshot();
-        fn walk(group: &VaultGroup, out: &mut Vec<String>) {
-            out.push(group.id.clone());
-            group.groups.iter().for_each(|group| walk(group, out));
-        }
-        let mut out = Vec::new();
-        walk(&snapshot.root, &mut out);
-        out
-    };
-    let mut places = vec![
-        LibrarySelection::AllItems,
-        LibrarySelection::Favorites,
-        LibrarySelection::RecentlyUsed,
-        LibrarySelection::Trash,
-        LibrarySelection::TotpEnabled,
-        LibrarySelection::Tag("erp".into()),
-        LibrarySelection::Tag("nobody".into()),
-        LibrarySelection::Group("nobody".into()),
-    ];
-    places.extend(groups.into_iter().map(LibrarySelection::Group));
-    let queries = [
-        "",
-        "  ",
-        "nhp",
-        " NHP 100 ",
-        "nhp nordhafen",
-        "nordhafen",
-        "brenner nhp 100",
-        "erp",
-        "weiss",
-        "nora",
-        "example",
-        "https",
-        "alt",
-        "vpn",
-        "ticketprotal",
-        "archiv",
-        "x",
-        "nothing like it",
-    ];
-    let vault = state.open_vault().expect("open");
-    let mut found = 0;
-    for place in &places {
-        for query in queries {
-            let old: Vec<String> =
-                entries_for_selection(vault.snapshot(), place, query, &last_used(&state))
-                    .into_iter()
-                    .map(|entry| entry.id)
-                    .collect();
-            let new: Vec<String> = vault
-                .entries_in(place, query)
-                .into_iter()
-                .map(|entry| entry.id.clone())
-                .collect();
-            assert_eq!(new, old, "{place:?} {query:?}");
-            found += new.len();
-        }
-    }
-    assert!(found > 200, "the comparison has something to compare");
 }
 
 /// The texts a search looks through are kept from one letter to the next. After
@@ -346,41 +277,107 @@ fn a_search_finds_what_has_just_changed() {
     assert!(titles(&state, "ticketportal").is_empty());
 }
 
-fn last_used(state: &AppState) -> HashMap<String, DateTime<Local>> {
-    let VaultStatus::Open { last_used, .. } = &state.vault else {
-        panic!("no vault is open");
-    };
-    last_used.clone()
+#[test]
+fn reading_changes_nothing() {
+    let mut state = open(mixed_vault());
+    let id = id_of(state.document_for_test(), "NHD 100");
+    state.mark_entry_used(&id);
+    let before = footprint(&state);
+
+    let vault = state.open_vault().expect("open");
+    for place in [
+        LibrarySelection::Trash,
+        LibrarySelection::RecentlyUsed,
+        LibrarySelection::Favorites,
+    ] {
+        vault.entries_in(&place, "");
+        vault.entries_in(&place, "brenner");
+    }
+    vault.entry_times();
+    vault.use_mark();
+    state.known_vaults();
+    vault.versions(&id, usize::MAX);
+    vault.version(&id, 0);
+    state.version_secret(&id, 0, VersionPart::Password, vault.id());
+
+    assert_eq!(footprint(&state), before);
 }
 
+/// "Show in FerrisPass" asks once for an entry that is there, also for one in
+/// the trash, and for nothing that is not.
 #[gpui::test]
-fn reading_moves_nothing_in_the_old_window(cx: &mut TestAppContext) {
-    let state = cx.new(|_| open(mixed_vault()));
+fn only_an_entry_that_is_there_is_asked_for(cx: &mut TestAppContext) {
+    let state = cx.new(|_| AppState::default());
     state.update(cx, |state, cx| {
-        state.set_search_query("nordhafen", cx);
+        assert!(!state.show_entry("anything", cx), "no vault is open");
+        state.open_for_test(PathBuf::from(VAULT), mixed_vault());
+        assert_eq!(state.take_show_request(), None);
+
         let id = id_of(state.document_for_test(), "NHD 100");
-        state.select_entry(id.clone(), cx);
-        let before = footprint(state);
+        assert!(state.show_entry(&id, cx));
+        assert_eq!(state.take_show_request(), Some(id.clone()));
+        assert_eq!(state.take_show_request(), None, "once");
 
-        let vault = state.open_vault().expect("open");
-        for place in [
-            LibrarySelection::Trash,
-            LibrarySelection::RecentlyUsed,
-            LibrarySelection::Favorites,
-        ] {
-            vault.entries_in(&place, "");
-            vault.entries_in(&place, "brenner");
-        }
-        vault.entry_times();
-        vault.use_mark();
-        state.known_vaults();
-        vault.versions(&id, usize::MAX);
-        vault.version(&id, 0);
-        state.version_secret(&id, 0, VersionPart::Password, vault.id());
+        assert!(!state.show_entry("nobody", cx));
+        assert_eq!(state.take_show_request(), None);
 
-        assert_eq!(footprint(state), before);
-        assert!(state.selection_is_explicit(), "the pick is still a pick");
+        let document = state.document_for_test();
+        document.delete_entry(&id).expect("to the trash");
+        assert!(state.show_entry(&id, cx));
+        assert_eq!(state.take_show_request(), Some(id));
+
+        state.lock_vault_now();
+        assert!(!state.show_entry("anything", cx));
     });
+}
+
+/// Favorites, the entries that were used and the order of the words all reach
+/// the list of a search.
+#[test]
+fn a_search_lists_in_the_order_of_the_ranking() {
+    let mut state = open(ranked_vault());
+    let listed = |state: &AppState, query: &str| -> Vec<String> {
+        let vault = state.open_vault().expect("open");
+        let found = vault.entries_in(&LibrarySelection::AllItems, query);
+        found.iter().map(|entry| entry.title.clone()).collect()
+    };
+    let used = id_of(state.document_for_test(), "NHP 100 PRD");
+    state.mark_entry_used(&used);
+    assert_eq!(
+        listed(&state, "nhp"),
+        ["NHP 100 Nordhafen alt", "NHP 100 PRD", "NHP 100"],
+        "the favorite, then the one that was used"
+    );
+    assert_eq!(
+        listed(&state, "nhp 100"),
+        ["NHP 100 PRD", "NHP 100", "NHP 100 Nordhafen alt"],
+        "the whole name counts more than the star"
+    );
+}
+
+/// Two customers with the same production system, and an old entry for it with
+/// a star.
+fn ranked_vault() -> VaultDocument {
+    let mut database = Database::new();
+    {
+        let mut root = database.root_mut();
+        for (folder, titles) in [
+            ("Nordhafen", ["NHP 100 PRD", "NHQ 100 QAS"]),
+            ("Archive", ["NHP 100 Nordhafen alt", "Fax"]),
+            ("Brenner", ["NHP 100", "Brenner VPN"]),
+        ] {
+            let mut group = root.add_group();
+            group.name = folder.into();
+            for title in titles {
+                let mut entry = group.add_entry();
+                entry.set_unprotected(fields::TITLE, title);
+                if title.ends_with("alt") {
+                    entry.tags.push(FAVORITE_TAG.to_string());
+                }
+            }
+        }
+    }
+    document(database)
 }
 
 #[test]
@@ -397,6 +394,7 @@ fn known_vaults_say_how_far_each_is_from_being_read() {
         path: PathBuf::from(path),
         standing,
         signed_out: false,
+        decides: false,
     };
     assert_eq!(
         state.known_vaults(),

@@ -91,21 +91,6 @@ pub const KEY_SID: &str = "SAP_SID";
 /// letter of the SID suggests.
 pub const KEY_ROLE: &str = "SAP_ROLE";
 
-/// Keys that the "Add SAP connection" quick-add button materialises
-/// in the editor, in display order. The Username override is
-/// intentionally absent here - every entry already has the standard
-/// Username field, and the launcher uses it by default. Power users
-/// who need a different SAP user can still add SAP_USER manually.
-pub const QUICK_ADD_KEYS: &[(&str, &str)] = &[
-    (KEY_HOST, "sap.example.com"),
-    // Placeholder is the 2-digit system number; the launcher
-    // prefixes "32" automatically. Anyone with a non-standard port
-    // can still type the full 4-digit value and we pass it through.
-    (KEY_INSTANCE, "00"),
-    (KEY_LANG, "DE"),
-    (KEY_CLIENT, "100"),
-];
-
 pub static SAP_GUI_MAC: SapGuiMacLauncher = SapGuiMacLauncher;
 
 pub struct SapGuiMacLauncher;
@@ -728,19 +713,5 @@ mod tests {
         assert_eq!(resolve_instance_port("3"), "3");
         assert_eq!(resolve_instance_port("12345"), "12345");
         assert_eq!(resolve_instance_port("0a"), "0a");
-    }
-
-    /// QUICK_ADD_KEYS is the public contract for the editor's
-    /// "+ Add SAP connection" button. The keys it lists must match
-    /// the constants above (a typo would silently produce rows the
-    /// launcher then ignores). Pinned here so a future refactor
-    /// of the constants forces an audit of the Quick-Add list too.
-    #[test]
-    fn quick_add_keys_match_constants() {
-        let keys: Vec<&str> = QUICK_ADD_KEYS.iter().map(|(k, _)| *k).collect();
-        assert_eq!(keys, vec![KEY_HOST, KEY_INSTANCE, KEY_LANG, KEY_CLIENT]);
-        // SAP_USER intentionally NOT in the quick-add list - the
-        // standard Username field on the entry covers the typical case.
-        assert!(!keys.contains(&KEY_USER));
     }
 }

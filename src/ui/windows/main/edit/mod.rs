@@ -175,9 +175,6 @@ pub(super) struct Editor {
     refused: Option<SharedString>,
     /// Something was changed since the last save.
     touched: bool,
-    /// The question on the screen, which of two versions stays, is about this
-    /// entry.
-    is_asked_about: bool,
 
     room: HangRoom,
     scroll: ScrollHandle,
@@ -284,7 +281,6 @@ impl Editor {
             bar_shown: Drawn::default(),
             refused: None,
             touched: false,
-            is_asked_about: false,
             room: HangRoom::default(),
             scroll: ScrollHandle::new(),
             folder_search,
@@ -466,7 +462,6 @@ impl Editor {
             state: _,
             saving: _,
             told: _,
-            is_asked_about: _,
             // Where somebody wants to go.
             asks: _,
             asks_about_the_rest: _,
@@ -616,6 +611,19 @@ impl MainView {
         let Some(key) = self.live_or_say(window, cx) else {
             return;
         };
+        if !self.decides_first(&key, &begin, window, cx) {
+            self.edit_entry(key, begin, window, cx);
+        }
+    }
+
+    /// Opens the entry in the editor, which is on the page or is about to be.
+    pub(super) fn edit_entry(
+        &mut self,
+        key: EntryKey,
+        begin: Begin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let state = self.state.read(cx);
         let Some(session) = state.open_editor(key.as_str()) else {
             // One that a sync has just taken away goes from the page as well.
@@ -759,6 +767,7 @@ impl MainView {
     fn form_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(editor) = &mut self.editor {
             editor.is_changed_by_hand();
+            editor.pastes_are_past(cx);
         }
         self.lay_out_form(window, cx);
         self.keep_the_keyboard(window, cx);

@@ -11,33 +11,6 @@ use super::*;
 use crate::app::time::wall_clock;
 use crate::app::unlock::held::Unlocked;
 
-/// What a vault shows when it was just unlocked: everything in it.
-pub(super) struct FirstLook {
-    pub selection: LibrarySelection,
-    pub selected_entry_id: Option<String>,
-    pub visible_entries: Rc<Vec<VaultEntry>>,
-    pub selected_strength: Option<StrengthReport>,
-}
-
-impl FirstLook {
-    pub fn at(document: &VaultDocument) -> Self {
-        let snapshot = document.snapshot();
-        let selection = LibrarySelection::Group(snapshot.root.id.clone());
-        let selected_entry_id = snapshot.root.entries.first().map(|entry| entry.id.clone());
-        let entries = entries_for_selection(snapshot, &selection, "", &HashMap::new());
-        let visible_entries = Rc::new(entries);
-        let selected_strength = selected_entry_id
-            .as_deref()
-            .and_then(|id| document.strength_for_entry(id));
-        Self {
-            selection,
-            selected_entry_id,
-            visible_entries,
-            selected_strength,
-        }
-    }
-}
-
 impl UnlockPrompt {
     pub(crate) fn new(
         path: &Path,
@@ -102,7 +75,6 @@ impl AppState {
             return;
         }
         self.rotate_auto_type_context();
-        self.explicit_selection = None;
         self.show_request = None;
         // If we're transitioning from a currently-open vault directly into
         // unlocking another one (Welcome-recent → submit_password while a
@@ -181,13 +153,6 @@ impl AppState {
         self.vault = match result {
             Ok((document, held)) => {
                 held_session = held;
-                let FirstLook {
-                    selection,
-                    selected_entry_id,
-                    visible_entries,
-                    selected_strength,
-                } = FirstLook::at(&document);
-
                 opened_path = Some(path.clone());
                 opened_session_id = Some(held.unwrap_or_else(VaultSessionId::next));
                 // A vault parked behind this one keeps the count: it was
@@ -198,11 +163,6 @@ impl AppState {
                 VaultStatus::Open {
                     path,
                     document,
-                    selection,
-                    selected_entry_id,
-                    search_query: String::new(),
-                    visible_entries,
-                    selected_strength,
                     last_used: HashMap::new(),
                 }
             }
@@ -244,8 +204,7 @@ impl AppState {
             // orphan because live payload TTLs cap at 60 s. Cheap: one
             // read_dir over a near-empty private tempdir.
             crate::launch::sweeper::sweep_stale(std::time::Duration::from_secs(60));
-            // Remember the vault for next launch's auto-resume + the
-            // Welcome screen's Recents list.
+            // Remember the vault for the next launch and the switcher.
             self.push_recent(opened.clone(), cx);
             self.greet();
             self.note_unlocked_with_the_new_password(&opened);
@@ -269,7 +228,7 @@ impl AppState {
     /// Prepend `path` to the in-memory recents list (dedup + truncate),
     /// then schedule an atomic write to disk in the background. Failures
     /// are intentionally swallowed - the next successful open will retry,
-    /// and we don't want a transient disk error to surface as a UI toast.
+    /// and we don't want a transient disk error to come up in the window.
     pub(super) fn push_recent(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.vault_is_settled(&path);
         recents::push_front_in(&mut self.recents, path, recents::MAX_RECENTS);

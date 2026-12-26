@@ -1,7 +1,8 @@
 //! Markers: the plugin data a newer version of this app keeps under
 //! `FerrisPass.` keys, on entries, on groups and on the database.
 //!
-//! This version writes none and reads none, so a difference there is never
+//! This version writes and reads one kind, on the database: what was known of
+//! an entry or a folder that was deleted for good. A difference there is never
 //! something its user did. It is never reported, and a merge keeps the
 //! markers of both copies whichever copy wins: a key only one copy holds
 //! stays, and two values under one key go by the later item time, or to the

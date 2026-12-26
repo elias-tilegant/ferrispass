@@ -164,8 +164,7 @@ pub fn end(cx: &mut App) -> Option<PathBuf> {
 
 /// Whether the main window has an entry that is not saved, which another vault
 /// would take away. It comes to the front and asks what to do with it, as with
-/// every other way to another vault, and does `then` after the answer. The
-/// editor of the old window says it once, and the second time goes through.
+/// every other way to another vault, and does `then` after the answer.
 pub(crate) fn holds_an_entry(then: impl FnOnce(&mut App) + 'static, cx: &mut App) -> bool {
     let holds = with_shared_shell(cx, |shell, cx| shell.draft_keeps_the_vault(then, cx));
     if holds == Some(true) {

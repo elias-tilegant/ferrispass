@@ -3,7 +3,7 @@
 //!
 //! It draws nothing. It reads the open vault through `app::read`, which
 //! cannot change anything, and keeps a place, a search and a selection of
-//! its own, so the old window and quick access keep theirs. A view sets what
+//! its own, so quick access keeps its own. A view sets what
 //! somebody did ([`MainWindowVm::set_query`], [`MainWindowVm::pick`]), calls
 //! [`MainWindowVm::refresh`], and draws [`MainWindowVm::sidebar`],
 //! [`MainWindowVm::list`] and [`MainWindowVm::page`].
@@ -38,6 +38,7 @@ mod accounts;
 mod apart;
 mod clock;
 mod detail;
+pub mod differences;
 mod files;
 mod folders;
 mod index;
@@ -54,7 +55,7 @@ mod versions;
 mod words;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub use accounts::{SignedOut, asks_for_an_account, name_of_the_list, signed_out};
 pub use apart::Apart;
@@ -63,6 +64,7 @@ pub use detail::{
     DetailVm, Does, Fact, FieldId, FieldValue, FieldVm, FirstStep, Lacks, LineStop, LineSystem,
     LineVm, MainAction, Notice, ProductionQuestion, SapGui, SecondAction, Unsaved, field_name,
 };
+use differences::{DifferencePage, Outcome, ShownSide};
 pub use files::{FileId, FileLine, FileLines, file_name};
 pub use folders::{FolderPage, FolderRow, Goal, Holds, Naming, ToDelete, folder_name};
 pub use index::{ListKind, Narrow, SignInField};
@@ -85,8 +87,7 @@ pub use versions::{
 };
 pub use words::role_word;
 
-/// A place of the window: everything, the favorites, a folder. The same type
-/// the old window has.
+/// A place of the window: everything, the favorites, a folder.
 pub use crate::app::LibrarySelection as Place;
 
 use std::collections::{HashMap, HashSet};
@@ -101,6 +102,7 @@ use crate::app::confirmed::{Confirmed, SignInTarget};
 use crate::app::read::{KnownVault, OpenVault, SnapshotId, VaultSession};
 use crate::app::{AppState, SaveStatus};
 use crate::i18n::{Language, current_language};
+use crate::keepass::SaveTrouble;
 use crate::tr;
 use crate::ui::ds::components::{ListSelection, move_selection};
 use crate::ui::vm::news::NewsLine;
@@ -108,7 +110,7 @@ use crate::ui::vm::question::Question;
 use crate::update::UpdateInfo;
 use apart::{Care, Listed};
 use index::{Index, Indexed};
-use sidebar::CareRow;
+use sidebar::CareRows;
 
 /// Which entry something is about: its id, and the vault it is in for as long
 /// as that is unlocked. A copy of a vault has the same ids, so a key that is
@@ -155,6 +157,10 @@ pub struct Refreshed {
     pub sidebar: bool,
     pub list: bool,
     pub page: bool,
+    /// The window is back at this step of the way ([`MainWindowVm::steps_back`]),
+    /// for whoever keeps more about it. Nobody has to have pressed "Back": the
+    /// page can have ended by itself.
+    pub came_back: Option<usize>,
 }
 
 impl Refreshed {
@@ -220,7 +226,7 @@ struct SidebarKey {
     /// Folders that are unfolded only while something is carried over them.
     unfolded_for_a_drag: Vec<SharedString>,
     news: Option<NewsLine>,
-    care: CareRow,
+    care: CareRows,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -252,6 +258,8 @@ struct PageKey {
     sap_gui: SapGui,
     typing: bool,
     unsaved: Option<Unsaved>,
+    /// Which state of the questions about the vault an entry is shown with.
+    asked: Option<differences::Mark>,
     question: bool,
     versions: Option<versions::Shown>,
     unfolded: Option<files::Unfolded>,
@@ -321,6 +329,8 @@ pub struct MainWindowVm {
     builds: Builds,
 
     reveal: Option<Reveal>,
+    /// The secrets of the question on the page that show. Both sides can.
+    sides: Vec<ShownSide>,
     undo: Option<Undo>,
     question: Option<Question<Asked>>,
     /// The earlier versions of the entry, while they are open.
@@ -358,6 +368,7 @@ impl Default for MainWindowVm {
             page: None,
             builds: Builds::default(),
             reveal: None,
+            sides: Vec::new(),
             undo: None,
             question: None,
             versions: None,
@@ -511,8 +522,12 @@ impl MainWindowVm {
     /// waits until that is shown ([`Self::wants_vault`]). The key of a folder
     /// shows its page.
     pub fn pick(&mut self, key: &EntryKey) {
+        let is_asked_about = self
+            .list()
+            .is_some_and(|list| list.difference(key).is_some());
         let index = self.index.as_ref();
-        let Some(in_trash) = index.and_then(|index| index.is_in_trash(key)) else {
+        let in_trash = index.and_then(|index| index.is_in_trash(key));
+        let Some(in_trash) = in_trash.or(is_asked_about.then_some(false)) else {
             self.pick_elsewhere(key);
             return;
         };
@@ -845,6 +860,7 @@ impl MainWindowVm {
     /// over the window. Another selection and a lock hide it by themselves.
     pub fn hide_secret(&mut self) {
         self.reveal = None;
+        self.sides.clear();
     }
 
     /// Somebody has just taken the entry `key` out of the list here: to the
@@ -981,12 +997,27 @@ impl MainWindowVm {
         self.page.as_ref().and_then(|(key, _)| key.unsaved)
     }
 
-    /// The same while the page does not say it: that of an entry does, and the
-    /// overview of "Security" has a row for it.
+    /// Whether "Differences" shows, and what is asked there is why the last
+    /// save failed. The sentence under its list says that.
+    pub fn question_is_why(&self) -> bool {
+        let trouble = self.unsaved().map(|unsaved| unsaved.trouble);
+        self.differences().is_some() && trouble == Some(SaveTrouble::BothChanged)
+    }
+
+    /// The same while the page does not say it: that of an entry does, and that
+    /// of a question whose answer is not in the file. The overview of
+    /// "Security" has a row for it, and see [`Self::question_is_why`].
     pub fn unsaved_beside_the_page(&self) -> Option<Unsaved> {
         let on_the_page = match self.page() {
             Some(Page::Entry(_)) => true,
-            Some(Page::Apart) => self.overview_says_unsaved(),
+            Some(Page::Apart) => {
+                let is_not_saved = |page: &Rc<DifferencePage>| {
+                    matches!(page.outcome, Some(Outcome::NotSaved { .. }))
+                };
+                self.overview_says_unsaved()
+                    || self.question_is_why()
+                    || self.difference().is_some_and(is_not_saved)
+            }
             _ => false,
         };
         self.unsaved().filter(|_| !on_the_page)
@@ -1011,15 +1042,18 @@ impl MainWindowVm {
     pub fn next_end(&self) -> Option<Instant> {
         let reveal = self.reveal.as_ref().map(|reveal| reveal.until);
         let undo = self.undo.as_ref().map(|undo| undo.until);
-        reveal.into_iter().chain(undo).min()
+        let sides = self.sides.iter().map(|shown| shown.until);
+        reveal.into_iter().chain(undo).chain(sides).min()
     }
 
     /// Lets go of what has ended by `now`. Returns whether something did.
     pub fn end(&mut self, now: Instant) -> bool {
-        let before = (self.reveal.is_some(), self.undo.is_some());
+        let left = |vm: &Self| (vm.reveal.is_some(), vm.undo.is_some(), vm.sides.len());
+        let before = left(self);
         self.reveal.take_if(|reveal| now >= reveal.until);
         self.undo.take_if(|undo| now >= undo.until);
-        before != (self.reveal.is_some(), self.undo.is_some())
+        self.sides.retain(|shown| now < shown.until);
+        before != left(self)
     }
 
     // --------------------------------------------------------- building --
@@ -1042,12 +1076,21 @@ impl MainWindowVm {
         self.keep_place(&index, &vault);
         self.name_folder(self.naming.clone());
         let vaults = state.known_vaults();
-        let unsaved = state.save_trouble().map(|trouble| Unsaved {
+        let answers_are_saved = differences::are_being_saved(state, index.id);
+        let unsaved = state.save_trouble_to_say().map(|trouble| Unsaved {
             trouble,
             trying: matches!(state.save_status(), SaveStatus::Saving),
         });
-        let why = state.sync_failure();
-        let sync = SyncState::of(unsaved.is_some(), state.sync_status(), why);
+        let open = differences::open_differences(state, index.id);
+        let sync = if answers_are_saved {
+            SyncState::Saving
+        } else {
+            let why = state.sync_failure();
+            match SyncState::of(unsaved.is_some(), state.sync_status(), why) {
+                SyncState::Waiting if open.is_some() => SyncState::Undecided,
+                sync => sync,
+            }
+        };
         let language = current_language();
         let news = NewsLine::of(
             state.update_status(),
@@ -1055,18 +1098,25 @@ impl MainWindowVm {
             state.is_greeted(),
             self.offered.as_ref(),
         );
-        let care_changed = self.care.refresh(state, around);
-        let sidebar = self.refresh_sidebar(&index, language, &vaults, sync, news);
+        let mut care_changed = self.care.refresh(state, around);
+        while self.care.is_over() {
+            self.step_back();
+            self.care.refresh(state, around);
+            care_changed = true;
+        }
+        let came_back = self.care.came_back.take();
+        let sidebar = self.refresh_sidebar(&index, language, &vaults, sync, open, news);
         let name = self.sidebar().map(|sidebar| sidebar.vault.clone());
         let name = name.unwrap_or_default();
         let list = self.refresh_list(state, &index, &vault, name, language, around);
         // Only now it is sure which entry is selected.
-        let beside_changed = self.choose_apart(state, around) || care_changed;
-        let page = self.refresh_page(&index, &vault, vaults, unsaved, around);
+        let beside_changed = self.choose_apart(state, &index, around) || care_changed;
+        let page = self.refresh_page(state, &index, &vault, vaults, unsaved, around);
         Refreshed {
             sidebar,
-            list,
+            list: list || came_back.is_some(),
             page: page || (beside_changed && self.apart().is_some()),
+            came_back,
         }
     }
 
@@ -1078,6 +1128,7 @@ impl MainWindowVm {
             sidebar: self.sidebar.is_some(),
             list: self.list.is_some(),
             page: self.page.is_some(),
+            came_back: None,
         };
         self.remember_place();
         self.care.put_away();
@@ -1148,11 +1199,14 @@ impl MainWindowVm {
         language: Language,
         vaults: &[KnownVault],
         sync: SyncState,
+        open: Option<usize>,
         news: Option<NewsLine>,
     ) -> bool {
-        let care = CareRow {
+        let care = CareRows {
+            open,
+            decided: self.care.decided.is_some(),
             count: self.care.count(),
-            current: self.care.shown.is_some(),
+            shown: self.care.shown,
         };
         if let Some((key, _)) = &self.sidebar
             && key.snapshot == index.id
@@ -1292,8 +1346,36 @@ impl MainWindowVm {
         };
         let choice = self.choice.clone();
         let next = match follow {
-            // On a page that is no place an entry that left the list has no
-            // neighbor to go on with. The overview says what comes next.
+            // There is a question on the page, so one goes on with the next
+            // when its own is gone.
+            _ if matches!(self.apart(), Some(Apart::Differences(_))) => {
+                let listed = |choice: &Choice| list.difference(&choice.key).is_some();
+                let next = |how| {
+                    move |key| Choice {
+                        key,
+                        how,
+                        in_trash: false,
+                    }
+                };
+                let beside = |gone: &Choice| neighbor(before?, list, &gone.key);
+                let before_search = self.before_search.take();
+                let had = before_search.filter(|_| !choice.as_ref().is_some_and(listed));
+                let had = had.or(choice);
+                let is_picked = had.as_ref().is_some_and(listed);
+                if is_picked {
+                    self.care.at_once = None;
+                }
+                let beside = had.as_ref().and_then(beside).map(next(How::Neighbor));
+                let first = || self.first_to_decide().map(next(How::Suggested));
+                // Many of them have a page before the first question.
+                match had.filter(listed).or(beside) {
+                    _ if self.care.at_once.is_some() || self.care.decided.is_some() => None,
+                    None if self.care.has_an_overview() => None,
+                    had => had.or_else(first),
+                }
+            }
+            // On the others an entry that left the list has no neighbor to go
+            // on with. The overview says what comes next.
             _ if self.apart().is_some() => {
                 let listed = |choice: &Choice| lives(choice) && list.row(&choice.key).is_some();
                 let before = self.before_search.take().filter(listed);
@@ -1362,6 +1444,7 @@ impl MainWindowVm {
 
     fn refresh_page(
         &mut self,
+        state: &AppState,
         index: &Index,
         vault: &OpenVault<'_>,
         vaults: Vec<KnownVault>,
@@ -1411,6 +1494,7 @@ impl MainWindowVm {
             sap_gui: around.sap_gui,
             typing: around.typing,
             unsaved,
+            asked: entry.and_then(|_| differences::mark_of_the_questions(state, index.id)),
             question: self.question.is_some(),
             versions: self.versions.as_ref().map(versions::Versions::shown),
             unfolded: self.unfolded.clone(),
@@ -1424,7 +1508,7 @@ impl MainWindowVm {
             return false;
         }
         let page = match entry {
-            Some(entry) => self.entry_page(index, vault, entry, around, &key),
+            Some(entry) => self.entry_page(state, index, vault, entry, around, &key),
             None => folder.map(|folder| Page::Folder(Box::new(folder))),
         };
         let page = page.unwrap_or_else(|| {
@@ -1458,6 +1542,7 @@ impl MainWindowVm {
 
     fn entry_page(
         &self,
+        state: &AppState,
         index: &Index,
         vault: &OpenVault<'_>,
         entry: &Indexed,
@@ -1474,6 +1559,7 @@ impl MainWindowVm {
                 sap_gui: around.sap_gui,
                 typing: around.typing,
                 unsaved: key.unsaved,
+                undecided: differences::undecided(state, index.id, entry.key.as_str()),
                 vault: key.list.vault.clone(),
                 code_period: vault
                     .code_period(entry.key.as_str())
@@ -1498,6 +1584,11 @@ impl MainWindowVm {
             page.facts.insert(0, detail::Fact::strength(guess));
         }
         Some(Page::Entry(Box::new(page)))
+    }
+
+    /// Whether the vault has this entry and it is not in the trash.
+    pub fn is_live(&self, key: &EntryKey) -> bool {
+        self.indexed(key).is_some_and(|entry| !entry.in_trash)
     }
 
     fn indexed(&self, key: &EntryKey) -> Option<&Indexed> {

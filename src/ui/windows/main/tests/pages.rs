@@ -2,7 +2,11 @@
 
 use super::super::list::Says;
 use super::*;
+use crate::app::settings::{TextSize, ThemeChoice};
+use crate::i18n::{Language, shown_in};
 use crate::keepass::SaveTrouble;
+use crate::ui::ds::{self, A11yPrefs, Appearance};
+use crate::ui::vm::save;
 
 /// A household has no word of a customer or a system anywhere, and a vault
 /// without a folder has no zone for them.
@@ -219,8 +223,50 @@ fn the_list_has_the_keyboard_when_nothing_else_has(cx: &mut TestAppContext) {
     assert!(in_list(cx), "after a lock");
 }
 
-/// A dialog lies over the window. Only a screen of its own takes the place of
-/// the window, below the strip.
+/// In the smallest window, at both text sizes and in both languages, the line
+/// above the list has whole words for every failure and all of its button.
+#[gpui::test]
+fn no_word_of_a_failed_save_is_cut(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let least = gpui::size(px(LEAST_SIZE.0), px(LEAST_SIZE.1));
+    app.see(cx).simulate_resize(least);
+    for text in [TextSize::Standard, TextSize::Large] {
+        let look = Appearance {
+            choice: ThemeChoice::Light,
+            prefs: A11yPrefs::default(),
+            text_size: ds::text_size_points(text),
+        };
+        cx.update(|cx| ds::apply(cx, look));
+        for (language, trouble) in Language::ALL
+            .into_iter()
+            .flat_map(|language| save::tests::ALL.map(|trouble| (language, trouble)))
+        {
+            let when = format!("{trouble:?}, {language:?}, {text:?}");
+            shown_in::with(language, || {
+                app.state.update(cx, |state, cx| {
+                    state.fail_save_for_test(trouble);
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                let line = app.at(cx, "fp-list-voice").expect("the line");
+                // Other parts of the window choose their wording too.
+                let words = ["fp-wording-0", "fp-wording-last"]
+                    .into_iter()
+                    .filter_map(|part| app.at(cx, part))
+                    .find(|words| line.contains(&words.center()))
+                    .unwrap_or_else(|| panic!("{when}: no words"));
+                let verb = app.at(cx, "fp-quiet-verb").expect("the button");
+                assert!(line.contains(&verb.center()), "{when}");
+                // Words that are cut take all the room there is.
+                assert!(words.right() < verb.left() - px(1.), "{when}: {words:?}");
+                let head = app.at(cx, "fp-list-head").expect("the head");
+                assert!(verb.right() <= head.right(), "{when}: {verb:?}");
+            });
+        }
+    }
+}
+
+/// A dialog lies over the window, and no key reaches what is under it.
 #[gpui::test]
 fn a_dialog_lies_over_the_window(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
@@ -230,35 +276,6 @@ fn a_dialog_lies_over_the_window(cx: &mut TestAppContext) {
     assert!(app.at(cx, "shell-strip").is_none());
     app.keys(cx, "cmd-backspace");
     assert_eq!(app.in_trash(cx, &key), Some(false), "no key below");
-    app.close_dialog(cx);
-    app.state
-        .update(cx, |state, cx| state.open_overlay(Overlay::Conflict, cx));
-    cx.run_until_parked();
-    assert!(app.at(cx, "fp-main-window").is_none());
-    assert!(app.at(cx, "shell-strip").is_some());
-}
-
-/// The window that opens without the switch is the old one: no view, none of
-/// its keys, no strip.
-#[gpui::test]
-fn without_the_switch_the_old_window_opens(cx: &mut TestAppContext) {
-    assert!(!new_main_window(), "tests turn it on by hand");
-    let app = panel_app(cx);
-    assert!(app.see(cx).debug_bounds("fp-main-window").is_none());
-    assert!(app.see(cx).debug_bounds("shell-strip").is_none());
-}
-
-fn panel_app(cx: &mut TestAppContext) -> OldWindow {
-    use crate::ui::windows::panel::tests::{entry, open_app};
-    OldWindow(open_app(cx, &[entry("Garden")]).main)
-}
-
-struct OldWindow(AnyWindowHandle);
-
-impl OldWindow {
-    fn see(&self, cx: &mut TestAppContext) -> VisualTestContext {
-        VisualTestContext::from_window(self.0, cx)
-    }
 }
 
 /// Without an entry on the page the head of the list says why the last save
@@ -372,9 +389,9 @@ fn tab_rings_the_first_row_and_not_the_list(cx: &mut TestAppContext) {
     assert_eq!(ring(cx), None, "a vault that opens is calm");
 }
 
-/// The page says why the last save failed and has the button for another try.
-/// The keyboard is back in the list after a click on it, and what stands
-/// under the notice stays where it is.
+/// The page says why the last save failed and has the button for another try,
+/// once that has stood there for a moment. The keyboard is back in the list
+/// after a click on it, and what stands under the notice stays where it is.
 #[gpui::test]
 fn a_failed_save_is_tried_again_from_the_page(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
@@ -393,6 +410,9 @@ fn a_failed_save_is_tried_again_from_the_page(cx: &mut TestAppContext) {
     let [notice, action] = places(cx);
     // The button stands beside the first line of the notice.
     let verb = point(notice.right() - px(16.), notice.top() + px(14.));
+    app.click(cx, verb);
+    assert!(failure(cx).is_the_same_failure(&first), "it came just now");
+    app.wait(cx, QUESTION_RESTS);
     app.click(cx, verb);
     assert!(
         !failure(cx).is_the_same_failure(&first),

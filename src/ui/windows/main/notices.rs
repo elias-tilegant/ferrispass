@@ -159,6 +159,11 @@ impl Notices {
         self.changed(cx);
     }
 
+    #[cfg(test)]
+    pub(super) fn answer(&self) -> Option<SharedString> {
+        self.answer.as_ref().map(|answer| answer.text.clone())
+    }
+
     /// What the last frame showed of it goes as well: it can name something
     /// out of the vault. A press that is on its way then means nothing.
     fn forget_the_answer(&mut self) {

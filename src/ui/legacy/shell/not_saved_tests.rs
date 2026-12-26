@@ -1,25 +1,22 @@
-//! The status bar and the sheet of a vault that is not saved: what they say,
-//! and that the mouse, the keyboard and VoiceOver get to all of it.
+//! The sheet about a vault that is not saved: what it says, and that the mouse,
+//! the keyboard and VoiceOver get to all of it.
 
 use std::fs;
 
-use super::characterization_tests::take_error_notice;
 use super::*;
 use crate::app::SaveStatus;
 use crate::app::services::lock::fake_session_lock::FakeSessionLock;
-use crate::app::settings::{TextSize, ThemeChoice};
-use crate::i18n::{Language, shown_in};
 use crate::keepass::{KeePassRepository, SaveTrouble};
 use crate::platform::key_repeat;
 use crate::platform::secure_input::fake::FakeApi;
 use crate::tr;
-use crate::ui::ds::{self, A11yPrefs, Appearance};
+use crate::ui::ds::components::main_window::heard;
 use crate::ui::vm;
 use crate::ui::windows::panel::tests::open_app_without_a_window;
 use ::keepass::DatabaseKey;
 use ::keepass::config::{DatabaseConfig, KdfConfig};
 use ::keepass::db::{Database, fields};
-use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, size};
+use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext};
 use gpui_base::test_support::ElementSnapshot;
 
 struct Bench {
@@ -151,56 +148,30 @@ impl Bench {
         cx.run_until_parked();
     }
 
+    /// Whether the line above the list has the button that leads to the sheet.
+    /// The parts of the vault's own view are not among the `snapshots`.
+    fn offers_help(&self, cx: &mut TestAppContext) -> bool {
+        let help = tr!("save.what_to_do");
+        let said = heard::again(&mut VisualTestContext::from_window(self.main, cx));
+        let mut buttons = said.iter().filter(|node| node.role == gpui::Role::Button);
+        buttons.any(|node| *help == node.name)
+    }
+
+    /// Presses it, at the end of that line.
+    fn press_help(&self, cx: &mut TestAppContext) {
+        assert!(self.offers_help(cx));
+        let line = self.bounds("fp-list-voice", cx).expect("the line");
+        let mut window = VisualTestContext::from_window(self.main, cx);
+        let at = gpui::point(line.right() - px(16.), line.center().y);
+        window.simulate_click(at, Modifiers::none());
+        cx.run_until_parked();
+        assert!(self.is_open(cx));
+    }
+
     fn pretend(&self, trouble: SaveTrouble, cx: &mut TestAppContext) {
         self.state
             .update(cx, |state, cx| state.pretend_the_reason_is(trouble, cx));
         cx.run_until_parked();
-    }
-}
-
-fn dress(cx: &mut TestAppContext, text: TextSize) {
-    cx.update(|cx| {
-        ds::apply(
-            cx,
-            Appearance {
-                choice: ThemeChoice::Light,
-                prefs: A11yPrefs::default(),
-                text_size: ds::text_size_points(text),
-            },
-        );
-        cx.refresh_windows();
-    });
-    cx.run_until_parked();
-}
-
-/// In the narrowest window, at both text sizes and in both languages, the bar
-/// shows the whole reason and the whole button for every failure.
-#[gpui::test]
-fn nothing_of_a_reason_is_cut_off(cx: &mut TestAppContext) {
-    let _mode = ds::tests::lock_mode();
-    let app = bench(cx);
-    for text in [TextSize::Standard, TextSize::Large] {
-        dress(cx, text);
-        for language in Language::ALL {
-            shown_in::with(language, || {
-                for trouble in vm::save::tests::ALL {
-                    app.pretend(trouble, cx);
-                    let window = VisualTestContext::from_window(app.main, cx);
-                    // The vault has one entry. "10000 entries · 1000 groups"
-                    // takes that much more room.
-                    let width = ds::tokens::dimension::WIDTH_WINDOW_MIN - 90.;
-                    window.simulate_resize(size(px(width), px(600.)));
-                    cx.run_until_parked();
-                    let when = format!("{trouble:?}, {language:?}, {text:?}");
-                    let before = app.bounds("status-lock", cx).expect("the lock state");
-                    let reason = app.bounds("status-save-failed", cx).expect("the reason");
-                    let button = app.bounds("status-save-help", cx).expect("the button");
-                    assert!(before.right() < reason.left(), "{when}: {reason:?}");
-                    assert!(reason.right() < button.left(), "{when}: {button:?}");
-                    assert!(button.right() < px(width), "{when}: {button:?}");
-                }
-            });
-        }
     }
 }
 
@@ -209,30 +180,24 @@ fn nothing_of_a_reason_is_cut_off(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_sheet_is_a_press_away(cx: &mut TestAppContext) {
     let app = bench(cx);
-    let (help, close) = (tr!("save.what_to_do"), tr!("action.close.label"));
-    app.press(&help, cx);
-    assert!(app.is_open(cx));
+    let close = tr!("action.close.label");
+    app.press_help(cx);
     app.key("escape", cx);
     assert!(!app.is_open(cx));
 
-    app.press(&help, cx);
+    app.press_help(cx);
     app.press(&close, cx);
     assert!(!app.is_open(cx));
 
-    app.press(&help, cx);
+    app.press_help(cx);
     let mut window = VisualTestContext::from_window(app.main, cx);
     window.simulate_click(gpui::point(px(20.), px(20.)), Modifiers::none());
     cx.run_until_parked();
     assert!(!app.is_open(cx));
 
     for key in ["enter", "space"] {
-        // From one stop to the next until the button has the keyboard.
-        let reached = (0..40).any(|_| {
-            app.key("tab", cx);
-            let button = app.button(&help, cx).expect("the button");
-            button.focused() == Some(true)
-        });
-        assert!(reached, "Tab does not get there");
+        // The list has the keyboard, and the button is the stop before it.
+        app.key("shift-tab", cx);
         app.key(key, cx);
         assert!(app.is_open(cx), "{key}");
         app.key("escape", cx);
@@ -247,7 +212,7 @@ fn the_sheet_is_a_press_away(cx: &mut TestAppContext) {
 fn the_sheet_says_all_of_it(cx: &mut TestAppContext) {
     let app = bench(cx);
     let (again, close) = (tr!("save.again"), tr!("action.close.label"));
-    app.press(&tr!("save.what_to_do"), cx);
+    app.press_help(cx);
     for trouble in vm::save::tests::ALL {
         app.pretend(trouble, cx);
         let message = "the words of the system";
@@ -278,8 +243,7 @@ fn the_sheet_says_all_of_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_keyboard_stays_in_the_sheet(cx: &mut TestAppContext) {
     let app = bench(cx);
-    let help = tr!("save.what_to_do");
-    app.press(&help, cx);
+    app.press_help(cx);
     for _ in 0..6 {
         app.key("tab", cx);
         let [again, close] = [tr!("save.again"), tr!("action.close.label")]
@@ -289,7 +253,7 @@ fn the_keyboard_stays_in_the_sheet(cx: &mut TestAppContext) {
     app.key("escape", cx);
 
     app.file_is_back();
-    app.press(&help, cx);
+    app.press_help(cx);
     app.key("enter", cx);
     assert!(!app.is_open(cx));
     assert_eq!(app.status(cx), SaveStatus::Saved);
@@ -304,14 +268,14 @@ fn the_keyboard_stays_in_the_sheet(cx: &mut TestAppContext) {
             .read_with(cx, |state, _| state.unsaved_vaults().first().copied())
     };
     let before = failure(cx);
-    app.press(&help, cx);
+    app.press_help(cx);
     app.key("enter", cx);
     assert!(!app.is_open(cx));
     assert_eq!(failure(cx), before, "a save was tried that can't work");
 
     // With the focus on a button, Return is a click on that one.
     app.pretend(SaveTrouble::Missing, cx);
-    app.press(&help, cx);
+    app.press_help(cx);
     let close = tr!("action.close.label");
     while app.button(&close, cx).expect("the button").focused() != Some(true) {
         app.key("tab", cx);
@@ -327,7 +291,7 @@ fn the_keyboard_stays_in_the_sheet(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_sheet_stays_until_the_vault_is_saved(cx: &mut TestAppContext) {
     let app = bench(cx);
-    app.press(&tr!("save.what_to_do"), cx);
+    app.press_help(cx);
     let again = |cx: &mut TestAppContext| {
         app.state
             .update(cx, |state, cx| state.retry_unpersisted_vault_saves(cx));
@@ -345,22 +309,19 @@ fn the_sheet_stays_until_the_vault_is_saved(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(app.status(cx), SaveStatus::Saved);
     assert!(!app.is_open(cx));
-    take_error_notice();
 }
 
 /// It is about the vault in front, so it goes with it.
 #[gpui::test]
 fn the_sheet_goes_with_its_vault(cx: &mut TestAppContext) {
     let app = bench(cx);
-    app.press(&tr!("save.what_to_do"), cx);
+    app.press_help(cx);
     cx.update(|cx| lock_service::lock_all(LockReason::Idle, cx));
     cx.run_until_parked();
     assert!(!app.is_open(cx));
     // The screen says all of it there.
     assert!(app.bounds("locked-waiting", cx).is_some());
-    assert!(app.bounds("status-save-failed", cx).is_none());
-    assert!(app.bounds("status-save-help", cx).is_none());
-    assert!(app.button(&tr!("save.what_to_do"), cx).is_none());
+    assert!(!app.offers_help(cx));
 }
 
 /// Another vault in front has nothing to do with it either, and going back to
@@ -368,7 +329,7 @@ fn the_sheet_goes_with_its_vault(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_sheet_is_not_left_over_another_vault(cx: &mut TestAppContext) {
     let app = bench(cx);
-    app.press(&tr!("save.what_to_do"), cx);
+    app.press_help(cx);
     app.state.update(cx, |state, cx| {
         state.park_for_test();
         cx.notify();
@@ -391,7 +352,7 @@ fn the_sheet_is_not_left_over_another_vault(cx: &mut TestAppContext) {
 fn a_held_return_presses_nothing_in_the_sheet(cx: &mut TestAppContext) {
     let app = bench(cx);
     app.pretend(SaveTrouble::OtherKey, cx);
-    app.press(&tr!("save.what_to_do"), cx);
+    app.press_help(cx);
     let held = |cx: &mut TestAppContext| {
         key_repeat::fake::set_held(true);
         app.key("enter", cx);

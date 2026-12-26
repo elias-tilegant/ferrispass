@@ -7,6 +7,7 @@ use gpui::{
     SharedString, Styled as _, TestAppContext, VisualTestContext, div, px,
 };
 
+#[cfg(debug_assertions)]
 use super::super::copper;
 use super::super::main_window::nodes::heard::{self, Heard};
 use super::super::main_window::{EntryShape, EntryStep, MainAction, QuietVerb};
@@ -327,6 +328,7 @@ fn a_hole_has_a_sign(cx: &mut TestAppContext) {
 // ------------------------------------------------------------- the rules --
 
 /// Only the button of an update is copper.
+#[cfg(debug_assertions)]
 #[gpui::test]
 fn the_button_of_an_update_is_the_only_copper(cx: &mut TestAppContext) {
     let shape = EntryShape::default();

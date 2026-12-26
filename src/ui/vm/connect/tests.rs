@@ -452,7 +452,7 @@ fn an_unknown_place_is_not_an_empty_name() {
                 Stage::Route(route) => route.place,
                 _ => continue,
             };
-            let knows = again.settings().map(place_of);
+            let knows = again.settings().map(|it| it.place().name().into());
             assert_eq!(place, knows, "{:?}", again.page());
             if again.page() == AgainPage::Done && stage == SyncStage::UpToDate {
                 let says = german(|| texts(&page()));
@@ -653,7 +653,7 @@ fn the_place_has_the_name_somebody_knows() {
         (SyncProvider::SharePoint, LIBRARY, "SharePoint"),
         (SyncProvider::SharePoint, "", "SharePoint"),
     ] {
-        assert_eq!(place_of(&settings(provider, address)), name);
+        assert_eq!(settings(provider, address).place().name(), name);
     }
 }
 

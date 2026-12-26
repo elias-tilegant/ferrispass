@@ -1,6 +1,6 @@
 //! The page about a version, wherever the window can show it: in the view of
 //! an open vault, or else alone in the window, over the lock screen or the
-//! first screen. Only the window in its new shape has it.
+//! first screen.
 //!
 //! Nothing that somebody has typed or begun goes for it. A dialog that only
 //! offers something makes room; one that holds something stays, and the window
@@ -21,21 +21,8 @@ use crate::ui::windows::news::Host;
 /// Whether something would be lost with the dialog, or is decided in it.
 pub(super) fn holds_something(overlay: &Overlay) -> bool {
     match overlay {
-        Overlay::Settings
-        | Overlay::AddGroup { .. }
-        | Overlay::RenameGroup { .. }
-        | Overlay::NotSaved
-        | Overlay::Connect
-        | Overlay::Conflict
-        | Overlay::FileConflict => true,
-        // The editor is asked for itself.
-        Overlay::AddEntry | Overlay::EditEntry { .. } => false,
-        Overlay::None
-        | Overlay::VaultSwitcher
-        | Overlay::AddVault
-        | Overlay::WhatsNew { .. }
-        | Overlay::News(_)
-        | Overlay::About => false,
+        Overlay::NotSaved | Overlay::Connect => true,
+        Overlay::None | Overlay::VaultSwitcher | Overlay::News(_) => false,
     }
 }
 
@@ -45,30 +32,38 @@ impl AppShell {
     pub(super) fn show_news(&mut self, about: About, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.read(cx);
         let is_open = matches!(state.vault_status(), VaultStatus::Open { .. });
-        // A lock takes a draft with it.
-        let writes = is_open && self.entry_form_is_dirty(cx);
-        if writes || self.lies_over(cx).is_some_and(holds_something) {
-            self.tell(tr!("news.close_this_first"), window, cx);
+        if self.lies_over(cx).is_some_and(holds_something) {
+            self.tell(tr!("news.close_this_first"), cx);
             return;
         }
-        let Some(view) = self.main_view.clone().filter(|_| is_open) else {
+        if !is_open {
             let page = Overlay::News(about);
             return self
                 .state
                 .update(cx, |state, cx| state.open_overlay(page, cx));
-        };
+        }
         self.uncover(cx);
+        let view = self.main_view.clone();
         // The view hears a moment later that the dialog is gone.
         window.defer(cx, move |window, cx| {
             view.update(cx, |view, cx| view.open_news(about, window, cx));
         });
     }
 
+    /// Whether an answer of the window closes what somebody reads: the page in
+    /// the view of a vault, or what only offers something over the lock screen.
+    pub(super) fn makes_room_for_an_answer(&self, cx: &App) -> bool {
+        match self.state.read(cx).open_vault() {
+            Some(_) => self.main_view.read(cx).shows_news(),
+            None => self.lies_over(cx).is_some_and(|it| !holds_something(it)),
+        }
+    }
+
     /// Something in the app changed: somebody may have asked for the page
     /// elsewhere, a vault is open that it goes into, or it was closed.
     pub(super) fn news_follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let asked = self.state.update(cx, |state, _| state.take_asked_news());
-        if let Some(about) = asked.filter(|_| self.main_view.is_some()) {
+        if let Some(about) = asked {
             self.show_news(about, window, cx);
         }
         let state = self.state.read(cx);

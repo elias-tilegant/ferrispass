@@ -9,6 +9,7 @@ use ::keepass::Database;
 use gpui::{Entity, TestAppContext};
 
 use super::*;
+use crate::app::read::VaultSession;
 use crate::i18n::{Language, shown_in};
 use crate::sync::config::SyncProvider;
 use crate::sync::http::fake;
@@ -233,7 +234,7 @@ fn a_first_copy_says_so_at_its_own_vault(cx: &mut TestAppContext) {
             if is_offered {
                 assert!(state.switch_to_unlocked(&path("Other"), cx));
             } else {
-                state.overlay = Overlay::AddEntry;
+                state.overlay = Overlay::NotSaved;
             }
             assert_eq!(status(state, "Mine"), CONNECTING);
             assert_eq!(status(state, "Other"), FAILED);
@@ -255,21 +256,21 @@ fn a_first_copy_says_so_at_its_own_vault(cx: &mut TestAppContext) {
             };
             assert!(here.contains("“Mine” was not copied"), "{is_offered}");
             assert_eq!(nowhere, "");
-            let stays = [Overlay::AddEntry, Overlay::Connect][usize::from(is_offered)].clone();
+            let stays = [Overlay::NotSaved, Overlay::Connect][usize::from(is_offered)].clone();
             assert_eq!(state.overlay, stays);
         });
     }
 }
 
-/// One that is over closes its own dialog and no editor. The dialog can be about
+/// One that is over closes its own dialog and no other. The dialog can be about
 /// a newer copy by then, of the same vault or of another one.
 #[gpui::test]
 fn the_end_of_a_copy_closes_only_its_dialog(cx: &mut TestAppContext) {
     let steps = [
         (Some(true), Overlay::Connect),
-        (Some(true), Overlay::AddEntry),
+        (Some(true), Overlay::NotSaved),
         (Some(false), Overlay::Connect),
-        (None, Overlay::AddEntry),
+        (None, Overlay::NotSaved),
     ];
     for (is_its_own, overlay) in steps {
         for has_worked in [true, false] {
@@ -564,7 +565,7 @@ fn a_file_that_nobody_waits_for_any_more_is_named(cx: &mut TestAppContext) {
         ),
         (
             Language::German,
-            "„Gone.kdbx“ kam nicht aus iCloud Drive an. Versuch es noch einmal.",
+            "iCloud Drive hat „Gone.kdbx“ nicht geliefert. Versuch es noch einmal.",
         ),
     ] {
         let state = mine_behind_another(cx);
@@ -712,19 +713,13 @@ fn a_vault_that_arrives_leaves_an_editor_alone(cx: &mut TestAppContext) {
     let database = Database::with_config(config);
     database.save(&mut bytes, key).expect("the vault's bytes");
     std::fs::write(&there, bytes).expect("a file");
-    let editors = [
-        Overlay::AddEntry,
-        Overlay::EditEntry {
-            entry_id: "one".into(),
-        },
-        Overlay::None,
-    ];
-    for (at, overlay) in editors.into_iter().enumerate() {
-        let is_edited = overlay != Overlay::None;
-        let copy = folder.path().join(format!("Copy {at}.kdbx"));
+    for is_edited in [true, false] {
+        let copy = folder.path().join(format!("Copy {is_edited}.kdbx"));
         let state = mine_behind_another(cx);
         state.update(cx, |state, cx| {
-            state.overlay = overlay.clone();
+            let form = state.vault_session_id_for(&path("Other"));
+            let form = form.filter(|_| is_edited).map(|id| VaultSession(Some(id)));
+            state.ask_for_an_unsaved_form(move |_| form);
             state.connect_icloud_existing(there.clone(), copy.clone(), cx);
         });
         cx.run_until_parked();
@@ -733,7 +728,7 @@ fn a_vault_that_arrives_leaves_an_editor_alone(cx: &mut TestAppContext) {
             let said = notice(state);
             assert_eq!(said.contains("is on this Mac now"), is_edited);
             assert_eq!(state.is_active_vault(&path("Other")), is_edited);
-            assert_eq!(state.overlay, overlay);
+            assert_eq!(state.overlay, Overlay::None);
             let is_listed = state.recents().iter().any(|recent| recent.path == copy);
             assert_eq!(is_listed, is_edited);
             assert_eq!(state.pending_unlock_path() == Some(copy), !is_edited);
@@ -845,6 +840,9 @@ fn a_new_sign_in_is_good_for_every_vault_of_the_account(cx: &mut TestAppContext)
             let token = r#"{"access_token": "a", "refresh_token": "new", "expires_in": 3600}"#;
             return (200, token.into());
         }
+        if address.ends_with("/me/drive") {
+            return (404, String::new());
+        }
         let file = address.split("/items/").nth(1).expect("a file");
         let file = file.trim_end_matches("/content").to_owned();
         log.borrow_mut().push(file.clone());
@@ -865,6 +863,7 @@ fn a_new_sign_in_is_good_for_every_vault_of_the_account(cx: &mut TestAppContext)
             // Nothing is new, here or there.
             last_etag: "same".into(),
             uploaded_local_revision: Some(AppState::make_file_for_test(&vault(name))),
+            last_exchange: Default::default(),
             remote_bookmark: None,
             ..sign_in(vault(name))
         };
@@ -917,7 +916,7 @@ fn a_new_sign_in_is_good_for_every_vault_of_the_account(cx: &mut TestAppContext)
         }
         assert_eq!(status("syncs"), "Idle");
         assert_eq!(status("connects"), CONNECTING);
-        assert_eq!(status("another"), SIGN_IN_NEEDED);
+        assert_eq!(status("another"), "Reconnect { detail: None }");
         assert!(state.sync_status_for(&vault("closed")).is_none());
         assert!(state.is_active_vault(&vault("another")), "still in front");
     });
@@ -1038,13 +1037,10 @@ fn a_new_sign_in_is_known_to_a_vault_that_does_not_wait_for_it(cx: &mut TestAppC
 #[gpui::test]
 fn a_new_sign_in_tries_again_what_has_failed(cx: &mut TestAppContext) {
     let vault = Synced::new("failed-before");
-    for (is_deferred, expected) in [(false, "Synced"), (true, "Failed")] {
-        let state = vault.open(SyncStatus::Failed("no network".into()), cx);
+    let failed = SyncStatus::Failed("no network".into());
+    for (before, expected) in [(failed, "Synced"), (SyncStatus::Waiting, "Waiting")] {
+        let state = vault.open(before, cx);
         state.update(cx, |state, cx| {
-            if is_deferred {
-                let revision = "of the other side".to_owned();
-                (state.deferred_conflicts).insert(vault.settings.local_path.clone(), revision);
-            }
             state.signed_in_again(vault.settings.clone(), run_out(), cx);
         });
         cx.run_until_parked();
@@ -1072,7 +1068,7 @@ fn a_refusal_that_was_on_its_way_counts_for_nothing(cx: &mut TestAppContext) {
             let target = &vault.settings.local_path;
             let session = state.sync_session_for(target).expect("open");
             let (theirs, etag) = (vault.from_before.clone(), "same".to_owned());
-            state.handle_remote_conflict_for(target, session, theirs, etag, true, cx);
+            state.handle_remote_conflict_for(target, session, theirs, etag, cx);
         },
     ];
     for (number, begin) in work.into_iter().enumerate() {
@@ -1117,7 +1113,7 @@ fn a_new_sign_in_counts_while_a_merge_is_written(cx: &mut TestAppContext) {
     state.update(cx, |state, cx| {
         let session = state.sync_session_for(place).expect("open");
         let (theirs, etag) = (vault.from_before.clone(), "same".to_owned());
-        state.handle_remote_conflict_for(place, session, theirs, etag, true, cx);
+        state.handle_remote_conflict_for(place, session, theirs, etag, cx);
     });
     let is_written = |cx: &TestAppContext| {
         state.read_with(cx, |state, _| state.saves_in_flight.contains_key(place))
@@ -1253,6 +1249,7 @@ impl Synced {
             item_id: "file".into(),
             last_etag: "same".into(),
             uploaded_local_revision: Some(config::local_revision(&bytes)),
+            last_exchange: Default::default(),
             remote_bookmark: None,
             ..sign_in(vault)
         };

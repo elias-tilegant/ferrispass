@@ -1,7 +1,7 @@
-//! The main window in its new shape, behind a switch (`switch.rs`).
+//! What the main window shows of an open vault.
 //!
 //! ```text
-//! AppShell                 the window's root: overlays, dialogs, old screens
+//! AppShell                 the window's root: the lock screen, the dialogs
 //!   MainView               the model, the commands, the focus
 //!     SidebarPane          the places and the vaults
 //!     ListPane             search, copy thread, head of the list
@@ -17,10 +17,9 @@
 //!
 //! The rules it keeps, which its tests hold:
 //!
-//! 1. There is one selection people see, the model's. The old one in
-//!    `AppState` follows it: a command that still runs in the old window's
-//!    code takes the entry over first (`commands.rs`), or it would act on
-//!    another one.
+//! 1. There is one selection, the model's. Whoever acts on an entry from
+//!    outside, as the shell does to type it, asks this view which one is
+//!    shown ([`MainView::entry_to_type`]).
 //! 2. A secret is read while a frame is drawn or a copy is made, and dropped.
 //!    None is in this view, in the model, in an id or in a name. Only while a
 //!    secret shows and VoiceOver runs does the tree have its value.
@@ -48,8 +47,12 @@
 //!    changes an entry goes through one way in, which compares the two
 //!    (`on_screen.rs`).
 
+mod at_once;
 mod commands;
 mod copy;
+mod decide;
+mod decided;
+mod differences;
 mod drag;
 mod edit;
 mod empty;
@@ -57,25 +60,25 @@ mod entry;
 mod files;
 mod folders;
 mod list;
+mod many;
 mod menu;
 mod notices;
 mod on_screen;
 mod security;
 mod sidebar;
 mod sign_in;
-mod switch;
 #[cfg(test)]
 pub(crate) mod tests;
 mod title;
 mod versions;
 mod whats_new;
 
-pub use commands::commands;
+pub use commands::{LeftOut, commands};
 pub(crate) use notices::{Laid, Notices};
 pub(crate) use on_screen::Drawn;
-pub use switch::new_main_window;
 pub use title::{LEAST_SIZE, STRIP, buttons_at, moves_the_window, titlebar};
 
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -88,19 +91,21 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 
-use crate::app::AppState;
 use crate::app::actions::menus_follow_the_language;
+use crate::app::differences::Then;
 use crate::app::read::SnapshotId;
 use crate::app::services::clipboard::{ClipboardEvent, ClipboardService};
 use crate::app::services::copy_clock::CopyClock;
+use crate::app::{AppState, OpenVaultId};
 use crate::keepass::HistorySeen;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
-    ListHead, ListZone, WindowGround, list_width, sidebar_width,
+    ListFoot, ListHead, ListZone, WindowGround, list_width, sidebar_width,
 };
 use crate::ui::ds::components::{FirstStar, after_the_caret};
 use crate::ui::ds::typography::u;
+use crate::ui::vm::main::differences::DecidesAbout;
 use crate::ui::vm::main::{
     Apart, EntryKey, ListVm, MainWindowVm, Narrow, Page, Place, Refreshed, SapGui, Subject,
     Surroundings, ToDelete,
@@ -232,6 +237,8 @@ pub struct MainView {
     naming: Option<folders::NameField>,
     /// While somebody drags an entry to another place.
     carrying: Option<drag::Carrying>,
+    /// Whether this view was in a frame of the window yet.
+    was_painted: Rc<Cell<bool>>,
     mouse_is_down: bool,
     /// Where its left button went down last.
     pressed_at: Option<Point<Pixels>>,
@@ -247,12 +254,15 @@ pub struct MainView {
     /// The entry that was shown and the one that was selected when the view
     /// was last brought up to date. The model moves on its own in between.
     settled: Settled,
+    /// What somebody wanted to do with an entry before they had to decide about
+    /// it. It is possible now and happens with this change of the app.
+    wish: Option<(EntryKey, Then)>,
     /// What a press would act on then, and how long it has to stand there.
     noticed: Noticed,
     /// The vault that is shown, from its unlocking on. `None` while none is
     /// open.
     session: Option<SnapshotId>,
-    /// A dialog or an old screen lies over the window.
+    /// A dialog lies over the window.
     covered: bool,
     /// The search has rested for [`TYPING_RESTS`].
     rested: bool,
@@ -279,7 +289,11 @@ struct Settled {
     page: Option<EntryKey>,
     /// The earlier versions: which was open, and what the list was read from.
     versions: Option<(Option<usize>, HistorySeen)>,
+    /// Which difference is asked about, or that it is all of them.
+    question: Option<DecidesAbout>,
     selected: Option<EntryKey>,
+    /// The vault whose differences somebody was deciding.
+    decides_on: Option<OpenVaultId>,
     /// Which list it was in: the page or the place, what it is narrowed to and
     /// the search.
     list: Option<(Option<Apart>, Place, Option<Narrow>, String)>,
@@ -418,12 +432,14 @@ impl MainView {
             deleting: None,
             naming: None,
             carrying: None,
+            was_painted: Rc::default(),
             mouse_is_down: false,
             pressed_at: None,
             news: None,
             news_in_short: None,
             typed_since_deleting: false,
             settled: Settled::default(),
+            wish: None,
             noticed: Noticed::default(),
             session: None,
             covered: false,
@@ -449,11 +465,13 @@ impl MainView {
 
     /// Something in the app changed: the vault, a dialog, the sync.
     fn state_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (session, covered, asked) = self.state.update(cx, |state, _| {
+        let (session, covered, asked, decides) = self.state.update(cx, |state, _| {
+            let covered = state.overlay().lies_over_the_window();
             (
                 state.open_vault().map(|vault| vault.id()),
-                state.overlay().lies_over_the_new_window(),
+                covered,
                 state.take_show_request(),
+                !covered && state.take_wanted_differences(),
             )
         });
         let was_covered = std::mem::replace(&mut self.covered, covered);
@@ -507,12 +525,16 @@ impl MainView {
         if asked.is_some() || covered != was_covered {
             self.draw_all(cx);
         }
+        self.go_on_with_the_wish(window, cx);
         if !covered && (!same || was_covered) {
             match &self.naming {
                 // It waited for the dialog to close.
                 Some(field) => field.input.update(cx, |input, cx| input.focus(window, cx)),
                 None => self.take_focus(window, cx),
             }
+        }
+        if decides {
+            self.open_differences(None, window, cx);
         }
     }
 
@@ -578,12 +600,14 @@ impl MainView {
             deleting,
             naming,
             carrying: _,
+            was_painted: _,
             mouse_is_down,
             pressed_at,
             news,
             news_in_short,
             typed_since_deleting,
             settled,
+            wish,
             noticed,
             session: _,
             covered: _,
@@ -612,8 +636,10 @@ impl MainView {
         (*naming, *typed_since_deleting) = Default::default();
         (*led_by_a_key, *keys_came_to_the_list) = Default::default();
         (*settled, *noticed, *rested) = (Settled::default(), Noticed::default(), true);
+        *wish = None;
         (*flash, *ends, *told_ends, *rest) = Default::default();
         security.ends = None;
+        security.ways.clear();
         search.update(cx, |search, cx| search.set_value("", window, cx));
         sidebar_pane.update(cx, |sidebar, _| sidebar.forget());
         list_pane.update(cx, |list, _| list.forget());
@@ -685,11 +711,15 @@ impl MainView {
         let open = self.whats_new.as_ref();
         self.vm
             .offers(open.and_then(|open| open.pane.read(cx).offered().cloned()));
+        self.hear_what_is_settled(cx);
         let refreshed = self.vm.refresh(self.state.read(cx), &Self::surroundings());
+        self.follow_the_way(refreshed.came_back, window, cx);
         let now = Settled {
             page: self.shown().cloned(),
             versions: self.vm.shown_versions(),
+            question: self.vm.decides_about(),
             selected: self.vm.selected().cloned(),
+            decides_on: self.vm.decides_on(),
             list: Some((
                 self.vm.apart(),
                 self.vm.place().clone(),
@@ -699,6 +729,11 @@ impl MainView {
         };
         self.heads_follow(window, cx);
         let before = std::mem::replace(&mut self.settled, now);
+        let left = before.decides_on;
+        if let Some(left) = left.filter(|_| left != self.settled.decides_on) {
+            // Whatever they wanted to do first, they are somewhere else now.
+            self.state.update(cx, |state, _| state.forget_then(left));
+        }
         let moved = before.selected != self.settled.selected;
         self.keys_came_to_the_list &= self.settled.selected.is_none();
         if before.page != self.settled.page {
@@ -716,6 +751,9 @@ impl MainView {
         }
         if before.versions != self.settled.versions && !by_hand {
             self.versions_went(window, cx);
+        }
+        if before.question != self.settled.question {
+            self.another_question(window, cx);
         }
         // The folder or the vault it was about is gone, or there is something else
         // to choose from by now.
@@ -753,6 +791,7 @@ impl MainView {
             sidebar,
             list,
             page,
+            came_back: _,
         } = refreshed;
         if sidebar {
             self.rests_on_nothing();
@@ -956,6 +995,18 @@ impl MainView {
     pub(crate) fn shown_title(&self) -> Option<SharedString> {
         let page = self.vm.page().and_then(Page::entry)?;
         Some(page.title.clone())
+    }
+
+    /// What stands in the search.
+    #[cfg(test)]
+    pub(crate) fn typed_into_the_search(&self, cx: &App) -> String {
+        self.search.read(cx).value().to_string()
+    }
+
+    /// How often the page beside the list was drawn.
+    #[cfg(test)]
+    pub(crate) fn drawings_of_the_page(&self, cx: &App) -> usize {
+        self.page_pane.read(cx).drawn
     }
 
     /// The page of a vault without an entry, which has no list beside it.
@@ -1185,8 +1236,16 @@ impl MainView {
     /// Whether the keyboard is in the sidebar: on a row, in a head or on one
     /// of the buttons.
     fn in_the_sidebar(&self, window: &Window) -> bool {
-        let around = window.context_stack();
-        around.iter().any(|context| context.contains(SIDEBAR))
+        self.keys_were_in(SIDEBAR, window)
+    }
+
+    /// Whether the last frame has the keyboard in the part of the view with
+    /// this key context. A window over a vault that is open already makes this
+    /// view and draws it before it has any frame, and gpui panics when it is
+    /// asked about one then. So whoever wants to know asks here.
+    fn keys_were_in(&self, part: &str, window: &Window) -> bool {
+        self.was_painted.get()
+            && (window.context_stack().iter()).any(|context| context.contains(part))
     }
 
     /// Where the keyboard goes back to after a menu or a name: the stop it is
@@ -1258,10 +1317,13 @@ fn pane<V: Render>(pane: &Entity<V>, place: StyleRefinement, window: &Window) ->
 /// the same one and closes. The listeners are the window's, as in quick
 /// access: an element hears nothing under an open menu, and nothing of a
 /// button that is let go outside the window.
-fn hears_the_mouse(view: WeakEntity<MainView>) -> impl IntoElement {
+///
+/// It is painted with every frame that has the view, so it notes that too.
+fn hears_the_mouse(view: WeakEntity<MainView>, was_painted: Rc<Cell<bool>>) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |_, _, window, _| {
+            was_painted.set(true);
             let pressed = view.clone();
             window.on_mouse_event(move |press: &MouseDownEvent, phase, _, cx| {
                 if phase == DispatchPhase::Capture {
@@ -1303,12 +1365,18 @@ impl Render for MainView {
             Some(open) => pane(&open.pane, full.clone(), window),
             None => pane(&self.page_pane, full.clone(), window),
         });
-        if !self.starts() && !self.shows_news() {
+        if !self.starts() && self.list_is_on_screen() {
             // The head has a second line only while it has something to say.
             let grouped = self.vm.list().is_none_or(ListVm::is_grouped);
             let head = ListZone::HEIGHT + ListHead::height(self.lines_said(window, cx), grouped);
             let height = u(head).to_pixels(window.rem_size());
-            self.rows_pane.update(cx, |rows, _| rows.head_is(height));
+            let wide = list_width(window.viewport_size().width);
+            let foot = self.what_waits();
+            let foot = foot.map_or(px(0.), |words| ListFoot::height(&words, wide, window));
+            self.rows_pane.update(cx, |rows, _| {
+                rows.head_is(height);
+                rows.foot_is(foot);
+            });
             let above = StyleRefinement::default().flex_none().w_full().h(u(head));
             let below = StyleRefinement::default().flex_1().min_h(px(0.)).w_full();
             let list = div()
@@ -1317,7 +1385,7 @@ impl Render for MainView {
                 .flex_col()
                 .child(pane(&self.list_pane, above, window))
                 .child(pane(&self.rows_pane, below, window));
-            ground = ground.list(list_width(window.viewport_size().width), list);
+            ground = ground.list(wide, list);
         }
         if self.has_sidebar() {
             // Tab comes to the sidebar last, after the list and the entry.
@@ -1339,7 +1407,7 @@ impl Render for MainView {
             .debug_selector(|| "fp-main-window".into())
             .relative()
             .size_full()
-            .child(hears_the_mouse(cx.weak_entity()))
+            .child(hears_the_mouse(cx.weak_entity(), self.was_painted.clone()))
             .child(
                 title::moves_the_window("main-strip", window, cx)
                     .absolute()

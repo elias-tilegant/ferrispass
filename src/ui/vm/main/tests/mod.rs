@@ -6,6 +6,13 @@
 
 mod apart;
 mod builds;
+pub(crate) mod differences;
+mod differences_at_once;
+mod differences_decided;
+mod differences_elsewhere;
+mod differences_list;
+mod differences_many;
+mod differences_shown;
 mod folders;
 mod keys;
 mod lines;
@@ -16,6 +23,7 @@ mod page;
 mod secrets;
 mod sidebar;
 mod versions;
+mod way_back;
 
 use std::path::PathBuf;
 
@@ -333,6 +341,7 @@ impl Window {
                 ListItem::Head(name) => format!("[{name}]"),
                 ListItem::Entry(row) => row.title.to_string(),
                 ListItem::Folder(row) => format!("{}/", row.name),
+                ListItem::Difference(row) => format!("{}: {}", row.line.name, row.line.what),
                 ListItem::End(end) => format!("> {}", end.words),
             })
             .collect()

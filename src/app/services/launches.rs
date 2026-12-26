@@ -5,10 +5,31 @@
 
 use std::time::Duration;
 
-use gpui::{App, Global, Task};
+use gpui::{App, AppContext as _, Global, Task};
 
 use super::settings::SettingsStore;
 use crate::launch::{LaunchHandle, sweeper};
+
+/// How old a file is that an earlier run has left. Another instance may be in
+/// the middle of a sign-in, and no file is needed for longer than this.
+const LEFT_BEHIND: Duration = Duration::from_secs(60);
+
+/// When the second look comes. Whoever starts FerrisPass right after a crash
+/// has a file that is too young for the first one.
+const SECOND_LOOK: Duration = Duration::from_secs(120);
+
+/// Deletes the files that a crash has left, now and once more a little later.
+/// There is a password in them, so this must not wait for the main window:
+/// without a vault there is none.
+pub(crate) fn install(cx: &mut App) {
+    sweeper::sweep_stale(LEFT_BEHIND);
+    let later = cx.background_executor().timer(SECOND_LOOK);
+    cx.background_spawn(async move {
+        later.await;
+        sweeper::sweep_stale(LEFT_BEHIND);
+    })
+    .detach();
+}
 
 /// One task for each file, which owns it: the file is deleted when the task
 /// ends or is dropped. Each has its own time, so a cleanup time made shorter
