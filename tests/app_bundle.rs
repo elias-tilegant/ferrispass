@@ -307,13 +307,18 @@ fn the_build_script_calls_the_bundle_check() {
     line_of(&lines, r#"BIN_PATH="${DIST_DIR}/${BINARY_NAME}""#);
     line_of(&lines, r#"CLI_BIN_PATH="${DIST_DIR}/${CLI_BINARY_NAME}""#);
 
-    // Everything is fetched first, and the build itself gets no network.
+    // Everything is fetched first, also for the list of libraries, which asks
+    // cargo as well. The build itself gets no network.
     let fetch = line_of(&lines, r#""${PROJECT_ROOT}/scripts/fetch-crates.sh""#);
     let build = line_of(
         &lines,
         r#""${PROJECT_ROOT}/scripts/without-network.sh" cargo build --locked --release --target aarch64-apple-darwin"#,
     );
-    assert!(fetch < build);
+    let list = line_of(
+        &lines,
+        r#"python3 -I "${PROJECT_ROOT}/scripts/library-list.py" > "${LIBRARIES}""#,
+    );
+    assert!(fetch < list && list < build);
     let copy = line_of(
         &lines,
         r#"cp "${RELEASE_DIR}/${BINARY_NAME}" "${BIN_PATH}""#,
