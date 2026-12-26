@@ -243,6 +243,9 @@ pub(super) struct Decisions {
     /// may settle it and be given up again, or somebody is asked about the
     /// other of the two first. The next comparison goes on from there.
     still_known: HashMap<(VaultSessionId, bool), Asked>,
+    /// The vaults that have all answers about the cloud, where a question about
+    /// the file has come before the save. The next one that works has them.
+    cloud_is_answered: HashSet<VaultSessionId>,
     settled: HashMap<VaultSessionId, Vec<Thing>>,
     /// The wishes whose time has come.
     ready: HashMap<VaultSessionId, (Thing, Then)>,
@@ -270,6 +273,7 @@ impl Decisions {
         self.wanted = None;
         self.held.clear();
         self.still_known.clear();
+        self.cloud_is_answered.clear();
         self.settled.clear();
         self.ready.clear();
         self.next_stamp();
@@ -279,6 +283,7 @@ impl Decisions {
         self.wanted.take_if(|wanted| *wanted == vault);
         self.held.remove(&vault);
         self.still_known.retain(|(it, _), _| *it != vault);
+        self.cloud_is_answered.remove(&vault);
         self.settled.remove(&vault);
         self.ready.remove(&vault);
     }
@@ -882,11 +887,17 @@ impl AppState {
             asked.follow(&before, false);
         }
         let mut before = self.decisions.held.remove(&vault);
-        if let Some(other) = before.take_if(|it| it.theirs.is_cloud() != is_cloud)
-            && other.way == Way::Asking
-        {
-            let place = (vault, !is_cloud);
-            self.decisions.still_known.insert(place, other.asked);
+        if let Some(other) = before.take_if(|it| it.theirs.is_cloud() != is_cloud) {
+            match other.way {
+                Way::Asking => {
+                    let place = (vault, !is_cloud);
+                    self.decisions.still_known.insert(place, other.asked);
+                }
+                Way::InTheVault(_) if is_cloud => {}
+                Way::InTheVault(_) => {
+                    self.decisions.cloud_is_answered.insert(vault);
+                }
+            }
         }
         if let Some(before) = before {
             asked.follow(&before.asked, before.way != Way::Asking);
@@ -974,6 +985,7 @@ impl AppState {
             self.decisions.held.remove(&vault);
         }
         self.decisions.still_known.remove(&(vault, true));
+        self.decisions.cloud_is_answered.remove(&vault);
     }
 
     /// Whatever the file of this vault has now, it has for good. Returns
@@ -985,8 +997,16 @@ impl AppState {
         let document = self.document_for_session(&target, vault);
         let state = document.map(VaultDocument::state_in_file);
         let theirs = state.and_then(|state| self.decisions.is_in_the_file(vault, state));
-        if let Some(Theirs::Cloud { session, .. }) = theirs.as_deref() {
-            self.note_what_is_open(&target, *session);
+        // Only answers close what the settings name. After a start those can be
+        // questions that nobody has looked at yet.
+        let was_answered = self.decisions.cloud_is_answered.remove(&vault);
+        let session = match theirs.as_deref() {
+            Some(Theirs::Cloud { session, .. }) => Some(*session),
+            _ if was_answered => self.sync_session_for(&target),
+            _ => None,
+        };
+        if let Some(session) = session {
+            self.note_what_is_open(&target, session);
         }
         theirs.is_some()
     }

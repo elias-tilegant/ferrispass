@@ -8,7 +8,7 @@ use super::in_the_window::{THERE, about, window};
 use super::since_the_last_sync::on_disk;
 use super::*;
 use crate::app::differences::{Answered, Other};
-use crate::keepass::merge::question::Both;
+use crate::keepass::merge::question::{Both, Setting, Thing};
 
 /// Bank is answered here and Mail is not. By then `other` has both as they are
 /// here, so nobody has to be asked. This gives back what it can have after
@@ -31,6 +31,21 @@ fn is_asked_again(app: &Bench, file: &File, cx: &mut TestAppContext) {
     let page = app.page(cx).expect("the question again");
     assert_eq!(page.open, 1);
     assert_eq!(app.again(&about(file.bank), cx), THERE);
+}
+
+/// The vault is locked and opened again, with the settings of its sync.
+#[cfg(target_os = "macos")]
+fn open_again(app: &Bench, file: &File, cx: &mut TestAppContext) {
+    let sync = app.state.update(cx, |state, _| state.sync.take());
+    let mut sync = sync.expect("a sync");
+    app.lock(cx);
+    sync.config = on_disk(file);
+    let again = KeePassRepository::open_with_password(&file.path, PASSWORD).expect("it opens");
+    app.state.update(cx, |state, _| {
+        state.open_for_test(file.path.clone(), again);
+        state.sync = Some(sync);
+        state.sync_status = SyncStatus::Idle;
+    });
 }
 
 fn step_until(app: &Bench, cx: &mut TestAppContext, is_there: impl Fn(&AppState) -> bool) {
@@ -465,4 +480,112 @@ fn what_a_merge_has_settled_is_not_open(cx: &mut TestAppContext) {
     app.save(cx);
     assert_eq!(app.page(cx).expect("questions").open, 2);
     assert_eq!(app.again(&about(file.bank), cx), Both::default());
+}
+
+/// The answers about the cloud get into the file after the question about the
+/// file, whether that one is answered or goes. Nothing reaches the cloud before
+/// the lock, and the next time nobody is asked. The name of a folder and that of
+/// the vault have no answer in the file that could say so.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn what_the_file_has_is_not_open_after_the_lock(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "what_the_file_has_is_not_open_after_the_lock",
+    ) {
+        return;
+    }
+    for is_answered in [true, false] {
+        let app = window(cx);
+        let drive = tempfile::tempdir().expect("a folder for the cloud");
+        let file = app.open("work.kdbx", cx);
+        let cloud = app.connect(&file, drive.path(), cx);
+        app.sync_once(&file, "first", cx);
+        let before = file.read();
+        app.change_three_things(&cloud, cx);
+        app.save(cx);
+        assert_eq!(app.page(cx).expect("questions").open, 3);
+        let at = app.change_here(file.papers, "meanwhile", cx);
+        file.change(|theirs| rename_user(theirs, file.papers, "another program", at));
+        for thing in [
+            about(file.bank),
+            Thing::Folder(file.old_folder.uuid()),
+            Thing::Setting(Setting::Name),
+        ] {
+            app.decide(&thing, Side::Local, cx);
+        }
+        cx.run_until_parked();
+        app.save(cx);
+        assert_eq!(app.page(cx).expect("a question").other, Other::File);
+        assert_eq!(on_disk(&file).last_exchange.in_question.len(), 3);
+
+        let away = cloud.path.with_extension("away");
+        fs::rename(&cloud.path, &away).expect("the copy moves");
+        if is_answered {
+            app.decide(&about(file.papers), Side::Local, cx);
+            cx.run_until_parked();
+        } else {
+            file.write(&before);
+            app.save(cx);
+        }
+        app.is_saved(&file, cx);
+
+        open_again(&app, &file, cx);
+        fs::rename(&away, &cloud.path).expect("the copy comes back");
+        app.state.update(cx, |state, cx| state.auto_sync_all(cx));
+        cx.run_until_parked();
+        assert_eq!(app.page(cx), None, "answered: {is_answered}");
+        app.is_synced(cx);
+        let name = cloud.saved().meta.database_name.clone();
+        assert_eq!(name.as_deref(), Some("ours"));
+        assert!(on_disk(&file).last_exchange.in_question.is_empty());
+        app.lock(cx);
+    }
+}
+
+/// After a start only the settings know that somebody was asked. The vault is
+/// saved before anything has looked at the cloud, and with a question about the
+/// file in between. Neither has answered what is open.
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn what_nobody_has_answered_is_open_after_the_lock(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "what_nobody_has_answered_is_open_after_the_lock",
+    ) {
+        return;
+    }
+    for is_asked_about_the_file in [false, true] {
+        let app = window(cx);
+        let drive = tempfile::tempdir().expect("a folder for the cloud");
+        let file = app.open("work.kdbx", cx);
+        let cloud = app.connect(&file, drive.path(), cx);
+        app.sync_once(&file, "first", cx);
+        app.change_three_things(&cloud, cx);
+        app.save(cx);
+        assert_eq!(app.page(cx).expect("questions").open, 3);
+
+        let away = cloud.path.with_extension("away");
+        fs::rename(&cloud.path, &away).expect("the copy moves");
+        open_again(&app, &file, cx);
+        let at = app.change_here(file.papers, "meanwhile", cx);
+        if is_asked_about_the_file {
+            file.change(|theirs| rename_user(theirs, file.papers, "another program", at));
+        }
+        app.save(cx);
+        if is_asked_about_the_file {
+            app.decide(&about(file.papers), Side::Local, cx);
+            cx.run_until_parked();
+        }
+        app.is_saved(&file, cx);
+        assert_eq!(on_disk(&file).last_exchange.in_question.len(), 3);
+
+        open_again(&app, &file, cx);
+        fs::rename(&away, &cloud.path).expect("the copy comes back");
+        app.state.update(cx, |state, cx| state.auto_sync_all(cx));
+        cx.run_until_parked();
+        let page = app.page(cx).expect("the questions again");
+        assert_eq!(page.open, 3, "about the file: {is_asked_about_the_file}");
+        app.lock(cx);
+    }
 }
