@@ -4,6 +4,7 @@
 use uuid::Uuid;
 
 use super::super::differences::{AllAtOnce, Other};
+use super::apart::one_vault;
 use super::differences::{
     SECRET, a_folder, details, one_of_each, one_password, two_passwords, two_secrets,
 };
@@ -316,6 +317,37 @@ fn an_answer_for_all_changes_no_other() {
         let was_asked = expected.len() > before.len();
         let is_left = expected.len() < questions.len();
         assert!(!was_asked || is_open == is_left, "{answered:b}");
+    }
+}
+
+/// Others get the answers of a shared vault. With an account that may only read
+/// they stay on this Mac, and that can come out while the page is there.
+#[test]
+fn nobody_else_gets_what_a_reader_answers() {
+    let names = ["Kino", "Mail"];
+    for count in 1..=names.len() {
+        let (mut window, vault) = one_vault("only reads", &["Buchladen"]);
+        let questions = names[..count].iter();
+        window.is_asked(
+            questions
+                .map(|name| another(&two_passwords(), name))
+                .collect(),
+        );
+        window.go_to_differences();
+        window.asks_about_all();
+        assert_eq!(window.all().is_some(), count > 1);
+        let is_for_everyone = |window: &Window| {
+            let one = || window.vm.difference()?.saved.clone();
+            let all = window.all().map(|page| page.fate[1].clone());
+            let says = all.or_else(one).expect("when it is saved");
+            says.contains("for everyone in “only reads”")
+        };
+        assert!(is_for_everyone(&window), "{count}");
+        let path = window.state.open_vault_path(vault).expect("it is open");
+        let path = path.to_path_buf();
+        window.state.may_only_read_for_test(&path);
+        assert!(window.refresh().any(), "{count}");
+        assert!(!is_for_everyone(&window), "{count}");
     }
 }
 

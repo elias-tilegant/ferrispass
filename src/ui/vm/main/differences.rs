@@ -63,6 +63,8 @@ pub(super) struct Mark {
     phase: Phase,
     /// It has failed, and is tried once more.
     trying: bool,
+    /// The account may only read, so nobody else gets the answers.
+    stays_here: bool,
 }
 
 /// What there is to decide in `vault`. The app keeps a comparison for a moment
@@ -76,10 +78,12 @@ impl Mark {
     pub(super) fn of(state: &AppState, all: Differences<'_>) -> Self {
         let phase = all.phase();
         let is_saving = matches!(state.save_status(), SaveStatus::Saving);
+        let vault = state.open_vault();
         Self {
             stamp: all.stamp(),
             phase,
             trying: is_saving && matches!(phase, Phase::Failed(_)),
+            stays_here: vault.is_some_and(|vault| state.stays_on_this_mac(vault.path())),
         }
     }
 }
@@ -100,6 +104,8 @@ pub struct Around {
     pub all: usize,
     /// The name of a vault others see too.
     pub shared: Option<SharedString>,
+    /// They do not get what is saved here.
+    pub stays_here: bool,
     /// Where it goes on once there is an answer.
     pub next: Option<Next>,
     pub outcome: Option<Outcome>,
@@ -573,7 +579,7 @@ pub fn page(question: &Question, around: &Around) -> DifferencePage {
         saved: Some(saved(
             around.answer.is_some() || around.open > 1,
             around.all,
-            around.shared.as_ref(),
+            around.shared.as_ref().filter(|_| !around.stays_here),
         )),
         next: around.next.clone().filter(|_| around.answer.is_some()),
         outcome: None,

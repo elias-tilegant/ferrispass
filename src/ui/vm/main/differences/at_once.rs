@@ -272,7 +272,8 @@ impl MainWindowVm {
         if asked.built.as_ref().is_some_and(is_built) {
             return false;
         }
-        let page = page(all, shared_as(state));
+        let shared = shared_as(state).filter(|_| !mark.stays_here);
+        let page = page(all, shared);
         let is_new = asked.built.as_ref().map(|built| &*built.page) != page.as_ref();
         asked.built = page.map(|page| Built {
             mark,

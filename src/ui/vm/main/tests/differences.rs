@@ -172,6 +172,7 @@ pub(crate) fn around() -> Around {
         open: 1,
         all: 1,
         shared: None,
+        stays_here: false,
         next: None,
         outcome: None,
     }

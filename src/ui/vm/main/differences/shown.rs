@@ -234,6 +234,7 @@ impl MainWindowVm {
         let around = Around {
             next: self.next_question(&thing),
             outcome: Outcome::of(mark),
+            stays_here: mark.stays_here,
             ..what_is_around(all, state, around, &thing)
         };
         let page = Rc::new(page(question, &around));
@@ -410,6 +411,7 @@ fn what_is_around(
         open: all.open(),
         all: all.questions().len(),
         shared: shared_as(state),
+        stays_here: false,
         next: None,
         outcome: None,
     }
