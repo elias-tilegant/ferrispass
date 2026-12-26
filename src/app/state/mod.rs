@@ -45,6 +45,7 @@ mod binding;
 mod browse;
 mod changed_file;
 mod connect;
+pub mod differences;
 pub(crate) use beside::Fetching;
 pub use connect::CopyNumber;
 use connect::CopyOnItsWay;
@@ -611,6 +612,8 @@ pub struct AppState {
     sync_backoff: HashMap<PathBuf, SyncBackoff>,
     /// What the page "Security" remembers while vaults are open.
     health: health::Health,
+    /// What two copies of a vault differ in and somebody has to decide.
+    decisions: differences::Decisions,
     /// Lets a test look into `lock_vault_now` at the moment the active
     /// document is dropped, to see what had already been revoked by then.
     #[cfg(test)]
@@ -630,10 +633,6 @@ struct SyncBackoff {
 /// it knows better than we do.
 const SYNC_BACKOFF_MIN: Duration = Duration::from_secs(60);
 const SYNC_BACKOFF_MAX: Duration = Duration::from_secs(15 * 60);
-
-/// Appended to a duplicated entry's title so the copy is told apart from its
-/// source in the list.
-const DUPLICATE_TITLE_SUFFIX: &str = " - Copy";
 
 /// Bookkeeping value for `AppState::saves_in_flight` - see the field docs.
 #[derive(Clone, Debug)]
@@ -894,6 +893,7 @@ impl Default for AppState {
             pushes_awaiting_restore: HashMap::new(),
             sync_backoff: HashMap::new(),
             health: health::Health::default(),
+            decisions: differences::Decisions::default(),
             #[cfg(test)]
             wipe_witness: None,
         }

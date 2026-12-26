@@ -64,7 +64,7 @@ impl TileLetter {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Face {
     Glyph(FpIcon),
     Monogram(SharedString),
@@ -83,7 +83,7 @@ enum Size {
 }
 
 /// The tile of an entry.
-#[derive(Clone, IntoElement)]
+#[derive(Clone, PartialEq, IntoElement)]
 pub struct EntryTile {
     face: Face,
     production: bool,

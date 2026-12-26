@@ -177,6 +177,10 @@ main:
     running:
       en: Syncing…
       de: Gleicht ab …
+    # The answers of "Differences" are on their way to the file.
+    saving:
+      en: Saving…
+      de: Sichert …
     offline:
       en: Offline
       de: Offline
@@ -193,6 +197,10 @@ main:
     waiting:
       en: Syncs with the next save
       de: Abgleich beim Sichern
+    # Until somebody has decided under “Differences” what stays.
+    undecided:
+      en: Sync is waiting
+      de: Abgleich wartet
     not_saved:
       en: Not saved
       de: Nicht gesichert
@@ -452,6 +460,11 @@ main:
     untitled:
       en: Untitled
       de: Ohne Namen
+    # What an entry that was duplicated has after its title. It is saved with
+    # the entry.
+    copy:
+      en: "- Copy"
+      de: "- Kopie"
   action:
     # The system by its id and client, such as NHP 100, or by its title.
     sign_in:

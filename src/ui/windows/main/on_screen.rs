@@ -7,7 +7,9 @@
 //! ([`MainView::means_the_entry`]), one for the two buttons of its page
 //! ([`MainView::means_the_buttons`]), one for the large button of the page
 //! "Security" ([`MainView::means_the_advice`]), one for the earlier versions
-//! ([`MainView::means_the_versions`]), and one for ⌘Z
+//! ([`MainView::means_the_versions`]), one for the page about a difference
+//! ([`MainView::means_the_question`]) with one more for its two answers
+//! ([`MainView::means_the_answers`]), and one for ⌘Z
 //! ([`MainView::means_the_undo`]). The sidebar and the menus have theirs: for
 //! the row something is let go over ([`MainView::means_the_places`]) and for
 //! the row of a menu ([`MainView::means_the_menu`]). Each brings the view up
@@ -18,6 +20,12 @@
 //! Some keys mean a folder or the entry, by where the keyboard is
 //! ([`MainView::the_keys_mean`]). In the sidebar they never mean the entry,
 //! whatever stands under the keyboard there.
+//!
+//! Something else can stand in the place of the list or of the entry. Then
+//! nothing means what is behind it, and all of this asks the same two
+//! questions first: is the list on the screen
+//! ([`MainView::list_is_on_screen`]), and is the page of the model
+//! ([`MainView::page_is_on_screen`]).
 //!
 //! How long a frame has to stand there depends on who changed it. What came
 //! by itself waits for [`QUESTION_RESTS`]. What somebody chose, the next row
@@ -32,8 +40,12 @@ use std::time::{Duration, Instant};
 use gpui::{App, Context, SharedString, Window};
 
 use super::MainView;
+use super::decide::Decides;
 use super::menu::{MenuKind, Runs};
-use crate::ui::vm::main::{Apart, Does, EntryKey, Page, SidebarRow, Step, Subject, TheVersions};
+use crate::ui::vm::main::differences::{TheQuestion, Undecided};
+use crate::ui::vm::main::{
+    Apart, Does, EntryKey, Notice, Page, SidebarRow, Step, Subject, TheVersions,
+};
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::security::MainAction;
 
@@ -93,10 +105,14 @@ pub(super) struct TheEntry {
     trash_is_off: bool,
 }
 
-/// What the two buttons at the top of a page do, and what they say.
+/// What the two buttons at the top of a page do, and what they say. With the
+/// line above them, whose verb is one more: when it comes or goes, they move.
 #[derive(Clone, PartialEq)]
 pub(super) struct TheButtons {
     entry: TheEntry,
+    undecided: Option<Undecided>,
+    /// What the notice in that place says. Its verb goes with it.
+    notice: Option<SharedString>,
     main: Option<(Does, SharedString)>,
     second: Option<(Does, SharedString)>,
     /// They are the answers to the question about a production system.
@@ -105,6 +121,14 @@ pub(super) struct TheButtons {
     delete: bool,
     /// How much goes with a folder, which the question says.
     holds: Option<SharedString>,
+}
+
+/// The two answers to a question, and whether they led to the rest of its page
+/// in that frame. They have to stand there for a moment as answers.
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct TheAnswers {
+    question: TheQuestion,
+    lead_on: bool,
 }
 
 /// The open menu: what it is about and what its rows do.
@@ -164,6 +188,7 @@ pub(super) struct Rests {
     pub buttons: Duration,
     pub advice: Duration,
     pub versions: Duration,
+    pub question: Duration,
     pub undo: Duration,
     pub places: Duration,
 }
@@ -178,6 +203,7 @@ impl Rests {
     pub fn for_another_page(&mut self) {
         self.for_the_mouse();
         (self.entry, self.versions) = (QUESTION_RESTS, QUESTION_RESTS);
+        self.question = QUESTION_RESTS;
     }
 }
 
@@ -188,6 +214,7 @@ pub(super) struct Noticed {
     buttons: Option<TheButtons>,
     advice: Option<TheAdvice>,
     versions: Option<TheVersions>,
+    question: Option<TheQuestion>,
     undo: Option<Step>,
     places: Option<ThePlaces>,
     pub rests: Rests,
@@ -197,12 +224,26 @@ pub(super) struct Noticed {
 }
 
 impl MainView {
-    /// The entry on the page. While one is edited there is none: what is in the
-    /// form is not what is saved.
+    /// Whether the list is where it belongs. The page about a version has its
+    /// place, and that of the entry.
+    pub(super) fn list_is_on_screen(&self) -> bool {
+        !self.shows_news()
+    }
+
+    /// Whether the page of the model is ([`MainWindowVm::page`]): the entry, or
+    /// what stands there without one. Whatever else takes that place says so
+    /// here. The form is one of them, and its verbs have a way of their own
+    /// (`edit/answer.rs`): what is in it is not what is saved.
+    ///
+    /// [`MainWindowVm::page`]: crate::ui::vm::main::MainWindowVm::page
+    pub(super) fn page_is_on_screen(&self) -> bool {
+        self.list_is_on_screen() && !self.is_editing()
+    }
+
+    /// The entry on the screen, or the folder. The keys, the menus and the menu
+    /// bar all go by this.
     pub(super) fn the_entry(&self) -> Option<TheEntry> {
-        // The form has the page, and its verbs have a way of their own
-        // (`edit/answer.rs`).
-        if self.is_editing() || self.shows_news() {
+        if !self.page_is_on_screen() {
             return None;
         }
         let (key, in_trash, starred) = match self.vm.page()? {
@@ -221,8 +262,7 @@ impl MainView {
     /// The page of the versions, unless a new entry or the page about a version
     /// has its place.
     pub(super) fn the_versions(&self) -> Option<TheVersions> {
-        let hidden = self.is_editing() || self.shows_news();
-        self.vm.the_versions().filter(|_| !hidden)
+        self.vm.the_versions().filter(|_| self.page_is_on_screen())
     }
 
     pub(super) fn the_buttons(&self) -> Option<TheButtons> {
@@ -232,7 +272,11 @@ impl MainView {
             Some(page) => (page.action.as_ref(), page.second.as_ref()),
             None => (None, None),
         };
+        let undecided = page.entry().and_then(|page| page.undecided.clone());
+        let notice = page.entry().and_then(|page| page.notice);
         Some(TheButtons {
+            undecided,
+            notice: notice.map(Notice::text),
             main: main.map(|action| (action.does, action.label.clone())),
             second: second.map(|action| (action.does, action.label.clone())),
             asks: self.vm.asks(),
@@ -244,8 +288,7 @@ impl MainView {
 
     /// A question has its answers where that button is.
     pub(super) fn the_advice(&self) -> Option<TheAdvice> {
-        let hidden = self.is_editing() || self.shows_news();
-        if self.vm.asks() || self.deleting.is_some() || hidden {
+        if self.vm.asks() || self.deleting.is_some() || !self.page_is_on_screen() {
             return None;
         }
         Some(TheAdvice {
@@ -254,9 +297,23 @@ impl MainView {
         })
     }
 
+    /// The difference the page asks about.
+    pub(super) fn the_question(&self) -> Option<TheQuestion> {
+        self.vm.the_question().filter(|_| self.page_is_on_screen())
+    }
+
+    /// The answers to it, as `decides` has seen the page so far.
+    pub(super) fn the_answers(&self, decides: &Decides) -> Option<TheAnswers> {
+        let page = self.vm.difference();
+        Some(TheAnswers {
+            question: self.the_question()?,
+            lead_on: page.is_some_and(|page| decides.lead_on(page)),
+        })
+    }
+
     /// What ⌘Z takes back. The head of the list says it.
     pub(super) fn the_undo(&self, cx: &App) -> Option<Step> {
-        if self.shows_news() {
+        if !self.list_is_on_screen() {
             return None;
         }
         let now = cx.background_executor().now();
@@ -322,6 +379,7 @@ impl MainView {
         let (entry, buttons, undo) = (self.the_entry(), self.the_buttons(), self.the_undo(cx));
         let places = self.the_places();
         let (advice, versions) = (self.the_advice(), self.the_versions());
+        let question = self.the_question();
         let before = &mut self.noticed;
         let rests = |at_once| {
             if at_once {
@@ -347,6 +405,10 @@ impl MainView {
             before.rests.versions = rests(by_hand);
             page = true;
         }
+        if before.question != question {
+            before.rests.question = rests(by_hand);
+            page = true;
+        }
         if before.undo != undo {
             before.rests.undo = rests(by_hand);
             self.list_pane.update(cx, |_, cx| cx.notify());
@@ -357,6 +419,7 @@ impl MainView {
         (before.entry, before.buttons) = (entry, buttons);
         (before.undo, before.places) = (undo, places);
         (before.advice, before.versions) = (advice, versions);
+        before.question = question;
         if page {
             self.page_pane.update(cx, |_, cx| cx.notify());
         }
@@ -389,9 +452,10 @@ impl MainView {
     }
 
     /// Whether a key about an entry has none here and says so. The form, the
-    /// earlier versions, a folder and the page about a version are about
-    /// something else. In a vault without an entry there is none to select, and
-    /// when someone leaves, the first thing to choose is a day.
+    /// earlier versions, a folder, a difference and the page about a version are
+    /// about something else. In a vault without an entry there is none to select, and
+    /// when someone leaves, the first thing to choose is a day. Once there is
+    /// one, that page has entries to select like any other.
     pub(super) fn wants_an_entry(&self) -> bool {
         let hidden = self.is_editing() || self.shows_news();
         !hidden
@@ -402,7 +466,14 @@ impl MainView {
                     | Page::EmptyPlace(_)
                     | Page::NoMatch(_),
                 ) => true,
-                Some(Page::Apart) => self.vm.apart() == Some(Apart::Security),
+                Some(Page::Apart) => match self.vm.apart() {
+                    Some(Apart::Security) => true,
+                    Some(Apart::Leaving(_)) => self
+                        .vm
+                        .leaving()
+                        .is_some_and(|page| page.day.chosen.is_some() && !page.groups.is_empty()),
+                    Some(Apart::Differences(_)) | None => false,
+                },
                 Some(Page::Entry(_) | Page::Versions(_) | Page::Folder(_) | Page::NewVault)
                 | None => false,
             }
@@ -455,6 +526,33 @@ impl MainView {
         self.sees_the_vault(cx) && drawn.is_meant(self.the_versions().as_ref(), at)
     }
 
+    /// The way in for the page about a difference and for its keys, apart from
+    /// the answers.
+    pub(super) fn means_the_question(
+        &mut self,
+        at: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.catch_up(window, cx);
+        let drawn = &self.page_pane.read(cx).shown_question;
+        self.sees_the_vault(cx) && drawn.is_meant(self.the_question().as_ref(), at)
+    }
+
+    /// The way in for the two answers. Nobody has read a question that has just
+    /// come up, whoever brought it up.
+    pub(super) fn means_the_answers(
+        &mut self,
+        at: Instant,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.catch_up(window, cx);
+        let pane = self.page_pane.read(cx);
+        let answers = self.the_answers(&pane.decides);
+        self.sees_the_vault(cx) && pane.shown_answers.is_meant(answers.as_ref(), at)
+    }
+
     /// The way in for ⌘Z, and for the verb in the head of the list.
     pub(super) fn means_the_undo(
         &mut self,
@@ -475,31 +573,42 @@ impl MainView {
     pub(super) fn the_keys_mean(&mut self, window: &mut Window, cx: &mut Context<Self>) -> TheKeys {
         self.catch_up(window, cx);
         let now = cx.background_executor().now();
-        if let Some(menu) = &self.row_menu {
-            return match menu.about.clone() {
-                Subject::Shown => TheKeys::Entry,
-                _ if !self.means_the_menu(MenuKind::Row, now, window, cx) => TheKeys::Nothing,
-                Subject::Folder(folder) => TheKeys::Folder(folder),
-                _ => TheKeys::Place,
-            };
-        }
-        if self.keys_wait.is_some_and(|until| now < until) {
-            return TheKeys::Nothing;
-        }
-        if !self.in_the_sidebar(window) {
-            return TheKeys::Entry;
-        }
-        let pane = self.sidebar_pane.read(cx);
-        let Some(item) = self.item_at_the_keys(pane, window) else {
-            return TheKeys::Place;
+        let at = self.keys_are_at(window, cx);
+        let was_read = if self.row_menu.is_some() {
+            at == TheKeys::Entry || self.means_the_menu(MenuKind::Row, now, window, cx)
+        } else if self.keys_wait.is_some_and(|until| now < until) {
+            false
+        } else if at == TheKeys::Entry {
+            true
+        } else {
+            let pane = self.sidebar_pane.read(cx);
+            let item = self.item_at_the_keys(pane, window);
+            let is_meant = |item| pane.shown_item.is_meant(Some(item), now);
+            item.is_none_or(|item| self.sees_the_vault(cx) && is_meant(item))
         };
-        if !self.sees_the_vault(cx) || !pane.shown_item.is_meant(Some(item), now) {
-            return TheKeys::Nothing;
-        }
-        match item.folder() {
-            Some(folder) => TheKeys::Folder(folder.to_string().into()),
-            None => TheKeys::Place,
-        }
+        if was_read { at } else { TheKeys::Nothing }
+    }
+
+    /// The same without asking whether anybody can have read it: what a key is
+    /// about where the keyboard is in this frame. Never [`TheKeys::Nothing`].
+    pub(super) fn keys_are_at(&self, window: &Window, cx: &App) -> TheKeys {
+        let folder = match &self.row_menu {
+            Some(menu) => match &menu.about {
+                Subject::Shown => return TheKeys::Entry,
+                Subject::Folder(folder) => Some(folder.clone()),
+                Subject::Vault(_) | Subject::NewVault | Subject::Accounts => None,
+            },
+            None => {
+                // The last frame does not have a head yet that only now gets the
+                // keyboard, and what is around it is asked of that frame.
+                let on_a_row = self.keys_at(self.sidebar_pane.read(cx), window).is_some();
+                if !on_a_row && !self.in_the_sidebar(window) {
+                    return TheKeys::Entry;
+                }
+                self.folder_at_the_keys(window, cx)
+            }
+        };
+        folder.map_or(TheKeys::Place, TheKeys::Folder)
     }
 
     /// The way in for what is let go over a row of the sidebar now: whether

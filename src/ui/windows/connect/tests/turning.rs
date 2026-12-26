@@ -4,8 +4,11 @@ use gpui::MouseButton;
 
 use super::*;
 use crate::app::connect::again;
-use crate::app::{SyncQuestion, SyncStatus, VaultStatus};
+use crate::app::differences::made_up::MadeUp;
+use crate::app::{OpenVaultId, SyncQuestion, SyncStatus, VaultStatus};
 use crate::keepass::limits::{Argon2Variant, KdfCost};
+use crate::ui::vm::main::tests::differences::two_passwords;
+use crate::ui::windows::main::tests::unsaved;
 
 /// Stops as soon as the window has turned to `next`.
 fn until(next: At, cx: &mut TestAppContext) {
@@ -257,4 +260,25 @@ pub(super) fn shows_again(page: AgainPage, cx: &mut TestAppContext) {
         let again = again.expect("the page");
         service.update(cx, |service, cx| service.show_for_test(again, cx));
     });
+}
+
+/// Two versions wait for an answer. The main window shows its page for them.
+#[gpui::test]
+fn two_versions_lead_to_the_questions(cx: &mut TestAppContext) {
+    let app = haus("turning-versions", cx);
+    ask_for(About::SignInAgain, app.vault(), cx);
+    app.state.update(cx, |state, _| {
+        state.ask_in_the_window();
+        let shown = state.open_vault().expect("a vault").id();
+        let vault = OpenVaultId::of(shown.session()).expect("a vault");
+        state.make_up(vault, MadeUp::new(vec![two_passwords()]));
+    });
+    ends_with(SyncStatus::Waiting, &app, cx);
+    shows_again(AgainPage::Done, cx);
+    read(cx);
+    assert_eq!(page(cx).acts(), [Act::MainWindow, Act::Done]);
+    click(cx, "fp-main-action");
+    assert_eq!(handle(cx), None);
+    assert!(unsaved::is_at_the_questions(cx));
+    app.end();
 }

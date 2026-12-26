@@ -136,10 +136,11 @@ save:
     en: What to do
     de: Was tun?
   # In the sheet, only where the reason above says no more than that the file
-  # could not be written. The error is in English.
+  # could not be written. The error is in English, so it stands in quotation
+  # marks.
   exactly:
-    en: "The exact error: %{error}"
-    de: "Die genaue Meldung: %{error}"
+    en: "The exact error: “%{error}”"
+    de: "Die genaue Meldung: „%{error}“"
   # Instead of "Not saved" when only macOS's word is missing that the file is
   # safely on the disk.
   unconfirmed:
@@ -209,6 +210,14 @@ save:
     unlock_to_choose:
       en: Unlock the vault and choose which version stays.
       de: Entsperre den Tresor und wähl aus, welche Fassung bleibt.
+    # The same two where the main window has the page “Differences”. Nothing
+    # comes up there by itself.
+    decide:
+      en: Decide under “Differences” what stays.
+      de: Entscheide unter „Unterschiede“, was bleibt.
+    unlock_to_decide:
+      en: Unlock the vault and decide under “Differences” what stays.
+      de: Entsperre den Tresor und entscheide unter „Unterschiede“, was bleibt.
     unlock_to_allow:
       en: Unlock the vault. FerrisPass asks there whether that is fine.
       de: Entsperre den Tresor. FerrisPass fragt dort, ob das in Ordnung ist.
@@ -507,6 +516,10 @@ save:
   sync_waits:
     en: If FerrisPass asks about the file in the main window, answer there first.
     de: Fragt FerrisPass im Hauptfenster nach der Datei, antworte erst dort.
+  # The same where the main window has the page “Differences”.
+  sync_waits_for_the_page:
+    en: If “Differences” is on the left in the main window, decide there first.
+    de: Steht im Hauptfenster links „Unterschiede“, entscheide erst dort.
   # The first attempt to quit while changes are not saved. The second one goes
   # through.
   quit_loses:

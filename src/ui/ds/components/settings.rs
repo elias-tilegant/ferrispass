@@ -63,6 +63,7 @@ mod toggle;
 #[cfg(test)]
 mod tests;
 
+pub use super::in_view::InView;
 pub use ask::AskField;
 pub use dots::ColorDots;
 pub use keys::KeyCaps;
@@ -74,7 +75,7 @@ pub use page::{OptionGroup, OptionPage};
 pub use pick::{Pick, PickSentence};
 pub use question::Question;
 pub use recorder::{Recorder, RecorderShows};
-pub use row::{InView, OptionControl, OptionRow, RowSign};
+pub use row::{OptionControl, OptionRow, RowSign};
 pub use rows::ChoiceRows;
 pub use segments::Segments;
 pub use toggle::Toggle;

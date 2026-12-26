@@ -54,6 +54,8 @@ impl AppShell {
             cx.stop_propagation();
         } else {
             hud::close(cx);
+            // Without an entry only a countdown gave this a meaning.
+            cx.notify();
         }
     }
 
@@ -104,6 +106,7 @@ impl AppShell {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(lasts).await;
             let _ = this.update_in(cx, |shell, window, cx| {
+                cx.notify();
                 if hud::is_the_last_countdown(run, cx)
                     && let Some(view) = &shell.main_view
                 {

@@ -12,7 +12,7 @@ use crate::app::{PasswordChange, PasswordRefused, TouchIdAfterwards};
 use crate::keepass::SaveTrouble;
 use crate::keepass::master_password::TooEasy;
 use crate::tr;
-use crate::ui::vm::save::not_saved;
+use crate::ui::vm::save::{not_saved, not_saved_with_a_page};
 use crate::ui::vm::start::too_easy;
 
 /// The field an error belongs to.
@@ -85,6 +85,11 @@ pub struct Now {
     /// The main window asks about the file of the vault, and the change waits
     /// for the answer.
     pub asks_elsewhere: bool,
+    /// The main window has the page "Differences". There no change waits for
+    /// an answer: it fails.
+    pub has_a_page: bool,
+    /// Something waits on that page.
+    pub decides: bool,
     pub touch_id: bool,
     pub touch_id_is_outdated: bool,
     /// Without a sensor Touch ID can only be turned off.
@@ -139,8 +144,28 @@ pub fn outcome(change: PasswordChange, now: &Now) -> Note {
 /// Why the new password is not in the file, and what to do where trying again
 /// is not enough.
 fn failed(trouble: SaveTrouble, now: &Now) -> SharedString {
-    let not_saved = not_saved(trouble, now.locked);
     let unchanged = tr!("vault_settings.new_password.unchanged");
+    if trouble == SaveTrouble::BothChanged && now.has_a_page {
+        let not_saved = not_saved_with_a_page(trouble, now.locked);
+        let again = tr!("vault_settings.new_password.then_again");
+        return match now.locked {
+            false if now.decides => {
+                let decide = tr!("vault_settings.new_password.decide");
+                say([not_saved.said, unchanged, decide, again])
+            }
+            // It is decided by now.
+            false => say([not_saved.said, unchanged]),
+            // The changes come back with the vault, and so does the question.
+            true if now.unsaved_behind_the_lock => {
+                say([not_saved.said, unchanged, not_saved.next, again])
+            }
+            true => {
+                let unlocked = tr!("vault_settings.new_password.choose_locked");
+                say([not_saved.said, unchanged, unlocked])
+            }
+        };
+    }
+    let not_saved = not_saved(trouble, now.locked);
     match (trouble, now.locked) {
         (SaveTrouble::BothChanged, false) => {
             let choose = tr!("vault_settings.new_password.choose");
@@ -323,6 +348,37 @@ mod tests {
         );
         assert_eq!(
             failed(SaveTrouble::BothChanged, true),
+            format!("{both} Try again once the vault is unlocked.")
+        );
+        // With the page the same try fails until everything there is decided.
+        let on_the_page = |locked, unsaved_behind_the_lock, decides| {
+            let now = Now {
+                locked,
+                unsaved_behind_the_lock,
+                decides,
+                has_a_page: true,
+                ..Now::default()
+            };
+            let failed = PasswordChange::Failed(SaveTrouble::BothChanged);
+            String::from(outcome(failed, &now).text)
+        };
+        assert_eq!(
+            on_the_page(false, false, true),
+            format!(
+                "{both} First decide under “Differences” in the main window what stays. \
+                 Then try again."
+            )
+        );
+        assert_eq!(on_the_page(false, false, false), both);
+        assert_eq!(
+            on_the_page(true, true, false),
+            format!(
+                "{both} Unlock the vault and decide under “Differences” what stays. \
+                 Then try again."
+            )
+        );
+        assert_eq!(
+            on_the_page(true, false, false),
             format!("{both} Try again once the vault is unlocked.")
         );
         let other = "Not saved. The file’s password or key file was changed elsewhere.";

@@ -178,6 +178,7 @@ impl MainView {
                     })
                     .collect();
             }
+            MenuKind::Entry if self.the_entry().is_none() => return Vec::new(),
             MenuKind::Entry => self.vm.more_commands(),
             MenuKind::Row => match &self.row_menu {
                 Some(menu) if menu.about == Subject::Accounts => {

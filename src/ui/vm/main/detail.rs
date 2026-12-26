@@ -19,6 +19,7 @@ use std::time::Duration;
 use chrono::{DateTime, Days, Local, TimeZone};
 use gpui::SharedString;
 
+use super::differences::Undecided;
 use super::files::FileLines;
 use super::index::{Index, Indexed, ListKind, SignInField, opens_as_website};
 use super::landscape::{self, System, SystemRole};
@@ -148,7 +149,9 @@ impl Notice {
 
     pub fn text(self) -> SharedString {
         match self {
-            Self::NotSaved(unsaved) => save::not_saved(unsaved.trouble, false).in_full(),
+            Self::NotSaved(unsaved) => {
+                save::not_saved_with_a_page(unsaved.trouble, false).in_full()
+            }
             Self::Password(Expiry::In(0)) => tr!("main.notice.expires_today"),
             Self::Password(Expiry::In(days)) => tp!("main.notice.expires_in", days),
             Self::Password(Expiry::Since(0)) => tr!("main.notice.expired_today"),
@@ -388,6 +391,9 @@ pub struct DetailVm {
     pub starred: bool,
     pub in_trash: bool,
     pub notice: Option<Notice>,
+    /// The other side has the entry differently. It is said in the place of a
+    /// notice.
+    pub undecided: Option<Undecided>,
     pub first_step: Option<FirstStep>,
     /// What the page asks before the first sign-in to a production system.
     /// `action` is the yes and `second` the no for as long as it stands.
@@ -416,6 +422,7 @@ pub(super) struct Around {
     pub sap_gui: SapGui,
     pub typing: bool,
     pub unsaved: Option<Unsaved>,
+    pub undecided: Option<Undecided>,
     /// The name of the vault, see `sidebar::named`.
     pub vault: SharedString,
     /// How long a one-time code of the entry holds, if it has a readable one.
@@ -431,6 +438,7 @@ pub(super) fn build(
     let shown = names::shown(whole);
     let (action, second) = actions(entry, whole, around);
     let line = line(index, entry);
+    let (notice, undecided) = notice(entry, around);
     DetailVm {
         key: entry.key.clone(),
         kind: entry.kind,
@@ -447,7 +455,8 @@ pub(super) fn build(
         vault: around.vault.clone(),
         starred: entry.starred,
         in_trash: entry.in_trash,
-        notice: notice(entry, around),
+        notice,
+        undecided,
         first_step: index.first_step(entry).map(|first| FirstStep {
             key: first.key.clone(),
             name: first.title(),
@@ -472,16 +481,25 @@ pub(super) fn build(
     }
 }
 
-/// At most one, the worst first. An entry without a password has a date and
-/// nothing to change, so its date stands in the facts alone.
-fn notice(entry: &Indexed, around: &Around) -> Option<Notice> {
-    if let Some(unsaved) = around.unsaved {
-        return Some(Notice::NotSaved(unsaved));
+/// At most one of both, the worst first. An entry without a password has a
+/// date and nothing to change, so its date stands in the facts alone.
+fn notice(entry: &Indexed, around: &Around) -> (Option<Notice>, Option<Undecided>) {
+    let undecided = around.undecided.as_ref();
+    // That the same thing was changed twice is why nothing is saved, and the
+    // question about this entry says so and leads to the answer.
+    let is_why =
+        |unsaved: &Unsaved| undecided.is_some() && unsaved.trouble == SaveTrouble::BothChanged;
+    if let Some(unsaved) = around.unsaved.filter(|unsaved| !is_why(unsaved)) {
+        return (Some(Notice::NotSaved(unsaved)), None);
+    }
+    if undecided.is_some() {
+        return (None, undecided.cloned());
     }
     if entry.in_trash || !entry.has_password {
-        return None;
+        return (None, None);
     }
-    expiry(&entry.times, &around.now).map(Notice::Password)
+    let password = expiry(&entry.times, &around.now);
+    (password.map(Notice::Password), None)
 }
 
 /// The main action of an entry and the one next to it.
@@ -783,7 +801,7 @@ pub(super) fn place_on(kind: ListKind, key: &str) -> usize {
 }
 
 /// What the page calls a field it reads for a fact.
-fn label_elsewhere(key: &str) -> SharedString {
+pub(super) fn label_elsewhere(key: &str) -> SharedString {
     match key {
         KEY_HOST => tr!("editor.label.server"),
         KEY_INSTANCE => tr!("glossary.system_number"),
@@ -1237,6 +1255,7 @@ impl std::fmt::Debug for DetailVm {
             .field("production", &self.production)
             .field("in_trash", &self.in_trash)
             .field("notice", &self.notice)
+            .field("undecided", &self.undecided.is_some())
             .field("first_step", &self.first_step)
             .field("asks", &self.question.is_some())
             .field("does", &self.action.as_ref().map(|action| action.does))

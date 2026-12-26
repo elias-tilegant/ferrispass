@@ -209,10 +209,41 @@ fn what_went_wrong_with_the_sheet_is_clear_of_the_fades(cx: &mut TestAppContext)
     }
 }
 
+/// Somebody has gone on with Tab when it is said, down to the last thing on the
+/// page or past it.
+#[gpui::test]
+fn what_went_wrong_is_clear_wherever_the_keyboard_is(cx: &mut TestAppContext) {
+    let app = start(cx);
+    app.with_a_vault(cx, "Weiter mit Tab");
+    app.on(cx, Step::Sheet);
+    app.with(cx, |view, _, cx| {
+        view.act(cx, |flow| flow.show_secret(true));
+    });
+    for (text, width, height) in WINDOWS {
+        cx.update(|cx| ds::apply_choice(ThemeChoice::Light, text, None, cx));
+        app.see(cx).simulate_resize(size(px(width), px(height)));
+        for n in 0..6 {
+            app.with(cx, |view, _, cx| {
+                view.act(cx, |flow| flow.pdf_saved(true));
+            });
+            app.keys(cx, "tab");
+            app.with(cx, |_, window, cx| window.simulate_next_frame(cx));
+            app.with(cx, |view, _, cx| {
+                view.act(cx, |flow| flow.pdf_saved(false));
+            });
+            let about = format!("{n} in a window of {width} by {height}");
+            the_error_is_clear_of_the_fades(&app, cx, &about);
+        }
+    }
+}
+
 #[track_caller]
 fn the_error_is_clear_of_the_fades(app: &Start, cx: &mut TestAppContext, about: &str) {
-    // The first frame knows where the line is, the next one shows it.
-    app.with(cx, |_, window, cx| window.simulate_next_frame(cx));
+    // The first frame knows where the line is, the next one shows it, and the
+    // others leave it there.
+    for _ in 0..3 {
+        app.with(cx, |_, window, cx| window.simulate_next_frame(cx));
+    }
     let mut window = app.see(cx);
     let [middle, says, end] = ["fp-start-middle", "fp-start-hint", "fp-start-end"]
         .map(|part| window.debug_bounds(part).expect(part));

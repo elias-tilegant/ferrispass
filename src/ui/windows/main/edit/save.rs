@@ -13,7 +13,7 @@ use crate::ui::errors;
 use crate::ui::vm::main::field_name;
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::readable::can_be_read;
-use crate::ui::vm::save::{action, not_saved};
+use crate::ui::vm::save::{action, not_saved_with_a_page};
 
 /// A save that is in the vault and on its way to the file.
 pub(super) struct Saving {
@@ -139,7 +139,7 @@ impl Editor {
         // would jump up and down with every try.
         let told = self.told.filter(|_| self.is_on_its_way());
         let trouble = self.trouble().or(told)?;
-        Some(not_saved(trouble, false).in_full())
+        Some(not_saved_with_a_page(trouble, false).in_full())
     }
 
     /// Why the last save is not in the file.
@@ -164,11 +164,25 @@ impl Editor {
             Some(trouble) if !is_the_answer => trouble,
             _ => return Some(tr!("main.edit.save")),
         };
+        // First the vault gets what was typed since then.
+        if trouble == SaveTrouble::BothChanged && self.touched {
+            return Some(tr!("main.edit.save"));
+        }
         // Whoever has just taken a large file or a long text out of this entry
         // may have made room.
         let made_room =
             self.touched && matches!(trouble, SaveTrouble::TooLarge | SaveTrouble::TooMuch);
         action(trouble).or_else(|| made_room.then(|| tr!("main.edit.save_again")))
+    }
+
+    /// The vault has everything, and its file does not take it before somebody
+    /// has decided what stays. So the button leads there.
+    fn leads_to_the_question(&self) -> bool {
+        self.trouble() == Some(SaveTrouble::BothChanged)
+            && !self.touched
+            && self.deleted.is_none()
+            && self.asks.is_none()
+            && self.questions.is_empty()
     }
 
     /// The same for a narrow entry. A button that leads to a choice says so
@@ -246,6 +260,10 @@ impl MainView {
             return;
         };
         editor.take_all(window, cx);
+        if editor.leads_to_the_question() {
+            self.about_the_failed_save(window, cx);
+            return;
+        }
         editor.refused = None;
         if let Some(calm) = editor.missing() {
             if let Some(key) = editor.place_of(&calm) {
@@ -395,12 +413,6 @@ impl MainView {
         };
         let before = editor.state;
         let state = self.state.read(cx);
-        let is_asked_about = state.file_conflict().is_some_and(|question| {
-            let mut entries = question.report.conflicts.iter();
-            entries.any(|it| Some(it.id.as_str()) == editor.session.entry_id())
-        });
-        let was_asked_about = std::mem::replace(&mut editor.is_asked_about, is_asked_about);
-        let is_answered = was_asked_about && !is_asked_about;
         editor.state = state.editor_state(&mut editor.session);
         // A sync can put something else in the place of a part of a save that
         // still waits for the file. Only the form has that part then, as if
@@ -409,7 +421,11 @@ impl MainView {
             editor.touched = true;
         }
         match editor.state {
-            EditorState::OnItsWay => {}
+            // Nothing may be left to choose by now, and then the line over the
+            // fields does not ask for it.
+            EditorState::OnItsWay => {
+                editor.told = editor.told.and(state.trouble_for_editor(&editor.session));
+            }
             // The view hears of the lock as well and forgets everything. This
             // is for a vault that went without one.
             EditorState::Locked => self.close_editor(window, cx),
@@ -451,12 +467,6 @@ impl MainView {
                         editor.focus_the_next_step(window, cx);
                     }
                 }
-            }
-            // Somebody has just chosen the other version. Nothing is left of
-            // this one that they would want to save.
-            EditorState::Replaced { .. } if is_answered && !editor.goes_on(cx) => {
-                self.close_editor(window, cx);
-                self.back_to_reading(window, cx);
             }
             // Only the form has it by now, as if it had never been saved. A
             // sync comes at any time: the keyboard stays where it is, unless

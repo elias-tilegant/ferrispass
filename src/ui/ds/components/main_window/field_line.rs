@@ -33,10 +33,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, HighlightStyle,
+    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, HighlightStyle,
     InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, StyledText, Window, accesskit::Live, div,
-    prelude::FluentBuilder as _, px,
+    StatefulInteractiveElement as _, Styled as _, StyledText, UnderlineStyle, Window,
+    accesskit::Live, combine_highlights, div, prelude::FluentBuilder as _, px,
 };
 use zeroize::Zeroizing;
 
@@ -46,7 +46,7 @@ use super::super::otp::{announced_seconds, ring_canvas, seconds_text};
 use super::EntryShape;
 use super::axis::{Hairline, REACH, label, line};
 use super::control::{Press, QuietVerb, Tool, inner_ring};
-use super::name::{CutValue, Fitting, Yielding, joins, yields};
+use super::name::{CutValue, Fitting, Yielding, joins, starts, wrapped, yields};
 use super::nodes::{announced, spoken};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::FpIcon;
@@ -69,6 +69,51 @@ const RING: f32 = 18.;
 
 /// Between a value and what a copy of it says, in points.
 const SAID_GAP: f32 = 14.;
+
+/// What the line is for, which says how high it is and how large its value.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Form {
+    #[default]
+    Field,
+    /// One side of a field somebody decides about.
+    Side,
+    /// The same where several fields differ, or a value that is only looked
+    /// at beside them. Without a hairline.
+    Close,
+}
+
+/// The height of a line in [`Form::Close`], in points.
+const CLOSE: f32 = 34.;
+
+impl Form {
+    /// The height of a line in an entry of `shape`, in points.
+    fn height(self, shape: EntryShape) -> f32 {
+        match self {
+            Self::Field => shape.field_line(),
+            Self::Side => shape.side_line(),
+            Self::Close => shape.field_line().min(CLOSE),
+        }
+    }
+
+    /// The style of a value people read, with its weight.
+    fn text(self, shape: EntryShape) -> (TextStyle, FontWeight) {
+        let style = if self == Self::Side && !shape.brief() {
+            TextStyle::Title3
+        } else {
+            TextStyle::Body
+        };
+        (style, TextStyle::Body.weight())
+    }
+
+    /// The style of a shown secret.
+    fn secret(self, shape: EntryShape) -> TextStyle {
+        if self == Self::Side && !shape.brief() {
+            TextStyle::SecretLg
+        } else {
+            TextStyle::Secret
+        }
+    }
+}
 
 /// What the line shows of its value.
 enum Shown {
@@ -103,8 +148,13 @@ enum Copied {
 pub struct FieldLine {
     id: ElementId,
     shape: EntryShape,
+    form: Form,
     label: SharedString,
     shown: Shown,
+    /// Where a shown secret begins to differ from the one it is compared
+    /// with, in bytes.
+    differs_from: Option<usize>,
+    description: Option<SharedString>,
     number: bool,
     assistive: bool,
     copied: Copied,
@@ -174,8 +224,11 @@ impl FieldLine {
         Self {
             id: id.into(),
             shape,
+            form: Form::Field,
             label,
             shown,
+            differs_from: None,
+            description: None,
             number: false,
             assistive: false,
             copied: Copied::No,
@@ -206,6 +259,34 @@ impl FieldLine {
     /// nothing its digits stand apart from. What is copied is up to the caller.
     pub fn number(mut self) -> Self {
         self.number = true;
+        self
+    }
+
+    /// One of two sides, larger than any other line: the one thing on the
+    /// page somebody decides about. The label is the side.
+    pub fn side(mut self) -> Self {
+        self.form = Form::Side;
+        self
+    }
+
+    /// Closer to the lines around it and without a hairline: one of two sides
+    /// under the name of their field, or a value that is only looked at.
+    pub fn close(mut self) -> Self {
+        self.form = Form::Close;
+        self
+    }
+
+    /// Draws a line under a shown secret from the byte `at` to its end, where
+    /// it differs from the other side. It has to be the start of a character.
+    pub fn differs_from(mut self, at: Option<usize>) -> Self {
+        self.differs_from = at;
+        self
+    }
+
+    /// What VoiceOver reads after the name, such as where the two sides
+    /// begin to differ. Never a secret.
+    pub fn description(mut self, description: Option<impl Into<SharedString>>) -> Self {
+        self.description = description.map(Into::into);
         self
     }
 
@@ -347,12 +428,13 @@ impl FieldLine {
 
 /// A value everybody may see, which loses its middle where there is no room
 /// for all of it, and gives way to what a copy says.
-fn cut(value: SharedString, style: TextStyle) -> Div {
+fn cut(value: SharedString, (style, weight): (TextStyle, FontWeight)) -> Div {
     yields(div())
         .debug_selector(|| "fp-field-value".into())
         .flex()
         .min_w(px(0.))
         .text_style(style)
+        .font_weight(weight)
         .child(CutValue::new(value))
 }
 
@@ -409,15 +491,22 @@ fn hidden_dots(colors: &ColorSet) -> Div {
     dots(&[DOTS], colors)
 }
 
+/// The digits of the number of a card, 13 to 19 of them. `None` for any other
+/// number.
+fn card_digits(typed: &str) -> Option<Zeroizing<String>> {
+    let mut digits = Zeroizing::new(String::with_capacity(typed.len()));
+    digits.extend(typed.chars().filter(|c| !matches!(c, ' ' | '-')));
+    let is_card = (13..=19).contains(&digits.len()) && digits.bytes().all(|c| c.is_ascii_digit());
+    is_card.then_some(digits)
+}
+
 /// The number of a card as people read it out: 13 to 19 digits in groups of
 /// four, whatever stood between them. Any other is shown as it was typed, such
 /// as the one of a library card.
 pub(super) fn card_number(typed: &str) -> Zeroizing<String> {
-    let mut digits = Zeroizing::new(String::with_capacity(typed.len()));
-    digits.extend(typed.chars().filter(|c| !matches!(c, ' ' | '-')));
-    if !(13..=19).contains(&digits.len()) || !digits.bytes().all(|c| c.is_ascii_digit()) {
+    let Some(digits) = card_digits(typed) else {
         return Zeroizing::new(typed.to_string());
-    }
+    };
     // As long as it gets, so that no copy is left where it grew.
     let mut groups = Zeroizing::new(String::with_capacity(digits.len() + 4));
     for (at, digit) in digits.chars().enumerate() {
@@ -427,6 +516,50 @@ pub(super) fn card_number(typed: &str) -> Zeroizing<String> {
         groups.push(digit);
     }
     groups
+}
+
+/// Where the byte `at` of the number of a card stands in [`card_number`].
+fn in_card_number(typed: &str, at: usize) -> usize {
+    if card_digits(typed).is_none() {
+        return at;
+    }
+    let before = typed.get(..at).unwrap_or(typed);
+    let digits = before.chars().filter(|c| !matches!(c, ' ' | '-')).count();
+    digits + digits / 4
+}
+
+/// Where two shown secrets begin to differ: the byte, for the line under each
+/// of them, and which character that is, counted from one as somebody sees
+/// them. `None` for two that are the same.
+pub fn differ_at(here: &str, there: &str) -> Option<(usize, usize)> {
+    if here == there {
+        return None;
+    }
+    let same = here.chars().zip(there.chars());
+    let same = same.take_while(|(here, there)| here == there);
+    let same: usize = same.map(|(c, _)| c.len_utf8()).sum();
+    let with_end = |text: &str| starts(text).chain([text.len()]).collect::<Vec<_>>();
+    let both = with_end(here).into_iter().zip(with_end(there)).enumerate();
+    // An accent of its own belongs to the letter before it.
+    let begins = both.take_while(|(_, (here, there))| here == there && *here <= same);
+    begins.last().map(|(count, (at, _))| (at, count + 1))
+}
+
+/// The line under what differs, from the byte `at` to the end of `secret`.
+fn differs(secret: &str, at: usize, colors: &ColorSet) -> Option<(Range<usize>, HighlightStyle)> {
+    let differs = at < secret.len() && secret.is_char_boundary(at);
+    let line = UnderlineStyle {
+        thickness: px(1.),
+        color: Some(colors.text_primary.hsla),
+        wavy: false,
+    };
+    differs.then(|| {
+        let style = HighlightStyle {
+            underline: Some(line),
+            ..HighlightStyle::default()
+        };
+        (at..secret.len(), style)
+    })
 }
 
 /// The colors of a shown secret by the place in its text: digits and symbols
@@ -474,15 +607,19 @@ impl RenderOnce for FieldLine {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
         let shape = self.shape;
+        let form = self.form;
         if let Shown::Secret(Some(secret)) = &mut self.shown
             && self.number
         {
+            self.differs_from = self.differs_from.map(|at| in_card_number(secret, at));
             *secret = card_number(secret);
         }
         let name = self.spoken_name();
         let in_tree = self.spoken_value();
         let revealed = matches!(self.shown, Shown::Secret(Some(_)));
         let running = matches!(self.copied, Copied::Running { .. });
+        // Two long names can differ in their middle, so a side keeps it.
+        let whole = form != Form::Field && matches!(self.shown, Shown::Text(_));
 
         let dots_fit = match self.copied {
             Copied::No => true,
@@ -497,17 +634,27 @@ impl RenderOnce for FieldLine {
                 .into_any_element()
         };
         let mut ring: Option<Div> = None;
+        let identifier = (TextStyle::Identifier, TextStyle::Identifier.weight());
         let shown: Option<AnyElement> = match self.shown {
-            Shown::Text(value) => Some(cut(value, TextStyle::Body).into_any_element()),
-            Shown::Identifier(value) => Some(cut(value, TextStyle::Identifier).into_any_element()),
+            Shown::Text(value) if whole => {
+                let (style, weight) = form.text(shape);
+                let text = wrapped(value).text_style(style).font_weight(weight);
+                let text = text.debug_selector(|| "fp-field-whole".into());
+                Some(text.min_w(px(0.)).into_any_element())
+            }
+            Shown::Text(value) => Some(cut(value, form.text(shape)).into_any_element()),
+            Shown::Identifier(value) => Some(cut(value, identifier).into_any_element()),
             Shown::Secret(Some(secret)) => {
                 let marks = secret_colors(&secret, self.number, colors);
+                let line = self.differs_from;
+                let line = line.and_then(|at| differs(&secret, at, colors));
+                let marks = combine_highlights(marks, line);
                 Some(
                     div()
                         .debug_selector(|| "fp-field-secret".into())
                         .min_w(px(0.))
                         .whitespace_normal()
-                        .text_style(TextStyle::Secret)
+                        .text_style(form.secret(shape))
                         .child(StyledText::new(secret.as_str().to_string()).with_highlights(marks))
                         .into_any_element(),
                 )
@@ -587,10 +734,13 @@ impl RenderOnce for FieldLine {
         };
         // The hairline takes one of the height; stacked, it lies over the
         // label.
+        let lined = form != Form::Close;
         let height = if shape.stacked() {
-            shape.field_line() - dimension::SPACE_6
+            form.height(shape) - dimension::SPACE_6
+        } else if lined {
+            form.height(shape) - 1.
         } else {
-            shape.field_line() - 1.
+            form.height(shape)
         };
         let area = div()
             .debug_selector(|| "fp-field-area".into())
@@ -611,8 +761,20 @@ impl RenderOnce for FieldLine {
                     .items_center()
                     .when(!revealed, |this| this.gap(u(SAID_GAP)))
                     // The room over and under several lines of a long secret.
-                    .when(revealed && !shape.stacked(), |this| {
-                        this.py(u(dimension::SPACE_12))
+                    .when((revealed || whole) && !shape.stacked(), |this| {
+                        let style = if whole {
+                            form.text(shape).0
+                        } else {
+                            form.secret(shape)
+                        };
+                        let line = style.line_height();
+                        let room = (height - line) / 2.;
+                        // A side has its first line where a short one is, or
+                        // the two would not start level with their tools.
+                        this.py(u(match form {
+                            Form::Side => room,
+                            Form::Field | Form::Close => room.min(dimension::SPACE_12),
+                        }))
                     })
                     .children(shown)
                     // The room beside a shown secret is there without words
@@ -628,6 +790,8 @@ impl RenderOnce for FieldLine {
             // before it stands in the line.
             let id = (self.id.clone(), "value");
             let press = Press::new(id, name).handler(copy).focus(self.focus);
+            let mut press = press;
+            press.description = self.description;
             let press = match self.accessibility_id {
                 Some(id) => press.identified(id),
                 None => press,
@@ -639,6 +803,7 @@ impl RenderOnce for FieldLine {
                 .id("value")
                 .role(Role::Group)
                 .aria_label(name)
+                .when_some(self.description, |this, text| this.aria_description(text))
                 .when_some(self.accessibility_id, |this, id| id.apply(this));
             (spoken(area), false)
         };
@@ -691,16 +856,26 @@ impl RenderOnce for FieldLine {
         let has_tools = reveal.is_some() || copy.is_some();
         // Each of the tools stands 2 after what is before it, and lower than
         // it is, so that a stacked line is not higher for them.
+        let compared = form != Form::Field;
         let aside = |tool: AnyElement| {
             div()
                 .flex()
                 .flex_none()
                 .items_center()
-                .h(u(dimension::HEIGHT_CONTROL_SM))
+                // Beside two sides the tools stand at the first line, where
+                // the side does.
+                .h(u(if compared {
+                    height
+                } else {
+                    dimension::HEIGHT_CONTROL_SM
+                }))
                 .pl(u(dimension::SPACE_2))
                 .child(tool)
         };
-        let ring = ring.map(Yielding::new);
+        let ring = ring.map(|ring| {
+            // At the first line, as the tools are.
+            Yielding::new(ring.when(compared, |this| this.h(u(height))))
+        });
         let clear = clear.map(|verb| {
             let verb = aside(verb.into_any_element());
             if revealed {
@@ -719,7 +894,13 @@ impl RenderOnce for FieldLine {
             .debug_selector(|| "fp-field-line".into())
             .relative()
             .flex()
-            .items_center()
+            .map(|this| {
+                if compared {
+                    this.items_start()
+                } else {
+                    this.items_center()
+                }
+            })
             .min_h(u(height))
             .when(shape.stacked(), |this| this.pb(u(dimension::SPACE_6)))
             .child(area)
@@ -738,15 +919,21 @@ impl RenderOnce for FieldLine {
                     .right(u(end).to_pixels(window.rem_size()) - px(REACH))
             }));
         // One of several lines keeps away from the hairline below.
-        let label =
-            label(shape, self.label).when(!shape.stacked(), |this| this.pb(u(dimension::SPACE_12)));
+        let label = label(shape, self.label).when(!shape.stacked() && lined, |this| {
+            this.pb(u(dimension::SPACE_12))
+        });
         line(
             shape,
             Some(label),
             // The label stands level with the value.
-            if shape.narrow() { 15. } else { 17. },
+            (form.height(shape) - TextStyle::Callout.line_height()) / 2.
+                + if lined { 1. } else { 0. },
             div().child(value),
-            Hairline::Above,
+            if lined {
+                Hairline::Above
+            } else {
+                Hairline::None
+            },
             cx,
         )
         .text_style(TextStyle::Body)
@@ -1418,5 +1605,268 @@ mod tests {
         assert_eq!(cuts.iter().filter(of_a_value).count(), 2, "{cuts:#?}");
         let values = probe::calls_in("main_window/field_line.rs", "CutValue::new(");
         assert_eq!(values.len(), 1, "{values:#?}");
+    }
+
+    /// A line in one of its forms, with a shown or a hidden secret.
+    fn formed(form: Form, shape: EntryShape, secret: Option<&'static str>) -> FieldLine {
+        let line = FieldLine::secret("side", shape, "This Mac")
+            .on_copy("Copy the password from this Mac", |_, _, _| {})
+            .on_reveal("Show the password from this Mac", |_, _, _| {});
+        let line = match form {
+            Form::Field => line,
+            Form::Side => line.side(),
+            Form::Close => line.close(),
+        };
+        match secret {
+            Some(secret) => line.revealed(Zeroizing::new(secret.to_string())),
+            None => line,
+        }
+    }
+
+    /// A line somebody decides about is higher than a field, one of several
+    /// is lower, and showing a short secret moves nothing. The side stands
+    /// level with its value and with the tools.
+    #[gpui::test]
+    fn a_side_has_its_height(cx: &mut TestAppContext) {
+        let wide = EntryShape::for_width(px(628.), px(13.));
+        let low = wide.in_height(px(600.), px(13.));
+        let narrow = EntryShape::for_width(px(360.), px(13.));
+        for (form, shape, high) in [
+            (Form::Side, wide, 56.),
+            (Form::Side, low, 44.),
+            (Form::Side, narrow, 44.),
+            (Form::Close, wide, 34.),
+            (Form::Close, narrow, 34.),
+            (Form::Field, wide, 48.),
+        ] {
+            for secret in [None, Some("Rabe-7!Teich")] {
+                let cx = probe::window(cx, move |window, _| {
+                    window.set_rem_size(px(13.));
+                    div()
+                        .debug_selector(|| "around".into())
+                        .w(px(560.))
+                        .child(formed(form, shape, secret))
+                        .into_any_element()
+                });
+                let mut at = |name| cx.debug_bounds(name).expect("it is drawn");
+                let case = format!("{form:?} {}, shown {}", shape.brief(), secret.is_some());
+                assert_eq!(at("around").size.height, px(high), "{case}");
+                let label = at("fp-label-line-0").center().y;
+                let value = if secret.is_some() {
+                    "fp-field-secret"
+                } else {
+                    "fp-field-dots"
+                };
+                assert!((at(value).center().y - label).abs() <= px(1.), "{case}");
+                assert!((at("fp-tool").center().y - label).abs() <= px(1.), "{case}");
+            }
+        }
+    }
+
+    /// The time a code has left stands level with its dots and its button,
+    /// also in a line that is compared with another one.
+    #[gpui::test]
+    fn the_time_of_a_code_stands_at_its_line(cx: &mut TestAppContext) {
+        let wide = EntryShape::for_width(px(628.), px(13.));
+        let narrow = EntryShape::for_width(px(360.), px(13.));
+        for (form, shape) in [
+            (Form::Field, wide),
+            (Form::Side, wide),
+            (Form::Side, narrow),
+            (Form::Close, wide),
+            (Form::Close, narrow),
+        ] {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(13.));
+                let (left, period) = (Duration::from_secs(21), Duration::from_secs(30));
+                let line = FieldLine::code("code", shape, "This Mac", left, period)
+                    .on_copy("Copy the code from this Mac", |_, _, _| {});
+                let line = match form {
+                    Form::Field => line,
+                    Form::Side => line.side(),
+                    Form::Close => line.close(),
+                };
+                div().w(px(560.)).child(line).into_any_element()
+            });
+            let mut at = |name| cx.debug_bounds(name).expect("it is drawn").center().y;
+            let ring = at("fp-field-ring");
+            for beside in ["fp-field-dots", "fp-tool"] {
+                let case = format!("{form:?} {}, {beside}", shape.brief());
+                assert!((at(beside) - ring).abs() <= px(1.), "{case}");
+            }
+        }
+    }
+
+    /// Two long names can differ in their middle. A side shows all of it, and
+    /// its label stays at the first line; the field of an entry cuts it.
+    #[gpui::test]
+    fn a_side_shows_all_of_its_text(cx: &mut TestAppContext) {
+        let shape = EntryShape::for_width(px(628.), px(13.));
+        for (form, whole) in [
+            (Form::Side, true),
+            (Form::Close, true),
+            (Form::Field, false),
+        ] {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(13.));
+                let name = format!("{} here {}", "Haus ".repeat(20), "Garten ".repeat(20));
+                let mut line = FieldLine::text("side", shape, "This Mac", name);
+                line.form = form;
+                div()
+                    .debug_selector(|| "around".into())
+                    .w(px(560.))
+                    .child(line)
+                    .into_any_element()
+            });
+            let mut at = |name| cx.debug_bounds(name);
+            let around = at("around").expect("the line");
+            assert_eq!(at("fp-field-value").is_none(), whole, "{form:?}");
+            let Some(text) = at("fp-field-whole") else {
+                assert!(around.size.height <= px(48.), "{form:?}");
+                continue;
+            };
+            assert!(text.size.height > px(30.), "{form:?}: several lines");
+            assert!(around.contains(&text.origin) && text.right() <= around.right());
+            assert!(text.bottom() <= around.bottom(), "{form:?}");
+            let label = at("fp-label-line-0").expect("the label").center().y;
+            let first = text.top() + px(form.text(shape).0.line_height() / 2.);
+            assert!((first - label).abs() <= px(2.), "{form:?}");
+        }
+    }
+
+    /// The place is the start of a character as somebody sees it, in both,
+    /// and the number is the one they would count to.
+    #[test]
+    fn two_secrets_part_at_a_whole_character() {
+        for (number, here, there, at) in [
+            (1, "Rabe-7", "Rabe-7", None),
+            (2, "Rabe-7", "Rabe-8", Some((5, 6))),
+            (3, "Rabe", "Rabe-8", Some((4, 5))),
+            (4, "", "Rabe", Some((0, 1))),
+            (5, "xRabe", "yRabe", Some((0, 1))),
+            (6, "Gr\u{fc}n", "Gr\u{fc}ner", Some((5, 5))),
+            // An accent of its own, and a tone of skin.
+            (7, "Cafe\u{301}", "Cafe\u{300}", Some((3, 4))),
+            (8, "Cafe\u{301}", "Cafe", Some((3, 4))),
+            (
+                9,
+                "a\u{1F44D}\u{1F3FB}",
+                "a\u{1F44D}\u{1F3FF}",
+                Some((1, 2)),
+            ),
+        ] {
+            assert_eq!(differ_at(here, there), at, "case {number}");
+            assert_eq!(differ_at(there, here), at, "case {number}, turned");
+        }
+    }
+
+    /// Two sides are compared one above the other: both start at one place,
+    /// and a line runs under each from the first character that differs.
+    #[gpui::test]
+    fn a_line_runs_under_what_differs(cx: &mut TestAppContext) {
+        for (from, lines) in [(None, 0), (Some(5), 2), (Some(0), 2), (Some(99), 0)] {
+            let cx = probe::window(cx, move |_, _| {
+                let shape = EntryShape::for_width(px(628.), px(13.));
+                let side = |id: &'static str, secret| {
+                    FieldLine::secret(id, shape, id)
+                        .side()
+                        .on_copy("Copy", |_, _, _| {})
+                        .revealed(Zeroizing::new(String::from(secret)))
+                        .differs_from(from)
+                };
+                div()
+                    .w(px(560.))
+                    .child(side("one", "Rabe-7!Teich"))
+                    .child(side("two", "Rabe-Moor-91"))
+                    .into_any_element()
+            });
+            // Digits, symbols and letters are painted by themselves. Those of
+            // one line of text have one height.
+            let underlines = cx.update(|window, _| window.painted_underlines());
+            let mut tops: Vec<_> = underlines
+                .iter()
+                .map(|line| line.bounds.origin.y.0.round() as i32)
+                .collect();
+            tops.dedup();
+            assert_eq!(tops.len(), lines, "from {from:?}");
+            let start = |top: i32| {
+                let here = underlines
+                    .iter()
+                    .filter(|line| line.bounds.origin.y.0.round() as i32 == top);
+                here.map(|line| line.bounds.origin.x.0)
+                    .fold(f32::MAX, f32::min)
+            };
+            if let [one, two] = tops[..] {
+                assert_eq!(start(one), start(two), "from {from:?}");
+            }
+        }
+    }
+
+    /// In the number of a card the line starts at the same digit, wherever
+    /// that stands once the digits are in groups.
+    #[test]
+    fn the_line_starts_at_its_digit() {
+        for typed in [
+            "0000111122223333",
+            "0000-1111-2222-3333",
+            "0000 111122 22333",
+            "4711",
+            "B-4471 7209",
+        ] {
+            let shown = card_number(typed);
+            for (at, digit) in typed.char_indices() {
+                if card_digits(typed).is_some() && !digit.is_ascii_digit() {
+                    continue;
+                }
+                let to = in_card_number(typed, at);
+                assert_eq!(shown[to..].chars().next(), Some(digit), "{typed} at {at}");
+            }
+        }
+    }
+
+    /// A long password takes more lines in every form. The side and the tools
+    /// stay at the first one.
+    #[gpui::test]
+    fn the_tools_of_a_side_stay_at_the_first_line(cx: &mut TestAppContext) {
+        const LONG: &str = "Rabe-Moor-91-Teich-Nebel-44-Fuchs-Wolke-17-Rabe-Moor-91-\
+                            Teich-Nebel-44-Fuchs-Wolke-17-Rabe-Moor-91-Teich-Nebel";
+        for (form, shape) in [
+            (Form::Side, EntryShape::for_width(px(628.), px(13.))),
+            (Form::Close, EntryShape::for_width(px(628.), px(13.))),
+            (Form::Side, EntryShape::for_width(px(360.), px(13.))),
+        ] {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(13.));
+                let line = div().w(px(320.)).child(formed(form, shape, Some(LONG)));
+                line.into_any_element()
+            });
+            let mut at = |name| cx.debug_bounds(name).expect("it is drawn");
+            let (label, tool) = (at("fp-label-line-0"), at("fp-tool"));
+            let secret = at("fp-field-secret");
+            assert!(secret.size.height > px(60.), "{form:?}: several lines");
+            assert!((tool.center().y - label.center().y).abs() <= px(1.));
+            let first = secret.top() + px(form.secret(shape).line_height() / 2.);
+            assert!((first - label.center().y).abs() <= px(2.), "{form:?}");
+        }
+    }
+
+    /// Where the two sides begin to differ is read after the name, also of a
+    /// line that nobody can press.
+    #[gpui::test]
+    fn a_side_says_where_it_differs(cx: &mut TestAppContext) {
+        for copies in [true, false] {
+            let said = says(cx, move || {
+                let line = FieldLine::secret("side", EntryShape::default(), "This Mac")
+                    .side()
+                    .description(Some("differs from character 8"));
+                if copies {
+                    line.on_copy("Copy", |_, _, _| {})
+                } else {
+                    line
+                }
+            });
+            assert_eq!(said[0].name, "This Mac, hidden");
+            assert_eq!(said[0].description, "differs from character 8");
+        }
     }
 }

@@ -8,12 +8,7 @@ use crate::app::actions;
 const NAME: EntryField = EntryField::Title;
 
 /// What can lie over the form.
-const EVERY_OVERLAY: [Overlay; 4] = [
-    Overlay::Conflict,
-    Overlay::FileConflict,
-    Overlay::NotSaved,
-    Overlay::VaultSwitcher,
-];
+const EVERY_OVERLAY: [Overlay; 2] = [Overlay::NotSaved, Overlay::VaultSwitcher];
 
 /// Whatever lies over the form, and whichever way somebody wants to leave.
 #[gpui::test]
@@ -78,7 +73,7 @@ fn no_key_answers_what_nobody_sees(cx: &mut TestAppContext) {
         assert_eq!(app.value(cx, NAME), "MailboxX", "{what}");
         assert_eq!(app.titles(cx), ["Alarm", "Mailbox", "Savings"], "{what}");
     };
-    for overlay in [Overlay::Conflict, Overlay::NotSaved] {
+    for overlay in EVERY_OVERLAY {
         for keys in ["cmd-backspace", "cmd-s", "enter", "space", "escape"] {
             app.open_over(cx, &overlay);
             app.wait(cx, QUESTION_RESTS);

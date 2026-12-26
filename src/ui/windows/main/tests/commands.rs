@@ -511,6 +511,8 @@ fn the_keys_mean_the_neighbor_of_a_deleted_entry(cx: &mut TestAppContext) {
     assert_eq!(app.shown(cx).as_ref(), Some(&neighbor));
     app.keys(cx, "cmd-shift-c");
     assert_eq!(app.copied().as_deref(), Some("pw-nhp"));
+    // This vault has no file, and the notice about that has moved the button.
+    app.wait(cx, QUESTION_RESTS);
     app.keys(cx, "enter");
     assert!(app.asks(cx), "it asks before production, as always");
     app.keys(cx, "cmd-z");

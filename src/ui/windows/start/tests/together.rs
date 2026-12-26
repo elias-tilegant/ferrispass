@@ -726,6 +726,7 @@ fn another_vault_waits_for_an_entry_that_is_not_saved(cx: &mut TestAppContext) {
         }),
         ("shared", Step::Join, |app, _, cx| app.keys(cx, "enter")),
     ];
+    fs::create_dir_all(home()).unwrap();
     let vaults = ["Mit Eintrag 1", "Mit Eintrag 2", "Mit Eintrag 3"];
     for (n, (what, step, go)) in ways.into_iter().enumerate() {
         let (microsoft, _keychain) = (microsoft(vaults[n], 200), tokens::fake::empty());

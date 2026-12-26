@@ -149,6 +149,13 @@ vault_settings:
     choose:
       en: Bring the vault to the front in the main window and try again. FerrisPass may ask there which version stays.
       de: Hol den Tresor im Hauptfenster nach vorn und versuch es noch einmal. Vielleicht fragt FerrisPass dort, welche Fassung bleibt.
+    # The same where the main window has the page “Differences”.
+    decide:
+      en: First decide under “Differences” in the main window what stays.
+      de: Entscheide erst im Hauptfenster unter „Unterschiede“, was bleibt.
+    then_again:
+      en: Then try again.
+      de: Versuch es dann noch einmal.
     choose_locked:
       en: Try again once the vault is unlocked.
       de: Versuch es noch einmal, wenn der Tresor entsperrt ist.

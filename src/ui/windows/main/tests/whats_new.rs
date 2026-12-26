@@ -1311,20 +1311,18 @@ fn ferris_keeps_still_under_a_dialog(cx: &mut TestAppContext) {
 fn nothing_is_lost_for_the_page(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     app.lock_screen_is_gone(cx);
-    for overlay in [Overlay::NotSaved, Overlay::FileConflict, Overlay::Conflict] {
-        app.state
-            .update(cx, |state, cx| state.open_overlay(overlay.clone(), cx));
-        cx.run_until_parked();
-        app.dispatch(cx, &OpenWhatsNew);
-        assert_eq!(app.overlay(cx), overlay);
-        assert_eq!(app.news_pane(cx), None);
-        // Nor does it come up under the dialog.
-        app.with(cx, |view, window, cx| {
-            view.open_news(About::Running, window, cx);
-        });
-        assert_eq!(app.news_pane(cx), None);
-        app.close_dialog(cx);
-    }
+    app.state
+        .update(cx, |state, cx| state.open_overlay(Overlay::NotSaved, cx));
+    cx.run_until_parked();
+    app.dispatch(cx, &OpenWhatsNew);
+    assert_eq!(app.overlay(cx), Overlay::NotSaved);
+    assert_eq!(app.news_pane(cx), None);
+    // Nor does it come up under the dialog.
+    app.with(cx, |view, window, cx| {
+        view.open_news(About::Running, window, cx);
+    });
+    assert_eq!(app.news_pane(cx), None);
+    app.close_dialog(cx);
     app.keys(cx, "cmd-n");
     app.keys(cx, "a b c");
     for _ in 0..3 {

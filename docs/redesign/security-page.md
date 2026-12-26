@@ -94,7 +94,7 @@ The row "Security" stands at the foot of the sidebar, with the number of entries
 
 **No entry is chosen by itself.** When the one that is selected goes away, hidden, deleted or taken by a sync, the overview comes back. A neighbor would have another notice, and a Return on its way would mean that one.
 
-**Escape** goes from an entry to the overview, and from "When someone leaves" to "Security". A search goes through the vault as everywhere, and clearing it comes back to the page and its entry.
+**Escape** goes from an entry to the overview, from "When someone leaves" to "Security" and from there to what was in the window before: the place with its search and the entry, as far down as the list was, and the keyboard where it was. If the entry is gone by then, the one next to it is selected. When a vault is locked and "When someone leaves" ends with it, the way is the same. It ends where the window shows another vault. A search goes through the vault as everywhere, and clearing it comes back to the page and its entry.
 
 "Hide notice" is in both menus of the entry, the "…" of the page and the one of the right mouse button, and only where the entry has a notice. A hidden one has a check mark there, and the same command shows it again. "Sign in" stands in the menu without a key here. When someone leaves, an entry with an old or unknown password has the same two steps under the name of its group, and one with a new password is an ordinary page.
 

@@ -23,8 +23,10 @@ use crate::ui::windows::main::{Host, MainView, STRIP, moves_the_window};
 /// it is: a screen nobody draws is a question nobody sees.
 fn takes_its_place(overlay: &Overlay) -> bool {
     match overlay {
-        Overlay::Settings | Overlay::Conflict | Overlay::FileConflict | Overlay::News(_) => true,
+        Overlay::Settings | Overlay::News(_) => true,
         Overlay::None
+        | Overlay::Conflict
+        | Overlay::FileConflict
         | Overlay::Connect
         | Overlay::AddEntry
         | Overlay::EditEntry { .. }
@@ -80,6 +82,7 @@ impl AppShell {
         let form = view.downgrade();
         let unsaved = move |cx: &App| form.upgrade()?.read(cx).unsaved_entry(cx);
         self.state.update(cx, |state, _| {
+            state.ask_in_the_window();
             state.ask_for_an_unsaved_form(unsaved);
         });
         self.vault_switcher
@@ -109,15 +112,12 @@ impl AppShell {
             | Overlay::AddGroup { .. }
             | Overlay::RenameGroup { .. }
             | Overlay::WhatsNew { .. }
-            | Overlay::About => {
+            | Overlay::About
+            | Overlay::Conflict
+            | Overlay::FileConflict => {
                 self.state.update(cx, |state, cx| state.close_overlay(cx));
             }
-            Overlay::None
-            | Overlay::Conflict
-            | Overlay::FileConflict
-            | Overlay::NotSaved
-            | Overlay::VaultSwitcher
-            | Overlay::News(_) => {}
+            Overlay::None | Overlay::NotSaved | Overlay::VaultSwitcher | Overlay::News(_) => {}
         }
     }
 

@@ -30,6 +30,7 @@ use std::rc::Rc;
 use chrono::{DateTime, Local, TimeZone};
 use gpui::SharedString;
 
+use super::differences::DifferenceRow;
 use super::folders::FolderRow;
 use super::index::{Index, Indexed, ListKind, Narrow};
 use super::landscape::SystemRole;
@@ -190,6 +191,9 @@ pub enum ListItem {
     Entry(Box<EntryRow>),
     /// A deleted folder, in the trash.
     Folder(Box<FolderRow>),
+    /// What two copies of the vault do not agree about, on the page
+    /// "Differences". It is no entry, also where it is about one.
+    Difference(Box<DifferenceRow>),
     /// Stands behind the entries. No key selects it; it is a button.
     End(ListEnd),
 }
@@ -221,7 +225,7 @@ impl ListItem {
         match (self, density) {
             (Self::End(end), _) => 36. + if end.first { 17. } else { 0. },
             (Self::Head(_), ListDensity::TwoLines) => 34.,
-            (Self::Entry(_) | Self::Folder(_), ListDensity::TwoLines) => 46.,
+            (Self::Entry(_) | Self::Folder(_) | Self::Difference(_), ListDensity::TwoLines) => 46.,
             (_, ListDensity::Compact) => 28.,
         }
     }
@@ -229,7 +233,7 @@ impl ListItem {
     pub fn entry(&self) -> Option<&EntryRow> {
         match self {
             Self::Entry(row) => Some(row),
-            Self::Head(_) | Self::Folder(_) | Self::End(_) => None,
+            Self::Head(_) | Self::Folder(_) | Self::Difference(_) | Self::End(_) => None,
         }
     }
 
@@ -239,6 +243,7 @@ impl ListItem {
         match self {
             Self::Entry(row) => Some(&row.key),
             Self::Folder(row) => Some(&row.key),
+            Self::Difference(row) => Some(&row.key),
             Self::Head(_) | Self::End(_) => None,
         }
     }
@@ -320,6 +325,14 @@ impl ListVm {
 
     pub fn row(&self, key: &EntryKey) -> Option<&EntryRow> {
         self.rows().find(|row| row.key == *key)
+    }
+
+    /// The row of a thing two copies of the vault do not agree about.
+    pub fn difference(&self, key: &EntryKey) -> Option<&DifferenceRow> {
+        self.items.iter().find_map(|item| match item {
+            ListItem::Difference(row) if row.key == *key => Some(&**row),
+            _ => None,
+        })
     }
 
     /// Where the row of `key` stands among all lines, to scroll to it.
@@ -782,6 +795,7 @@ impl std::fmt::Debug for ListItem {
             Self::Head(_) => formatter.write_str("Head"),
             Self::Entry(row) => row.fmt(formatter),
             Self::Folder(row) => row.fmt(formatter),
+            Self::Difference(row) => write!(formatter, "Difference({:?})", row.key),
             Self::End(end) => write!(formatter, "End({:?})", end.does),
         }
     }

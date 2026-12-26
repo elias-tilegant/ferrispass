@@ -23,10 +23,13 @@ use crate::{tp, tr};
 /// Everything the screen depends on.
 #[derive(Clone, Debug, Default)]
 pub struct Facts {
-    /// Why the save of the vault the screen speaks of failed.
+    /// Why the save of the vault the screen speaks of failed, as far as there
+    /// is something to say about it.
     pub trouble: Option<SaveTrouble>,
     /// The save, or a repeat of it, is running.
     pub saving: bool,
+    /// It takes longer than any save should.
+    pub is_slow: bool,
     /// The changes can be given up: every save has failed, or one takes far
     /// too long.
     pub may_discard: bool,
@@ -36,6 +39,8 @@ pub struct Facts {
     pub publishing: bool,
     /// How many vaults wait with changes.
     pub vaults: usize,
+    /// The main window has the page "Differences".
+    pub has_a_page: bool,
 }
 
 /// What stands below the name of the vault.
@@ -90,7 +95,7 @@ impl Facts {
         }
         let Some(trouble) = self.trouble else {
             return Stage::Saving {
-                slow: self.may_discard.then(|| tr!("lock.waiting.slow")),
+                slow: self.is_slow.then(|| tr!("lock.waiting.slow")),
             };
         };
         let way = if trouble.remedy().saving_again_helps() {
@@ -101,7 +106,11 @@ impl Facts {
         Stage::Failed {
             way,
             can_press: way == Way::Unlock || !self.saving,
-            why: save::not_saved(trouble, true).in_full(),
+            why: if self.has_a_page {
+                save::not_saved_with_a_page(trouble, true).in_full()
+            } else {
+                save::not_saved(trouble, true).in_full()
+            },
         }
     }
 
@@ -137,11 +146,19 @@ mod tests {
         assert!(!facts.offers_to_discard());
         // One that hangs says so and can be left.
         let hangs = Facts {
+            is_slow: true,
             may_discard: true,
-            ..facts
+            ..facts.clone()
         };
         assert!(matches!(hangs.stage(), Stage::Saving { slow: Some(_) }));
         assert!(hangs.offers_to_discard());
+        // So can one that comes after a save that failed, and it isn't slow.
+        let comes_after = Facts {
+            may_discard: true,
+            ..facts
+        };
+        assert_eq!(comes_after.stage(), Stage::Saving { slow: None });
+        assert!(comes_after.offers_to_discard());
     }
 
     #[test]
@@ -158,6 +175,16 @@ mod tests {
             };
             assert_eq!(way, helps, "{trouble:?}");
             assert_eq!(why, save::not_saved(trouble, true).in_full());
+            let with_a_page = Facts {
+                has_a_page: true,
+                ..failed(trouble)
+            };
+            let Stage::Failed { way, why, .. } = with_a_page.stage() else {
+                panic!("{trouble:?}");
+            };
+            assert_eq!(way, helps, "{trouble:?}");
+            let same = save::not_saved_with_a_page(trouble, true).in_full();
+            assert_eq!(why, same);
         }
     }
 

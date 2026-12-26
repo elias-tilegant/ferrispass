@@ -176,11 +176,13 @@ impl Middle {
         self.keyboard = keyboard;
         let has_news = std::mem::take(&mut self.has_news);
         let line = self.line.filter(|_| has_news);
+        // The ring was measured before anything scrolls here.
+        let scrolled = self.scroll.offset().y;
         let is_lifted = line.is_some_and(|line| self.lift(line, room, fades));
         let Some(ring) = ring else {
             return is_lifted;
         };
-        let place = ring.top() - room.top() - self.scroll.offset().y;
+        let place = ring.top() - room.top() - scrolled;
         let before = self.ring.replace(place);
         let has_moved = before.is_none_or(|before| (place - before).abs() > px(1.));
         match has_news {

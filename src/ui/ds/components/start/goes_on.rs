@@ -1,9 +1,10 @@
 //! For the tests of the windows: whether somebody can see that a page goes on
 //! below its room.
 
-use gpui::{Bounds, Pixels, VisualTestContext, px};
+use gpui::{Bounds, Pixels, VisualTestContext};
 
 use super::super::main_window::FOLD;
+use crate::ui::ds::typography::u;
 
 /// A page has no more of one kind than this.
 const MANY: usize = 40;
@@ -37,7 +38,7 @@ fn seen(line: (f32, f32), low: f32, high: f32) -> f32 {
 /// above it is there as a whole, and of what follows there is a trace at most.
 /// That looks like the end of the page.
 pub(crate) fn is_not_to_be_seen(cx: &mut VisualTestContext) -> bool {
-    let unit = cx.update(|window, _| window.rem_size()) / px(13.);
+    let unit = cx.update(|window, _| f32::from(u(1.).to_pixels(window.rem_size())));
     let mut bounds = |part: String| -> Option<Bounds<Pixels>> { cx.debug_bounds(part.leak()) };
     let middle = bounds("fp-start-middle".into()).expect("the middle");
     let end = bounds("fp-start-end".into()).expect("the end");

@@ -6,7 +6,8 @@
 //! when it is painted and costs no second frame. It takes no click.
 
 use gpui::{
-    Hsla, IntoElement, ParentElement as _, ScrollHandle, Styled as _, canvas, div, fill, px,
+    Bounds, Hsla, IntoElement, ParentElement as _, Pixels, ScrollHandle, Styled as _, canvas, div,
+    fill, point, px,
 };
 
 use super::name::{fade_down, fade_up};
@@ -20,13 +21,25 @@ pub const FOLD: f32 = 28.;
 /// while `more` says that something follows below. It has to come after the
 /// part that scrolls.
 pub fn fold(surface: Hsla, more: impl Fn() -> bool + 'static) -> impl IntoElement {
+    fold_under(surface, move || more().then_some(Pixels::MIN))
+}
+
+/// The same with a part that has to be read down to its end. `more` says where
+/// that is while something follows below, and the fade begins under it.
+pub(super) fn fold_under(
+    surface: Hsla,
+    more: impl Fn() -> Option<Pixels> + 'static,
+) -> impl IntoElement {
     div().absolute().left_0().right_0().bottom_0().child(
         canvas(
             move |_, _, _| more(),
-            move |bounds, more, window, _| {
-                if more {
-                    window.paint_quad(fill(bounds, fade_down(surface)));
-                }
+            move |bounds, end, window, _| {
+                let Some(end) = end.filter(|end| *end < bounds.bottom()) else {
+                    return;
+                };
+                let top = bounds.top().max(end);
+                let left = Bounds::from_corners(point(bounds.left(), top), bounds.bottom_right());
+                window.paint_quad(fill(left, fade_down(surface)));
             },
         )
         .w_full()

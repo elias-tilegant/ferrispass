@@ -40,6 +40,11 @@ pub(crate) fn password(cx: &mut TestAppContext) -> Option<String> {
     view(cx).read_with(cx, |view, _| view.password_in_the_form())
 }
 
+/// Whether the main window shows what is to be decided about its vault.
+pub(crate) fn is_at_the_questions(cx: &mut TestAppContext) -> bool {
+    view(cx).read_with(cx, |view, _| view.vm.differences().is_some())
+}
+
 /// Whether a copy in the main window waits for the next one-time code.
 pub(crate) fn waits_for_code(cx: &mut TestAppContext) -> bool {
     view(cx).read_with(cx, |view, _| view.waits_for_code())

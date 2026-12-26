@@ -41,9 +41,6 @@ fn one_place_knows_what_lies_over_the_window() {
     assert_eq!(asks, ["lock_screen.rs"]);
 }
 
-/// Each has a page of its own that is on its way.
-const STILL_THERE: [&str; 2] = ["conflict", "file_conflict"];
-
 const OLD: [&str; 12] = [
     "about",
     "add_entry",
@@ -115,8 +112,7 @@ fn old_screens(is_new: bool, cx: &mut TestAppContext) -> BTreeSet<&'static str> 
         cx.run_until_parked();
         let drawn = drawn::take();
         if is_new {
-            let old = drawn.iter().filter(|name| !STILL_THERE.contains(name));
-            assert_eq!(old.count(), 0, "{what}: {drawn:?}");
+            assert_eq!(drawn.len(), 0, "{what}: {drawn:?}");
         }
         seen.extend(drawn);
     };
@@ -175,8 +171,7 @@ fn old_screens(is_new: bool, cx: &mut TestAppContext) -> BTreeSet<&'static str> 
 
 #[gpui::test]
 fn the_new_window_draws_nothing_of_the_old_one(cx: &mut TestAppContext) {
-    let seen = old_screens(true, cx);
-    assert_eq!(seen, BTreeSet::from(STILL_THERE), "or strike it out above");
+    assert_eq!(old_screens(true, cx), BTreeSet::new());
 }
 
 /// Or the test above would look for something that nobody notes.
@@ -297,19 +292,30 @@ fn an_answer_about_a_file_waits_for_what_is_decided(cx: &mut TestAppContext) {
             notice.map(|notice| notice.text)
         })
     };
-    for overlay in [Overlay::Conflict, Overlay::FileConflict] {
-        app.state
-            .update(cx, |state, cx| state.open_overlay(overlay.clone(), cx));
-        cx.run_until_parked();
-        assert_eq!(brings(cx).as_ref(), Some(&words), "{overlay:?}");
-        assert_eq!(app.overlay(cx), overlay);
-    }
+    app.state
+        .update(cx, |state, cx| state.open_overlay(Overlay::NotSaved, cx));
+    cx.run_until_parked();
+    assert_eq!(brings(cx).as_ref(), Some(&words));
+    assert_eq!(app.overlay(cx), Overlay::NotSaved);
     // The list only offers something, and the answer stands where answers do.
     app.state.update(cx, |state, cx| {
         state.open_overlay(Overlay::VaultSwitcher, cx);
     });
     assert_eq!(brings(cx), None);
     assert_eq!(app.overlay(cx), Overlay::None);
+}
+
+/// Questions about two versions have a page here. A dialog that nobody sees
+/// would keep the keys from everything else.
+#[gpui::test]
+fn no_question_of_the_window_before_stays_open(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    for question in [Overlay::Conflict, Overlay::FileConflict] {
+        app.state
+            .update(cx, |state, cx| state.open_overlay(question, cx));
+        cx.run_until_parked();
+        assert_eq!(app.overlay(cx), Overlay::None);
+    }
 }
 
 /// macOS shows this word on the button of its dialog.
