@@ -124,6 +124,39 @@ fn a_name_that_is_taken_leads_to_the_file(cx: &mut TestAppContext) {
     app.end();
 }
 
+/// The line about the empty field goes with the next press, whatever that is about.
+#[gpui::test]
+fn another_press_takes_back_what_was_missing(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "another_press_takes_back_what_was_missing") {
+        return;
+    }
+    let app = haus("there-another-press", cx);
+    is_there(&app, OLDER);
+    meets_the_file(cx);
+    assert_eq!(at(cx), At::There(TherePage::DoesNotOpen));
+    read(cx);
+    for _ in 0..2 {
+        click(cx, "fp-main-action");
+        assert!(says_what_is_missing(cx));
+    }
+    with(cx, |view, window, cx| {
+        view.run(Act::OtherFolder, window, cx)
+    });
+    assert!(!says_what_is_missing(cx));
+    let outside = app.vault();
+    cx.simulate_new_path_selection(|_| Some(outside));
+    cx.run_until_parked();
+    assert_eq!(at(cx), At::There(TherePage::DoesNotOpen));
+    let blocks = page(cx).blocks;
+    let mut lines = blocks.iter().filter_map(|block| match block {
+        Block::Attention(says) => Some(says.as_ref()),
+        _ => None,
+    });
+    assert_eq!(lines.next(), Some("This folder is not in iCloud Drive."));
+    assert_eq!(lines.next(), None);
+    app.end();
+}
+
 /// The button does nothing until something is typed, a wrong password stays to be
 /// corrected, and the right one is gone with the page.
 #[gpui::test]

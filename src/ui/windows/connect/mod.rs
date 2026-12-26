@@ -451,7 +451,8 @@ impl ConnectView {
             return;
         }
         if !self.closes && self.has_a_sync_by_now(cx) {
-            self.begin(About::Elsewhere, by_press, window, cx);
+            // After a press as well, nobody expects this page.
+            self.begin(About::Elsewhere, false, window, cx);
             return;
         }
         self.browser_follows(cx);
@@ -775,8 +776,9 @@ impl ConnectView {
             Act::Done => self.close(window, cx),
         }
         let is_main = |main: &vm::Main| main.act == Some(act) && main.why_not.is_some();
-        if page.main.as_ref().is_some_and(is_main) {
-            self.pressed_too_soon = true;
+        // What was missing at the press before has nothing to do with this one.
+        self.pressed_too_soon = page.main.as_ref().is_some_and(is_main);
+        if self.pressed_too_soon {
             self.types_next(window, cx);
         }
         self.turn(true, window, cx);

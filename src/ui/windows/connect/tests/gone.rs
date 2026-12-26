@@ -248,6 +248,24 @@ fn a_vault_that_syncs_by_now_is_not_offered_a_sync(cx: &mut TestAppContext) {
     app.end();
 }
 
+/// Somebody has pressed something for another page, so a second click is not for the
+/// one that comes.
+#[gpui::test]
+fn the_page_for_a_vault_that_syncs_rests_after_a_press_too(cx: &mut TestAppContext) {
+    let app = haus("window-by-now-press", cx);
+    ties_to("/drive/FerrisPass/Haus.kdbx", &app);
+    assert_eq!(at(cx), At::Copy(CopyPage::Where), "it has not heard of it");
+    press(cx, "2");
+    assert_eq!(at(cx), At::Elsewhere);
+    click(cx, "fp-main-action");
+    assert_eq!(at(cx), At::Elsewhere, "too soon");
+    read(cx);
+    click(cx, "fp-main-action");
+    assert_eq!(handle(cx), None);
+    config::delete(&app.vault()).unwrap();
+    app.end();
+}
+
 /// The steps begin anew at once then, and those are for a vault without a sync. That is
 /// no reason to stay with another page.
 #[gpui::test]
