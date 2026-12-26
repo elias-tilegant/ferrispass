@@ -165,13 +165,12 @@ fn the_watch_starts_with_an_app_that_waits_for_a_password(cx: &mut TestAppContex
     assert_eq!(app.session.watches(), (1, 1));
 }
 
-/// A sign-in to SharePoint started from the welcome screen, with no vault.
-/// Its codes and tokens don't wait behind the locked screen.
+/// A vault is on its way to this Mac, and no other one is open. It does not come
+/// up behind the locked screen.
 #[gpui::test]
-fn a_session_lock_ends_a_sign_in_without_a_vault(cx: &mut TestAppContext) {
+fn a_session_lock_ends_a_download_without_a_vault(cx: &mut TestAppContext) {
     let app = bench(cx);
-    app.state
-        .update(cx, |state, cx| state.begin_connect_flow(cx));
+    app.state.update(cx, |state, cx| state.fetch_for_test(cx));
     cx.run_until_parked();
     app.session.lock();
     cx.run_until_parked();
@@ -420,13 +419,12 @@ fn a_wake_up_locks_unless_the_user_is_already_back(cx: &mut TestAppContext) {
 
 /// Reports from macOS trail in seconds after the user is back. What they have
 /// begun since stays, and so does what a lock would only take from them: a
-/// password that waits to be sent, and a sign-in to SharePoint.
+/// password that waits to be sent, and a vault that is on its way here.
 #[gpui::test]
 fn a_wake_up_takes_nothing_from_a_user_who_is_back(cx: &mut TestAppContext) {
     let app = bench(cx);
     wall_clock_for_test::reset();
-    app.state
-        .update(cx, |state, cx| state.begin_connect_flow(cx));
+    app.state.update(cx, |state, cx| state.fetch_for_test(cx));
     cx.run_until_parked();
     app.session.wake();
     cx.run_until_parked();

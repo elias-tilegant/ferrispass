@@ -24,7 +24,7 @@ impl AppState {
         // it was being disconnected. What is on disk by now says nothing before
         // that is over.
         if self.settings_are_in_doubt(&path) {
-            if self.is_being_connected(&path) {
+            if self.is_being_copied(&path) {
                 self.apply_sync_status_for_session(&path, session, SyncStatus::Connecting, cx);
             }
             return;

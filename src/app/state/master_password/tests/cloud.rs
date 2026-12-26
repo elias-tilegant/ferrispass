@@ -681,8 +681,7 @@ fn a_first_copy_has_the_key_that_was_sent(cx: &mut TestAppContext) {
         let publish = |cx: &mut TestAppContext| {
             app.state.update(cx, |state, cx| {
                 let remote = "/nowhere/personal.kdbx".into();
-                state.publish_to_icloud(file.path.clone(), remote, cx);
-                assert!(state.is_being_connected(&file.path));
+                assert!(state.copy_to_icloud_for_test(&file.path, remote, cx));
             });
         };
         if copy_first {

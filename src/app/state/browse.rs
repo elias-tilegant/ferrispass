@@ -1,5 +1,4 @@
-//! Save and sync status, the connect flow, group expansion,
-//! and favicon downloads.
+//! Save and sync status, group expansion, and favicon downloads.
 
 use super::*;
 
@@ -23,21 +22,9 @@ impl AppState {
         self.sync.as_ref()
     }
 
-    pub fn connect_flow(&self) -> Option<&ConnectFlow> {
-        self.connect_flow.as_ref()
-    }
-
-    /// Reset the Connect overlay to its initial step, for a new vault.
-    pub fn begin_connect_flow(&mut self, cx: &mut Context<Self>) {
-        if matches!(self.vault, VaultStatus::LockedPendingSave) {
-            return;
-        }
-        // Normal (first-time) Connect: no stale reconnect target survives from
-        // an abandoned reconnect, or the token poll would rebind instead of
-        // showing the file picker.
-        self.begin_another_connection();
-        self.connect_flow = Some(ConnectFlow::PickProvider);
-        cx.notify();
+    #[cfg(test)]
+    pub(crate) fn connect_flow(&self) -> Option<ConnectFlow> {
+        self.connect_flow
     }
 
     /// Flip the expanded/collapsed state of a sidebar group. Reads the

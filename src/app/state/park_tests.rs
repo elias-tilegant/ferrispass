@@ -365,37 +365,6 @@ fn a_pending_sync_is_something_to_lock() {
 }
 
 #[test]
-fn has_open_sync_remote_checks_active_parked_and_pending() {
-    let mut state = AppState::default();
-    let active_path = PathBuf::from("/tmp/active.kdbx");
-    let parked_path = PathBuf::from("/tmp/parked.kdbx");
-    let pending_path = PathBuf::from("/tmp/pending.kdbx");
-
-    fresh_open(&mut state, parked_path.clone(), "pw-parked");
-    state.sync = Some(fake_binding_for(
-        "alice@example.invalid",
-        parked_path,
-        "item-parked",
-    ));
-    state.park_active();
-    fresh_open(&mut state, active_path.clone(), "pw-active");
-    state.sync = Some(fake_binding_for(
-        "alice@example.invalid",
-        active_path,
-        "item-active",
-    ));
-    state.pending_sync = Some(PendingSync {
-        local_path: pending_path.clone(),
-        binding: fake_binding_for("alice@example.invalid", pending_path, "item-pending"),
-    });
-
-    assert!(state.has_open_sync_remote("drive", "item-active"));
-    assert!(state.has_open_sync_remote("drive", "item-parked"));
-    assert!(state.has_open_sync_remote("drive", "item-pending"));
-    assert!(!state.has_open_sync_remote("drive", "item-missing"));
-}
-
-#[test]
 fn apply_save_status_routes_to_parked_vault() {
     // The High #1 / Medium-related guarantee: a save that finishes
     // after the user has switched away marks the *saving* vault, not
@@ -589,19 +558,12 @@ fn a_parked_vault_gets_its_binding(state: &mut AppState, cx: &mut Context<AppSta
         "item-b",
     ));
 
-    // Its screen is still open over the vault that came to the front.
-    state.connect_flow = Some(ConnectFlow::ICloudTransferring {
-        message: String::new(),
-        publishes: Some(copy),
-    });
-    state.overlay = Overlay::Connect;
-
     // The production callback body, not the routing helper it calls: a
     // regression that writes `state.sync` directly has to fail here.
     let binding = fake_binding_for("a@example.invalid", published.clone(), "item-a");
     let made = Ok(Some((binding, KeyNumber::default())));
     let copied = state.copy_came(copy, publishing_session, made, cx);
-    state.say_what_became_of_the_copy(&published, copy, copied);
+    assert!(matches!(copied, Copied::Tied));
 
     assert_eq!(
         state
@@ -620,80 +582,39 @@ fn a_parked_vault_gets_its_binding(state: &mut AppState, cx: &mut Context<AppSta
         Some("item-b"),
         "the vault on screen keeps its own remote file"
     );
-    assert!(state.connect_flow.is_none(), "it is over");
-    assert!(matches!(state.overlay, Overlay::None));
 }
 
-/// The first pages of the connect dialog offer something for the vault in
-/// front. When another window brings another vault there, they would mean that
-/// one, so they go. Later on the dialog knows its vault, or brings a new one.
-#[test]
-fn an_offer_to_connect_goes_with_its_vault() {
-    let steps = [
-        (None, true),
-        (Some(ConnectFlow::PickProvider), true),
-        (Some(ConnectFlow::ICloudActions), true),
-        (Some(ConnectFlow::Authorizing), false),
-        (Some(ConnectFlow::Downloading), false),
-        (
-            Some(ConnectFlow::ICloudTransferring {
-                message: String::new(),
-                publishes: Some(CopyNumber::next()),
-            }),
-            false,
-        ),
-        (Some(ConnectFlow::Failed(String::new())), false),
-    ];
-    for (step, goes) in steps {
-        let said = format!("{step:?}");
-        let mut state = AppState::default();
-        let first = PathBuf::from("/tmp/first.kdbx");
-        fresh_open(&mut state, first.clone(), "pw-a");
-        state.overlay = Overlay::Connect;
-        state.connect_flow = step;
-        state.park_active();
-        assert_eq!(state.overlay == Overlay::None, goes, "{said}");
-        assert_eq!(state.connect_flow.is_none(), goes, "{said}");
-    }
-}
-
-/// Whoever gives up a new sign-in or a first copy gives it up for its vault,
-/// also if another one is in front by now.
+/// Whoever cancels a first copy cancels it for its vault, also if another one is
+/// in front by now.
 #[gpui::test]
-fn a_connection_given_up_is_over_in_its_vault(cx: &mut TestAppContext) {
-    let state = cx.new(|_| AppState::default());
-    state.update(cx, |state, cx| {
-        for signs_in in [true, false] {
-            *state = AppState::default();
-            it_is_over_in_its_vault(state, signs_in, cx);
-        }
+fn a_cancelled_copy_is_over_in_its_vault(cx: &mut TestAppContext) {
+    cx.new(|_| AppState::default()).update(cx, |state, cx| {
+        let first = PathBuf::from("/tmp/first.kdbx");
+        fresh_open(state, first.clone(), "pw-a");
+        let (copy, _) = state.a_copy_begins(&first);
+        state.park_active();
+        fresh_open(state, PathBuf::from("/tmp/second.kdbx"), "pw-b");
+        state.sync_status = SyncStatus::Connecting;
+        state.cancel_the_copy(copy, cx);
+        let status = &state.parked[&first].sync_status;
+        assert!(matches!(status, SyncStatus::Disconnected), "{status:?}");
+        assert!(matches!(state.sync_status, SyncStatus::Connecting));
     });
 }
 
-fn it_is_over_in_its_vault(state: &mut AppState, signs_in: bool, cx: &mut Context<AppState>) {
-    let first = PathBuf::from("/tmp/first.kdbx");
-    fresh_open(state, first.clone(), "pw-a");
-    if signs_in {
-        let binding = fake_binding_for("a@example.invalid", first.clone(), "item-a");
-        state.reconnect_target = Some(binding.config);
-        state.sync_status = SyncStatus::Connecting;
-    } else {
-        let (copy, _) = state.a_copy_begins(&first);
-        state.connect_flow = Some(ConnectFlow::ICloudTransferring {
-            message: String::new(),
-            publishes: Some(copy),
-        });
+/// The sheet about a failed save goes with its vault. A vault on its way here is
+/// none of that: the page that waits for it stays.
+#[test]
+fn only_the_sheet_about_the_vault_goes_with_it() {
+    for (overlay, goes) in [(Overlay::NotSaved, true), (Overlay::Connect, false)] {
+        let mut state = AppState::default();
+        fresh_open(&mut state, PathBuf::from("/tmp/first.kdbx"), "pw-a");
+        state.overlay = overlay.clone();
+        state.connect_flow = Some(ConnectFlow::Downloading);
+        state.park_active();
+        assert_eq!(state.overlay == Overlay::None, goes, "{overlay:?}");
+        assert!(state.is_fetching(), "{overlay:?}");
     }
-    state.park_active();
-    fresh_open(state, PathBuf::from("/tmp/second.kdbx"), "pw-b");
-    state.unwind_connect_flow(cx);
-    let status = &state.parked[&first].sync_status;
-    let is_as_before = match status {
-        SyncStatus::Reconnect { .. } => signs_in,
-        SyncStatus::Disconnected => !signs_in,
-        _ => false,
-    };
-    assert!(is_as_before, "{status:?}");
 }
 
 /// Publishing writes the file but runs no revision check, so the vault is

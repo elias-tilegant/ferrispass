@@ -131,7 +131,6 @@ impl AppState {
         self.no_copy_begins_any_more();
         self.connect_flow = None;
         self.pending_sync = None;
-        self.reconnect_target = None;
         // Holds published vault ciphertext; it must not outlive the lock.
         self.pushes_awaiting_restore.clear();
         self.auto_sync_in_flight.clear();
@@ -175,7 +174,6 @@ impl AppState {
         self.no_copy_begins_any_more();
         self.connect_flow = None;
         self.pending_sync = None;
-        self.reconnect_target = None;
         // Holds published vault ciphertext; it must not outlive the lock.
         self.pushes_awaiting_restore.clear();
         self.forget_what_waits_behind_a_push();

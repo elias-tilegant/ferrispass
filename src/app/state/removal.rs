@@ -194,7 +194,7 @@ impl AppState {
                     // The unlock can have read the settings of the sync just
                     // before they went. If there are some again, or are about
                     // to be, somebody has connected it anew.
-                    let is_connected = state.is_being_connected(&target)
+                    let is_connected = state.is_being_copied(&target)
                         || !known_to_have_no_sync_config(crate::sync::config::config_path_for(
                             &target,
                         ));
@@ -235,7 +235,7 @@ impl AppState {
     /// Why [`Self::remove_vault`] would not even begin right now.
     pub fn what_holds_up_removal(&self, target: &Path, cx: &App) -> Option<RemovalRefused> {
         self.unsaved_in(target, cx).or_else(|| {
-            self.connects_another(target)
+            self.connects_another()
                 .then_some(RemovalRefused::AnotherConnects)
         })
     }

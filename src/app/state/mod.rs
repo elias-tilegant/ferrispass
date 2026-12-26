@@ -18,7 +18,7 @@ use crate::keepass::{
     DecodedDatabase, Deleted, EditDone, EditOutcome, EntryDraft, KeyNumber, MutationError,
     OtpDisplay, PublishedBytes, SavePayload, VaultDocument,
 };
-use crate::sync::auth::{AccessToken, AuthError, DeviceCodeChallenge};
+use crate::sync::auth::{AccessToken, AuthError};
 use crate::sync::config::{LastExchange, SyncConfig};
 use crate::sync::graph::DriveItemHit;
 use crate::sync::service::ServiceError;
@@ -375,15 +375,12 @@ pub struct AppState {
     /// starts or fails. Nothing in it comes from inside a vault, so a lock
     /// leaves it.
     last_synced: HashMap<PathBuf, DateTime<Local>>,
-    /// Active during the multi-step Connect overlay (provider pick → URL →
-    /// device code → download). `None` when overlay isn't Connect.
+    /// The vault that is on its way to this Mac, if one is.
     connect_flow: Option<ConnectFlow>,
-    /// Cancels stale async Connect callbacks and orders persistent publication
-    /// against cleanup without blocking the UI thread.
+    /// Tells the vault that is on its way now from the ones before, and puts what
+    /// is written for a sync and what is deleted in order without blocking the UI
+    /// thread.
     connect_operations: ConnectOperationGate,
-    /// The vault whose new sign-in is being written, and with which of the
-    /// operations.
-    connecting: Option<(PathBuf, u64)>,
     /// The first copies that are on their way. See [`CopyOnItsWay`].
     copies: Vec<CopyOnItsWay>,
     /// The vaults whose sync settings are being deleted.
@@ -393,15 +390,6 @@ pub struct AppState {
     /// the matching vault unlock succeeds so the previously-active vault's
     /// binding is never overwritten while adding a second cloud vault.
     pending_sync: Option<PendingSync>,
-    /// Set while a user-driven *reconnect* is running its device-code
-    /// re-auth. Holds the existing on-disk `SyncConfig` of the vault being
-    /// reconnected - captured up front so the token poll loop can rebind it
-    /// (via `finish_reconnect`), reusing its drive/item ids, instead of
-    /// dropping into the file-picker connect flow. `None` for a normal
-    /// first-time Connect. Cleared on overlay teardown (`unwind_connect_flow`)
-    /// and on lock so a stale target can never mis-route a later plain
-    /// Connect into a rebind.
-    reconnect_target: Option<SyncConfig>,
     /// In-memory mirror of the on-disk recents list. Loaded once at
     /// construction (`with_resume`), prepended on every successful unlock,
     /// persisted async. Most-recent first.
@@ -764,11 +752,9 @@ impl Default for AppState {
             last_synced: HashMap::new(),
             connect_flow: None,
             connect_operations: ConnectOperationGate::default(),
-            connecting: None,
             copies: Vec::new(),
             being_disconnected: Vec::new(),
             pending_sync: None,
-            reconnect_target: None,
             recents: Vec::new(),
             favicon_status: FaviconDownloadStatus::default(),
             favicon_session: None,
@@ -927,11 +913,10 @@ pub enum SyncStatus {
     Disconnected,
     /// Synced, idle. Equivalent to "everything's good".
     Idle,
-    /// Initial connect in progress (multi-step - see `ConnectFlow` for which step).
+    /// The first copy of the vault is being made.
     Connecting,
     /// Restoring an existing sync binding from `sync/<hash>.json` + the
-    /// keychain refresh token. Distinct from `Connecting` (which is the
-    /// device-code OAuth dance). Renders the same "Connecting…" pill.
+    /// keychain refresh token.
     Restoring,
     /// Push or pull in flight.
     Syncing,
@@ -992,45 +977,15 @@ impl FaviconDownloadStatus {
     }
 }
 
-/// Step machine for the Connect overlay. The Connect screen renders a
-/// stepper (Choose provider → Authorize → Pick vault) keyed off this.
-#[derive(Clone, Debug)]
+/// A vault that is on its way to this Mac.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConnectFlow {
-    /// Initial: three provider buttons (only SharePoint is wired in this MVP).
-    PickProvider,
-    /// iCloud has no app-level authorization. The user chooses whether to
-    /// open an existing remote or publish the active local vault.
-    ICloudActions,
-    /// Requesting the device code (reconnect path): a brief spinner shown
-    /// between opening the overlay and the code arriving, so the user never
-    /// sees the provider picker during a reconnect (clicking it there could
-    /// spawn a second, non-reconnect connect flow). Replaced by `SigningIn`
-    /// once the challenge is in hand.
-    Authorizing,
-    /// Device code shown; background task is polling for token. No file
-    /// has been chosen yet - that comes after sign-in completes.
-    SigningIn { challenge: DeviceCodeChallenge },
-    /// Token in hand. Initial state shows a loading spinner while we fetch
-    /// the user's `.kdbx` files; once `results` is populated the picker
-    /// renders. `query` is the live filter the user types into the picker.
-    Picking {
-        token: AccessToken,
-        results: Vec<DriveItemHit>,
-        query: String,
-        loading: bool,
-        error: Option<String>,
-    },
-    /// User picked a file; downloading + persisting config.
+    /// One that somebody shares in SharePoint.
     Downloading,
-    /// Coordinated iCloud download/publication is running.
-    ICloudTransferring {
-        message: String,
-        /// The first copy of a vault that this is about. `None` for a new vault.
-        publishes: Option<CopyNumber>,
-    },
-    /// Anything went wrong before we hit the unlock screen. Carries a
-    /// human-readable message for the UI.
-    Failed(String),
+    /// A file in iCloud Drive that somebody has chosen.
+    FromICloudDrive,
+    /// It could not come. Whoever waits for it says so.
+    Failed,
 }
 
 #[derive(Debug, Default)]

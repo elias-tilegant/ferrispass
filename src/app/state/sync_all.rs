@@ -395,7 +395,7 @@ mod tests {
             // syncs, also while another vault is being connected.
             state.sync_status = SyncStatus::Failed("no network".into());
             assert!(state.sync_overview().syncs);
-            state.connect_flow = Some(ConnectFlow::Failed("no network".into()));
+            state.connect_flow = Some(ConnectFlow::Failed);
             assert!(state.sync_overview().syncs);
             state.connect_flow = None;
             // Connected again, the vault starts without a time.

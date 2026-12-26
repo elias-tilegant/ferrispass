@@ -146,23 +146,11 @@ impl AppState {
             .any(|queued| queued.owner == session_id || queued.pending_session == Some(session_id))
     }
 
-    /// The vault in front goes, and with it what lies over it: a question
-    /// about it, or an editor in it. Another window can have asked for another
-    /// vault meanwhile, so nothing here had to close first.
-    ///
-    /// The first pages of the connect dialog offer something for the vault in
-    /// front, and over the next one they would mean that one. Later on the
-    /// dialog knows its vault, or brings a new one.
+    /// The vault in front goes, and with it the sheet about it. Another window
+    /// can have asked for another vault meanwhile, so nothing here had to close
+    /// first.
     fn close_what_is_about_the_vault(&mut self) {
-        let offers_to_connect = matches!(
-            self.connect_flow,
-            None | Some(ConnectFlow::PickProvider | ConnectFlow::ICloudActions)
-        );
         let goes_along = match self.overlay {
-            Overlay::Connect if offers_to_connect => {
-                self.give_up_connection();
-                true
-            }
             Overlay::NotSaved => true,
             Overlay::None | Overlay::Connect | Overlay::VaultSwitcher | Overlay::News(_) => false,
         };
@@ -556,22 +544,6 @@ impl AppState {
         // happened.
         self.sync_status = SyncStatus::Idle;
         true
-    }
-
-    pub(super) fn has_open_sync_remote(&self, drive_id: &str, item_id: &str) -> bool {
-        let matches_remote = |binding: &SyncBinding| {
-            binding.config.drive_id == drive_id && binding.config.item_id == item_id
-        };
-        self.sync.as_ref().is_some_and(matches_remote)
-            || self.parked.values().any(|session| {
-                session.sync.as_ref().is_some_and(|binding| {
-                    binding.config.drive_id == drive_id && binding.config.item_id == item_id
-                })
-            })
-            || self.pending_sync.as_ref().is_some_and(|pending| {
-                pending.binding.config.drive_id == drive_id
-                    && pending.binding.config.item_id == item_id
-            })
     }
 
     /// Snapshot just enough state to run a sync against `target` from a

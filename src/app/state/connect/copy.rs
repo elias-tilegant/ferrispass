@@ -103,67 +103,11 @@ pub(crate) enum FirstSync {
 }
 
 impl AppState {
-    /// Copy the unlocked local vault at `local_path` to a new iCloud Drive
-    /// location while retaining the local file as the canonical working copy.
-    ///
-    /// It need not be in front any more: while somebody chooses the place,
-    /// another window can bring another vault there.
-    pub fn publish_to_icloud(
-        &mut self,
-        local_path: PathBuf,
-        remote_path: PathBuf,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.can_get_a_copy(&local_path) {
-            return;
-        }
-        // The page that offered it is about the vault in front. When another
-        // one came there, it went, and by now the dialog can be about that.
-        let is_offered = matches!(self.connect_flow, Some(ConnectFlow::ICloudActions))
-            && self.is_active_vault(&local_path);
-        if crate::sync::icloud::is_icloud_item(&local_path) {
-            let vault = self.name_in_the_list(&local_path);
-            self.cannot_connect(crate::tr!(
-                "vault_settings.connect.already_there",
-                vault = vault
-            ));
-            cx.notify();
-            return;
-        }
-        let make = move |vault: &Path, bytes: &Arc<Vec<u8>>| {
-            let (settings, new_folder) =
-                service::publish_icloud_binding(vault, &remote_path, bytes)?;
-            Ok(Made {
-                settings,
-                token: AccessToken::provider_placeholder(),
-                new_folder,
-            })
-        };
-        let Some((number, copied)) = self.copy_to_a_cloud(&local_path, make, cx) else {
-            return;
-        };
-        if is_offered {
-            self.connect_flow = Some(ConnectFlow::ICloudTransferring {
-                message: "Publishing the encrypted vault to iCloud Drive…".into(),
-                publishes: Some(number),
-            });
-        }
-        cx.spawn(async move |this, cx| {
-            let copied = copied.await;
-            let _ = this.update(cx, |state, cx| {
-                state.say_what_became_of_the_copy(&local_path, number, copied);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     /// It is open, has no sync, and nobody is giving it one right now.
     fn can_get_a_copy(&self, vault: &Path) -> bool {
         self.is_unlocked_path(vault)
             && !self.has_sync_binding_for(vault)
-            && self.connects_for() != Some(vault)
-            && !self.is_being_connected(vault)
+            && !self.is_being_copied(vault)
     }
 
     /// Makes the first copy of the vault at `vault`, for its sync. `make` gets
@@ -404,21 +348,6 @@ impl AppState {
             || known_to_have_no_sync_config(crate::sync::config::config_path_for(vault))
     }
 
-    /// The vault whose first copy is being made for the dialog. Once that is
-    /// there, the dialog only has to close.
-    pub(super) fn copied_in_the_dialog(&self) -> Option<&Path> {
-        let copy = self.copy_in_the_dialog()?;
-        matches!(copy.step, Step::Making).then_some(&*copy.vault)
-    }
-
-    fn copy_in_the_dialog(&self) -> Option<&CopyOnItsWay> {
-        let Some(ConnectFlow::ICloudTransferring { publishes, .. }) = &self.connect_flow else {
-            return None;
-        };
-        let number = (*publishes)?;
-        self.copies.iter().find(|copy| copy.number == number)
-    }
-
     pub(crate) fn first_sync_of(&self, vault: &Path) -> FirstSync {
         match self.sync_status_for(vault) {
             None | Some(SyncStatus::Disconnected) => FirstSync::Ended,
@@ -457,13 +386,6 @@ impl AppState {
     /// nothing.
     pub(crate) fn cancel_the_copy(&mut self, number: CopyNumber, cx: &mut Context<Self>) {
         self.give_up_the_copy(number, Why::Cancelled, cx);
-    }
-
-    /// Whoever closes the dialog of a copy cancels it.
-    pub(in crate::app::state) fn cancel_the_copy_in_the_dialog(&mut self, cx: &mut Context<Self>) {
-        if let Some(copy) = self.copy_in_the_dialog() {
-            self.cancel_the_copy(copy.number, cx);
-        }
     }
 
     /// The vault at `vault` is being disconnected. That deletes the settings.
@@ -554,47 +476,6 @@ impl AppState {
         }
     }
 
-    // The old dialog.
-
-    /// The dialog is its own only while it is about the copy `number`. It can be
-    /// closed by now, be about something else, or never have been there.
-    pub(in crate::app::state) fn say_what_became_of_the_copy(
-        &mut self,
-        vault: &Path,
-        number: CopyNumber,
-        copied: Copied,
-    ) {
-        // It is over, also if another vault is in front by now. The screen
-        // goes with it, and nothing else that is open there.
-        let is_shown = matches!(
-            self.connect_flow,
-            Some(ConnectFlow::ICloudTransferring { publishes, .. }) if publishes == Some(number)
-        );
-        if let Copied::Not(error) = copied {
-            let vault = self.name_in_the_list(vault);
-            let why = error.to_string();
-            let says = crate::tr!(
-                "vault_settings.connect.not_copied",
-                vault = vault,
-                why = why
-            );
-            match is_shown {
-                true => self.connecting_failed(says),
-                false => self.leave_pending_notice(says),
-            }
-            return;
-        }
-        if matches!(copied, Copied::LockedBefore) {
-            self.say_that_a_lock_came_first(vault, "iCloud Drive");
-        }
-        if is_shown {
-            self.connect_flow = None;
-            if matches!(self.overlay, Overlay::Connect) {
-                self.overlay = Overlay::None;
-            }
-        }
-    }
-
     /// For [`Copied::LockedBefore`].
     pub(crate) fn say_that_a_lock_came_first(&mut self, vault: &Path, cloud: &str) {
         let vault = self.name_in_the_list(vault);
@@ -603,6 +484,29 @@ impl AppState {
             vault = vault,
             cloud = cloud
         ));
+    }
+}
+
+#[cfg(test)]
+impl AppState {
+    /// Makes the first copy of the vault at `vault` as the file `there`, and
+    /// nobody waits for it. False if nothing was begun.
+    pub(crate) fn copy_to_icloud_for_test(
+        &mut self,
+        vault: &Path,
+        there: PathBuf,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let make = move |vault: &Path, bytes: &Arc<Vec<u8>>| {
+            let (settings, new_folder) = service::publish_icloud_binding(vault, &there, bytes)?;
+            Ok(Made {
+                settings,
+                token: AccessToken::provider_placeholder(),
+                new_folder,
+            })
+        };
+        let begun = self.copy_to_a_cloud(vault, make, cx);
+        begun.map(|(_, copied)| copied.detach()).is_some()
     }
 }
 

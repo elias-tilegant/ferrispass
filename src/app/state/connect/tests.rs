@@ -1,6 +1,6 @@
-//! A connection is about one vault, or it brings a new one. The settings can
-//! bring another vault to the front meanwhile, and what is said and closed at
-//! the end is never about that one.
+//! A vault that comes to this Mac, a first copy and a new sign-in are each about
+//! one vault. Another one can be in front meanwhile, and what is said and closed
+//! at the end is never about that one.
 
 use std::cell::Cell;
 use std::task::{Poll, Waker};
@@ -71,244 +71,68 @@ fn made(vault: PathBuf) -> Result<Option<(SyncBinding, KeyNumber)>, NotCopied> {
     Ok(Some((binding, KeyNumber::default())))
 }
 
-fn publishes(copy: CopyNumber) -> ConnectFlow {
-    ConnectFlow::ICloudTransferring {
-        message: String::new(),
-        publishes: Some(copy),
-    }
-}
-
-/// The new sign-in of the vault is being written, as far as the state knows.
-fn write_sign_in(state: &mut AppState, vault: PathBuf) -> u64 {
-    let operation = state.connect_operations.advance();
-    state.route_sync_status(&vault, SyncStatus::Connecting);
-    state.connecting = Some((vault, operation));
-    operation
-}
-
 const CONNECTING: &str = "Connecting";
 const DISCONNECTED: &str = "Disconnected";
 const FAILED: &str = "Failed(\"no network\")";
-const SIGN_IN_NEEDED: &str = "Reconnect { detail: None }";
 
-/// Whoever closes the dialog ends what it was about, and nothing else. A vault
-/// that asked for a new sign-in asks for it again.
+/// Whoever goes on to something else does not wait for the vault any more that
+/// is on its way here. A first copy is not a part of that.
 #[gpui::test]
-fn closing_the_dialog_is_about_its_vault(cx: &mut TestAppContext) {
-    type Begin = fn(&mut AppState);
-    let steps: [(Begin, Option<&str>, &str); 7] = [
-        (|state| state.connect_flow = None, None, DISCONNECTED),
-        // The offer of a copy in iCloud Drive, and a new vault.
-        (
-            |state| state.connect_flow = Some(ConnectFlow::ICloudActions),
-            None,
-            DISCONNECTED,
-        ),
-        (
-            |state| {
-                state.connect_flow = Some(ConnectFlow::Authorizing);
-                state.reconnect_target = Some(sign_in(path("Mine")));
-                state.route_sync_status(&path("Mine"), SyncStatus::Connecting);
-            },
-            Some("Mine"),
-            SIGN_IN_NEEDED,
-        ),
-        // Something else was heard of its sync meanwhile.
-        (
-            |state| {
-                state.reconnect_target = Some(sign_in(path("Mine")));
-                state.route_sync_status(&path("Mine"), SyncStatus::Failed("no network".into()));
-            },
-            Some("Mine"),
-            FAILED,
-        ),
-        (
-            |state| {
-                write_sign_in(state, path("Mine"));
-            },
-            Some("Mine"),
-            SIGN_IN_NEEDED,
-        ),
-        (
-            |state| {
-                let copy = publish(state, path("Mine"));
-                state.connect_flow = Some(publishes(copy));
-            },
-            Some("Mine"),
-            DISCONNECTED,
-        ),
-        // That one has a window of its own.
-        (
-            |state| {
-                publish(state, path("Mine"));
-            },
-            None,
-            CONNECTING,
-        ),
+fn whoever_goes_on_waits_for_no_vault(cx: &mut TestAppContext) {
+    type Goes = fn(&mut AppState, &mut Context<AppState>);
+    let ways: [Goes; 2] = [
+        |state, cx| assert!(state.close_overlay(cx)),
+        |state, cx| state.open_overlay(Overlay::VaultSwitcher, cx),
     ];
-    for (begin, about, afterwards) in steps {
-        mine_behind_another(cx).update(cx, |state, cx| {
-            state.overlay = Overlay::Connect;
-            begin(state);
-            assert_eq!(state.connects_for(), about.map(path).as_deref());
-            assert!(state.connects_another(&path("Other")));
-            assert_eq!(state.connects_another(&path("Mine")), about.is_none());
-            state.close_overlay(cx);
-            assert!(state.connect_flow.is_none() && state.connects_for().is_none());
-            assert_eq!(status(state, "Mine"), afterwards);
-            assert_eq!(status(state, "Other"), FAILED);
-            assert_eq!(notice(state), "", "whoever cancels knows it");
-        });
-    }
-}
-
-/// A new sign-in is over when it is written, or could not be. The end of an
-/// earlier connection does not count.
-#[gpui::test]
-fn a_new_sign_in_ends_with_its_own_answer(cx: &mut TestAppContext) {
-    mine_behind_another(cx).update(cx, |state, _| {
-        let earlier = write_sign_in(state, path("Mine"));
-        state.give_up_connection();
-        state.reconnect_target = Some(sign_in(path("Mine")));
-        state.connection_ended(earlier);
-        assert_eq!(state.connects_for(), Some(&*path("Mine")));
-        let operation = write_sign_in(state, path("Mine"));
-        state.connection_ended(operation);
-        assert_eq!(state.connects_for(), None);
-    });
-}
-
-/// An offer is no connection yet: the vault in front keeps what it says.
-#[gpui::test]
-fn an_offer_changes_no_status(cx: &mut TestAppContext) {
-    let state = mine_behind_another(cx);
-    state.update(cx, |state, cx| {
-        state.open_overlay(Overlay::Connect, cx);
-        state.begin_connect_flow(cx);
-        state.start_icloud_connect(cx);
-        assert_eq!(status(state, "Other"), FAILED);
-        open(state, path("Third"));
-        assert_eq!(status(state, "Other"), FAILED);
-        assert_eq!(state.overlay, Overlay::None);
-    });
-}
-
-/// Somebody connects a new vault after a sign-in that did not work. The next
-/// token is for the new one.
-#[gpui::test]
-fn a_new_vault_forgets_the_one_that_signs_in(cx: &mut TestAppContext) {
-    let state = mine_behind_another(cx);
-    state.update(cx, |state, cx| {
-        state.overlay = Overlay::Connect;
-        state.connect_flow = Some(ConnectFlow::Failed("expired".into()));
-        state.reconnect_target = Some(sign_in(path("Mine")));
-        state.route_sync_status(&path("Mine"), SyncStatus::Connecting);
-        state.begin_connect_flow(cx);
-        assert!(state.reconnect_target.is_none());
-        assert_eq!(status(state, "Mine"), SIGN_IN_NEEDED);
-        assert!(matches!(
-            state.connect_flow,
-            Some(ConnectFlow::PickProvider)
-        ));
-    });
-}
-
-/// Somebody chooses the place for the first copy while another vault comes to
-/// the front. The vault says itself that it is being connected, and what came
-/// of it is in the dialog only if that is still there for it.
-#[gpui::test]
-fn a_first_copy_says_so_at_its_own_vault(cx: &mut TestAppContext) {
-    for is_offered in [true, false] {
-        let state = mine_behind_another(cx);
-        state.update(cx, |state, cx| {
-            if is_offered {
-                assert!(state.switch_to_unlocked(&path("Mine"), cx));
-                state.overlay = Overlay::Connect;
-                state.connect_flow = Some(ConnectFlow::ICloudActions);
-            }
-            // There is no such folder, and no file behind the vault either.
-            state.publish_to_icloud(path("Mine"), "/nowhere/Mine.kdbx".into(), cx);
-            assert!(state.is_being_connected(&path("Mine")));
-            assert_eq!(state.connects_for().is_some(), is_offered);
-            assert_eq!(state.connect_flow.is_some(), is_offered);
-            if is_offered {
-                assert!(state.switch_to_unlocked(&path("Other"), cx));
-            } else {
-                state.overlay = Overlay::NotSaved;
-            }
-            assert_eq!(status(state, "Mine"), CONNECTING);
-            assert_eq!(status(state, "Other"), FAILED);
-        });
-        cx.run_until_parked();
-        state.update(cx, |state, _| {
-            assert_eq!(status(state, "Mine"), DISCONNECTED);
-            assert_eq!(status(state, "Other"), FAILED);
-            assert!(!state.is_being_connected(&path("Mine")));
-            let said = notice(state);
-            let in_the_dialog = match &state.connect_flow {
-                Some(ConnectFlow::Failed(why)) => why.clone(),
-                _ => String::new(),
-            };
-            let (here, nowhere) = if is_offered {
-                (in_the_dialog, said)
-            } else {
-                (said, in_the_dialog)
-            };
-            assert!(here.contains("“Mine” was not copied"), "{is_offered}");
-            assert_eq!(nowhere, "");
-            let stays = [Overlay::NotSaved, Overlay::Connect][usize::from(is_offered)].clone();
-            assert_eq!(state.overlay, stays);
-        });
-    }
-}
-
-/// One that is over closes its own dialog and no other. The dialog can be about
-/// a newer copy by then, of the same vault or of another one.
-#[gpui::test]
-fn the_end_of_a_copy_closes_only_its_dialog(cx: &mut TestAppContext) {
     let steps = [
-        (Some(true), Overlay::Connect),
-        (Some(true), Overlay::NotSaved),
-        (Some(false), Overlay::Connect),
-        (None, Overlay::NotSaved),
+        ConnectFlow::Downloading,
+        ConnectFlow::FromICloudDrive,
+        ConnectFlow::Failed,
     ];
-    for (is_its_own, overlay) in steps {
-        for has_worked in [true, false] {
+    for goes in ways {
+        for step in steps {
             mine_behind_another(cx).update(cx, |state, cx| {
-                let copy = publish(state, path("Mine"));
-                state.overlay = overlay.clone();
-                state.connect_flow = is_its_own.map(|is_its_own| match is_its_own {
-                    true => publishes(copy),
-                    false => publishes(CopyNumber::next()),
-                });
-                let session = state.vault_session_id_for(&path("Mine")).expect("unlocked");
-                let binding = SyncBinding {
-                    config: sign_in(path("Mine")),
-                    access_token: AccessToken::provider_placeholder(),
-                };
-                let made = match has_worked {
-                    true => Ok(Some((binding, KeyNumber::default()))),
-                    false => Err(ServiceError::LocalVault("no".into()).into()),
-                };
-                let copied = state.copy_came(copy, session, made, cx);
-                state.say_what_became_of_the_copy(&path("Mine"), copy, copied);
-                // The first sync begins at once.
-                let expected = [DISCONNECTED, "Syncing"][usize::from(has_worked)];
-                assert_eq!(status(state, "Mine"), expected);
+                publish(state, path("Mine"));
+                state.overlay = Overlay::Connect;
+                state.connect_flow = Some(step);
+                let operation = state.connect_operations.advance();
+                assert!(state.connects_another());
+                goes(state, cx);
+                assert!(!state.connects_another());
+                assert_eq!(state.connect_flow, None);
+                assert!(!state.connect_operations.is_current(operation));
+                assert_eq!(status(state, "Mine"), CONNECTING);
                 assert_eq!(status(state, "Other"), FAILED);
-                let is_closed = is_its_own == Some(true) && has_worked;
-                let stays = match overlay {
-                    Overlay::Connect if is_closed => Overlay::None,
-                    _ => overlay.clone(),
-                };
-                assert_eq!(state.overlay, stays);
-                let is_open = matches!(
-                    state.connect_flow,
-                    Some(ConnectFlow::ICloudTransferring { .. })
-                );
-                assert_eq!(is_open, is_its_own == Some(false));
+                assert_eq!(notice(state), "", "whoever cancels knows it");
             });
         }
+    }
+}
+
+/// Another vault comes to the front while the first copy is made. What comes of
+/// it is about its own vault, also what is said.
+#[gpui::test]
+fn a_first_copy_says_so_at_its_own_vault(cx: &mut TestAppContext) {
+    for has_worked in [true, false] {
+        mine_behind_another(cx).update(cx, |state, cx| {
+            let copy = publish(state, path("Mine"));
+            state.overlay = Overlay::NotSaved;
+            assert_eq!(status(state, "Mine"), CONNECTING);
+            assert_eq!(status(state, "Other"), FAILED);
+            let session = state.vault_session_id_for(&path("Mine")).expect("unlocked");
+            let made = match has_worked {
+                true => made(path("Mine")),
+                false => Err(ServiceError::LocalVault("no".into()).into()),
+            };
+            let copied = state.copy_came(copy, session, made, cx);
+            assert_eq!(matches!(copied, Copied::Tied), has_worked);
+            assert_eq!(matches!(copied, Copied::Not(_)), !has_worked);
+            // The first sync begins at once.
+            let expected = [DISCONNECTED, "Syncing"][usize::from(has_worked)];
+            assert_eq!(status(state, "Mine"), expected);
+            assert_eq!(status(state, "Other"), FAILED);
+            assert_eq!(state.overlay, Overlay::NotSaved);
+        });
     }
 }
 
@@ -395,7 +219,7 @@ fn a_disconnect_ends_every_copy_of_the_vault(cx: &mut TestAppContext) {
     });
 }
 
-/// The dialog of a copy can still be open when the first sync finds a change of
+/// The window of a copy can still be open when the first sync finds a change of
 /// another Mac. Closing it changes nothing then.
 #[gpui::test]
 fn a_copy_with_a_change_of_another_mac_cannot_be_cancelled(cx: &mut TestAppContext) {
@@ -433,120 +257,49 @@ fn a_lock_ends_the_time_to_cancel_a_copy(cx: &mut TestAppContext) {
 }
 
 /// A copy is there before anybody has heard that the one before it is gone. Until
-/// then its sync waits, and that end begins it, also if the dialog of the copy is
-/// still open.
+/// then its sync waits, and that end begins it.
 #[gpui::test]
 fn the_end_of_an_older_copy_begins_the_first_sync(cx: &mut TestAppContext) {
-    for is_in_the_dialog in [false, true] {
-        let state = cx.new(|_| AppState::default());
-        state.update(cx, |state, cx| {
-            let vault = path("Mine");
-            open(state, vault.clone());
-            let session = state.vault_session_id_for(&vault).expect("it is open");
-            let older = publish(state, vault.clone());
-            state.cancel_the_copy(older, cx);
-            let copy = publish(state, vault.clone());
-            if is_in_the_dialog {
-                state.overlay = Overlay::Connect;
-                state.connect_flow = Some(publishes(copy));
-            }
-            let _ = state.copy_came(copy, session, made(vault.clone()), cx);
-            assert!(!state.syncs_in_flight.contains_key(&vault));
-            let _ = state.copy_came(older, session, Ok(None), cx);
-            let begins = state.syncs_in_flight.contains_key(&vault);
-            assert!(begins, "{is_in_the_dialog}");
-        });
-    }
-}
-
-/// The dialog can be about the vault in front by the time the place is chosen.
-/// It stays as it is, and the copy is made beside it.
-#[gpui::test]
-fn a_first_copy_does_not_end_another_connection(cx: &mut TestAppContext) {
-    let others = [
-        (ConnectFlow::Authorizing, Some("Other"), CONNECTING),
-        (ConnectFlow::ICloudActions, None, CONNECTING),
-        // This vault is what the dialog is about, which is there to see.
-        (ConnectFlow::Authorizing, Some("Mine"), DISCONNECTED),
-    ];
-    for (step, target, expected) in others {
-        mine_behind_another(cx).update(cx, |state, cx| {
-            state.overlay = Overlay::Connect;
-            state.connect_flow = Some(step.clone());
-            state.reconnect_target = target.map(|name| sign_in(path(name)));
-            let operation = state.connect_operations.advance();
-            state.publish_to_icloud(path("Mine"), "/nowhere/Mine.kdbx".into(), cx);
-            assert!(state.connect_operations.is_current(operation));
-            let stays = format!("{:?}", Some(step));
-            assert_eq!(format!("{:?}", state.connect_flow), stays);
-            assert_eq!(status(state, "Mine"), expected);
-            assert_eq!(notice(state), "");
-        });
-    }
-}
-
-/// The first copy of one vault is on its way, and the old dialog makes one of
-/// another vault. Neither ends the other, and closing the dialog cancels only its
-/// own.
-#[gpui::test]
-fn two_vaults_can_get_a_copy_at_once(cx: &mut TestAppContext) {
-    mine_behind_another(cx).update(cx, |state, cx| {
-        publish(state, path("Mine"));
-        state.overlay = Overlay::Connect;
-        state.connect_flow = Some(ConnectFlow::ICloudActions);
-        state.publish_to_icloud(path("Other"), "/nowhere/Other.kdbx".into(), cx);
-        assert_eq!(state.connects_for(), Some(&*path("Other")));
-        for name in ["Mine", "Other"] {
-            assert_eq!(status(state, name), CONNECTING);
-        }
-        state.close_overlay(cx);
-        assert_eq!(status(state, "Mine"), CONNECTING);
-        assert_eq!(status(state, "Other"), DISCONNECTED);
-        assert_eq!(notice(state), "");
+    let state = cx.new(|_| AppState::default());
+    state.update(cx, |state, cx| {
+        let vault = path("Mine");
+        open(state, vault.clone());
+        let session = state.vault_session_id_for(&vault).expect("it is open");
+        let older = publish(state, vault.clone());
+        state.cancel_the_copy(older, cx);
+        let copy = publish(state, vault.clone());
+        let _ = state.copy_came(copy, session, made(vault.clone()), cx);
+        assert!(!state.syncs_in_flight.contains_key(&vault));
+        let _ = state.copy_came(older, session, Ok(None), cx);
+        assert!(state.syncs_in_flight.contains_key(&vault));
     });
 }
 
-/// The dialogs for the two files stay open for as long as somebody likes. By
-/// the time a place comes out of them that cannot be, something else can be
-/// under way, and that goes on.
+/// A vault is on its way to this Mac, and two others get their first copy.
+/// Nothing ends anything else, and "Cancel" ends only its own copy.
 #[gpui::test]
-fn a_place_that_cannot_be_ends_no_other_connection(cx: &mut TestAppContext) {
-    let drive = tempfile::tempdir().expect("a folder");
-    fake_drive::add(drive.path());
-    let places = [path("Mine"), drive.path().join("New.kdbx")];
-    let others = [
-        (
-            Overlay::Connect,
-            ConnectFlow::Authorizing,
-            Some(sign_in(path("Other"))),
-        ),
-        (Overlay::Connect, publishes(CopyNumber::next()), None),
-        (Overlay::None, ConnectFlow::Downloading, None),
-    ];
-    for place in places {
-        for (overlay, step, target) in others.clone() {
-            mine_behind_another(cx).update(cx, |state, cx| {
-                state.overlay = overlay.clone();
-                state.connect_flow = Some(step.clone());
-                state.reconnect_target = target;
-                let operation = state.connect_operations.advance();
-                state.connect_icloud_existing("/nowhere/New.kdbx".into(), place.clone(), cx);
-                assert!(state.connect_operations.is_current(operation));
-                let stays = format!("{:?}", Some(step));
-                assert_eq!(format!("{:?}", state.connect_flow), stays);
-                assert_eq!(state.overlay, overlay);
-                assert_ne!(notice(state), "", "and it is said");
-            });
-        }
-        // The page that asked for the place says it itself.
-        mine_behind_another(cx).update(cx, |state, cx| {
-            state.overlay = Overlay::Connect;
-            state.connect_flow = Some(ConnectFlow::ICloudActions);
-            state.connect_icloud_existing("/nowhere/New.kdbx".into(), place.clone(), cx);
-            assert!(matches!(state.connect_flow, Some(ConnectFlow::Failed(_))));
-            assert_eq!(notice(state), "");
+fn two_vaults_can_get_a_copy_at_once(cx: &mut TestAppContext) {
+    mine_behind_another(cx).update(cx, |state, cx| {
+        let operation = state.connect_operations.advance();
+        state.connect_flow = Some(ConnectFlow::Downloading);
+        let make = |_: &Path, _: &Arc<Vec<u8>>| -> Result<Made, NotCopied> {
+            Err(ServiceError::LocalVault("no".into()).into())
+        };
+        let copies = ["Mine", "Other"].map(|name| {
+            let copy = state.copy_to_a_cloud(&path(name), make, cx);
+            copy.expect("it has none")
         });
-    }
+        assert!(state.copy_to_a_cloud(&path("Mine"), make, cx).is_none());
+        for name in ["Mine", "Other"] {
+            assert_eq!(status(state, name), CONNECTING);
+        }
+        state.cancel_the_copy(copies[1].0, cx);
+        assert_eq!(status(state, "Mine"), CONNECTING);
+        assert_eq!(status(state, "Other"), DISCONNECTED);
+        assert!(state.connect_operations.is_current(operation));
+        assert_eq!(state.connect_flow, Some(ConnectFlow::Downloading));
+        assert_eq!(notice(state), "");
+    });
 }
 
 /// Somebody opens a file in iCloud Drive and asks for another vault before it
@@ -589,104 +342,26 @@ fn a_file_that_nobody_waits_for_any_more_is_named(cx: &mut TestAppContext) {
     }
 }
 
-/// The vault was closed while somebody signed in for it. The dialog has
-/// nothing more to say.
+/// No vault comes to a place that belongs to an open one, or into iCloud Drive,
+/// where it would be its own copy.
 #[gpui::test]
-fn a_new_sign_in_for_a_vault_that_is_gone_closes_the_dialog(cx: &mut TestAppContext) {
-    mine_behind_another(cx).update(cx, |state, cx| {
-        let gone = sign_in(path("Gone"));
-        state.overlay = Overlay::Connect;
-        state.connect_flow = Some(ConnectFlow::Authorizing);
-        state.reconnect_target = Some(gone.clone());
-        state.finish_reconnect(gone, AccessToken::provider_placeholder(), cx);
-        assert_eq!(state.overlay, Overlay::None);
-        assert!(state.connect_flow.is_none() && state.connects_for().is_none());
-    });
-}
-
-/// A vault in iCloud Drive gets no copy there, and the dialog of another one
-/// does not say so.
-#[gpui::test]
-fn a_vault_in_icloud_drive_is_told_so_itself(cx: &mut TestAppContext) {
+fn a_vault_does_not_come_to_a_place_that_cannot_be(cx: &mut TestAppContext) {
     let drive = tempfile::tempdir().expect("a folder");
     fake_drive::add(drive.path());
-    let there = drive.path().join("There.kdbx");
-    std::fs::write(&there, "the file").expect("a file");
-    let state = mine_behind_another(cx);
-    state.update(cx, |state, cx| {
-        open(state, there.clone());
-        state.overlay = Overlay::Connect;
-        state.connect_flow = Some(ConnectFlow::ICloudActions);
-        state.publish_to_icloud(there.clone(), "/nowhere/There.kdbx".into(), cx);
-        let Some(ConnectFlow::Failed(why)) = &state.connect_flow else {
-            panic!("nobody says why");
-        };
-        assert!(why.contains("“There” is already in iCloud Drive"));
-        assert_eq!(notice(state), "");
-
-        state.close_overlay(cx);
-        assert!(state.switch_to_unlocked(&path("Other"), cx));
-        state.publish_to_icloud(there, "/nowhere/There.kdbx".into(), cx);
-        assert!(state.connect_flow.is_none());
-        assert!(notice(state).contains("“There” is already in iCloud Drive"));
-    });
-}
-
-/// Nobody has cancelled a new sign-in that ends because something else is
-/// connected. So it is said. A first copy goes on beside it.
-#[gpui::test]
-fn a_connection_that_is_pushed_aside_says_so(cx: &mut TestAppContext) {
-    type Begin = fn(&mut AppState, &mut Context<AppState>);
-    let others: [Begin; 2] = [
-        |state, cx| state.begin_connect_flow(cx),
-        |state, cx| {
-            state.connect_icloud_existing("/nowhere/New.kdbx".into(), path("New"), cx);
-        },
-    ];
-    for begin in others {
+    for place in [path("Mine"), drive.path().join("New.kdbx")] {
         let state = mine_behind_another(cx);
         state.update(cx, |state, cx| {
-            write_sign_in(state, path("Mine"));
-            publish(state, path("Other"));
-            begin(state, cx);
-            assert_eq!(status(state, "Mine"), SIGN_IN_NEEDED);
-            assert_eq!(status(state, "Other"), CONNECTING);
-            let said = notice(state);
-            assert!(said.contains("“Mine” was not connected"));
-            // A second one pushes nothing aside.
-            begin(state, cx);
-            assert_eq!(notice(state), "");
+            state.overlay = Overlay::Connect;
+            state.connect_icloud_existing("/nowhere/New.kdbx".into(), place.clone(), cx);
+            assert!(state.fetching_failed());
         });
         cx.run_until_parked();
+        state.update(cx, |state, _| {
+            assert!(state.fetching_failed());
+            assert_eq!(notice(state), "", "the page says it that asked");
+            assert_eq!(status(state, "Other"), FAILED);
+        });
     }
-}
-
-/// The same beside a new sign-in, which is always for the vault in front. Nothing
-/// comes of this one, and the vault asks for it again.
-#[gpui::test]
-fn a_new_sign_in_leaves_a_first_copy_alone(cx: &mut TestAppContext) {
-    if !run_in_own_home(module_path!(), "a_new_sign_in_leaves_a_first_copy_alone") {
-        return;
-    }
-    let _server = fake::serve(|_| (400, "{}".into()));
-    let mut config = sign_in(path("Other"));
-    config.provider = SyncProvider::SharePoint;
-    crate::sync::config::save(&config).expect("written down");
-    let state = mine_behind_another(cx);
-    state.update(cx, |state, cx| {
-        publish(state, path("Mine"));
-        state.start_sharepoint_reconnect(cx);
-        assert_eq!(state.connects_for(), Some(&*path("Other")));
-        assert_eq!(status(state, "Mine"), CONNECTING);
-        assert_eq!(notice(state), "");
-    });
-    cx.run_until_parked();
-    state.update(cx, |state, cx| {
-        assert!(matches!(state.connect_flow, Some(ConnectFlow::Failed(_))));
-        state.close_overlay(cx);
-        assert_eq!(status(state, "Other"), SIGN_IN_NEEDED);
-        assert_eq!(status(state, "Mine"), CONNECTING);
-    });
 }
 
 /// A vault comes out of iCloud Drive while somebody writes an entry. It does
@@ -720,6 +395,7 @@ fn a_vault_that_arrives_leaves_an_editor_alone(cx: &mut TestAppContext) {
             let form = state.vault_session_id_for(&path("Other"));
             let form = form.filter(|_| is_edited).map(|id| VaultSession(Some(id)));
             state.ask_for_an_unsaved_form(move |_| form);
+            state.overlay = Overlay::Connect;
             state.connect_icloud_existing(there.clone(), copy.clone(), cx);
         });
         cx.run_until_parked();
@@ -738,7 +414,7 @@ fn a_vault_that_arrives_leaves_an_editor_alone(cx: &mut TestAppContext) {
 }
 
 /// Whoever has cancelled does not have to hear that nothing came of it, but
-/// that something can be there. What is open by then stays as it is.
+/// that something can be there.
 #[gpui::test]
 fn a_cancelled_copy_only_says_what_is_there(cx: &mut TestAppContext) {
     let nothing = || NotCopied::from(ServiceError::LocalVault("no".into()));
@@ -756,39 +432,20 @@ fn a_cancelled_copy_only_says_what_is_there(cx: &mut TestAppContext) {
             let copy = publish(state, path("Mine"));
             if cancelled {
                 state.cancel_the_copy(copy, cx);
-                state.open_overlay(Overlay::Connect, cx);
-                state.connect_flow = Some(ConnectFlow::PickProvider);
             }
             let session = state.vault_session_id_for(&path("Mine")).expect("unlocked");
             let copied = state.copy_came(copy, session, Err(why), cx);
-            state.say_what_became_of_the_copy(&path("Mine"), copy, copied);
-            assert_eq!(notice(state).contains("was not copied"), is_said);
+            assert_eq!(matches!(copied, Copied::Not(_)), is_said);
             assert_eq!(status(state, "Mine"), DISCONNECTED);
-            let is_open = matches!(state.connect_flow, Some(ConnectFlow::PickProvider));
-            assert_eq!(is_open, cancelled);
         });
     }
-}
-
-/// Somebody cancels the first copy of one vault while another one is being
-/// connected. That one goes on.
-#[gpui::test]
-fn cancelling_a_copy_ends_no_other_connection(cx: &mut TestAppContext) {
-    let state = mine_behind_another(cx);
-    state.update(cx, |state, cx| {
-        write_sign_in(state, path("Other"));
-        let copy = publish(state, path("Mine"));
-        state.cancel_the_copy(copy, cx);
-        assert_eq!(status(state, "Mine"), DISCONNECTED);
-        assert!(state.is_being_connected(&path("Other")));
-    });
 }
 
 /// What was written is what the vault goes on with: the settings as they are
 /// on disk by then, and the account that signed in.
 #[gpui::test]
 fn a_new_sign_in_arrives_in_the_vault(cx: &mut TestAppContext) {
-    use crate::sync::{config, tokens};
+    use crate::sync::{config, service, tokens};
     let keychain = tokens::fake::empty();
     let _microsoft = fake::serve(|asked| {
         let path = asked.url.split('?').next().unwrap_or_default();
@@ -811,7 +468,9 @@ fn a_new_sign_in_arrives_in_the_vault(cx: &mut TestAppContext) {
     };
     state.update(cx, |state, cx| {
         open(state, vault.clone());
-        state.finish_reconnect(old, token, cx);
+        state.sync_status = SyncStatus::Reconnect { detail: None };
+        let (settings, token) = service::sign_in_again(old, token).expect("it is stored");
+        state.signed_in_again(settings, token, cx);
     });
     cx.run_until_parked();
     let written = config::load(&vault).unwrap().expect("settings");
@@ -822,7 +481,7 @@ fn a_new_sign_in_arrives_in_the_vault(cx: &mut TestAppContext) {
         assert_eq!(bound.config, written);
     });
     assert_eq!(keychain.entries(), [("arrives".into(), "new".into())]);
-    crate::sync::service::disconnect(&vault).unwrap();
+    service::disconnect(&vault).unwrap();
 }
 
 /// One sign-in is enough for all vaults of an account, wherever they are. One of

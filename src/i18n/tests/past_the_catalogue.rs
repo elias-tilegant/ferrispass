@@ -72,8 +72,6 @@ const NOT_FOR_PEOPLE: &str = r"(?x)
 const OLD_WINDOW: &[&str] = &[
     "src/app/state/binding.rs",
     "src/app/state/changed_file.rs",
-    "src/app/state/connect.rs",
-    "src/app/state/connect/copy.rs",
     "src/app/state/merge_save.rs",
     "src/app/state/mod.rs",
     "src/app/state/present.rs",
