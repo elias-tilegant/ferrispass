@@ -16,6 +16,7 @@ use gpui::{px, size};
 use super::*;
 use crate::app::connect::{again, copy};
 use crate::app::settings::{TextSize, ThemeChoice};
+use crate::app::start::join::tests as joins;
 use crate::i18n::Language;
 use crate::i18n::shown_in::with as speaking;
 use crate::sync::config::{SyncConfig, SyncProvider};
@@ -48,6 +49,15 @@ fn all_tell_that_they_go_on_but(these: &[&str]) {
     assert_eq!(WITHOUT_A_SIGN.take(), these);
 }
 
+/// The sheet slides to where the page needs it. On the way it has the room of the
+/// page before, and that is not what somebody reads.
+fn comes_to_rest(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+}
+
 /// The page has its title and its main action, whatever is between them.
 #[track_caller]
 fn has_room(cx: &mut TestAppContext, what: &str) {
@@ -55,7 +65,7 @@ fn has_room(cx: &mut TestAppContext, what: &str) {
         cx.update(|cx| ds::apply_choice(ThemeChoice::Light, text, None, cx));
         let mut cx = see(cx);
         cx.simulate_resize(size(px(width), px(height)));
-        cx.run_until_parked();
+        comes_to_rest(&mut cx);
         let about = format!("{what} in a window of {width} by {height}");
         if goes_on::is_not_to_be_seen(&mut cx) {
             WITHOUT_A_SIGN.with_borrow_mut(|pages| {
@@ -101,6 +111,8 @@ fn has_room(cx: &mut TestAppContext, what: &str) {
 fn facts(at: At, key_file: bool) -> Facts {
     let has_a_copy = match at {
         At::Copy(page) => matches!(page, CopyPage::Done | CopyPage::Late | CopyPage::Syncing),
+        At::There(page) => page.is_tied(),
+        At::Which(_) => false,
         At::Again(_) | At::Elsewhere => true,
     };
     let address = format!("https://nordhafen-my.sharepoint.com/personal/a/Documents/{LONG}.kdbx");
@@ -127,6 +139,9 @@ fn facts(at: At, key_file: bool) -> Facts {
 
 /// Shows the page there is now with those names, and looks at it.
 fn looks_at(cx: &mut TestAppContext, what: &str) {
+    // A page that says that FerrisPass looks comes a moment later.
+    cx.executor().advance_clock(SOON);
+    cx.run_until_parked();
     for key_file in [false, true] {
         with(cx, |view, _, cx| {
             view.facts = Some(facts(view.at, key_file));
@@ -148,6 +163,10 @@ fn every_page_of_a_copy_has_room(cx: &mut TestAppContext) {
     in_both_languages(|| {
         let mut cx = cx.clone();
         for copy in copy::tests::every_page(LONG) {
+            // The window has turned to the file that has the name.
+            if copy.page() == CopyPage::Taken {
+                continue;
+            }
             let what = format!("{:?} {:?}", copy.page(), copy.cloud());
             with(&mut cx, |view, _, cx| {
                 let Steps::Copy(service) = &view.steps else {
@@ -159,18 +178,117 @@ fn every_page_of_a_copy_has_room(cx: &mut TestAppContext) {
         }
     });
     all_tell_that_they_go_on_but(&[
-        "Done ICloudDrive, key file false in a window of 460 by 530",
-        "Plan ICloudDrive, key file false in a window of 460 by 530",
         "Plan ICloudDrive, key file false in a window of 531 by 530",
         "Plan ICloudDrive, key file true in a window of 531 by 530",
-        "Done ICloudDrive, key file true in a window of 460 by 580",
-        "Done ICloudDrive, key file true in a window of 531 by 669",
+        "Plan ICloudDrive, key file false in a window of 460 by 530",
         "MayBeThere OneDrive, key file false in a window of 531 by 530",
         "MayBeThere OneDrive, key file true in a window of 531 by 530",
-        "Done OneDrive, key file false in a window of 460 by 580",
-        "Done OneDrive, key file false in a window of 531 by 669",
-        "Done OneDrive, key file false in a window of 460 by 530",
     ]);
+    app.end();
+}
+
+#[gpui::test]
+fn every_page_about_a_file_that_is_there_has_room(cx: &mut TestAppContext) {
+    let app = haus("room-there", cx);
+    let files = [
+        (Cloud::ICloudDrive, false),
+        (Cloud::OneDrive, false),
+        (Cloud::OneDrive, true),
+    ];
+    in_both_languages(|| {
+        let mut cx = cx.clone();
+        for (cloud, is_chosen) in files {
+            for (n, there) in files::tests::every_page(cloud, is_chosen, LONG)
+                .into_iter()
+                .enumerate()
+            {
+                let what = format!("{n} {:?} {cloud:?} {is_chosen}", there.page());
+                shows_a_file(there, LONG, &mut cx);
+                looks_at(&mut cx, &what);
+            }
+        }
+    });
+    // In the letters of the app these two cut a line. What does not is the page of
+    // somebody's own OneDrive in English, where less than a third of the next line
+    // is to be seen.
+    all_tell_that_they_go_on_but(&[
+        "5 Same OneDrive false, key file false in a window of 531 by 530",
+        "5 Same OneDrive false, key file true in a window of 531 by 530",
+    ]);
+    app.end();
+}
+
+#[gpui::test]
+fn every_page_for_choosing_a_file_has_room(cx: &mut TestAppContext) {
+    let app = haus("room-which", cx);
+    in_both_languages(|| {
+        let mut cx = cx.clone();
+        for (n, join) in joins::every_page_to_choose(LONG).into_iter().enumerate() {
+            let what = format!("{n} {:?}", join.page());
+            shows_a_choice(join, LONG, &mut cx);
+            looks_at(&mut cx, &what);
+        }
+    });
+    all_tell_that_they_go_on_but(&[]);
+    app.end();
+}
+
+/// Whoever presses the button too soon sees what is missing, wherever that is.
+#[gpui::test]
+fn what_is_missing_comes_into_view(cx: &mut TestAppContext) {
+    prepare(cx);
+    let app = copies::without_a_window("window-room-missing", cx);
+    ask_for(About::Copy, app.vault(), cx);
+    type Shows = fn(&mut TestAppContext);
+    let pages: [(At, Shows); 3] = [
+        (At::There(TherePage::DoesNotOpen), |cx| {
+            let mut pages = files::tests::every_page(Cloud::OneDrive, true, LONG).into_iter();
+            let page = pages.find(|there| there.page() == TherePage::DoesNotOpen);
+            shows_a_file(page.expect("the page"), ACCOUNT, cx);
+        }),
+        (At::Which(JoinPage::Which), |cx| {
+            let mut pages = joins::every_page_to_choose(LONG).into_iter();
+            let page = pages.find(|join| join.page() == JoinPage::Which);
+            shows_a_choice(page.expect("the page"), ACCOUNT, cx);
+            see(cx).simulate_input("nowhere");
+        }),
+        (At::Which(JoinPage::Link), |cx| {
+            let mut pages = joins::every_page_to_choose(LONG).into_iter();
+            let page = pages.find(|join| join.page() == JoinPage::Link);
+            shows_a_choice(page.expect("the page"), ACCOUNT, cx);
+        }),
+    ];
+    let mut had_to_scroll = 0;
+    for (page_at, shows) in pages {
+        for (text, width, height) in WINDOWS {
+            cx.update(|cx| ds::apply_choice(ThemeChoice::Light, text, None, cx));
+            see(cx).simulate_resize(size(px(width), px(height)));
+            with(cx, |view, window, cx| {
+                view.begin(About::Copy, false, window, cx)
+            });
+            shows(cx);
+            read(cx);
+            comes_to_rest(&mut see(cx));
+            let about = format!("{page_at:?} in a window of {width} by {height}");
+            assert_eq!(at(cx), page_at, "{about}");
+            let begins = |cx: &mut TestAppContext| {
+                let lead = see(cx).debug_bounds("fp-start-lead");
+                lead.expect("the first sentence").top()
+            };
+            let before = begins(cx);
+            click(cx, "fp-main-action");
+            for _ in 0..3 {
+                comes_to_rest(&mut see(cx));
+            }
+            let mut window = see(cx);
+            let [middle, line] = ["fp-start-middle", "fp-connect-line"]
+                .map(|part| window.debug_bounds(part).expect(part));
+            assert!(line.bottom() <= middle.bottom() + px(1.), "{about}");
+            assert!(line.top() >= middle.top(), "{about}");
+            had_to_scroll += usize::from(begins(cx) < before - px(1.));
+        }
+    }
+    assert!(had_to_scroll > 0, "every page has room for it");
     app.end();
 }
 
@@ -202,9 +320,8 @@ fn the_steps_for_another_mac_have_room(cx: &mut TestAppContext) {
     in_both_languages(|| looks_at(&mut cx.clone(), "another Mac"));
     all_tell_that_they_go_on_but(&[
         "another Mac, key file false in a window of 531 by 530",
+        "another Mac, key file true in a window of 531 by 530",
         "another Mac, key file false in a window of 460 by 530",
-        "another Mac, key file true in a window of 460 by 580",
-        "another Mac, key file true in a window of 531 by 669",
     ]);
     app.end();
 }

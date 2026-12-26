@@ -12,7 +12,6 @@ common.why                           the "Why?" links next to settings and hints
 msg.offline                          sync status
 msg.consent_missing                  sync status and team onboarding
 msg.no_access_write                  sync status
-msg.concurrent_change                sync decisions
 msg.own_version_replaced             sync status
 msg.team_password_changed            unlocking a team vault
 msg.protection_raised                unlocking

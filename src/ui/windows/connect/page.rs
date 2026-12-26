@@ -1,33 +1,49 @@
 //! How a [`Page`] looks. What it says is decided in `ui::vm::connect`.
 
 use gpui::{
-    Context, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, Window, div,
+    Context, Div, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, Window,
+    div,
 };
+use gpui_component::input::InputContentType;
 
 use super::ConnectView;
 use crate::tr;
 use crate::ui::ds::components::Ferris;
-use crate::ui::ds::components::main_window::{EntryShape, MainAction, QuietVerb, VaultMark};
+use crate::ui::ds::components::main_window::{
+    EntryShape, MainAction, QuietVerb, SearchCapsule, VaultMark,
+};
 use crate::ui::ds::components::start::{
-    CodeKeys, Doing, Heading, Hint, Letter, Route, Stage, StartFacts, StartFrame, StartPage, Steps,
-    WaitingLine, Way, Ways,
+    CodeKeys, Doing, Heading, Hint, LargeField, Letter, Route, Stage, StartFacts, StartFrame,
+    StartPage, Steps, VaultRow, VaultRows, WaitingLine, Way, Ways,
 };
 use crate::ui::ds::typography::u;
 use crate::ui::vm::connect::{self as vm, Act, Block, Main, Page, WayOut};
+use crate::ui::vm::join::{LinkSays, Row};
+use crate::ui::widgets::secret_input::{Secret, SecretInput};
 
 /// Between a line and what stands above it. Facts have room of their own below
 /// the last one.
 const BETWEEN: f32 = 12.;
 const BELOW_FACTS: f32 = 3.;
+/// A way has air of its own below its words, and in the lowest window more of it
+/// would hide what follows.
+const BELOW_WAYS: f32 = 0.;
 /// Between a line and the button, on top of the 8 that every page has there.
 const BELOW_A_LINE: f32 = 4.;
+
+/// Between the search and the list, which has room of its own above its first line.
+const BELOW_THE_SEARCH: f32 = 8.;
 
 /// Ferris asleep, as wide as over the field for a password.
 const ASLEEP: f32 = 200.;
 
 impl ConnectView {
     pub(super) fn frame(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
-        let page = self.page(self.pointed_at(window), cx);
+        let page = match (&self.quiet, &self.drawn) {
+            (Some(_), Some(before)) => before.clone(),
+            _ => self.page(self.pointed_at(window), cx),
+        };
+        self.drawn = Some(page.clone());
         let about = page.stage.clone();
         let is_wrong = page.is_wrong;
         let way_out = page.way_out;
@@ -81,6 +97,7 @@ impl ConnectView {
         sheet = match page.blocks.as_slice() {
             [Block::Waiting(..)] => sheet.in_the_middle(),
             blocks if blocks.iter().any(|it| matches!(it, Block::Steps(_))) => sheet.with_steps(),
+            [Block::List(_), ..] => sheet.with_a_list(),
             [Block::Facts(_), ..] => sheet.with_facts(),
             _ => sheet,
         };
@@ -92,8 +109,13 @@ impl ConnectView {
                 .child(hint);
             div().pb(u(below)).child(hint)
         };
+        let why_not = page.main.as_ref().and_then(|main| main.why_not.clone());
         for (n, block) in page.blocks.into_iter().enumerate() {
-            let is_facts = matches!(block, Block::Facts(_));
+            let then = match block {
+                Block::Facts(_) => BELOW_FACTS,
+                Block::Ways(_) => BELOW_WAYS,
+                _ => BETWEEN,
+            };
             sheet = match block {
                 Block::Heading(words) => sheet.child(Heading::new(words)),
                 Block::Ways(ways) => sheet.child(self.choices(ways, cx)),
@@ -106,15 +128,31 @@ impl ConnectView {
                     letter.text,
                     letter.facts,
                 )),
+                Block::Password(wrong) => self.password(sheet, wrong, line, window, cx),
+                Block::Link(says) => {
+                    let label = tr!("join.link.label");
+                    let field = LargeField::plain(label, &self.fields.link)
+                        .focused(Self::has_the_caret(&self.fields.link, window, cx));
+                    let hint = what_is_known(says.clone()).map(line);
+                    let sheet = sheet.child(field).maybe_below(above, hint);
+                    sheet.went_wrong(what_is_wrong(says))
+                }
+                Block::List(rows) => self.list(sheet, rows, window, cx),
                 Block::Small(words) => {
                     sheet.below(above, line(Hint::plain(("connect-small", n), words)))
                 }
                 Block::Attention(words) => {
+                    // See `Page::pressed_too_soon`.
+                    let answers = why_not.clone().filter(|why_not| *why_not == words);
                     let hint = Hint::attention(("connect-attention", n), words);
-                    sheet.below(above, line(hint))
+                    let sheet = sheet.below(above, line(hint));
+                    match answers {
+                        Some(why_not) => sheet.went_wrong(Some(why_not)),
+                        None => sheet,
+                    }
                 }
             };
-            above = if is_facts { BELOW_FACTS } else { BETWEEN };
+            above = then;
         }
         let Some(main) = page.main else {
             return sheet.ends_with_its_words();
@@ -128,6 +166,77 @@ impl ConnectView {
             .others(others)
     }
 
+    fn password(
+        &self,
+        sheet: StartPage,
+        wrong: Option<SharedString>,
+        line: impl Fn(Hint) -> Div,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> StartPage {
+        let label = tr!("connect.already.closed.label");
+        let field = &self.fields.password;
+        let pasted = SecretInput::turned_away(field, Secret::Password, cx);
+        let pasted = pasted.map(|words| line(Hint::attention("connect-pasted", words)));
+        let input = SecretInput::new(field, true, Some(InputContentType::Password))
+            .name(label.clone())
+            .framed_elsewhere_in(LargeField::TEXT);
+        let field = LargeField::new(label, input)
+            .focused(Self::has_the_caret(field, window, cx))
+            .error(wrong.is_some());
+        let others_may_listen = self.fields.is_unguarded.then(|| {
+            let words = tr!("lock.secure_input_refused");
+            line(Hint::attention("connect-unguarded", words))
+        });
+        let says = wrong.clone();
+        let says = says.map(|wrong| line(Hint::danger("connect-wrong", wrong)));
+        sheet
+            .child(field)
+            .maybe_below(BETWEEN, others_may_listen)
+            .maybe_below(BETWEEN, says)
+            .maybe_below(BETWEEN, pasted)
+            .went_wrong(wrong)
+    }
+
+    fn list(
+        &self,
+        sheet: StartPage,
+        rows: Vec<Row>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> StartPage {
+        let search = SearchCapsule::new(
+            "connect-search",
+            tr!("join.which.search"),
+            &self.fields.search,
+        );
+        let sheet = sheet
+            .child(div().flex_none().child(search))
+            .child(div().flex_none().h(u(BELOW_THE_SEARCH)));
+        if rows.is_empty() {
+            return sheet;
+        }
+        let rows = rows.into_iter().map(|row| VaultRow {
+            name: row.vault,
+            place: row.place.unwrap_or_default(),
+            saved: row.saved,
+        });
+        let chosen = self.join(cx).map_or(0, |join| join.chosen());
+        let choose =
+            cx.processor(|view: &mut Self, n: usize, _, cx| view.chooses_in_the_list(n, cx));
+        let title = tr!("join.which.title");
+        let list = &self.fields.list;
+        let rows = VaultRows::new(
+            "connect-vaults",
+            title,
+            rows.collect(),
+            chosen,
+            list,
+            choose,
+        );
+        sheet.child(rows.has_keyboard(Self::has_the_caret(&self.fields.search, window, cx)))
+    }
+
     fn main_action(&self, main: Main, window: &Window, cx: &mut Context<Self>) -> MainAction {
         let act = main.act;
         let has_copied = act.is_some_and(|act| self.has_copied(act));
@@ -138,7 +247,8 @@ impl ConnectView {
         let is_calm = act.is_none() || !main.has_return || !window.is_window_active();
         // A press that began on the button of another page is none on this one.
         let id = act.map_or("connect-waits".into(), name_of);
-        let action = MainAction::new(id, EntryShape::default(), label).calm(is_calm);
+        let action = MainAction::new(id, EntryShape::default(), label);
+        let action = action.calm(is_calm).why_not(main.why_not);
         action.on_click(cx.listener(move |view, _, window, cx| {
             if let Some(act) = act {
                 view.run(act, window, cx);
@@ -191,6 +301,27 @@ impl ConnectView {
                 None => all,
             }
         })
+    }
+}
+
+/// What a link that somebody has pasted leads to, or why it is none.
+fn what_is_known(says: LinkSays) -> Option<Hint> {
+    Some(match says {
+        LinkSays::Nothing => return None,
+        LinkSays::PointsTo(what) => Hint::good("connect-link", what),
+        LinkSays::Odd { said, what_helps } => {
+            Hint::attention_to("connect-link", said, None).then(what_helps)
+        }
+        LinkSays::Trouble(what) => Hint::danger("connect-link", what),
+    })
+}
+
+/// The end of the page says it, and has to come into view.
+fn what_is_wrong(says: LinkSays) -> Option<SharedString> {
+    match says {
+        LinkSays::Nothing | LinkSays::PointsTo(_) => None,
+        LinkSays::Odd { said, .. } => Some(said),
+        LinkSays::Trouble(what) => Some(what),
     }
 }
 

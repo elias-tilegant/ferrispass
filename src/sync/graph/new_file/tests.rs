@@ -276,6 +276,47 @@ fn a_new_file_goes_into_the_folder() {
     assert_eq!(there.asked(), asked);
 }
 
+/// The name was taken, so somebody looks at what has it.
+#[test]
+fn a_file_with_the_name_is_found_and_nothing_is_made_for_it() {
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = asked.clone();
+    let _server = fake::serve(move |asked| {
+        assert_eq!(asked.method, "GET");
+        let address = asked.url.split('?').next().unwrap();
+        log.borrow_mut()
+            .push(address.rsplit('/').next().unwrap().to_owned());
+        let parent =
+            r#""parentReference": {"driveId": "drive", "path": "/drive/root:/FerrisPass"}"#;
+        let at = r#""lastModifiedDateTime": "2026-12-24T17:03:00Z""#;
+        match address {
+            it if it.ends_with("/me/drive") => (200, r#"{"id": "drive"}"#.into()),
+            it if it.ends_with("/drives/drive/root:/FerrisPass/Unser%20Haus.kdbx") => (
+                200,
+                format!(
+                    r#"{{"id": "f", "name": "{NAME}", "webUrl": "https://web", {at}, "file": {{}}, {parent}}}"#
+                ),
+            ),
+            it if it.ends_with("/Ordner.kdbx") => {
+                (200, format!(r#"{{"id": "f", "folder": {{}}, {parent}}}"#))
+            }
+            _ => (404, "{}".into()),
+        }
+    });
+    let found = find(NAME, &token()).unwrap().expect("it is there");
+    assert_eq!((&*found.drive_id, &*found.item_id), ("drive", "f"));
+    assert_eq!((&*found.name, &*found.web_url), (NAME, "https://web"));
+    assert_eq!(found.last_modified, "2026-12-24T17:03:00Z");
+    assert_eq!(asked.take(), ["drive", "Unser%20Haus.kdbx"]);
+    for name in ["Ordner.kdbx", "Nichts.kdbx"] {
+        assert_eq!(find(name, &token()).unwrap(), None, "{name}");
+    }
+    // An address with that would lead out of the folder.
+    asked.take();
+    assert_eq!(find("..", &token()).unwrap(), None);
+    assert!(asked.take().is_empty());
+}
+
 #[test]
 fn a_large_one_goes_in_parts() {
     let (there, _server) = one_drive();

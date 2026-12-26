@@ -109,6 +109,8 @@ pub struct Join {
     code: Option<Code>,
     /// Who is signed in, and at which organization.
     account: Option<(Account, Option<String>)>,
+    /// That was before this began, so nobody has chosen the account for a link.
+    signed_in_before: bool,
     file: Option<DriveItemHit>,
     list: Vec<DriveItemHit>,
     search: String,
@@ -127,6 +129,16 @@ pub struct Join {
 impl Join {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// With an account that is signed in already. It is tried for any link: only
+    /// Microsoft knows whether it gets there.
+    pub fn with_account(account: Account) -> Self {
+        Self {
+            account: Some((account, None)),
+            signed_in_before: true,
+            ..Self::default()
+        }
     }
 
     pub fn page(&self) -> Page {
@@ -237,9 +249,9 @@ impl Join {
         self.sign_in_or_go_on()
     }
 
-    /// "I don't have a link".
+    /// "I don't have a link". A link that is being looked at is not waited for.
     pub fn no_link(&mut self) -> Option<Ask> {
-        if self.page() != Page::Link || self.is_waiting {
+        if self.page() != Page::Link {
             return None;
         }
         self.without_link = true;
@@ -248,7 +260,7 @@ impl Join {
 
     fn sign_in_or_go_on(&mut self) -> Option<Ask> {
         match &self.account {
-            Some((_, at)) if *at == self.tenant() => {
+            Some((_, at)) if self.signed_in_before || *at == self.tenant() => {
                 // With a link its page is the one to try again.
                 if self.without_link {
                     self.go(Page::Looking);
@@ -285,6 +297,7 @@ impl Join {
             return None;
         }
         self.account = None;
+        self.signed_in_before = false;
         if let Some(code) = &mut self.code {
             code.code.clear();
         }
@@ -304,6 +317,8 @@ impl Join {
     /// The person was in the browser, and Microsoft let them in.
     pub fn signed_in(&mut self, account: Account) -> Option<Ask> {
         self.account = Some((account, self.tenant()));
+        // It was that of another account.
+        self.list.clear();
         self.go(Page::Looking);
         self.look()
     }
@@ -335,6 +350,12 @@ impl Join {
             self.account = None;
             self.go(Page::SignIn);
         }
+    }
+
+    /// The sign-in has run out by the time somebody needs the file.
+    pub fn signed_out(&mut self) {
+        self.account = None;
+        self.go(Page::SignIn);
     }
 
     // The vault.
@@ -530,7 +551,24 @@ impl Join {
         }
         true
     }
+
+    /// The same for somebody who began with the list and not with a link.
+    pub fn back_to_the_list(&mut self) -> bool {
+        match self.page() {
+            Page::Link if self.account.is_some() && !self.list.is_empty() => {
+                self.without_link = true;
+                self.go(Page::Which);
+                true
+            }
+            Page::SignIn | Page::Looking | Page::Which | Page::Nothing | Page::NoAccess
+                if self.without_link =>
+            {
+                false
+            }
+            _ => self.back(),
+        }
+    }
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

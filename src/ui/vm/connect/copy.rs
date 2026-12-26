@@ -7,6 +7,7 @@ use chrono::{DateTime, Local};
 use gpui::SharedString;
 
 use super::elsewhere::{self, Place};
+use super::late::{self, Late};
 use super::{
     Act, Block, Fact, Facts, ICLOUD, Leg, Needs, ONEDRIVE, Page, Route, Stage, Step, Way,
     blocked_page, code_page, expired_page, file_name, try_again, wait_page,
@@ -31,6 +32,8 @@ pub struct Shown {
     pub has_just_asked: bool,
     /// When the first sync has worked.
     pub synced_at: Option<DateTime<Local>>,
+    /// FerrisPass syncs now and then without being asked.
+    pub by_itself: bool,
 }
 
 pub fn page(copy: &FirstCopy, facts: &Facts, shown: Shown, now: SystemTime) -> Page {
@@ -52,7 +55,7 @@ fn page_at(copy: &FirstCopy, facts: &Facts, shown: Shown, now: SystemTime) -> Pa
         At::ICloudOff => icloud_off(),
         At::Known if shown.has_just_asked => first(shown),
         At::Known => known(),
-        At::SignIn => sign_in(),
+        At::SignIn => sign_in(tr!("connect.sign_in.text")),
         At::Wait => wait_page(),
         At::Code | At::Browser => match copy.code() {
             Some(code) => code_page(code, copy.page() == At::Browser, None, now),
@@ -61,13 +64,13 @@ fn page_at(copy: &FirstCopy, facts: &Facts, shown: Shown, now: SystemTime) -> Pa
         At::Expired => expired_page(),
         At::Blocked => blocked_page(copy.refusal(), None, shown.asks_the_it),
         At::Plan => plan(copy, facts),
-        At::Making => doing(copy, 0),
+        // The window looks at once what the other file is, see `super::there`.
+        At::Making | At::Taken => doing(copy, 0),
         At::Syncing => doing(copy, 1),
         At::Done if in_icloud => in_icloud_drive(copy, facts),
         At::Done => in_onedrive(copy, facts, shown),
-        At::Late => late(copy, facts),
+        At::Late => late(copy, facts, shown),
         At::NotSignedIn => not_signed_in(copy),
-        At::Taken => taken(copy),
         At::NoRoom => no_room(copy, facts),
         At::FolderTaken => folder_taken(),
         At::NoAccess if !in_icloud => no_access(copy),
@@ -146,7 +149,8 @@ fn known() -> Page {
         .block(Block::Doing(vec![tr!("connect.known.asks")], 0))
 }
 
-fn sign_in() -> Page {
+/// What a sign-in means. `text` says what it is for.
+pub(super) fn sign_in(text: SharedString) -> Page {
     let facts = vec![
         Fact::new(
             tr!("join.sign_in.password.title"),
@@ -162,13 +166,13 @@ fn sign_in() -> Page {
         ),
     ];
     Page::new(Stage::Low, tr!("join.sign_in.title"))
-        .lead(tr!("connect.sign_in.text"))
+        .lead(text)
         .block(Block::Facts(facts))
         .main(Act::SignIn, tr!("join.sign_in.button"))
 }
 
 /// Where the copy goes, in words.
-fn folder(copy: &FirstCopy) -> SharedString {
+pub fn folder(copy: &FirstCopy) -> SharedString {
     match copy.cloud() {
         Cloud::OneDrive => match copy.account() {
             Some(account) => tr!(
@@ -232,7 +236,13 @@ fn plan(copy: &FirstCopy, facts: &Facts) -> Page {
     let page = page.main(Act::Create, tr!("connect.plan.create"));
     match in_icloud {
         true => page.other(Act::OtherFolder, tr!("connect.plan.other_folder")),
-        false => page.other(Act::OtherAccount, tr!("join.no_access.use_another")),
+        // A second copy is there because of that very file.
+        false if copy.is_second() => {
+            page.other(Act::OtherAccount, tr!("join.no_access.use_another"))
+        }
+        false => page
+            .other(Act::ItIsThere, tr!("connect.already.is_there"))
+            .other(Act::OtherAccount, tr!("join.no_access.use_another")),
     }
 }
 
@@ -283,27 +293,20 @@ fn in_onedrive(copy: &FirstCopy, facts: &Facts, shown: Shown) -> Page {
         done_stage(copy, facts),
         tr!("vault_settings.sync.up_to_date"),
     )
-    .lead(tr!("connect.done.onedrive", time = time))
+    .lead(tr!("connect.done.microsoft", time = time, place = ONEDRIVE))
     .block(Block::Heading(tr!("connect.elsewhere.heading")))
     .block(Block::Steps(steps))
     .main(Act::Done, tr!("connect.done.close"))
 }
 
-fn late(copy: &FirstCopy, facts: &Facts) -> Page {
-    let stage = Route::to(place(copy), true, Leg::Interrupted, Leg::Open);
-    let there = Fact::file(tr!("connect.there"), copy.name()).second(folder(copy));
-    let here = Fact::new(tr!("connect.here"), tr!("connect.late.here"));
-    let then = tr!("connect.late.by_itself");
-    let page = Page::new(stage, tr!("connect.late.title"))
-        .lead(tr!("connect.late.text", then = then))
-        .block(Block::Facts(vec![here, there]))
-        .wrong();
-    // A locked vault does not sync.
-    let page = match facts.is_open {
-        true => try_again(page),
-        false => return page.main(Act::Done, tr!("connect.done.close")),
+fn late(copy: &FirstCopy, facts: &Facts, shown: Shown) -> Page {
+    let late = Late {
+        stage: Route::to(place(copy), true, Leg::Interrupted, Leg::Open),
+        place: place(copy),
+        file: Fact::file(tr!("connect.there"), copy.name()).second(folder(copy)),
+        has_come: false,
     };
-    page.other(Act::Done, tr!("connect.late.later"))
+    late::page(late, facts, shown.by_itself)
 }
 
 fn not_signed_in(copy: &FirstCopy) -> Page {
@@ -316,35 +319,6 @@ fn not_signed_in(copy: &FirstCopy) -> Page {
         .main(Act::SignInForIt, tr!("join.blocked.sign_in_again"))
         .other(Act::Done, tr!("connect.late.later"))
         .wrong()
-}
-
-fn taken(copy: &FirstCopy) -> Page {
-    let name = display_untrusted(copy.name());
-    let second = copy.second().unwrap_or_default();
-    let second = Way {
-        act: Act::SecondCopy,
-        name: tr!("connect.taken.second"),
-        about: tr!("connect.taken.called", name = display_untrusted(second)),
-        place: None,
-    };
-    let other = Way {
-        act: Act::OtherFolder,
-        name: tr!("connect.plan.other_folder"),
-        about: tr!("connect.taken.elsewhere"),
-        place: None,
-    };
-    let in_icloud = copy.cloud() == Cloud::ICloudDrive;
-    let ways = [second].into_iter().chain(in_icloud.then_some(other));
-    let stage = Route::to(place(copy), true, Leg::Interrupted, Leg::Open);
-    let page = Page::new(stage, tr!("connect.taken.title"))
-        .lead(tr!("connect.taken.text", file = name, place = place(copy)))
-        .strong(name)
-        .block(Block::Ways(ways.collect()))
-        .wrong();
-    match copy.is_outside() {
-        true => page.block(Block::Attention(tr!("connect.plan.outside"))),
-        false => page,
-    }
 }
 
 fn no_room(copy: &FirstCopy, facts: &Facts) -> Page {

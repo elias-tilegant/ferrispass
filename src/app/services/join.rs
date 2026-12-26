@@ -7,6 +7,8 @@
 //! - The end is [`Joined`]. In a first start the lock screen of the copy on
 //!   this Mac is there by then. For one more vault the main window does not
 //!   hear of any of this, and what is under way there goes on.
+//! - The same pages choose a file for a vault that is open here, see
+//!   [`JoinService::to_choose`]. Then the end is [`Chosen`], and nothing is fetched.
 
 use std::path::{Path, PathBuf};
 
@@ -17,13 +19,13 @@ use super::first_start::holds_an_entry;
 use super::lock::{self, LockWaits, Locked};
 use crate::app::AppState;
 use crate::app::start::Folders;
-use crate::app::start::join::{Ask, Join};
-use crate::app::start::purpose::Purpose;
+use crate::app::start::join::{Ask, Join, Page};
+use crate::app::start::purpose::{Purpose, Way};
 use crate::app::state::{Fetched, Fetching, Held};
 use crate::sync::auth::AccessToken;
 use crate::sync::config::copies_of_remote_file;
 use crate::sync::graph::DriveItemHit;
-use crate::sync::shared_vault::{self, Stop};
+use crate::sync::shared_vault::{self, Account, Stop};
 
 /// The vault is on this Mac and asks for its master password.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,9 +35,20 @@ pub struct Joined {
     pub was_here: bool,
 }
 
+/// The file somebody has chosen for a vault that is open here.
+#[derive(Clone)]
+pub struct Chosen {
+    pub file: DriveItemHit,
+    pub token: AccessToken,
+    /// Where the account has signed in.
+    pub tenant: Option<String>,
+}
+
 pub struct JoinService {
     join: Join,
     purpose: Purpose,
+    /// Nothing is fetched, see [`Chosen`].
+    only_chooses: bool,
     state: Entity<AppState>,
     /// Of the account that is signed in, and the organization it is for.
     token: Option<(AccessToken, Option<String>)>,
@@ -46,6 +59,7 @@ pub struct JoinService {
 }
 
 impl EventEmitter<Joined> for JoinService {}
+impl EventEmitter<Chosen> for JoinService {}
 
 impl JoinService {
     pub fn new(state: Entity<AppState>, purpose: Purpose, cx: &mut Context<Self>) -> Self {
@@ -53,6 +67,7 @@ impl JoinService {
         Self {
             join: Join::new(),
             purpose,
+            only_chooses: false,
             token: None,
             fetching: None,
             _subscriptions: [
@@ -63,12 +78,42 @@ impl JoinService {
                 // The pages are closed.
                 cx.on_release(|service, cx| {
                     service.stop_fetching(cx);
-                    service.state.update(cx, |state, cx| {
-                        state.set_held(Held::SignIn, false, cx);
-                    });
+                    service.holds_a_sign_in(false, cx);
                 }),
             ],
             state,
+        }
+    }
+
+    /// For a vault that is open here and syncs with nothing yet. It begins with
+    /// what the account can open, which has signed in for another page before.
+    pub fn to_choose(
+        state: Entity<AppState>,
+        token: AccessToken,
+        account: Account,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut service = Self::new(state, Purpose::Another(Way::Join), cx);
+        service.only_chooses = true;
+        service.token = Some((token, None));
+        service.join = Join::with_account(account);
+        service.act(cx, Join::no_link);
+        service
+    }
+
+    /// Any page, for the tests of how it looks.
+    #[cfg(test)]
+    pub(crate) fn show_for_test(&mut self, join: Join, cx: &mut Context<Self>) {
+        self.join = join;
+        cx.notify();
+    }
+
+    /// While a vault is open, the clock of the lock runs without this.
+    fn holds_a_sign_in(&self, is_held: bool, cx: &mut App) {
+        if !self.only_chooses {
+            self.state.update(cx, |state, cx| {
+                state.set_held(Held::SignIn, is_held, cx);
+            });
         }
     }
 
@@ -110,9 +155,7 @@ impl JoinService {
             self.ask(ask, cx);
         }
         let is_held = self.token.is_some() || self.join.is_waiting();
-        self.state.update(cx, |state, cx| {
-            state.set_held(Held::SignIn, is_held, cx);
-        });
+        self.holds_a_sign_in(is_held, cx);
         cx.notify();
         asks
     }
@@ -138,14 +181,18 @@ impl JoinService {
     fn ask(&mut self, ask: Ask, cx: &mut Context<Self>) {
         match ask {
             Ask::Code { tenant } => self.sign_in(tenant, cx),
-            Ask::Look(link) => self.with_token(cx, move |token| {
-                shared_vault::look(&link, &token).map(|file| {
-                    move |join: &mut Join| {
-                        join.found(file);
-                        None
-                    }
-                })
-            }),
+            Ask::Look(link) => {
+                let only_chooses = self.only_chooses;
+                self.with_token(cx, move |token| {
+                    shared_vault::look(&link, &token).map(|file| {
+                        move |join: &mut Join| {
+                            join.found(file);
+                            // Whether it is the right one is seen by opening it.
+                            only_chooses.then(|| join.take()).flatten()
+                        }
+                    })
+                });
+            }
             Ask::List => self.with_token(cx, |token| {
                 shared_vault::list(&token).map(|list| {
                     move |join: &mut Join| {
@@ -154,7 +201,23 @@ impl JoinService {
                     }
                 })
             }),
+            Ask::Fetch(file) if self.only_chooses => self.chosen(*file, cx),
             Ask::Fetch(file) => self.fetch(*file, cx),
+        }
+    }
+
+    /// Whoever goes back from what comes now is where they chose it.
+    fn chosen(&mut self, file: DriveItemHit, cx: &mut Context<Self>) {
+        self.join.fetch_is_over();
+        if self.join.page() == Page::Found {
+            self.join.back();
+        }
+        if let Some((token, tenant)) = self.token.clone() {
+            cx.emit(Chosen {
+                file,
+                token,
+                tenant,
+            });
         }
     }
 

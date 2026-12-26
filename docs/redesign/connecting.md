@@ -1,6 +1,6 @@
 # Connecting a vault
 
-How a vault that is open on this Mac gets a copy somewhere else, how somebody signs in again for one that has a copy, and how another Mac gets to it. One window does all three.
+How a vault that is open on this Mac gets a copy somewhere else or syncs with a file that is there already, how somebody signs in again for one that has a copy, and how another Mac gets to it. One window does all of it.
 
 ## The window
 
@@ -9,7 +9,7 @@ How a vault that is open on this Mac gets a copy somewhere else, how somebody si
 | `src/ui/windows/connect/` | the window: the keys, the browser, and when it goes |
 | `src/ui/vm/connect/` | what each page says, in both languages |
 | `src/app/connect/` | which page comes next |
-| `src/app/services/first_copy.rs`, `sign_in_again.rs` | what the pages ask for |
+| `src/app/services/first_copy.rs`, `file_there.rs`, `join.rs`, `sign_in_again.rs` | what the pages ask for |
 
 It looks like the window of the first start and is made of the same parts. The name of the vault stands at the end of its bar.
 
@@ -30,7 +30,7 @@ It opens from the row about the sync in the settings, from "Sign-in needed" at t
 `src/app/connect/copy.rs` decides which page comes next, and `src/app/services/first_copy.rs` does what the pages ask for. Nothing is made before somebody presses "Create the copy", and the check comes after the first sync, not before it.
 
 - **The account.** If the vaults on this Mac sync with one Microsoft account and its sign-in still works, nobody has to sign in. With two accounts nobody but the person knows which one is meant. Somebody who was invited to an organization has no OneDrive there, so that one does not count.
-- **The name** is the one of the vault file, without what a disk, iCloud Drive, Windows or OneDrive refuses. If nothing is left of it, it is "FerrisPass". If the name is taken, the file there stays as it is, and a second copy gets the next number. In iCloud Drive FerrisPass can look for a free one. OneDrive says it name by name.
+- **The name** is the one of the vault file, without what a disk, iCloud Drive, Windows or OneDrive refuses. If nothing is left of it, it is "FerrisPass". If the name is taken, the window turns to the [file that has it](#a-file-that-is-there-already). For a second copy that file stays as it is, and the copy gets the next number. In iCloud Drive FerrisPass can look for a free one. OneDrive says it name by name.
 - **Cancelling.** A copy in iCloud Drive goes again, at every moment until the first sync has worked. The vault then has no sync, as before. A copy that another Mac has changed by then stays, and the vault goes on syncing with it. One that is on its way to OneDrive cannot be cancelled. Closing the window is the same as cancelling.
 - **A lock** is not. It ends the pages and the sign-in, and what is being made goes on. The vault finds its copy when it is unlocked. If the lock came before the copy was begun, there is none. If nothing came of it, a notice says so, as it does if the window was closed.
 - **Disconnecting** a vault whose copy is being made does not stop the copy. It stays, as after every disconnect, but the vault is not tied to it, and a notice says where it is.
@@ -84,6 +84,26 @@ The address of an upload session works for whoever has it, without a sign-in. Th
 
 `new_file::is_name_allowed` knows the names that [OneDrive refuses](https://support.microsoft.com/office/64883a5d-228e-48f5-b3d2-eb39e07630fa). It also refuses control characters, a dot at the end and names like `NUL.kdbx`, which Windows cannot open. `#` and `%` are allowed: an [older page](https://learn.microsoft.com/graph/onedrive-addressing-driveitems) forbids them for work accounts, the current one does not. If an organization still does, nothing is made.
 
+## A file that is there already
+
+The vault can be in the cloud already, from another Mac or from an earlier try. Two ways lead to that file. A copy whose name is taken turns to the file that has the name. "It is there already…" on the page of a new copy in OneDrive leads to the files the account can open, or to a link. Those are the pages for joining a shared vault, and here they only choose: nothing is fetched to this Mac.
+
+`src/app/connect/there.rs` decides which page comes next, `src/app/services/file_there.rs` does what the pages ask for, and `src/app/state/connect/there.rs` looks into the file and ties both.
+
+1. **The look.** FerrisPass brings the file into memory. Only when it is there does it take what opens the vault here and try it: a server can take long, and a lock in that time would not reach a key that waits. Nothing is written for that, neither here nor there. The page says whether it is this vault, how many entries each side has and when it was saved. If the file belongs to another vault on this Mac, it is not opened.
+2. **Its password.** If the file does not open, it is most often this vault with an older or newer password, so the page asks for that one. It is tried together with the key file of the vault here, and the page says so if that is what does not fit. A try takes as long as an unlock, so there is one at a time. "Cancel" ends the wait at once and leaves what was typed. The answer counts for nothing then.
+3. **The tie.** Only the button that says "Sync" ties both. FerrisPass asks for the version of the file once more right before that. If somebody has saved it since the look, FerrisPass looks again, says so and waits for another press. The settings name no version of the other file and no time at which both were the same, because nobody has compared them yet. So a crash right after the tie loses nothing: the next unlock finds the settings and compares.
+4. **The first sync** is an ordinary one, and no lock is held across a request. If somebody has to decide something, neither file is written, and the page says how many decisions are open and leads to "Differences" in the main window. Otherwise both are put together, first here and then there, and the file there is only replaced if it is still the version that was compared. The page says how many entries have come from there: those that are new here or not what they were, also where somebody has decided that. It leads to the steps for another Mac.
+
+- Until something is written, "Cancel" and closing the window end the tie, and the vault has no sync, as before. Once somebody has decided everything, the vault has what comes from there, and that counts as written even if the save has to wait for another one. After that the sync goes on without the window. The file there is never deleted.
+- What somebody types for the file is a master password. It is gone with its page, with a lock and with the window. The key that has opened the file stays with the open vault until both files have the key of the vault here. If FerrisPass is locked or quits before that, the sync asks about the other password, as it does when somebody has changed it on another Mac.
+- A page that says "the master password from here then applies there too" says so before the press, because other Macs need it from then on. That depends on what opens the file at the last look, not on what somebody has typed once.
+- What the owner has marked in the vault here is noted right before the tie. A mark that comes out of a file others get to is not the owner's.
+- If the vault gets a sync from somewhere else meanwhile, no page offers one any more. The page for a vault that syncs comes instead. A page for a vault that has left the list closes, except while both are put together.
+- If the account may only read the file, what came from there stays, and the page says that the changes from here are missing there.
+
+"It is another vault" means that FerrisPass finds nothing both have in common. It ties nothing then, whatever opens the file.
+
 ## To check on a Mac
 
 Nothing here was tried with a real account. With a work account:
@@ -97,8 +117,15 @@ With iCloud Drive:
 4. Make a copy: it is in the folder "FerrisPass" there, and a second Mac opens it.
 5. Disconnect the vault, delete the copy, make another one and cancel at once: the folder is empty afterwards, on the other Mac too, and the vault has no sync. Delete the folder as well and do the same: it is gone again afterwards.
 
+With a file that is there already:
+
+6. Copy a vault to a second Mac, change an entry on each and disconnect the first one. Make a copy in iCloud Drive there: the name is taken, the page says that it is this vault, and after the sync both Macs have both changes.
+7. The same with a file in OneDrive, once from the list and once with a link. Change one entry on both Macs before: the page says that one decision is open and leads to it.
+8. The same with another master password on the second Mac: the page asks for it. Another program that listens for keys hears nothing meanwhile. Minimize the window with ⌘M and with the yellow button while a password stands there: the picture in the Dock does not show it, and the field is empty afterwards.
+9. Cancel while a password is checked, and close the window while both are compared: nothing is written, and the vault has no sync.
+
 In the window:
 
-6. Switch iCloud Drive off and choose it: "Open System Settings" goes to the page of the Apple Account, and the steps on the page have the names of the switches there. Switch it on and come back: the page goes on by itself.
-7. Copy the link of a vault in your own OneDrive and use it on another Mac with the same account.
-8. With VoiceOver: each page says its heading and what changed, and the code is read letter by letter.
+10. Switch iCloud Drive off and choose it: "Open System Settings" goes to the page of the Apple Account, and the steps on the page have the names of the switches there. Switch it on and come back: the page goes on by itself.
+11. Copy the link of a vault in your own OneDrive and use it on another Mac with the same account.
+12. With VoiceOver: each page says its heading and what changed, and the code is read letter by letter. The field for the password of a file has its name, and what is wrong with it is said at once.

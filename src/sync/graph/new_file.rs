@@ -21,8 +21,9 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use super::{
-    GRAPH_BASE, GraphError, MAX_VAULT_CONTENT_BYTES, SharedVaultBytes, download_content,
-    ensure_vault_size, http_get, network_error, parse_json, percent_encode_segment, send_metadata,
+    DriveItemHit, GRAPH_BASE, GraphError, MAX_VAULT_CONTENT_BYTES, SharedVaultBytes,
+    download_content, ensure_vault_size, file_in, http_get, network_error, parse_json,
+    percent_encode_segment, send_metadata,
 };
 use crate::sync::auth::AccessToken;
 use crate::sync::http;
@@ -132,6 +133,28 @@ pub fn make(name: &str, bytes: &Arc<Vec<u8>>, token: &AccessToken) -> Result<New
             place.what_is_there(bytes, is_over, why)
         }
         why => Err(why),
+    }
+}
+
+/// The file `name` in the folder [`FOLDER`], if there is one. Nothing is made for
+/// the look, and no folder either.
+pub fn find(name: &str, token: &AccessToken) -> Result<Option<DriveItemHit>, GraphError> {
+    if !is_name_allowed(name) {
+        return Ok(None);
+    }
+    let drive: HasId = parse_json(&http_get(
+        &format!("{GRAPH_BASE}/me/drive?$select=id"),
+        token,
+    )?)?;
+    let url = format!(
+        "{GRAPH_BASE}/drives/{}/root:/{FOLDER}/{}\
+         ?$select=id,name,webUrl,lastModifiedDateTime,parentReference,file",
+        drive.id,
+        percent_encode_segment(name)
+    );
+    match if_there(http_get(&url, token))? {
+        Some(body) => file_in(&body),
+        None => Ok(None),
     }
 }
 

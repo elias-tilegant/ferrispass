@@ -469,7 +469,7 @@ mod platform {
                 None,
                 None,
             )
-            .map_err(|error| ICloudError::Bookmark(number_of(&error)))?;
+            .map_err(|error| unresolved(&error))?;
         Ok(base64::engine::general_purpose::STANDARD.encode(data.to_vec()))
     }
 
@@ -492,8 +492,9 @@ mod platform {
         Ok((path(&resolved)?, stale.as_bool()))
     }
 
-    /// A bookmark to a file that was deleted does not resolve at all, so
-    /// nobody gets as far as looking for the file.
+    /// A bookmark to a file that was deleted does not resolve at all, and none is
+    /// made for one that is not there, so nobody gets as far as looking for the
+    /// file.
     fn unresolved(error: &NSError) -> ICloudError {
         let is_gone = error.domain().to_string() == "NSCocoaErrorDomain"
             && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(&error.code());
@@ -876,15 +877,17 @@ mod tests {
         assert!(matches!(damaged, Err(ICloudError::Bookmark(_))));
     }
 
-    /// The sentence of macOS about this one has the name of the file in it.
+    /// The sentence of macOS can have the name of the file in it.
     #[cfg(target_os = "macos")]
     #[test]
     fn an_error_of_macos_is_only_its_number() {
         let folder = tempfile::tempdir().expect("a folder");
-        let error = create_bookmark(&folder.path().join("Haus.kdbx")).expect_err("no file");
-        let said = error.to_string();
-        assert!(!said.contains("Haus"), "it names the file");
-        assert!(said.ends_with("NSCocoaErrorDomain 260"), "another error");
+        // One that is not there has a word of its own.
+        let gone = create_bookmark(&folder.path().join("Haus.kdbx"));
+        assert!(matches!(gone, Err(ICloudError::Missing)));
+        let damaged = resolve_bookmark("AAAA").expect_err("it is none");
+        let said = damaged.to_string();
+        assert!(said.ends_with("NSCocoaErrorDomain 259"), "{said}");
     }
 
     /// The replace and the read after it are two separate coordinations.

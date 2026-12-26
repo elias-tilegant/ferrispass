@@ -312,6 +312,7 @@ impl AppState {
             sync_after: merge.sync_after,
             // It is merged again with the next try.
             keep_if_unsaved: false,
+            brings: 0,
         };
         let abort = writer.abort.clone();
         let target = merge.target.clone();

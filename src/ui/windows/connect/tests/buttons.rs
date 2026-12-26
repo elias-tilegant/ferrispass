@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use super::turning::ends_with;
 use super::*;
 use crate::app::connect::{again, copy};
+use crate::app::start::join::tests as joins;
 use crate::app::{SyncFailure, SyncStatus};
 use crate::sync::config::SyncProvider;
 
@@ -24,13 +25,28 @@ fn press_all(
         if handle(cx).is_some() {
             with(cx, |view, window, cx| view.close(window, cx));
         }
+        // Nobody offers a sync to a vault that has one.
+        if about == About::Copy {
+            app.state.update(cx, |state, cx| {
+                let done = state.disconnect_sync_for(&app.vault(), cx);
+                done.expect("nothing else goes on");
+            });
+            cx.run_until_parked();
+        }
         ask_for(about, app.vault(), cx);
         show(cx);
         read(cx);
-        let Some(act) = page(cx).acts().get(at).copied() else {
+        let (at_first, page_now) = (self::at(cx), page(cx));
+        let Some(act) = page_now.acts().get(at).copied() else {
             return pressed;
         };
         at += 1;
+        // Under the field it says already what is wrong with the link.
+        let is_said = act == Act::WithTheLink
+            && page_now
+                .blocks
+                .iter()
+                .any(|it| matches!(it, Block::Link(_)));
         cx.write_to_clipboard(ClipboardItem::new_string("before".into()));
         cx.update(|cx| cx.open_url(""));
         finder::shown::take();
@@ -39,12 +55,15 @@ fn press_all(
             view.run(act, window, cx);
             before != (view.at, view.page(None, cx))
         });
+        let is_now = handle(cx).map(|_| (self::at(cx), page(cx)));
+        let has_turned = has_turned || is_now != Some((at_first, page_now));
         let copied = cx.read_from_clipboard().and_then(|item| item.text());
         let has_a_dialog = cx.did_prompt_for_new_path();
         if has_a_dialog {
             cx.simulate_new_path_selection(|_| None);
         }
         let is_noticed = has_turned
+            || is_said
             || copied.as_deref() != Some("before")
             || cx.opened_url().is_some_and(|address| !address.is_empty())
             || !finder::shown::take().is_empty()
@@ -67,12 +86,6 @@ fn every_button_of_a_copy_does_something(cx: &mut TestAppContext) {
     for number in 0..every_page().len() {
         let copy = || every_page().remove(number);
         let show = |cx: &mut TestAppContext| {
-            // The copy of the button before.
-            app.state.update(cx, |state, cx| {
-                let done = state.disconnect_sync_for(&app.vault(), cx);
-                done.expect("nothing else goes on");
-            });
-            cx.run_until_parked();
             with(cx, |view, _, cx| {
                 let Steps::Copy(service) = &view.steps else {
                     panic!("a copy");
@@ -89,6 +102,58 @@ fn every_button_of_a_copy_does_something(cx: &mut TestAppContext) {
         "OtherFolder",
         "SignInForIt",
         "SystemSettings",
+    ] {
+        assert!(pressed.contains(act), "never {act}: {pressed:?}");
+    }
+    app.end();
+}
+
+#[gpui::test]
+fn every_button_about_a_file_that_is_there_does_something(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "every_button_about_a_file_that_is_there_does_something",
+    ) {
+        return;
+    }
+    prepare(cx);
+    let app = copies::without_a_window("window-buttons-there", cx);
+    let mut pressed = BTreeSet::new();
+    let files = [
+        (Cloud::ICloudDrive, false),
+        (Cloud::OneDrive, false),
+        (Cloud::OneDrive, true),
+    ];
+    for (cloud, is_chosen) in files {
+        let every_page = || files::tests::every_page(cloud, is_chosen, "nora");
+        for number in 0..every_page().len() {
+            let there = || every_page().remove(number);
+            let what = format!("{number} {:?} {cloud:?} {is_chosen}", there().page());
+            let show = |cx: &mut TestAppContext| shows_a_file(there(), "nora", cx);
+            pressed.extend(press_all(&app, About::Copy, &what, &show, cx));
+        }
+    }
+    for number in 0..joins::every_page_to_choose("nora").len() {
+        let join = || joins::every_page_to_choose("nora").remove(number);
+        let what = format!("{number} {:?}", join().page());
+        let show = |cx: &mut TestAppContext| shows_a_choice(join(), "nora", cx);
+        pressed.extend(press_all(&app, About::Copy, &what, &show, cx));
+    }
+    for act in [
+        "SyncWithIt",
+        "SecondCopy",
+        "OtherFolder",
+        "AnotherFile",
+        "TryAgain",
+        "TakeIt",
+        "PasteLink",
+        "WithTheLink",
+        "WithoutLink",
+        "OtherAccount",
+        "SignIn",
+        "NewCode",
+        "OtherMac",
+        "MainWindow",
     ] {
         assert!(pressed.contains(act), "never {act}: {pressed:?}");
     }

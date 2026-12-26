@@ -808,6 +808,31 @@ fn whoever_may_not_search_is_led_to_the_link(cx: &mut TestAppContext) {
     assert_ne!(app.page(cx), Page::Join(JoinPage::Link));
 }
 
+/// While a link is being looked at, the button for somebody without one leads on.
+#[gpui::test]
+fn whoever_has_no_link_does_not_wait_for_the_look(cx: &mut TestAppContext) {
+    let app = start(cx);
+    app.keys(cx, "3");
+    app.with(cx, |view, _, cx| {
+        view.join_act(cx, |join| {
+            join.type_link(LINK);
+            join.link_done();
+            join.sign_in();
+            join.signed_in(Account {
+                address: "nora@example.org".into(),
+                is_guest: false,
+                one_drive: None,
+            });
+            join.back();
+            assert!(join.link_done().is_some(), "it is looked at");
+            None
+        });
+    });
+    assert_eq!(app.page(cx), Page::Join(JoinPage::Link));
+    app.click(cx, "fp-quiet-verb");
+    assert_ne!(app.page(cx), Page::Join(JoinPage::Link));
+}
+
 /// Without a link and an account nobody knows of an organization. So the page
 /// has no text for an IT, and Return signs in once more.
 #[gpui::test]

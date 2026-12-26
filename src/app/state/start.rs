@@ -23,6 +23,9 @@ pub(crate) enum Held {
     TypedInMain,
     /// The key that is being made from that one, beside the main window.
     Unlock,
+    /// A master password that is typed for a file in the cloud, to see whether it
+    /// is the vault that is open here.
+    ForTheFileThere,
 }
 
 impl Held {
@@ -31,7 +34,7 @@ impl Held {
     /// the browser, and that takes as long as it takes.
     pub(super) fn is_in_sight(self) -> bool {
         match self {
-            Self::NewPassword | Self::Typed | Self::TypedInMain => true,
+            Self::NewPassword | Self::Typed | Self::TypedInMain | Self::ForTheFileThere => true,
             Self::Pages | Self::SignIn | Self::Unlock => false,
         }
     }

@@ -46,9 +46,12 @@ mod changed_file;
 mod connect;
 pub mod differences;
 pub(crate) use beside::Fetching;
-pub use connect::CopyNumber;
 use connect::CopyOnItsWay;
-pub(crate) use connect::{Copied, Fetched, FirstSync, Made};
+/// A vault and a file that is there already, for the tests of its window.
+#[cfg(test)]
+pub(crate) use connect::there::tests as file_there;
+pub(crate) use connect::{Copied, Fetched, FileAt, FileThere, FirstSync, Look, Made, SameVault};
+pub use connect::{CopyNumber, NoLook, PutTogether, Version};
 mod editor;
 mod failed_saves;
 mod health;
@@ -381,6 +384,8 @@ pub struct AppState {
     connect_operations: ConnectOperationGate,
     /// The first copies that are on their way. See [`CopyOnItsWay`].
     copies: Vec<CopyOnItsWay>,
+    /// How many entries came from the file that a vault was tied to last.
+    brought: Option<(CopyNumber, usize)>,
     /// The vaults whose sync settings are being deleted.
     being_disconnected: Vec<PathBuf>,
     /// SharePoint binding created by the Connect flow for a vault that has
@@ -747,6 +752,7 @@ impl Default for AppState {
             connect_flow: None,
             connect_operations: ConnectOperationGate::default(),
             copies: Vec::new(),
+            brought: None,
             being_disconnected: Vec::new(),
             pending_sync: None,
             recents: Vec::new(),

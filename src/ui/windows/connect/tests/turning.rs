@@ -297,6 +297,57 @@ fn it_follows_a_change_in_the_settings(cx: &mut TestAppContext) {
     app.end();
 }
 
+/// A first sync that has not worked. Who goes on is a setting, and what no other try
+/// can help with leads to the settings of the vault.
+fn a_late_sync_says_what_helps(
+    test: &str,
+    shows: impl FnOnce(&mut TestAppContext),
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::app::services::settings::keep_in_memory);
+    let app = haus(test, cx);
+    shows(cx);
+    let shown = at(cx);
+    ends_with(SyncStatus::Failed(SyncFailure::Offline.into()), &app, cx);
+    for often in [Some(15 * 60), None] {
+        cx.update(|cx| crate::ui::vm::settings::vault::set_often(often, cx));
+        cx.run_until_parked();
+        let lead = page(cx).lead.expect("a sentence");
+        let goes_on = lead.contains("FerrisPass tries again by itself.");
+        assert_eq!(goes_on, often.is_some(), "{lead}");
+        assert_eq!(page(cx).acts(), [Act::TryAgain, Act::Done]);
+    }
+    ends_with(
+        SyncStatus::Failed(SyncFailure::CopyUnreadable.into()),
+        &app,
+        cx,
+    );
+    assert_eq!(at(cx), shown);
+    read(cx);
+    assert_eq!(page(cx).acts(), [Act::Settings, Act::Done]);
+    click(cx, "fp-main-action");
+    assert_eq!(handle(cx), None);
+    let place = settings::tests::place(cx);
+    assert_eq!(place, settings::Place::Vault(app.vault()));
+    app.end();
+}
+
+#[gpui::test]
+fn a_late_sync_of_a_new_copy_says_what_helps(cx: &mut TestAppContext) {
+    let shows = |cx: &mut TestAppContext| shows_a_copy(CopyPage::Late, cx);
+    a_late_sync_says_what_helps("turning-late-copy", shows, cx);
+}
+
+#[gpui::test]
+fn a_late_sync_with_a_file_says_what_helps(cx: &mut TestAppContext) {
+    let shows = |cx: &mut TestAppContext| {
+        let mut files = files::tests::every_page(Cloud::OneDrive, true, "Haus").into_iter();
+        let late = files.find(|there| there.page() == TherePage::Late);
+        shows_a_file(late.expect("the page"), "Haus", cx);
+    };
+    a_late_sync_says_what_helps("turning-late-file", shows, cx);
+}
+
 /// Two versions wait for an answer. The main window shows its page for them.
 #[gpui::test]
 fn two_versions_lead_to_the_questions(cx: &mut TestAppContext) {
