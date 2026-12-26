@@ -241,7 +241,7 @@ fn other_secrets_come_first_as_well() {
 }
 
 /// What one answer can't be about is called by its name, and counts for what
-/// somebody has to look at. Folders and settings are no entries.
+/// somebody has to look at.
 #[test]
 fn the_others_are_called_by_their_names() {
     let mut questions = many(2, 200);
@@ -265,12 +265,12 @@ fn the_others_are_called_by_their_names() {
     let mut window = window_with(questions.clone());
     assert_eq!(
         window.first_words()[1],
-        "You only have to look at 4 of them."
+        "You only have to look at 5 of them."
     );
     assert!(apart(&window).is_some_and(|says| says.starts_with("Filme and here. Not")));
 
     // So many are not only a few any more.
-    questions.extend(some(17, &deleted(false), "Weg"));
+    questions.extend(some(16, &deleted(false), "Weg"));
     window = window_with(questions);
     assert_eq!(window.first_words()[1], "You have to look at 21 of them.");
 
@@ -283,6 +283,97 @@ fn the_others_are_called_by_their_names() {
         "You can answer 200 of them at once."
     );
     assert!(apart(&window).is_some_and(|says| says.starts_with("Weg 0000, Weg 0001")));
+}
+
+/// How many there are, by the title and by the head of the list, how many have
+/// to be looked at, and how many questions somebody goes through: a folder and
+/// a setting count everywhere, and where one of them is open the title does not
+/// speak of entries.
+#[test]
+fn a_folder_counts_like_an_entry() {
+    let folders = |count| {
+        let folder = a_folder(|folder, side| folder.name = side.into());
+        (0..count).map(move |at| {
+            let mut folder = folder.clone();
+            (folder.name, folder.thing) =
+                (format!("Ordner {at}"), Thing::Folder(uuid::Uuid::new_v4()));
+            folder
+        })
+    };
+    for (passwords, details, others, title, says) in [
+        (
+            0,
+            100,
+            0,
+            "100 entries are different",
+            "You can answer all of them at once.",
+        ),
+        (
+            0,
+            100,
+            2,
+            "102 differences",
+            "You can answer 100 of them at once.",
+        ),
+        (
+            2,
+            98,
+            2,
+            "102 differences",
+            "You only have to look at 4 of them.",
+        ),
+        (
+            FEW,
+            80,
+            0,
+            "100 entries are different",
+            "You only have to look at 20 of them.",
+        ),
+        (
+            FEW,
+            80,
+            1,
+            "101 differences",
+            "You have to look at 21 of them.",
+        ),
+    ] {
+        let mut questions = many(passwords, details);
+        questions.extend(folders(others));
+        let all = questions.len();
+        let mut window = window_with(questions);
+        assert_eq!(window.first_words()[..2], [title, says]);
+        assert_eq!(window.list().head.count, all, "{title}");
+        let mut looked_at = 0;
+        while window.to_decide().answers.len() < all {
+            let page = window.vm.difference().cloned();
+            if page.is_some_and(|page| page.answers.iter().all(|one| !one.chosen)) {
+                looked_at += 1;
+                window.takes(Side::Local);
+            } else if window.vm.all_at_once().is_some() {
+                window.takes(Side::Local);
+            } else {
+                window.goes_on();
+            }
+        }
+        assert_eq!(looked_at, passwords + others, "{title}");
+    }
+
+    let mut questions = many(2, 100);
+    questions.push(settings(true));
+    let mut window = window_with(questions.clone());
+    window.goes_on();
+    window.takes(Side::Local);
+    window.go_to_differences();
+    assert_eq!(window.first_words()[0], "102 differences are still open");
+    let german = shown_in::with(Language::German, || {
+        window.refresh();
+        let still_open = window.first_words()[0].clone();
+        [window_with(questions).first_words()[0].clone(), still_open]
+    });
+    assert_eq!(
+        german,
+        ["103 Unterschiede", "102 Unterschiede sind noch offen"]
+    );
 }
 
 /// Without two entries one answer could be about, the page would lead nowhere.
@@ -422,7 +513,7 @@ fn what_is_left_out_comes_before_the_rest() {
     let mut window = window_with(questions());
     assert_eq!(
         window.first_words()[1],
-        "You only have to look at 5 of them."
+        "You only have to look at 6 of them."
     );
     window.goes_on();
     let all = [&passwords[..], &others].concat();
@@ -697,6 +788,20 @@ fn why_there_are_so_many() {
     assert_eq!(of_all(Reason::BothChanged), None);
     assert_eq!(of_all(Reason::StillOpen), None);
     assert_eq!(with(None, None), None);
+
+    // It is said of the folders as well, since the title counts them.
+    let why = |of: Reason| {
+        let mut questions = many(0, 100);
+        questions.push(a_folder(|folder, side| folder.name = side.into()));
+        for question in &mut questions {
+            let is_entry = matches!(question.thing, Thing::Entry(_));
+            let reason = if is_entry { Reason::SameTime } else { of };
+            question.content.as_mut().expect("a reason").reason = reason;
+        }
+        let window = window_with(questions);
+        window.overview().expect("the page").why_so_many.is_some()
+    };
+    assert!(why(Reason::SameTime) && !why(Reason::BothChanged));
 }
 
 /// The page names entries and details, and no value. A log gets numbers.
@@ -813,6 +918,13 @@ proptest! {
         let is_secret = |one: &&Question| one.kind() == Kind::Secret;
         let is_many = questions.iter().filter(is_entry).count() >= 100;
         let few = questions.iter().filter(is_secret).count() <= FEW;
+        // The first number in a sentence.
+        let number = |words: &str| -> Option<usize> {
+            let word = words.split(' ').find(|word| word.parse::<usize>().is_ok());
+            word?.parse().ok()
+        };
+        // How many have to be looked at, and how many questions came since.
+        let mut way: Option<(usize, usize)> = None;
 
         let mut window = window_with(questions.clone());
         window.decide(|all| all.answers = answers);
@@ -839,6 +951,19 @@ proptest! {
                 prop_assert_eq!(counted < left.len(), page.one_by_one.is_some());
                 let leads = if waits { LeadsTo::TheFirst } else { LeadsTo::AllAtOnce };
                 prop_assert_eq!(page.leads_to, leads);
+                prop_assert_eq!(number(&page.title), Some(left.len()));
+                prop_assert_eq!(page.title.contains("entries"), entries == left.len());
+                let looked_at = left.len() - can;
+                let says = match looked_at {
+                    0 => None,
+                    // "Only one of them."
+                    1 if waits => None,
+                    many if waits => Some(many),
+                    _ => Some(can),
+                };
+                prop_assert_eq!(number(&page.says), says);
+                prop_assert_eq!(page.says.contains("all of them"), looked_at == 0);
+                way = waits.then_some((looked_at, 0));
                 window.goes_on();
                 prop_assert!(window.overview().is_none());
                 continue;
@@ -846,6 +971,9 @@ proptest! {
             if let Some(page) = window.vm.all_at_once() {
                 let counted: usize = page.kinds.iter().map(|kind| kind.number).sum();
                 prop_assert_eq!(counted, can);
+                if let Some((looked_at, came)) = way.take() {
+                    prop_assert_eq!(came, looked_at);
+                }
                 window.takes(Side::Remote);
                 prop_assert_eq!(open(&window).len(), left.len() - can);
                 continue;
@@ -856,6 +984,9 @@ proptest! {
             };
             let asked = questions.iter().find(|one| one.thing == thing);
             prop_assert!(!waits || asked.is_some_and(|one| is_secret(&one)));
+            if let Some((_, came)) = &mut way {
+                *came += 1;
+            }
             let has_its_turn = asked.is_some_and(|one| !one.loses_nothing() || few && is_secret(&one));
             window.takes(Side::Remote);
             let open_now = open(&window);

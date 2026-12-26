@@ -772,6 +772,14 @@ differences:
     still_open:
       en: "%{count} entries are still open"
       de: "%{count} Einträge sind noch offen"
+    # With folders or settings of the vault among them.
+    with_folders:
+      title:
+        en: "%{count} differences"
+        de: "%{count} Unterschiede"
+      still_open:
+        en: "%{count} differences are still open"
+        de: "%{count} Unterschiede sind noch offen"
     only_look_at:
       one:
         en: You only have to look at one of them.

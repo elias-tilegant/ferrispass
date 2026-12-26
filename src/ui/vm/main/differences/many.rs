@@ -135,20 +135,23 @@ impl<'a> Left<'a> {
     /// The page the place begins with, while there is a lot that one answer can
     /// be about.
     pub(super) fn overview(&self, all: Differences<'_>) -> Option<Overview> {
-        let others = self.others.iter().copied();
-        let entries = others.filter(|one| is_entry(one));
-        let entries: Vec<&Question> = entries.chain(self.meant.iter().copied()).collect();
-        if entries.len() < MANY || self.meant.is_empty() {
+        let open = [&self.others[..], &self.meant].concat();
+        let entries = open.iter().filter(|one| is_entry(one)).count();
+        if entries < MANY || self.meant.is_empty() {
             return None;
         }
-        let count = fmt::count(entries.len());
-        let title = if all.open() == all.questions().len() {
-            tr!("differences.many.title", count = count)
-        } else {
-            tr!("differences.many.still_open", count = count)
+        let count = fmt::count(open.len());
+        // A folder or a setting is no entry, and the list counts them as well.
+        let are_entries = entries == open.len();
+        let title = match (are_entries, all.open() == all.questions().len()) {
+            (true, true) => tr!("differences.many.title", count = count),
+            (true, false) => tr!("differences.many.still_open", count = count),
+            (false, true) => tr!("differences.many.with_folders.title", count = count),
+            (false, false) => tr!("differences.many.with_folders.still_open", count = count),
         };
         let first = self.secrets_come_first;
-        let says = match entries.len() - self.meant.len() {
+        // No answer for all is about the others, so each is looked at.
+        let says = match self.others.len() {
             look if first && look <= LOOKED_AT => tp!("differences.many.only_look_at", look),
             look if first => tr!("differences.many.look_at", count = fmt::count(look)),
             0 => tr!("differences.many.all_at_once"),
@@ -183,7 +186,7 @@ impl<'a> Left<'a> {
                 },
             ),
             one_by_one: answered_one_by_one(&apart),
-            why_so_many: why_so_many(&entries, all.other()),
+            why_so_many: why_so_many(&open, all.other()),
         })
     }
 
@@ -213,10 +216,10 @@ pub(super) fn at_once(is_rest: bool) -> SharedString {
 /// Why so many of them are a question, if that has one reason. That somebody
 /// has changed them on both sides explains nothing, and each says it on its own
 /// page.
-fn why_so_many(entries: &[&Question], other: Other) -> Option<SharedString> {
+fn why_so_many(open: &[&Question], other: Other) -> Option<SharedString> {
     let reason = |one: &Question| Some(one.content.as_ref()?.reason);
-    let first = reason(entries.first()?)?;
-    if entries.iter().any(|one| reason(one) != Some(first)) {
+    let first = reason(open.first()?)?;
+    if open.iter().any(|one| reason(one) != Some(first)) {
         return None;
     }
     let on_first = |which: Which| match side_of(which) {

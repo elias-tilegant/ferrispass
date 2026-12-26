@@ -156,7 +156,7 @@ After an old backup was brought back, or with a clock that is far off, hundreds 
 
 - **A few secrets come first.** With up to 20 of them the verb leads to the first one, and "All at once…" is not offered until each has an answer. From one of them it goes on to the next one, and back to those somebody has left out. After them comes what no single answer can be about, and last the one answer for the rest. A detail that somebody has picked in the list goes on to the next open one. From then on the verb over the list says "The rest at once…", since that page leaves the answers to the secrets as they are.
 - **With more than 20, or with none,** one answer for all is there from the start. The verb leads to its page, which says how many passwords it is about. Nobody looks at three hundred of them one by one, and whichever side somebody takes, the other one stays among the earlier versions.
-- **What no single answer can be about,** a deleted entry for instance, is called by its name. It counts for what somebody has to look at.
+- **What no single answer can be about,** a deleted entry for instance, is called by its name. It counts for what somebody has to look at, and so do folders and settings of the vault. With one of them among the open ones the title speaks of differences and not of entries.
 - **"Why so many"** stands there only if one reason is true for all: times in the future, no times, or the same time on both sides.
 - **Where an entry leads here,** its question comes up and not this page. Once somebody has picked a row, the page is there again with the next visit. It is not there if no two entries are left for one answer.
 
