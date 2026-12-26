@@ -86,6 +86,9 @@ impl AppState {
                 let installed = merged.filter(|_| keep_if_unsaved).is_some_and(|merged| {
                     self.install_unsaved_merge(&target, vault, base_generation, merged, cx)
                 });
+                if installed {
+                    self.the_merge_is_in_the_vault(vault);
+                }
                 let message = error.to_string();
                 let trouble = error.trouble();
                 self.save_failed(&target, vault, trouble, sync_after, message.clone(), cx);
@@ -109,6 +112,9 @@ impl AppState {
             .then(|| self.document_generation_for_session(&target, vault))
             .flatten();
         self.note_in_file(&target, vault, generation);
+        if installed {
+            self.the_merge_is_in_the_vault(vault);
+        }
         if let Some(error) = receipt.durability_error() {
             let message = format!("Merge was written, but directory sync failed: {error}");
             self.save_unconfirmed(&target, vault, generation, sync_after, message.clone(), cx);

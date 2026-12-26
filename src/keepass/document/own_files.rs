@@ -129,10 +129,12 @@ impl VaultDocument {
 
     /// Before anything asks for the copy in the cloud. If something else is
     /// still asking, nobody knows which of the two finds it, and the time of
-    /// the first one counts.
+    /// the first one counts. If that one is not known any more, no other time
+    /// takes its place.
     pub(crate) fn looks_at_the_copy(&mut self, is_alone: bool) {
-        let began = self.look.began.filter(|_| !is_alone);
-        self.look.began = began.or_else(|| Some(clock::now()));
+        if is_alone {
+            self.look.began = Some(clock::now());
+        }
     }
 
     /// The copy at `there` has come.
@@ -274,6 +276,15 @@ mod tests {
         vault.save_payload().save_to(&path).expect("it is saved");
         let at = vault.time_of_copy("10", &name(&path));
         assert_eq!(at, Some(clock::now()));
+        // Another one has come back meanwhile, and a third begins. What comes
+        // now can still be from the first.
+        vault.looks_at_the_copy(true);
+        vault.looks_at_the_copy(false);
+        vault.has_the_copy("11");
+        clock.goes_on(300);
+        vault.looks_at_the_copy(false);
+        vault.has_the_copy("12");
+        assert_eq!(vault.time_of_copy("12", &name(&path)), None);
     }
 
     /// The clock was wrong when both were the same, or it is wrong now, by an

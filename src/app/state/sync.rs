@@ -238,6 +238,9 @@ impl AppState {
         }
         let at = chrono::Local::now();
         self.nobody_asks(session.vault, true, cx);
+        // Also if the cloud has got back the very copy from before: then the
+        // settings do not say that this was another exchange.
+        self.note_what_is_open(target, session);
         self.apply_sync_status(target, SyncStatus::Synced { at, auto_merged }, cx);
         // Only the vault in front has one.
         if self.is_active_vault(target) && self.overlay == Overlay::Conflict {
@@ -708,7 +711,7 @@ impl AppState {
                             return;
                         }
                     };
-                    self.nobody_asks(session.vault, true, cx);
+                    self.a_merge_settles_it(session.vault, true, cx);
                     self.commit_merged_for(
                         target,
                         session,
@@ -1133,6 +1136,9 @@ impl AppState {
                         }
                         MergeSaved::InTheFile { receipt, installed } => {
                             if installed {
+                                // Not only once the cloud has it, which can
+                                // take until FerrisPass runs again.
+                                state.note_what_is_open(&callback_path, session);
                                 state.append_sync_history_for(&callback_path, history_entries);
                             }
                             (installed, Some(receipt))
@@ -1233,6 +1239,7 @@ impl AppState {
                     return None;
                 }
                 let inputs = state.snapshot_sync_inputs(&callback_path)?;
+                state.looks_at_the_copy(&callback_path, session.vault);
                 state
                     .syncs_in_flight
                     .insert(callback_path.clone(), QueuedSync::new(session));

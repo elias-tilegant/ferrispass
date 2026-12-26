@@ -87,6 +87,8 @@ While a question about the cloud is open, saves go on, and each one compares aga
 
 If another copy takes the place of the one in question and cannot be opened or merged, the questions go, and the save or the sync says why. The same happens if the merge fails after the last answer. The next try compares again.
 
+If a merge settles everything that was asked, the page ends at once, and the merge is on its way into the file. It is given up if somebody edits the vault meanwhile or if it cannot be saved. So what was asked and answered stays known until the vault has that merge, and the next comparison goes on from there. Without that, an answer that waited would be lost if a third Mac decides otherwise just then.
+
 No type prints a value or its length. Texts out of the vault are wiped when they are dropped, and hidden ones say that they are.
 
 ## The list in the window

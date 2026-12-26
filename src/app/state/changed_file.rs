@@ -230,7 +230,7 @@ impl AppState {
             );
             match merged {
                 Ok(merged) => {
-                    self.nobody_asks(merge.vault, false, cx);
+                    self.a_merge_settles_it(merge.vault, false, cx);
                     self.write_over_the_file(merge, &file, merged, base_generation, cx);
                 }
                 Err(error) => self.merge_is_blocked(merge, &error, cx),

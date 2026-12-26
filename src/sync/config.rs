@@ -411,19 +411,42 @@ pub fn save_unlocked(config: &SyncConfig) -> Result<(), ConfigError> {
 }
 
 /// What is known since the last exchange stays as well, if it is the same one.
+/// What is open by now only [`note_what_is_open`] changes.
 fn with_what_is_there(config: &SyncConfig, there: SyncConfig) -> SyncConfig {
     let mut config = config.clone();
     if !same_relationship(&there, &config) {
         return config;
     }
-    let is_the_same_exchange = there.last_etag == config.last_etag
-        && there.uploaded_local_revision == config.uploaded_local_revision;
-    if is_the_same_exchange && config.last_exchange.is_unknown() {
-        config.last_exchange = there.last_exchange;
+    if is_the_same_exchange(&there, &config) {
+        config.last_exchange.at = config.last_exchange.at.or(there.last_exchange.at);
+        config.last_exchange.in_question = there.last_exchange.in_question;
     }
     config.account_id = config.account_id.or(there.account_id);
     config.tenant = config.tenant.or(there.tenant);
     config
+}
+
+fn is_the_same_exchange(one: &SyncConfig, other: &SyncConfig) -> bool {
+    same_relationship(one, other)
+        && one.last_etag == other.last_etag
+        && one.uploaded_local_revision == other.uploaded_local_revision
+}
+
+/// Writes down what is open in `config`, and nothing else of it: the command
+/// line can have synced since these were read. Then its settings are newer, and
+/// what is open here is about an exchange before that.
+pub fn note_what_is_open(config: &SyncConfig) -> Result<(), ConfigError> {
+    let note = || {
+        let there = load_unlocked(&config.local_path)?;
+        let there = there.filter(|there| is_the_same_exchange(there, config));
+        let open = &config.last_exchange.in_question;
+        let Some(mut there) = there.filter(|it| it.last_exchange.in_question != *open) else {
+            return Ok(());
+        };
+        there.last_exchange.in_question.clone_from(open);
+        write_unlocked(&there)
+    };
+    super::lock::held(super::lock::INTERACTIVE, note).unwrap_or_else(|reason| Err(reason.into()))
 }
 
 /// The same for exactly these settings, whatever is there.
@@ -1008,9 +1031,25 @@ mod tests {
     }
 
     /// Whoever saves an older copy of the settings neither takes away what is
-    /// known by now nor brings back what was known of an exchange before.
+    /// known by now nor brings back what was known of an exchange before. What
+    /// is open also stays if that copy has its own time or nobody knows any.
     #[test]
     fn what_is_known_stays_with_its_exchange() {
+        let with = |at, open: &[&str]| SyncConfig {
+            last_exchange: LastExchange {
+                at,
+                in_question: open.iter().map(ToString::to_string).collect(),
+            },
+            ..fixture("/tmp/known.kdbx")
+        };
+        for at in [None, Some(2)] {
+            for (copy, there) in [(vec![], vec!["entry:c:1"]), (vec!["entry:c:1"], vec![])] {
+                let there = with(at, &there);
+                let saved = with_what_is_there(&with(at, &copy), there.clone());
+                assert_eq!(saved, there);
+            }
+        }
+
         let known = |at| LastExchange {
             at: Some(at),
             in_question: Vec::new(),
