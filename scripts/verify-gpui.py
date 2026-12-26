@@ -110,25 +110,29 @@ FEATURES_OFF = {
 THEIRS = re.compile(r"gpui([-_].*)?|zed[-_].*")
 KINDS = ("dependencies", "build-dependencies", "dev-dependencies")
 
+# Compared as they stand. The code of a crate can read most of them with `env!`,
+# as CARGO_PKG_*.
+AS_THEY_STAND = {
+    "authors", "description", "homepage", "license", "links", "metadata", "repository",
+    "rust-version",
+}  # fmt: skip
 # Every table and every key a manifest may have. What decides which code cargo
 # compiles and how is compared with the commit.
 COMPARED = {
     "manifest": {"package", "lib", "features", "target", *KINDS},
-    "package": {
-        "name", "version", "edition", "build", "links", "autolib", "metadata", "rust-version",
-    },  # fmt: skip
+    "package": {"name", "version", "edition", "build", "autolib", "resolver", *AS_THEY_STAND},
     "lib": {"name", "path", "crate-type", "proc-macro"},
     "target": {*KINDS},
     "dependency": {"version", "features", "optional", "default-features", "package"},
 }
 # The rest decides nothing about a crate somebody else depends on: cargo builds
-# only its library, and lets no lint stop that. Anything that is in neither list
-# is a fault until somebody has looked at what it does.
+# only its library, and lets no lint stop that. `readme` is a path that cargo
+# rewrites, and the file is compared. Anything that is in neither list is a fault
+# until somebody has looked at what it does.
 DECIDES_NOTHING = {
     "manifest": {"bin", "example", "test", "bench", "lints"},
     "package": {
-        "authors", "categories", "description", "documentation", "homepage", "keywords", "license",
-        "readme", "repository", "exclude", "publish", "resolver",
+        "categories", "documentation", "keywords", "readme", "exclude", "publish",
         "autobins", "autoexamples", "autotests", "autobenches",
     },  # fmt: skip
     "lib": {"doctest", "test"},
@@ -358,9 +362,10 @@ def what_it_says(manifest, workspace, has_build_script):
         "kind": library.get("crate-type", ["lib"]),
         "macro": library.get("proc-macro", False),
         "edition": package.get("edition", "2015"),
-        "links": package.get("links"),
-        "metadata": package.get("metadata"),
-        "Rust": package.get("rust-version"),
+        # cargo publishes the one of the workspace. It counts for SHIPS_A_LOCK,
+        # which runs cargo on its own manifest.
+        "resolver": package.get("resolver", workspace.get("resolver")),
+        **{key: package.get(key) for key in AS_THEY_STAND},
     }
 
 

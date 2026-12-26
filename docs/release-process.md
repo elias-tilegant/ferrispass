@@ -82,8 +82,8 @@ the commit of its release:
   GitHub is still that commit;
 - every file in it is the file of that commit and is there once. git's own ids are compared, so only a few files are fetched;
 - it is built with what the manifest in the commit says, under the name and version of the lock. cargo writes a manifest of its own
-  into each archive, so that one is compared on its own, key by key: `COMPARED` has those that decide what is built, and
-  `DECIDES_NOTHING` the rest. A key in neither list fails the run until somebody has looked up what it does;
+  into each archive, so that one is compared on its own, key by key: `COMPARED` has those that decide what is built or that the
+  code can read, and `DECIDES_NOTHING` the rest. A key in neither list fails the run until somebody has looked up what it does;
 - nothing is built that nobody turned on: `inspector`, `hot-reload`, speech, the web view and the other crates in
   `NEVER_BUILT` and `FEATURES_OFF`, and our manifest does not name `gpui-kit`;
 - the lock that `gpui_platform_apple` ships has a checksum for each crate, see below. It is the one of our lock where both name
