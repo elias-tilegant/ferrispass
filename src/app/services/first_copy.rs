@@ -208,7 +208,7 @@ impl CopyService {
                 let token = token.clone();
                 self.state.update(cx, |state, cx| {
                     let make = move |vault: &Path, bytes: &_| {
-                        let token = service::good_for_a_copy(token)?;
+                        let token = service::good_for_a_copy(token, None)?;
                         let settings = service::copy_to_onedrive(vault, &name, bytes, &token)?;
                         Ok(Made {
                             settings,

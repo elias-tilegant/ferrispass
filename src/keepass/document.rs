@@ -144,6 +144,9 @@ pub struct VaultDocument {
     /// Keys this vault had before, the newest last, for as long as its cloud
     /// copy may still have one of them.
     former_keys: Vec<(KeyNumber, DatabaseKey)>,
+    /// The key that opened the file in the cloud when the vault was tied to it,
+    /// if it was none of the vault's own.
+    key_there: Option<DatabaseKey>,
     /// Which key this one is since the unlock.
     key_number: KeyNumber,
     /// The newest key the cloud copy is known to have had.
@@ -323,6 +326,7 @@ impl VaultDocument {
             keyfile_path,
             database_key,
             former_keys: Vec::new(),
+            key_there: None,
             key_number: KeyNumber::default(),
             cloud_key: KeyNumber::default(),
             copy_has_its_own_key: false,
@@ -360,6 +364,7 @@ impl VaultDocument {
             keyfile_path,
             database_key,
             former_keys: Vec::new(),
+            key_there: None,
             key_number: KeyNumber::default(),
             cloud_key: KeyNumber::default(),
             copy_has_its_own_key: false,

@@ -1,0 +1,53 @@
+//! A vault on this Mac is tied to a file that is in the cloud already.
+//!
+//! Neither file is written for it, and the settings say so: they know no version
+//! of the file there, and nothing that this vault has sent. So the first sync
+//! compares both, however often FerrisPass ends before that, and nothing goes over
+//! the file there unseen.
+
+use super::*;
+use crate::sync::lock;
+
+/// `found` are the settings that [`prepare_icloud_connect`] or
+/// [`prepare_connect_picked`] has returned for the vault, with the version of the
+/// file that somebody has looked at. If it is another one by now, nothing happens:
+/// that one can have another password, or be another vault.
+///
+/// This reads the file or asks Microsoft, so it holds the lock only at the end.
+pub fn tie_to_a_file_there(
+    found: &SyncConfig,
+    token: &AccessToken,
+) -> Result<SyncConfig, NotCopied> {
+    let vault = &found.local_path;
+    let has_none = |now: Option<SyncConfig>| match now {
+        Some(_) => Err(already_configured(vault)),
+        None => Ok(()),
+    };
+    has_none(config::load(vault).map_err(ServiceError::from)?)?;
+    if let RefreshCheck::RemoteAhead { .. } = refresh_check(found, token)? {
+        return Err(NotCopied::IsAnotherNow);
+    }
+    let tied = SyncConfig {
+        last_etag: String::new(),
+        uploaded_local_revision: Some(String::new()),
+        ..found.clone()
+    };
+    let written = lock::held(lock::INTERACTIVE, || {
+        // Another FerrisPass can have connected it meanwhile.
+        let now = config::load_unlocked(vault).map_err(PublishFailure::rolled_back)?;
+        has_none(now).map_err(PublishFailure::rolled_back)?;
+        write_binding(&tied, None, &token.refresh_token)
+    })
+    .unwrap_or_else(|reason| Err(PublishFailure::rolled_back(ConfigError::from(reason))));
+    match written {
+        Ok(()) => Ok(tied),
+        Err(failure) if failure.keep_vault => Err(NotCopied::WithoutSignIn {
+            why: failure.error,
+            made: Box::new(tied),
+        }),
+        Err(failure) => Err(failure.error.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests;

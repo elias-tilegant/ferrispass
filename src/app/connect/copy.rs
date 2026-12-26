@@ -489,7 +489,9 @@ fn page_for(why: &NotCopied) -> Page {
         NotCopied::NotMade(NotMade::NoRoom) => Page::NoRoom,
         NotCopied::NotMade(NotMade::FolderIsTaken) => Page::FolderTaken,
         NotCopied::NotMade(NotMade::Nothing(error)) => stopped(error.into()),
-        NotCopied::NotMade(NotMade::NameNotAllowed | NotMade::NoContent) => Page::Failed,
+        NotCopied::NotMade(NotMade::NameNotAllowed | NotMade::NoContent)
+        // Nobody has looked at a file that is still to be made.
+        | NotCopied::IsAnotherNow => Page::Failed,
         // The sign-in has run out since then.
         NotCopied::Before(ServiceError::Auth(AuthError::InvalidGrant(_))) => Page::SignIn,
         NotCopied::Before(error) => match why_not_there(error) {

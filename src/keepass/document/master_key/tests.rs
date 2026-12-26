@@ -203,6 +203,34 @@ fn a_cloud_copy_opens_with_a_former_key_until_it_has_the_new_one() {
 
 /// The number comes with the bytes, from whoever wrote them: the vault itself
 /// hears of its new key later.
+/// Somebody has typed the password of the file there. It is no key of this vault,
+/// and nobody needs it once the file has that one.
+#[test]
+fn the_key_of_the_file_there_goes_once_that_has_the_one_of_the_vault() {
+    let here = bench(NEW, false);
+    let there = fs::read(&bench(OLD, false).path).expect("the file there");
+    let opens_with = |document: &VaultDocument| {
+        let opened = open_with_one_of(&there, document.keys_of_the_cloud_copy());
+        opened.ok().map(|(_, at)| at)
+    };
+    let ends: [fn(&mut VaultDocument); 2] = [
+        |document| document.the_cloud_has(document.key_number()),
+        VaultDocument::forget_former_keys,
+    ];
+    for end in ends {
+        let mut document = here.open(NEW).expect("it opens");
+        assert_eq!(opens_with(&document), None);
+        assert!(!document.the_cloud_may_have_an_old_key());
+        document.the_file_there_has(document.key_with(OLD));
+        assert_eq!(opens_with(&document), Some(1), "after its own");
+        assert!(document.the_cloud_may_have_an_old_key());
+        assert!(document.is_opened_by(NEW) && !document.is_opened_by(OLD));
+        end(&mut document);
+        assert_eq!(opens_with(&document), None);
+        assert!(!document.the_cloud_may_have_an_old_key());
+    }
+}
+
 #[test]
 fn the_bytes_of_the_file_say_which_key_opens_them() {
     let bench = bench(OLD, false);
