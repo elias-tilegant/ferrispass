@@ -33,7 +33,8 @@ pub(super) enum Access {
     },
     /// The look at the file has said that it is shared.
     SeenShared,
-    Known,
+    /// The answer. `marked` are the entries it was about.
+    Known { marked: BTreeSet<String> },
 }
 
 impl AppState {
@@ -45,7 +46,7 @@ impl AppState {
 
     /// Whether Microsoft has answered that since the vault was unlocked.
     pub(super) fn knows_who_gets_to_it(&self, target: &Path) -> bool {
-        matches!(self.access(target), Some(Access::Known))
+        matches!(self.access(target), Some(Access::Known { .. }))
     }
 
     /// Asks if nobody has yet, or if a mark has come in since. Nothing waits for the
@@ -56,7 +57,8 @@ impl AppState {
         };
         match self.access(target) {
             None => {}
-            Some(Access::Known) if self.has_a_mark_in_doubt(target, session.vault) => {}
+            Some(Access::Known { marked })
+                if self.has_a_mark_in_doubt(target, session.vault, marked) => {}
             Some(_) => return,
         }
         let bound = self.snapshot_sync_inputs_for_session(target, session.vault);
@@ -66,7 +68,7 @@ impl AppState {
         if config.provider != SyncProvider::SharePoint {
             return;
         }
-        let marked = self.marked_entries(OpenVaultId(session.vault));
+        let marked = self.marked_entries(target, session.vault);
         let answer = cx.background_spawn(async move {
             crate::sync::graph::who_else::is_only_mine(&config.drive_id, &config.item_id, &token)
         });
@@ -74,18 +76,18 @@ impl AppState {
         let answer = cx.spawn(async move |this, cx| {
             let answer = answer.await;
             let _ = this.update(cx, |state, cx| {
-                // To the end of this, because it is what runs here.
+                // `_answer` stays to the end of this, because it is what runs here.
                 let asked = state.who_gets_to_it.remove(&path);
-                let Some((_, Access::Asked { marked, .. })) = &asked else {
+                let Some((_, Access::Asked { marked, _answer })) = asked else {
                     return;
                 };
-                let Ok(only_mine) = answer else {
-                    return;
-                };
-                if only_mine {
-                    state.keep_own_marks(&path, session.vault, marked);
+                match answer.map_err(ServiceError::Graph) {
+                    Ok(only_mine) => {
+                        let known = Access::Known { marked };
+                        state.note_who_gets_to_it(&path, session, known, only_mine, cx);
+                    }
+                    Err(error) => state.waits_if_asked_to(&path, session, &error),
                 }
-                state.note_who_gets_to_it(&path, session, Access::Known, only_mine, cx);
             });
         });
         let asked = Access::Asked {
@@ -114,12 +116,15 @@ impl AppState {
         }
     }
 
-    /// The copy in the cloud is about to be compared with the vault. A mark that is
-    /// gone by now is not the owner's any more: if it comes back, somebody else can
-    /// have set it.
+    /// A merge is about to come into the vault, or has. A mark that is gone by now is
+    /// not the owner's any more: if it comes back, somebody else can have set it.
     pub(super) fn forget_lost_marks(&mut self, target: &Path, vault: VaultSessionId) {
-        let marked = self.marked_entries(OpenVaultId(vault)).unwrap_or_default();
-        if let Some((_, Access::Asked { marked: then, .. })) = self.who_gets_to_it.get_mut(target) {
+        let Some(marked) = self.marked_entries(target, vault) else {
+            return;
+        };
+        if let Some((_, access)) = self.who_gets_to_it.get_mut(target)
+            && let Access::Asked { marked: then, .. } | Access::Known { marked: then } = access
+        {
             then.retain(|entry| marked.contains(entry));
         }
         self.keep_only_marks_that_are_there(target, vault);
@@ -136,6 +141,12 @@ impl AppState {
         if !self.sync_session_is_current(target, session) {
             return;
         }
+        let shown = self.health_stamp();
+        if let Access::Known { marked } = &access
+            && only_mine
+        {
+            self.keep_own_marks(target, session.vault, marked);
+        }
         self.who_gets_to_it
             .insert(target.to_path_buf(), (session, access));
         let mut changed = None;
@@ -148,9 +159,11 @@ impl AppState {
         if !only_mine {
             self.take_over_marks(target, session.vault);
         }
-        if let Some(config) = changed {
+        if let Some(config) = &changed {
             // Best effort: it is asked again after the next unlock.
-            let _ = crate::sync::config::save(&config);
+            let _ = crate::sync::config::save(config);
+        }
+        if changed.is_some() || self.health_stamp() != shown {
             cx.notify();
         }
     }

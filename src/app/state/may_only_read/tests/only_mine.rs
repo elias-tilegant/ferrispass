@@ -124,9 +124,10 @@ fn without_an_answer_nothing_is_decided_for_others(cx: &mut TestAppContext) {
     let (mac, onedrive) = (&all.reader, &all.onedrive);
     let is_private = onedrive.list.borrow().clone();
     for was_private in [false, true] {
-        for (case, status) in [0, 403, 429, 503].into_iter().enumerate() {
+        for (case, status) in [0, 429, 503, 403].into_iter().enumerate() {
             onedrive.list.replace((status, String::new()));
-            mac.interval(cx);
+            // Also if Microsoft wanted us to wait the last time.
+            mac.sync_now(cx);
             assert_eq!(onedrive.asked_who(), ALL_OF_IT, "{case}");
             assert!(mac.is_up_to_date(cx), "{case}");
             assert_eq!(mac.is_shared(cx), !was_private, "{case}");
@@ -268,16 +269,18 @@ fn what_was_hidden_in_a_private_vault_is_shown_in_a_shared_one(cx: &mut TestAppC
 /// Marks an entry in the file there, or takes the mark away. As every program does
 /// it: what was there before is an earlier version.
 fn mark(all: &All, title: &str, is_marked: bool) {
-    all.others(|db| {
-        let entry = entry_called(db, title);
-        let mut entry = db.entry_mut(entry).unwrap();
-        let mut before = (*entry).clone();
-        before.history = None;
-        let at = before.times.last_modification.unwrap();
-        entry.history.get_or_insert_default().add_entry(before);
-        entry.quality_check = Some(!is_marked);
-        entry.times.last_modification = Some(at + TimeDelta::seconds(1));
-    });
+    all.others(|db| change_mark(db, title, is_marked));
+}
+
+fn change_mark(db: &mut Database, title: &str, is_marked: bool) {
+    let entry = entry_called(db, title);
+    let mut entry = db.entry_mut(entry).unwrap();
+    let mut before = (*entry).clone();
+    before.history = None;
+    let at = before.times.last_modification.unwrap();
+    entry.history.get_or_insert_default().add_entry(before);
+    entry.quality_check = Some(!is_marked);
+    entry.times.last_modification = Some(at + TimeDelta::seconds(1));
 }
 
 /// The marks of somebody else can come in before Microsoft says that there is
@@ -417,6 +420,158 @@ fn a_mark_that_was_taken_away_is_nobodys(cx: &mut TestAppContext) {
         assert_eq!(mac.hidden(cx), NOBODY, "{comes_back}");
         end(mac);
     }
+}
+
+/// A mark of the owner is gone, and another program puts one into the file here. That
+/// can be from somebody else, whichever way the first one went.
+#[gpui::test]
+fn a_mark_that_comes_back_through_the_file_is_nobodys(cx: &mut TestAppContext) {
+    at_home!("a_mark_that_comes_back_through_the_file_is_nobodys");
+    for case in ["there", "there, before a lock", "with an earlier version"] {
+        let all = All::private(cx);
+        let (mac, onedrive) = (&all.reader, &all.onedrive);
+        mac.interval(cx);
+        mac.hide("Entry 00", true, cx);
+        if case == "with an earlier version" {
+            mac.act(cx, |state, cx| {
+                let database = state.document_for_test().database();
+                let entry = entry_called(database, "Entry 00").to_string();
+                let vault = state.open_vault().expect("open");
+                let seen = vault.versions(&entry, 1).expect("it has one").seen;
+                let came = state.bring_back_version(&entry, 0, seen, false, cx);
+                assert_eq!(came.unwrap(), crate::keepass::BroughtBack::Done);
+            });
+        } else {
+            mark(&all, "Entry 00", false);
+            mac.interval(cx);
+        }
+        assert_eq!(mac.database(cx, marked), NOBODY, "{case}");
+        // Nothing is compared with the cloud from here on.
+        onedrive.go_offline(true);
+        let is_locked = case == "there, before a lock";
+        if is_locked {
+            mac.lock(cx);
+        }
+        let mut db = Database::parse(&fs::read(&mac.vault).unwrap(), key()).unwrap();
+        change_mark(&mut db, "Entry 00", true);
+        fs::write(&mac.vault, bytes_of(&db)).unwrap();
+        if is_locked {
+            mac.unlock(cx);
+        } else {
+            mac.edit("Entry 01", "mine", cx);
+        }
+        assert_eq!(mac.database(cx, marked), ["Entry 00"], "{case}");
+        assert_eq!(mac.hidden(cx), NOBODY, "{case}");
+        onedrive.list.replace(list(&[READER, OTHER]));
+        onedrive.go_offline(false);
+        if is_locked {
+            mac.act(cx, AppState::retry_sync_restore);
+        }
+        mac.interval(cx);
+        assert!(mac.is_shared(cx), "{case}");
+        assert_eq!(mac.hidden(cx), NOBODY, "{case}");
+        end(mac);
+    }
+}
+
+/// Nobody can keep whose marks they are. That is no reason to ask at every interval.
+#[gpui::test]
+fn notes_nobody_can_read_are_no_question(cx: &mut TestAppContext) {
+    at_home!("notes_nobody_can_read_are_no_question");
+    for has_a_mark in [false, true] {
+        let all = All::private(cx);
+        let (mac, onedrive) = (&all.reader, &all.onedrive);
+        mac.lock(cx);
+        let name = config::config_path_for(&mac.vault).unwrap();
+        let folder = config::app_support_dir().unwrap().join("security");
+        // A folder in the place of the file.
+        fs::create_dir_all(folder.join(name.file_name().unwrap())).unwrap();
+        if has_a_mark {
+            mark(&all, "Entry 00", true);
+        }
+        mac.unlock(cx);
+        mac.interval(cx);
+        onedrive.asked_who();
+        for _ in 0..2 {
+            mac.interval(cx);
+            mac.edit("Entry 01", "mine", cx);
+            assert_eq!(onedrive.asked_who(), NOBODY, "{has_a_mark}");
+        }
+        assert!(!mac.is_shared(cx));
+        // One that has come since is asked about, once.
+        mark(&all, "Entry 01", true);
+        mac.interval(cx);
+        assert_eq!(onedrive.asked_who(), ALL_OF_IT, "{has_a_mark}");
+        mac.interval(cx);
+        assert_eq!(onedrive.asked_who(), NOBODY, "{has_a_mark}");
+        assert_eq!(mac.hidden(cx), NOBODY, "if in doubt it is shown");
+        end(mac);
+    }
+}
+
+/// The question can be what Microsoft wants us to wait with.
+#[gpui::test]
+fn a_question_that_was_put_off_waits(cx: &mut TestAppContext) {
+    at_home!("a_question_that_was_put_off_waits");
+    let all = All::private(cx);
+    let (mac, onedrive) = (&all.reader, &all.onedrive);
+    let answer = onedrive.list.replace((429, String::new()));
+    mac.interval(cx);
+    assert_eq!(onedrive.asked_who(), ALL_OF_IT);
+    onedrive.done();
+    for _ in 0..2 {
+        mac.interval(cx);
+        assert_eq!((onedrive.done(), onedrive.asked_who()), (vec![], vec![]));
+        assert!(mac.is_up_to_date(cx));
+    }
+    onedrive.list.replace(answer);
+    mac.sync_now(cx);
+    assert!(!mac.is_shared(cx), "somebody wants to know it now");
+}
+
+/// The page "Security" is open, and the vault was private before.
+#[gpui::test]
+fn the_page_hears_of_the_answer(cx: &mut TestAppContext) {
+    at_home!("the_page_hears_of_the_answer");
+    let all = All::private(cx);
+    let (mac, onedrive) = (&all.reader, &all.onedrive);
+    mac.interval(cx);
+    let answer = onedrive.list.replace((0, String::new()));
+    mark(&all, "Entry 00", true);
+    mac.interval(cx);
+    assert_eq!(mac.hidden(cx), NOBODY);
+    onedrive.list.replace(answer);
+    let heard = Rc::new(Cell::new(0));
+    let hears = heard.clone();
+    let page = cx.update(|cx| {
+        cx.observe(&mac.state, move |_, _| {
+            hears.set(hears.get() + 1);
+        })
+    });
+    mac.act(cx, |state, cx| state.ask_who_gets_to_it(&mac.vault, cx));
+    assert_eq!(mac.hidden(cx), ["Entry 00"]);
+    assert_eq!(heard.get(), 1);
+    drop(page);
+}
+
+/// The vault is disconnected while the question is on its way.
+#[gpui::test]
+fn an_answer_for_a_connection_that_is_gone_keeps_nothing(cx: &mut TestAppContext) {
+    at_home!("an_answer_for_a_connection_that_is_gone_keeps_nothing");
+    let all = All::private(cx);
+    let (mac, onedrive) = (&all.reader, &all.onedrive);
+    let answer = onedrive.list.replace((0, String::new()));
+    mark(&all, "Entry 00", true);
+    mac.interval(cx);
+    onedrive.list.replace(answer);
+    onedrive.asked_who();
+    mac.act(cx, |state, cx| {
+        state.ask_who_gets_to_it(&mac.vault, cx);
+        state.unbind(&mac.vault);
+    });
+    assert_eq!(onedrive.asked_who(), ALL_OF_IT, "it was on its way");
+    let kept = crate::app::health::notes::load(&mac.vault).expect("notes");
+    assert!(kept.own_marks.is_empty());
 }
 
 /// Microsoft was asked before the mark came in, and answers after it.
