@@ -88,7 +88,7 @@ The plus beside "Folders" and ⇧⌘N make a folder at the top of the vault. One
 
 The head over the folders says "Folders". A folder at the top that holds only other folders, such as "Customers", takes its place with its own name. It is a head without a row then, so its commands are in the menu of the head.
 
-Deleting a folder moves it to the trash with everything in it, and ⌘Z or "Undo" brings it back to where it was. In the trash it is one row, not a list of its entries, with a page that says what is in it and offers to restore it or to delete it for good. Where the trash is switched off, the page asks first and says how many entries would go.
+Deleting a folder moves it to the trash with everything in it, and ⌘Z or "Undo" brings it back to where it was. In the trash it is one row, not a list of its entries, with a page that says what is in it and offers to restore it or to delete it for good. What is restored leaves the list, so the head of the list says where it is now: "Back in Private: Bank". A long name is cut to 36 characters there, and VoiceOver reads out all of it. Where the trash is switched off, the page asks first and says how many entries would go.
 
 `VaultDocument::create_group` and `AppState::add_folder` are the one way to make a folder. They refuse a parent in the trash, for the command line too.
 
@@ -100,13 +100,15 @@ A right click on an entry selects it, so the page shows what the menu is about. 
 
 ### Taking an entry to a folder
 
-An entry can be dragged to a folder, to the open vault, which means no folder, and to the trash. Production systems as well, since nothing is signed in to. A place takes the color of a target only if the entry can go there, so its own folder stays as it is. A folded folder unfolds after a moment under the pointer and folds again, and the sidebar scrolls near its edges. ⌘Z takes the move back. The list marks one entry, so one is dragged. When the entry on the page leaves the list by that, the page goes on with the next one, as after the trash. An entry that a sync moves stays on the page: somebody is reading it.
+An entry can be dragged to a folder, to the open vault, which means no folder, and to the trash. Production systems as well, since nothing is signed in to. A place takes the color of a target only if the entry can go there, so its own folder stays as it is. A folded folder unfolds after a moment under the pointer and folds again, and the sidebar scrolls near its edges. The head of the list says where the entry is now, "Now in Work: Mailbox" or "Now in no folder: Wiki", and ⌘Z takes the move back. The list marks one entry, so one is dragged. When the entry on the page leaves the list by that, the page goes on with the next one, as after the trash. An entry that a sync moves stays on the page: somebody is reading it.
 
 GPUI begins to drag after two points. A press that slips by up to six is still a click.
 
 ### Another vault
 
 The plus beside "Vaults" offers the three ways there are: a new vault, a file on this Mac and a shared vault, under the name the first start has for it. The first and the last open a window of their own in front of this one, see [start-pages.md](start-pages.md). The file asks for its password here.
+
+Where the sidebar has more than one vault, the name of the shown one stands out and has a check at its end, as in the switcher. A sign that something needs somebody takes the place of the check. The row has no surface: that is for the place in the vault.
 
 ⌘O opens the vault switcher over the window or the lock screen: a field to search in, the vaults of the sidebar with the same names, and the same three ways. The mark begins on another vault, an unlocked one first, so ⌘O and Return go there and the same keys come back. `src/ui/vm/switcher.rs` decides all of it.
 

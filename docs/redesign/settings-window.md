@@ -13,6 +13,7 @@ The settings are a window of their own: 800 by 660 points, the pages on the left
 
 - There is one. ⌘, brings it back to the front on the page it had. A command about the sync opens it on the page of the vault.
 - An option applies at once, in the main window too. ⌘W closes the settings, asks nothing and locks nothing.
+- The vaults stand by name, as in the main window, also under Touch ID, so unlocking one moves none of them.
 - ⌘1 to ⌘9 go to the pages from the top. ⌘L locks, as in the main window.
 - Theme, text size and the density of the list are drawn as they are chosen, in every window that is open.
 - With large text the window is larger in the same proportion, so there is the same room for the words. It is never larger than the room between the menu bar and the Dock. A page that is higher than the window scrolls.

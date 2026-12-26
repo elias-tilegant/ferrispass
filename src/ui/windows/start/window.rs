@@ -27,11 +27,20 @@ use crate::app::services::lock::{self, LockReason};
 use crate::app::start::purpose::{Purpose, Way};
 use crate::app::{AppState, VaultStatus, actions, with_shared_shell, with_shared_state};
 use crate::platform::on_display;
+use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::start::WINDOW;
 use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
 
-const TITLE: &str = "FerrisPass";
+/// What the window is called. While it is the only one it stands for the app,
+/// like the main window. The one for another vault opens beside that, and the
+/// Dock, the menu "Window" and VoiceOver have only the name to tell them apart.
+pub(super) fn title(purpose: Purpose) -> SharedString {
+    match purpose {
+        Purpose::First => "FerrisPass".into(),
+        Purpose::Another(_) => tr!("main.sidebar.add_vault"),
+    }
+}
 
 /// Where the buttons of the window begin, and the middle of the low stage they
 /// are in. macOS draws them 14 pixels high whatever the text size is.
@@ -109,7 +118,7 @@ pub(crate) fn titlebar(title: impl Into<SharedString>, text_size: f32) -> Titleb
     }
 }
 
-fn options(over: Option<Bounds<Pixels>>, cx: &App) -> WindowOptions {
+fn options(title: SharedString, over: Option<Bounds<Pixels>>, cx: &App) -> WindowOptions {
     // Never higher than the room on the display.
     let bounds = match over {
         Some(bounds) => WindowBounds::Windowed(bounds),
@@ -117,7 +126,7 @@ fn options(over: Option<Bounds<Pixels>>, cx: &App) -> WindowOptions {
     };
     WindowOptions {
         window_bounds: Some(bounds),
-        titlebar: Some(titlebar(TITLE, cx.ds().text_size)),
+        titlebar: Some(titlebar(title, cx.ds().text_size)),
         is_resizable: false,
         ..WindowOptions::default()
     }
@@ -131,7 +140,7 @@ pub(super) fn options_for(purpose: Purpose, keyboard: bool, cx: &mut App) -> Win
     WindowOptions {
         focus: at_once && keyboard,
         show: at_once,
-        ..options(over, cx)
+        ..options(title(purpose), over, cx)
     }
 }
 
@@ -141,14 +150,10 @@ pub(crate) fn options_over_the_window_in_front(title: SharedString, cx: &mut App
     let size = points_of_the_window(cx);
     let front = cx.active_window().or_else(|| actions::main_window(cx));
     let bounds = front.and_then(|front| over(front, size, cx));
-    let mut options = options(bounds, cx);
-    if let Some(bar) = &mut options.titlebar {
-        bar.title = Some(title);
-    }
     WindowOptions {
         focus: false,
         show: false,
-        ..options
+        ..options(title, bounds, cx)
     }
 }
 
@@ -160,14 +165,15 @@ fn points_of_the_window(cx: &App) -> Size<Pixels> {
     )
 }
 
-/// Gives the window the size of another text size, which the settings can
-/// change beside it. It stays on its display.
-pub(super) fn fit(window: &mut Window, cx: &mut App) {
-    size_to_the_text(window, cx);
-    // It is found by its title, which the main window has as well. That one
+/// Gives the window called `name` the size of another text size, which the
+/// settings can change beside it. It stays on its display.
+pub(super) fn fit(name: &SharedString, window: &mut Window, cx: &mut App) {
+    // It is found by its name. The main window can have the same one, and
     // stays where somebody has put it.
-    if is_the_only_one(cx) {
-        keep_on_display(TITLE.into(), cx);
+    if *name != title(Purpose::First) || is_the_only_one(cx) {
+        fit_with_title(window, name.clone(), cx);
+    } else {
+        size_to_the_text(window, cx);
     }
 }
 
@@ -185,7 +191,8 @@ fn keep_on_display(title: SharedString, cx: &App) {
 }
 
 fn size_to_the_text(window: &mut Window, cx: &App) {
-    let options = options(None, cx);
+    // The name stays.
+    let options = options(SharedString::default(), None, cx);
     if let Some(bounds) = options.window_bounds {
         window.resize(bounds.get_bounds().size);
     }

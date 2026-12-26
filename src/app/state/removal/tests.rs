@@ -1204,8 +1204,8 @@ fn the_settings_read_what_there_is(cx: &mut TestAppContext) {
         .collect();
     let expected = [
         ("one", true, true),
-        ("two", false, false),
         ("three", false, false),
+        ("two", false, false),
     ];
     assert_eq!(rows, expected);
     cx.update(|cx| touch_id::set_mac_password(true, cx));

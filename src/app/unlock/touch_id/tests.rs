@@ -1052,7 +1052,7 @@ fn the_panel_never_answers_a_cost_question(cx: &mut TestAppContext) {
 }
 
 /// macOS puts the reason into a sentence of its own: "FerrisPass is trying to
-/// unlock your vaults." Nothing is unlocked yet, so from the panel it names
+/// unlock your vault." Nothing is unlocked yet, so from the panel it names
 /// no vault. The lock screen's prompt does, in
 /// `the_lock_screen_unlocks_through_the_shared_flow`.
 #[gpui::test]
@@ -1062,8 +1062,8 @@ fn the_panel_prompt_names_no_vault(cx: &mut TestAppContext) {
     let reason = tr!("quick.locked.touch_id_reason");
     assert_eq!(vault.store.prompts(), [reason.as_ref()]);
     for (language, sentence) in [
-        (Language::English, "unlock your vaults"),
-        (Language::German, "deine Tresore entsperren"),
+        (Language::English, "unlock your vault"),
+        (Language::German, "deinen Tresor entsperren"),
     ] {
         let reason = shown_in::with(language, || tr!("quick.locked.touch_id_reason"));
         assert_eq!(reason.as_ref(), sentence);

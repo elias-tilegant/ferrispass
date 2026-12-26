@@ -97,6 +97,7 @@ fn an_entry_goes_to_the_folder_it_is_dropped_on(cx: &mut TestAppContext) {
     let vault = app.place_row(cx, Zone::Middle, &vault);
     app.drag(cx, &wiki, vault);
     assert_eq!(app.inside(cx, &wiki).as_deref(), Some("the vault"));
+    assert_eq!(app.offers(cx).as_deref(), Some("Now in no folder: Wiki"));
     app.keys(cx, "cmd-z");
     assert_eq!(app.inside(cx, &wiki).as_deref(), Some("Work"));
 }

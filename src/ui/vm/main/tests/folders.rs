@@ -366,6 +366,25 @@ fn what_was_done_in_a_row_is_taken_back_in_turn() {
     assert_eq!(window.vm.undoable(start), None);
 }
 
+/// The head over what is in no folder is no name for a place in a sentence.
+#[test]
+fn what_was_put_into_no_folder_is_said_in_a_sentence_of_its_own() {
+    let mut window = open(consultant());
+    let start = Instant::now();
+    let system = window.key("Brenner GmbH/NHP 100");
+    let brenner = window.folder_id("Brenner GmbH");
+    let top = window.vm.top_folder().expect("a top");
+    window
+        .change(|document| document.move_entry(system.as_str(), &top))
+        .expect("moved");
+    window.vm.was_moved(&system, brenner, top, start);
+    window.refresh();
+    let says = || window.vm.undo_words(start);
+    assert_eq!(says().as_deref(), Some("Now in no folder: NHP 100"));
+    let german = in_german(says);
+    assert_eq!(german.as_deref(), Some("Jetzt in keinem Ordner: NHP 100"));
+}
+
 /// A step that stands no more is not offered: a sync has moved the entry on,
 /// or the folder it came from is gone.
 #[test]

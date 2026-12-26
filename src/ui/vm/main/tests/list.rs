@@ -154,6 +154,92 @@ fn a_row_says_its_folder_wherever_no_head_does() {
     );
 }
 
+/// A folder is often called what the systems in it are. The line is left out
+/// then, also where the head above the row has the word.
+#[test]
+fn a_row_does_not_say_the_line_after_a_folder_of_that_name() {
+    let mut window = open(vault(|root| {
+        folder(root, "Nordhafen AG", |customer| {
+            folder(customer, "Ewm", |systems| {
+                new("NHW 100").login("N.WEISS").line("EWM").add(systems);
+                new("NHP 100").login("N.WEISS").line("ERP").add(systems);
+            });
+        });
+        folder(root, "CRM", |systems| {
+            new("NHC 100").login("N.WEISS").line("CRM").add(systems);
+        });
+    }));
+    window.go_to(Place::AllItems);
+    let says = |title: &str| window.first_row(title).second_line.clone();
+    assert_eq!(says("NHW 100").as_deref(), Some("Ewm · N.WEISS"));
+    assert_eq!(says("NHP 100").as_deref(), Some("Ewm · ERP · N.WEISS"));
+    assert_eq!(says("NHC 100").as_deref(), Some("N.WEISS"));
+}
+
+/// A folder can be called after both lines in it. Its name says neither of
+/// them alone, so each row has its own. The folder around the customers is not
+/// in the row, so it says nothing.
+#[test]
+fn a_folder_with_a_comma_in_its_name_is_one_folder() {
+    let mut window = open(vault(|root| {
+        folder(root, "Customers", |customers| {
+            folder(customers, "Nordhafen AG", |customer| {
+                new("NHC 100")
+                    .login("N.WEISS")
+                    .line("Customers")
+                    .add(customer);
+                folder(customer, "ERP, EWM", |systems| {
+                    new("NHP 100").login("N.WEISS").line("ERP").add(systems);
+                    new("NHW 100").login("N.WEISS").line("EWM").add(systems);
+                    new("NHX 100")
+                        .login("N.WEISS")
+                        .line("erp, ewm")
+                        .add(systems);
+                });
+            });
+        });
+    }));
+    window.go_to(Place::AllItems);
+    let says = |title: &str| window.first_row(title).second_line.clone();
+    let row = |title: &str| says(title).expect("a second line").to_string();
+    assert!(row("NHP 100").ends_with("ERP, EWM · ERP · N.WEISS"));
+    assert!(row("NHW 100").ends_with("ERP, EWM · EWM · N.WEISS"));
+    assert!(row("NHX 100").ends_with("ERP, EWM · N.WEISS"));
+    assert!(row("NHC 100").ends_with("Customers · N.WEISS"));
+}
+
+/// Without its user or its client an entry looks like one that has none, so
+/// both stay, whatever the folder, the line or the other one is called.
+#[test]
+fn a_row_never_leaves_out_the_user_or_the_client() {
+    let mut window = open(vault(|root| {
+        folder(root, "Admin", |own| {
+            new("Router").login("admin").add(own);
+            folder(own, "root", |servers| {
+                new("Server").login("root").add(servers);
+            });
+        });
+        folder(root, "Nordhafen AG", |customer| {
+            folder(customer, "SAP client 100", |systems| {
+                let system = new("ERP").login("100").line("ERP").field("SAP_SID", "NHP");
+                system.field("SAP_CLIENT", "100").add(systems);
+            });
+            folder(customer, "SAP", |systems| {
+                let system = new("Test").login("SAP client 200").field("SAP_SID", "NHQ");
+                system.field("SAP_CLIENT", "200").add(systems);
+            });
+        });
+    }));
+    window.go_to(Place::AllItems);
+    let says = |title: &str| window.first_row(title).second_line.clone();
+    assert_eq!(says("Router").as_deref(), Some("admin"));
+    assert_eq!(says("Server").as_deref(), Some("root · root"));
+    let all = "SAP client 100 · ERP · SAP client 100 · 100";
+    assert_eq!(says("ERP").as_deref(), Some(all));
+    let all = "SAP · SAP client 200 · SAP client 200";
+    assert_eq!(says("Test").as_deref(), Some(all));
+}
+
 #[test]
 fn a_folder_inside_a_folder_is_a_group_of_its_own() {
     in_german(|| {

@@ -6,18 +6,26 @@ use std::sync::Arc;
 use gpui::{App, Context, ElementId, Styled as _};
 
 use super::{Place, SettingsView};
-use crate::app::read::VaultStanding;
+use crate::app::read::{KnownVault, VaultStanding};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{PlaceRow, PlaceZone, Sidebar, VaultMark};
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
+use crate::ui::vm::main::sort_by_name;
 use crate::ui::vm::settings::Page;
 
 impl SettingsView {
+    /// The vaults, in the order of the main window.
+    fn vaults(&self, cx: &App) -> Vec<KnownVault> {
+        let mut vaults = self.state.read(cx).known_vaults();
+        sort_by_name(&mut vaults, |vault| &vault.path);
+        vaults
+    }
+
     /// Every page, in the order of the sidebar and of ⌘1 to ⌘9.
     pub(super) fn places(&self, cx: &App) -> Vec<Place> {
-        let vaults = self.state.read(cx).known_vaults();
-        let vaults = vaults.into_iter().map(|vault| Place::Vault(vault.path));
+        let vaults = self.vaults(cx).into_iter();
+        let vaults = vaults.map(|vault| Place::Vault(vault.path));
         Page::ALL
             .map(Place::App)
             .into_iter()
@@ -44,7 +52,7 @@ impl SettingsView {
             row(id.into(), page.title(), Place::App(page)).glyph(icon)
         });
         let state = self.state.read(cx);
-        let vaults = state.known_vaults().into_iter();
+        let vaults = self.vaults(cx).into_iter();
         let vaults: Vec<PlaceRow> = vaults
             .map(|vault| {
                 let name = state.name_in_the_list(&vault.path);

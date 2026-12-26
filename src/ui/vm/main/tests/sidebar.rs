@@ -206,6 +206,10 @@ fn a_locked_vault_carries_the_shut_chest() {
             "by name, so that switching moves no row"
         );
         let sidebar = window.vm.sidebar().expect("a sidebar");
+        let shown: Vec<bool> = sidebar.rows.iter().map(|row| row.shown).collect();
+        assert_eq!(shown[7..10], [false, true, false]);
+        assert_eq!(sidebar.rows[8].accessible_name(), "Beratung, angezeigt");
+        assert_eq!(sidebar.rows[9].accessible_name(), "Privat");
         assert_eq!(sidebar.rows[7].accessible_name(), "Archiv, gesperrt");
         assert_eq!(
             sidebar.rows[9].item,
@@ -215,6 +219,16 @@ fn a_locked_vault_carries_the_shut_chest() {
             }
         );
     });
+}
+
+/// What it would be told from is not there.
+#[test]
+fn the_only_vault_has_no_mark() {
+    let window = open(household());
+    let rows = &window.vm.sidebar().expect("a sidebar").rows;
+    let vaults = |row: &&SidebarRow| matches!(row.item, SidebarItem::Vault { .. });
+    let vaults: Vec<bool> = rows.iter().filter(vaults).map(|row| row.shown).collect();
+    assert_eq!(vaults, [false]);
 }
 
 #[test]

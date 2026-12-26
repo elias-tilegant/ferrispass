@@ -588,7 +588,7 @@ main:
     missing:
       en: missing
       de: fehlt
-    # What VoiceOver says for the system that is shown.
+    # What VoiceOver says for the vault that is shown.
     shown:
       en: shown
       de: angezeigt
@@ -653,9 +653,27 @@ main:
     moved:
       en: "Now in %{folder}: %{entry}"
       de: "Jetzt in %{folder}: %{entry}"
+    # It went to the vault itself, out of every folder.
+    loose:
+      en: "Now in no folder: %{entry}"
+      de: "Jetzt in keinem Ordner: %{entry}"
     verb:
       en: Undo
       de: Widerrufen
+  # Something came out of the trash and is not in the list any more, which
+  # shows the trash. It is back where it was. That can be in no folder, and
+  # where the folder is gone too, it is in none.
+  restored:
+    in_folder:
+      en: "Back in %{folder}: %{entry}"
+      de: "Wieder in %{folder}: %{entry}"
+    loose:
+      en: "Back, not in a folder: %{entry}"
+      de: "Wieder da, in keinem Ordner: %{entry}"
+    # A folder that is in no other one.
+    folder:
+      en: "Back in the sidebar: %{folder}"
+      de: "Wieder in der Seitenleiste: %{folder}"
   # Nothing is selected.
   recent:
     title:

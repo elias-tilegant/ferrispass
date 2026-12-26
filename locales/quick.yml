@@ -179,15 +179,22 @@ quick:
     unlock:
       en: Switch in main window
       de: Im Hauptfenster wechseln
+  # There can be one vault or several, and nothing here counts them.
   locked:
+    # As on the lock screen.
     title:
-      en: Your vaults are locked
-      de: Deine Tresore sind gesperrt
+      en: FerrisPass is locked
+      de: FerrisPass ist gesperrt
+    # In its place while another vault is unlocked behind the panel, which names
+    # neither of them.
+    title_of_one:
+      en: The vault in the main window is locked
+      de: Der Tresor im Hauptfenster ist gesperrt
     typed_ahead:
       en: You can already type your search.
       de: Du kannst deine Suche schon eintippen.
     search_waits:
-      en: Your search starts once the vaults are unlocked.
+      en: Your search starts after unlocking.
       de: Deine Suche startet nach dem Entsperren.
     failed:
       en: Unlocking didn’t work. Try again, or open FerrisPass.
@@ -207,15 +214,19 @@ quick:
       en: Confirm it in the macOS dialog.
       de: Bestätige es im Dialog von macOS.
     # What macOS puts into its own sentence in the Touch ID dialog, "FerrisPass
-    # is trying to unlock your vaults." It has no capital and no full stop, and
-    # it names no vault.
+    # is trying to unlock your vault." It has no capital and no full stop, and
+    # it names no vault. The panel only ever unlocks one.
     touch_id_reason:
-      en: unlock your vaults
-      de: deine Tresore entsperren
+      en: unlock your vault
+      de: deinen Tresor entsperren
     # The special cases while locked.
     needs_main_window:
-      en: Unlock your vaults in the main window.
-      de: Entsperre deine Tresore im Hauptfenster.
+      en: You can unlock it in the main window.
+      de: Entsperren kannst du im Hauptfenster.
+    # The same below `title_of_one`, which has named the main window.
+    unlock_there:
+      en: You can unlock it there.
+      de: Dort kannst du ihn entsperren.
     open_app:
       en: Open FerrisPass
       de: FerrisPass öffnen

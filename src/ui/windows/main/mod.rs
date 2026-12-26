@@ -899,8 +899,8 @@ impl MainView {
         self.held_file = held;
     }
 
-    /// Says in the head of the list what could not be done. The text names
-    /// no value.
+    /// Says in the head of the list what could not be done, or what somebody
+    /// did and does not see. The text names no value.
     pub(crate) fn say(&mut self, words: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.set_news(Some(words.into()), None, cx);
     }

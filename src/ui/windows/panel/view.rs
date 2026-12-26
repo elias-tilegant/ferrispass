@@ -77,17 +77,17 @@ use gpui::{
     Action, AnyElement, App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
     Focusable as _, InteractiveElement as _, IntoElement, KeyUpEvent, MouseDownEvent,
     ParentElement as _, Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Text, WeakEntity, Window, div, px,
+    Subscription, Task, Text, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::{Copy as FieldCopy, Cut as FieldCut, InputEvent, InputState};
 use zeroize::Zeroizing;
 
 use crate::app::AppState;
 use crate::app::actions::{
-    ClosePanel, GeneratePassword, NewEntry, PANEL_ACTIONS_KEYS, PANEL_CONTEXT, PanelActions,
-    PanelCopyAddress, PanelCopyCode, PanelCopyPassword, PanelCopyUsername, PanelGeneratePassword,
-    PanelLockAll, PanelMoveDown, PanelMoveUp, PanelNewEntry, PanelOpenAddress, PanelPrimary,
-    PanelSelect, PanelSettings, PanelShowInApp,
+    ClosePanel, GeneratePassword, LockVault, NewEntry, PANEL_ACTIONS_KEYS, PANEL_CONTEXT,
+    PanelActions, PanelCopyAddress, PanelCopyCode, PanelCopyPassword, PanelCopyUsername,
+    PanelGeneratePassword, PanelLockAll, PanelMoveDown, PanelMoveUp, PanelNewEntry,
+    PanelOpenAddress, PanelPrimary, PanelSelect, PanelSettings, PanelShowInApp,
 };
 use crate::app::kinds::{KEY_CVV, KEY_NUMBER, KEY_PIN, KEY_SSID};
 use crate::app::registry::{self, CommandId};
@@ -690,6 +690,11 @@ impl PanelView {
         if self.state.read(cx).has_any_unlocked() {
             Self::lock_all(cx);
         }
+    }
+
+    /// "Lock Everything" in the menu of the app, which does what Cmd+L does.
+    fn on_lock(&mut self, _: &LockVault, window: &mut Window, cx: &mut Context<Self>) {
+        self.on_lock_all(&PanelLockAll, window, cx);
     }
 
     /// Cmd+, in the open and in the locked panel.
@@ -1545,6 +1550,11 @@ impl Render for PanelView {
             .on_action(cx.listener(Self::on_open_address))
             .on_action(cx.listener(Self::on_show_in_app))
             .on_action(cx.listener(Self::on_lock_all))
+            // macOS shows a command as one to choose as long as the window
+            // listens for it.
+            .when(self.state.read(cx).has_any_unlocked(), |panel| {
+                panel.on_action(cx.listener(Self::on_lock))
+            })
             .on_action(cx.listener(Self::on_settings))
             .on_action(cx.listener(Self::on_new_entry))
             .on_action(cx.listener(Self::on_generate_password))

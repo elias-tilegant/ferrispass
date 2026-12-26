@@ -131,6 +131,8 @@ pub struct StartView {
     assistive: bool,
     /// The text size that the window has room for.
     fits: f32,
+    /// What the window is called now.
+    title: SharedString,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -198,7 +200,7 @@ impl StartView {
             cx.observe_global_in::<DsTokens>(window, |view, window, cx| {
                 let text_size = cx.ds().text_size;
                 if std::mem::replace(&mut view.fits, text_size) != text_size {
-                    window::fit(window, cx);
+                    window::fit(&view.title, window, cx);
                 }
             }),
             input::follow(window, cx),
@@ -241,6 +243,7 @@ impl StartView {
             covered: false,
             assistive: false,
             fits: cx.ds().text_size,
+            title: window::title(purpose),
             _subscriptions: subscriptions,
         };
         view.follow(window, cx);
@@ -773,6 +776,7 @@ impl Focusable for StartView {
 impl Render for StartView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         menus_follow_the_language(cx);
+        self.name_the_window(window, cx);
         // VoiceOver can come and go while the window is in front. GPUI draws
         // anew for that.
         self.assistive = voiceover_running();
@@ -827,6 +831,16 @@ impl StartView {
         }
         let vault = self.state.read(cx).current_vault_path()?;
         Some(vault_name(&vault))
+    }
+
+    /// The window for one more vault is the first start once there is no other
+    /// vault left, and another language has another name for it.
+    fn name_the_window(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let title = window::title(self.flow(cx).purpose());
+        if self.title != title {
+            self.title = title.clone();
+            window.defer(cx, move |window, _| window.set_window_title(&title));
+        }
     }
 
     /// Whether the way back from this page is the main window.

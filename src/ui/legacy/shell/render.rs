@@ -63,7 +63,7 @@ impl Render for AppShell {
         let leaving = self.leaving.as_ref().map(|leaving| {
             crate::ui::screens::unlock::leaving(
                 &leaving.wake_up,
-                &leaving.vault,
+                (&leaving.title, &leaving.vault),
                 leaving.gone,
                 self,
                 window,

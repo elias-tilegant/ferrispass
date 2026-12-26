@@ -455,6 +455,16 @@ fn memory(bytes: u64, language: i18n::Language) -> String {
     format!("{} {unit}", fmt::integer(count, language))
 }
 
+/// What the screen says over the name of the vault. FerrisPass itself is only
+/// locked while no other vault is unlocked.
+pub fn title(another_is_unlocked: bool) -> SharedString {
+    if another_is_unlocked {
+        tr!("lock.title_of_one")
+    } else {
+        tr!("lock.title")
+    }
+}
+
 /// The name of the vault at `path` as the screen shows it. When one of the
 /// `known` vaults in another folder has the same name, the folder stands next
 /// to it: whoever types a password has to see which vault it is for. Large

@@ -4,13 +4,19 @@
 
 use std::time::SystemTime;
 
+use global_hotkey::{GlobalHotKeyEvent, HotKeyState};
+
+use super::together::{is_in_front, to_the_front, with_all_windows};
 use super::*;
 use crate::app::services::emergency_sheet::system::PRINTED;
+use crate::app::services::hotkeys;
 use crate::app::start::Place;
 use crate::app::with_shared_shell;
+use crate::autotype::hotkey::fake as os;
 use crate::ui::ds::a11y_prefs::fake::VOICEOVER;
 use crate::ui::vm::start::ChoiceOf;
 use crate::ui::windows::main::tests::unsaved;
+use crate::ui::windows::panel;
 use crate::ui::windows::panel::tests::run_in_own_home;
 
 fn some_file(name: &str) -> PathBuf {
@@ -103,6 +109,59 @@ fn a_start_without_a_vault_deletes_what_a_crash_has_left(cx: &mut TestAppContext
         assert!(another.exists());
         if on_screen {
             the_window(cx, state, Rc::default()).close(cx);
+        }
+    }
+}
+
+/// Before there is a vault, the shortcut of Quick Access does what the icon in
+/// the menu bar does: the panel says that nothing is set up yet, and Return
+/// leads to this window, also when it lies behind another app or is closed, and
+/// after a login that has shown none.
+#[gpui::test]
+fn quick_access_leads_to_the_window(cx: &mut TestAppContext) {
+    os::reset();
+    let state = with_all_windows(cx);
+    cx.update(|cx| crate::app::open_main_window_at_login_for_test(cx, state.clone()));
+    cx.run_until_parked();
+    assert!(cx.update(|cx| cx.windows()).is_empty());
+    let by_the_shortcut = |cx: &mut TestAppContext| {
+        let id = cx.update(|cx| hotkeys::registered(cx).quick_access);
+        let state = HotKeyState::Pressed;
+        let id = id.expect("macOS has the shortcut");
+        os::send(GlobalHotKeyEvent { id, state });
+        cx.executor().advance_clock(Duration::from_millis(40));
+        cx.run_until_parked();
+    };
+    let by_the_icon = |cx: &mut TestAppContext| {
+        cx.update(panel::open);
+        cx.run_until_parked();
+    };
+    for closes in [false, true, false] {
+        for by_key in [true, false] {
+            let was_there = cx.update(|cx| handle(cx)).is_some();
+            if by_key {
+                by_the_shortcut(cx);
+            } else {
+                by_the_icon(cx);
+            }
+            let panel = cx.update(|cx| panel::for_test(cx).0).expect("the panel");
+            to_the_front(cx, panel);
+            let buttons = VisualTestContext::from_window(panel, cx)
+                .update(|window, _| gpui_base::test_support::snapshots(window));
+            let mut names = buttons.iter().filter_map(|button| button.label());
+            assert!(names.any(|name| name == "Set up"), "it says what to do");
+            cx.simulate_keystrokes(panel, "enter");
+            cx.run_until_parked();
+            assert!(!cx.update(|cx| panel::is_open(cx)));
+            let there = cx.update(|cx| handle(cx)).expect("the window");
+            // macOS puts a new window in front by itself, the platform of the
+            // tests does not.
+            assert!(is_in_front(cx, there) || !was_there);
+            VisualTestContext::from_window(there, cx).deactivate_window();
+            if closes {
+                the_window(cx, state.clone(), Rc::default()).close(cx);
+                assert!(cx.update(|cx| cx.windows()).is_empty());
+            }
         }
     }
 }

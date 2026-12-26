@@ -2,13 +2,16 @@
 
 use gpui_component::input;
 
+use super::folders::with_folders;
 use super::menu::MenuKind;
 use super::*;
 use crate::app::actions::{
     CopyUrl, DeleteEntry, DuplicateEntry, EditEntry, MoveEntryToGroup, PerformAutoTypeForSelected,
 };
 use crate::autotype::typer::fake::take_typed;
+use crate::i18n::{Language, shown_in};
 use crate::tr;
+use crate::ui::ds::components::main_window::heard;
 
 impl App {
     fn news(&self, cx: &mut TestAppContext) -> Option<SharedString> {
@@ -229,6 +232,118 @@ fn the_menu_says_that_there_is_no_trash(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(app.shown(cx).as_ref(), Some(&key));
     assert!(!app.asks_for_good(cx, &key));
+}
+
+/// What is restored leaves the list, which goes on to its neighbor. The head
+/// says where it is now, until somebody does the next thing. "Undo" shows the
+/// entry itself, and its page has the folder.
+#[gpui::test]
+fn what_is_restored_says_where_it_is(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    for (title, says) in [
+        ("Bank", "Back in Private: Bank"),
+        ("Portal", "Back in Family: Portal"),
+        ("Mailbox", "Back, not in a folder: Mailbox"),
+    ] {
+        let key = app.pick(cx, title);
+        app.keys(cx, "cmd-backspace cmd-z");
+        assert_eq!(app.in_trash(cx, &key), Some(false));
+        assert_eq!(app.news(cx), None, "{title}");
+        let key = app.show_in_trash(cx, title);
+        app.wait(cx, Duration::from_secs(1));
+        app.click_on(cx, "fp-main-action");
+        assert_eq!(app.in_trash(cx, &key), Some(false));
+        assert_eq!(app.news(cx).as_deref(), Some(says));
+        app.with(cx, |view, window, cx| {
+            view.go_to(Place::AllItems, window, cx)
+        });
+        assert_eq!(app.news(cx), None, "{title}");
+    }
+    for (name, says) in [
+        ("Family", "Back in Private: Family"),
+        ("Private", "Back in the sidebar: Private"),
+    ] {
+        let id = app.folder_id(cx, name);
+        let key = app.with(cx, |view, _, _| view.vm.folder_key(&id));
+        let key = key.expect("a folder");
+        app.state.update(cx, |state, cx| {
+            state.delete_group(&id, cx).expect("it goes to the trash");
+        });
+        cx.run_until_parked();
+        app.with(cx, |view, window, cx| {
+            view.go_to(Place::Trash, window, cx);
+            view.run(&key, crate::ui::vm::main::Does::Restore, window, cx);
+        });
+        assert!(app.folder(cx, name).is_some(), "{name} is back");
+        assert_eq!(app.news(cx).as_deref(), Some(says));
+    }
+}
+
+/// An entry that never was in a folder is back where it was. Nothing sounds
+/// as if something was lost.
+#[gpui::test]
+fn what_was_in_no_folder_is_simply_back(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    let key = app.show_in_trash(cx, "Mailbox");
+    let words = shown_in::with(Language::German, || {
+        app.with(cx, |view, window, cx| {
+            view.run(&key, crate::ui::vm::main::Does::Restore, window, cx);
+        });
+        app.news(cx)
+    });
+    let says = "Wieder da, in keinem Ordner: Mailbox";
+    assert_eq!(words.as_deref(), Some(says));
+}
+
+/// Two long names would fill the head of the list. Each is cut in its middle,
+/// and VoiceOver has all of both.
+#[gpui::test]
+fn long_names_leave_the_head_of_the_list_low(cx: &mut TestAppContext) {
+    const TITLE: &str = "Customer portal of the harbor authority for the old warehouse, read only";
+    const FOLDER: &str = "Everything about the move of the office in 2026 and the years after it";
+    const TITLE_DRAWN: &str = "Customer portal of…rehouse, read only";
+    const FOLDER_DRAWN: &str = "Everything about t…the years after it";
+    let document = vault(|root| {
+        new("Short").login("nora", "pw-short").add(root);
+        folder(root, FOLDER, |group| {
+            new(TITLE).login("nora", "pw-long").add(group);
+            new("Mail").login("nora", "pw-mail").add(group);
+        });
+    });
+    let app = open(cx, document);
+    let height = |cx: &mut TestAppContext| {
+        let head = app.at(cx, "fp-list-refusal");
+        head.expect("the sentence").size.height
+    };
+    let mut heights = Vec::new();
+    for (title, drawn, whole) in [
+        ("Short", "Back, not in a folder: Short".to_string(), None),
+        (
+            "Mail",
+            format!("Back in {FOLDER_DRAWN}: Mail"),
+            Some(format!("Back in {FOLDER}: Mail")),
+        ),
+        (
+            TITLE,
+            format!("Back in {FOLDER_DRAWN}: {TITLE_DRAWN}"),
+            Some(format!("Back in {FOLDER}: {TITLE}")),
+        ),
+    ] {
+        app.show_in_trash(cx, title);
+        app.wait(cx, Duration::from_secs(1));
+        app.click_on(cx, "fp-main-action");
+        let whole = whole.unwrap_or_else(|| drawn.clone());
+        let says = app.view.read_with(cx, |view, cx| match view.says(cx) {
+            Some(list::Says::News(words, says)) => [words.to_string(), says.to_string()],
+            _ => panic!("it says nothing"),
+        });
+        assert_eq!(says, [drawn, whole.clone()]);
+        let heard = heard::again(&mut app.see(cx));
+        let read_out = heard::read_out(&heard);
+        assert!(read_out.iter().any(|(words, _)| *words == whole));
+        heights.push(height(cx));
+    }
+    assert!(heights[2] <= heights[0] * 3., "{heights:?}");
 }
 
 /// Taking back does not work: the head says so, and offers it again.

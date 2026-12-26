@@ -23,7 +23,7 @@ use crate::tr;
 use crate::ui::ds::components::main_window::gone_above;
 use crate::ui::ds::components::{BreathPhase, Ride, WakeUp};
 use crate::ui::ds::motion::{self, Input, Shake};
-use crate::ui::vm::lock::{Ask, CostOnScreen, Facts, Progress, Sensor, Stage, shown_name};
+use crate::ui::vm::lock::{Ask, CostOnScreen, Facts, Progress, Sensor, Stage, shown_name, title};
 use crate::ui::vm::panel::vault_name;
 use crate::ui::windows::start;
 
@@ -156,6 +156,7 @@ pub(super) struct LockVisit {
 /// The lock screen on its way out.
 pub(super) struct Leaving {
     pub(super) wake_up: WakeUp,
+    pub(super) title: SharedString,
     pub(super) vault: SharedString,
     /// How far somebody had scrolled down before.
     pub(super) gone: gpui::Pixels,
@@ -164,6 +165,7 @@ pub(super) struct Leaving {
 
 /// What the lock screen draws.
 pub struct LockScreen {
+    pub title: SharedString,
     pub vault: SharedString,
     pub path: SharedString,
     pub stage: Stage,
@@ -183,6 +185,7 @@ impl AppShell {
         let path = locked_vault(state)?;
         let facts = self.lock_facts(window, cx);
         Some(LockScreen {
+            title: self.title_over(path, cx),
             vault: self.shown_vault_name(path, cx),
             path: path.display().to_string().into(),
             stage: facts.stage(),
@@ -192,6 +195,12 @@ impl AppShell {
             enrolment_pending: state.pending_biometric_enrollment(),
             uncovered: !self.is_covered(cx),
         })
+    }
+
+    /// What the lock screen of the vault at `path` says over its name.
+    fn title_over(&self, path: &std::path::Path, cx: &App) -> SharedString {
+        let unlocked = self.state.read(cx).unlocked_paths();
+        title(unlocked.iter().any(|other| other != path))
     }
 
     /// The name of the vault at `path`, told apart from the other vaults the
@@ -844,6 +853,7 @@ impl AppShell {
         let gone = gone_above(scroll).min(scroll.max_offset().y).max(px(0.));
         self.leaving = Some(Leaving {
             wake_up,
+            title: self.title_over(path, cx),
             vault: self.shown_vault_name(path, cx),
             gone,
             _end: cx.spawn(async move |shell, cx| {

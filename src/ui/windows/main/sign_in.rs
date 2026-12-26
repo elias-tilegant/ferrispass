@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use gpui::{Action, ClickEvent, Context, Window};
 
 use super::edit::Begin;
+use super::files::IN_A_SENTENCE;
 use super::{MainView, Told};
 use crate::app::kinds::KEY_NUMBER;
 use crate::app::services::settings::SettingsStore;
@@ -14,6 +15,7 @@ use crate::keepass::MutationError;
 use crate::launch::{self, LaunchError};
 use crate::tr;
 use crate::ui::ds::components::FirstStar;
+use crate::ui::ds::components::main_window::in_a_sentence;
 use crate::ui::errors;
 use crate::ui::vm::main::{Does, EntryKey, FieldId, Lacks, Page, Press, PressedBy, Step};
 use crate::ui::vm::panel::{PanelError, web_url};
@@ -142,6 +144,10 @@ impl MainView {
             Does::Restore => {
                 if self.restore(key, window, cx) {
                     self.leave_the_page(window, cx);
+                    let whole = self.vm.restored_words(key, |name| name);
+                    let cut = |name| in_a_sentence(&name, IN_A_SENTENCE);
+                    let in_short = self.vm.restored_words(key, cut);
+                    self.set_news(whole, in_short, cx);
                 }
             }
             Does::DeleteForever => self.ask_to_delete(key, window, cx),

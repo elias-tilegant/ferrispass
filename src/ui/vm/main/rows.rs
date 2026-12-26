@@ -662,6 +662,10 @@ fn row(paths: &mut Paths<'_>, entry: &Indexed, said: Said, now: &DateTime<Local>
     // A search has room for the folder, the client and the user; what the
     // line is can be read in the entry.
     let what = what.filter(|_| said != Said::Nothing || folder.is_none());
+    // A folder is often called what the systems in it are. The row has that
+    // word already then, or the head above it. A client and a user are never
+    // left out: without them the entry would look like one that has none.
+    let what = what.filter(|what| !paths.index.is_in_a_folder_called(entry, what));
     let parts: Vec<SharedString> = [
         folder_unsaid,
         what,

@@ -77,7 +77,7 @@ pub use rows::{
 };
 pub use rules::{CopyShown, EscState, EscStep, esc};
 pub use sidebar::{
-    Adds, EndSign, SidebarGroup, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone,
+    Adds, EndSign, SidebarGroup, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone, sort_by_name,
     vaults_by_name,
 };
 pub use update_hint::UpdateHint;
@@ -971,17 +971,41 @@ impl MainWindowVm {
             }
             Step::Moved { key, to, .. } => {
                 let folder = index.folder(to)?;
-                let name = if folder.depth == 0 {
-                    tr!("main.group.loose")
+                let entry = index.get(key)?.title();
+                if folder.depth == 0 {
+                    tr!("main.undo.loose", entry = entry)
                 } else {
-                    folder.name()
-                };
-                tr!(
-                    "main.undo.moved",
-                    folder = name,
-                    entry = index.get(key)?.title()
-                )
+                    tr!("main.undo.moved", folder = folder.name(), entry = entry)
+                }
             }
+        })
+    }
+
+    /// Where the entry or the folder is that somebody has just taken out of the
+    /// trash. The list shows the trash, so nothing else says it. Each name goes
+    /// through `cut`, which can make it shorter.
+    pub fn restored_words(
+        &self,
+        key: &EntryKey,
+        cut: impl Fn(SharedString) -> SharedString,
+    ) -> Option<SharedString> {
+        let index = self.index.as_ref()?;
+        let (name, inside) = match index.folder(key.as_str()) {
+            Some(folder) => (folder.name(), folder.parent?),
+            None => {
+                let entry = index.get(key).filter(|entry| !entry.in_trash)?;
+                (entry.title(), entry.folder)
+            }
+        };
+        let is_folder = index.folder(key.as_str()).is_some();
+        let (name, inside) = (cut(name), &index.folders[inside]);
+        Some(if inside.depth > 0 {
+            let folder = cut(inside.name());
+            tr!("main.restored.in_folder", folder = folder, entry = name)
+        } else if is_folder {
+            tr!("main.restored.folder", folder = name)
+        } else {
+            tr!("main.restored.loose", entry = name)
         })
     }
 
