@@ -1891,6 +1891,27 @@ fn the_menu_of_the_app_works_over_the_panel(cx: &mut TestAppContext) {
     assert!(!app.vault_is_open(cx), "it locks");
     assert!(!panel_is_open(cx), "and the panel is gone, as with Cmd+L");
 
+    // The panel is locked, and another vault is open behind it.
+    app.state.update(cx, |state, cx| {
+        let other = Path::new("/nonexistent/ferrispass-panel-tests/Other.kdbx");
+        state.open_in_front_for_test(other, Database::new());
+        state.request_password(VAULT.into(), cx);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let is_unlocked = |cx: &mut TestAppContext| {
+        let state = app.state.read_with(cx, |state, _| state.has_any_unlocked());
+        (app.vault_is_open(cx), state)
+    };
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    assert_eq!(is_unlocked(cx), (false, true));
+    assert_eq!(gray(cx, panel), [""; 0], "the other one can be locked");
+    cx.dispatch_action(panel, actions::LockVault);
+    cx.run_until_parked();
+    assert_eq!(is_unlocked(cx), (false, false), "and is");
+    assert!(!panel_is_open(cx));
+
     let panel = app.open_panel(cx);
     activate(cx, panel);
     let lock = tr!("menu.app.lock_all").to_string();
