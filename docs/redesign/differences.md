@@ -1,6 +1,6 @@
 # What two copies of a vault ask
 
-The rules under the page "Differences": what counts as a difference between two copies of a vault, what FerrisPass settles by itself and what a person has to answer. The old conflict screen and the command line work on the same rules. The code is in `src/keepass/merge/`, and what waits for an answer is in `src/app/state/differences.rs`. The new main window has the page. The old one asks on its conflict screen.
+The rules under the page "Differences": what counts as a difference between two copies of a vault, what FerrisPass settles by itself and what a person has to answer. The command line works on the same rules. The code is in `src/keepass/merge/`, and what waits for an answer is in `src/app/state/differences.rs`. The main window has the page.
 
 ## The rules
 
@@ -66,13 +66,12 @@ No marker holds a title, a value or a digest of a value. Versions of FerrisPass 
 | `Question::kind`, `later`, `changed_since` | a secret or something else; the side with the later time; which side has changed since an earlier question |
 | `Answers` | one side per question. `missing` says what is still open |
 | `apply(local, remote, &Answers, &report)` | merges, or refuses with `Unanswered` while an answer is missing. Neither copy is touched then |
-| `diff`, `apply_picks` | the same for the old conflict screen, whose rows hold only what the answer decides. It cannot show a deletion, so the entry stays |
+| `diff`, `apply_picks` | the same with one side for each entry, for the command line. It has no question about a deletion, so the entry stays |
 
 What the page works with, all on the state of the app:
 
 | Name | What it is for |
 |---|---|
-| `ask_in_the_window()` | the main window has a page for questions. From then on they wait, and nothing opens by itself. Without this call the old conflict screen asks as before |
 | `differences(vault)` | the questions with their answers, how many are open, whether they are about the file or the cloud, and how far the save is |
 | `answer_difference`, `answer_differences`, `take_back_answer` | one answer, one for several, none after all. The last answer saves. With a `stamp` from before the latest change, an answer does nothing |
 | `look_at_differences(vault)` | the page comes up: the two copies are compared once more if the vault has changed |

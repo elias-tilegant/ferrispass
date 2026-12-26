@@ -54,12 +54,12 @@ Each rule was taken out once, and the tests named in the last column failed. The
 | Rule | Taken out | Tests that failed |
 |---|---|---|
 | Command-C copies the user name, in the panel | `cmd-c` bound to Copy password in the panel | `each_copy_key_copies_its_own_value`, `cmd_c_copies_text_selected_in_the_search_the_ordinary_way`, `nothing_secret_leaves_an_unpicked_production_system_unasked` and six others |
-| Command-C copies the user name, in the main window | `cmd-c` bound to Copy password there | `each_copy_key_copies_its_own_value_in_the_main_window` |
+| Command-C copies the user name, in the main window | `cmd-c` bound to Copy password there | `every_command_means_the_entry_that_is_shown` |
 | Selected search text is copied the ordinary way | `search_text_is_selected` always false | `cmd_c_copies_text_selected_in_the_search_the_ordinary_way`, `a_wait_for_the_next_code_ends_with_escape_or_another_selection` |
 | The bar says that it was the text | the copy of selected text leaves no note | the same two |
 | Selected text counts only while the search has the keyboard | `search_text_is_selected` does not ask for the focus | `selected_text_counts_only_while_the_search_has_the_keyboard` |
 | Nothing typed into the locked panel reaches the clipboard | a copy key that writes there | `no_copy_key_gets_the_typed_ahead_text_out_of_the_locked_panel`, `the_panel_never_touches_the_pasteboard` |
-| No copy key reaches an entry behind a dialog | the main window does not look for one | `no_copy_key_reaches_an_entry_behind_a_dialog` |
+| No copy key reaches an entry behind a dialog | the main window does not look for one | `no_command_acts_on_an_entry_under_a_dialog` |
 | A copy from a production system nobody picked is asked about | the rule in `asks_first` | `nothing_secret_leaves_an_unpicked_production_system_unasked`, `every_secret_command_asks_on_a_production_system_nobody_picked`, `the_same_copy_key_again_copies_and_picks_the_row` and others |
 | A pick ends with the panel | closing keeps it | `a_pick_does_not_outlive_the_panel`, `a_search_is_kept_for_two_minutes_after_the_panel_closes` |
 | The row has to be in view for 300 ms | `row_was_seen` without the time | `nothing_secret_happens_before_the_row_was_in_view_for_300_ms`, `a_secret_waits_until_the_row_was_in_view_for_300_ms`, `another_row_has_a_time_of_its_own` and seven others |
@@ -75,18 +75,18 @@ Each rule was taken out once, and the tests named in the last column failed. The
 | The time starts anew with another row | the time counts for any row | `another_row_has_a_time_of_its_own` and three others |
 | The time starts anew when the panel opens again | closing keeps it | `a_panel_opened_again_starts_the_time_again` |
 | The code is masked in quick access | the ring gets `masked` false (the preview takes no code since its rebuild, only the time it has left) | `the_preview_shows_the_user_and_hides_the_secret_and_the_code` |
-| The code is masked in the main window | its row shows the digits | `the_code_is_masked_in_the_main_window` |
-| A code about to end is not copied | `about_to_end` always false | `a_code_about_to_end_waits_for_the_next_one`, `a_code_about_to_end_waits_in_the_main_window`, `a_code_in_its_last_five_seconds_waits_for_the_next_one` and nine others |
+| The code is masked in the main window | its row shows the digits | `the_line_of_the_code_copies_it` |
+| A code about to end is not copied | `about_to_end` always false | `a_code_about_to_end_waits_for_the_next_one`, `the_next_code_is_copied_when_it_starts`, `a_code_in_its_last_five_seconds_waits_for_the_next_one` and nine others |
 | Escape, another selection and closing end the wait in quick access | each taken out on its own | `a_wait_for_the_next_code_ends_with_escape_or_another_selection` |
 | The next code needs its row in view too | the code is written without asking again | `the_next_code_is_copied_only_with_its_row_in_view` |
 | Reading the same results again ends no wait | the time in view starts again with every reading | `reading_the_same_results_again_does_not_end_the_wait` |
 | A wait sleeps between two looks | no shortest sleep | `a_wait_sleeps_between_two_looks` |
-| Escape, another entry, another copy and a lock end it in the main window | each taken out on its own; a lock also takes the selection away, so both places had to go for it | `a_code_about_to_end_waits_in_the_main_window` |
-| A dialog over the entry ends it there | the main window does not look for one | `a_dialog_over_the_entry_ends_the_wait` |
+| Escape, another entry, another copy and a lock end it in the main window | each taken out on its own; a lock also takes the selection away, so both places had to go for it | `nothing_is_copied_once_the_wait_is_over`, `escape_closes_what_came_last_first`, `another_entry_ends_the_wait_for_a_code` |
+| A dialog over the entry ends it there | the main window does not look for one | `nothing_is_copied_once_the_wait_is_over` |
 | Anything copied elsewhere ends it, in quick access | the wait does not ask `overtaken` | `a_wait_for_the_next_code_ends_with_escape_or_another_selection` |
-| Anything copied elsewhere ends it, in the main window | the wait does not ask `overtaken` | `a_code_about_to_end_waits_in_the_main_window`, `a_copy_in_quick_access_ends_a_wait_in_the_main_window` |
-| Clearing an earlier copy does not end it | `copied_since` counts the clear as a copy | `clearing_an_earlier_copy_does_not_end_the_wait`, `clearing_an_earlier_copy_leaves_the_main_window_waiting`, `a_mark_notices_every_copy_but_not_our_own_clear` and two others |
-| The copy goes when the code ends | `clear_after` ignores the end | `a_copied_code_is_cleared_when_the_code_ends`, `never_clearing_does_not_keep_a_code_that_has_ended`, `a_code_copied_in_the_main_window_never_outlives_itself`, `a_copied_code_is_cleared_when_it_ends_at_the_latest` |
+| Anything copied elsewhere ends it, in the main window | the wait does not ask `overtaken` | `a_copy_elsewhere_ends_the_wait_at_once`, `a_copy_in_quick_access_ends_a_wait_in_the_main_window` |
+| Clearing an earlier copy does not end it | `copied_since` counts the clear as a copy | `clearing_an_earlier_copy_does_not_end_the_wait`, `a_mark_notices_every_copy_but_not_our_own_clear` and two others |
+| The copy goes when the code ends | `clear_after` ignores the end | `a_copied_code_is_cleared_when_the_code_ends`, `never_clearing_does_not_keep_a_code_that_has_ended`, `a_copied_code_does_not_outlive_itself`, `a_copied_code_is_cleared_when_it_ends_at_the_latest` |
 
 ## Limits
 

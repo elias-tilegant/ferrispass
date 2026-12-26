@@ -1,6 +1,6 @@
 # Earlier versions of an entry
 
-The last line of an entry says when it was changed and how many earlier versions there are. In the new main window that number opens them: a list, and from there each version with the way to bring it back. The old window has no such list.
+The last line of an entry says when it was changed and how many earlier versions there are. That number opens them: a list, and from there each version with the way to bring it back.
 
 The core is `src/keepass/document/versions.rs`, the model `src/ui/vm/main/versions.rs`, the pages `src/ui/windows/main/versions.rs` and the rows `version_rows.rs` of the design system.
 

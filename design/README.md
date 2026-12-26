@@ -70,40 +70,9 @@ Secrets, generated passwords and one-time codes are set in Atkinson Hyperlegible
 
 To move to a newer release, replace both files with the ones from `fonts/ttf/` at the new commit, without converting or subsetting them, take the `OFL.txt` of that commit, and update the commit and blobs above.
 
-If the font does not load, the app says so on stderr at startup and sets mono text in Menlo, which every Mac has. Without that, GPUI would draw it in Helvetica. The old screens still use JetBrains Mono, which the app also bundles until they are rebuilt.
+If the font does not load, the app says so on stderr at startup and sets mono text in Menlo, which every Mac has. Without that, GPUI would draw it in Helvetica.
 
 After changing `kit.settings` in `tokens.json`, `FP_UPDATE_GOLDEN=1 cargo test golden` writes the theme set again, like for any other value.
-
-## The old screens
-
-The screens and widgets from before the redesign read their colors from `src/ui/palette.rs` without a context. That module now returns tokens, so the old screens use the new colors until they are rebuilt. It is deprecated, and a test keeps new code from naming it.
-
-| Old accessor | Token |
-|---|---|
-| `bg()` | `bg.window` |
-| `panel()` | `bg.surface` |
-| `sidebar()` | `bg.sidebar` |
-| `border()` | `border.separator` |
-| `border_strong()` | `border.control` |
-| `text()` | `text.primary` |
-| `text_muted()` | `text.secondary` |
-| `text_faint()` | `text.tertiary` |
-| `blue()` | `accent.fill` |
-| `blue_hover()` | `accent.fill.hover` |
-| `blue_soft()` | `bg.selected` |
-| `blue_border()` | `focus.ring` |
-| `orange()` | `accent.text` |
-| `orange_deep()` | `accent.fill.hover` |
-| `orange_soft()` | `bg.selected` |
-| `orange_border()` | `focus.ring` |
-| `green()` | `status.ok.text` |
-| `green_soft()` | `status.ok.soft` |
-| `green_border()` | `status.ok.text` |
-| `red()` | `status.danger.text` |
-| `yellow()` | `status.attention.text` |
-| `transparent_overlay()` | `scrim` |
-
-A test reads this table and checks each accessor against it in all four modes, so the table is the mapping.
 
 ## Still to come
 
