@@ -353,10 +353,7 @@ impl On<'_> {
         line.verb(match notice {
             Notice::NotSaved(unsaved) => match InTheBar::of(unsaved.trouble) {
                 InTheBar::Choose => verb.on_click(on(self.this, |main, click, window, cx| {
-                    main.verb_above_the_buttons(click, window, cx, |main, window, cx| {
-                        main.about_the_failed_save(window, cx);
-                        main.another_page_came(click);
-                    });
+                    main.verb_above_the_buttons(click, window, cx, MainView::about_the_failed_save);
                 })),
                 InTheBar::WhatToDo => verb.on_click(on(self.this, |main, click, window, cx| {
                     main.verb_above_the_buttons(click, window, cx, |main, window, cx| {

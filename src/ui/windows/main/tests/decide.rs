@@ -823,6 +823,7 @@ fn later_leads_back(cx: &mut TestAppContext) {
     });
     assert!(app.is_on_the_list(cx));
     assert_eq!(app.shown(cx), None);
+    app.wait(cx, A_MOMENT);
     app.presses(cx, Press::Later);
     assert_eq!(app.apart(cx), None);
     assert_eq!(app.shown(cx), Some(shop.clone()));

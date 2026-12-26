@@ -223,6 +223,8 @@ pub fn commands(root: Div, view: &Entity<MainView>, window: &Window, cx: &App) -
         if main.is_editing() || selected && main.search_has_focus(window, cx) {
             return Then::GoesOn;
         }
+        // On a page without a user the key does nothing, as in any other field.
+        // If it went on, the field's own command would use it up.
         if main.the_question().is_some() {
             main.copy_the_only(What::User, window, cx);
         } else {
