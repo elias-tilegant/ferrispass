@@ -2,8 +2,9 @@
 //! with nothing: the look at it, and what becomes of both once they are tied.
 //!
 //! - A look changes nothing, neither here nor there. The file comes into memory as
-//!   it is, encrypted, and is opened with the keys of the vault. What was in it is
-//!   dropped again, and how many entries that are is all that is kept.
+//!   it is, encrypted. That can take long, and no key waits for it. Then it is opened
+//!   with the keys of the vault. What was in it is dropped again, and how many entries
+//!   that are is all that is kept.
 //! - A key that somebody types for it is tried one at a time: each try takes as
 //!   long as an unlock. One that nobody waits for any more does not begin.
 //! - The tie is a [`CopyOnItsWay`] like that of a new copy, with [`WasThere`]. Its
@@ -21,6 +22,7 @@ use crate::app::start::places::Places;
 use crate::keepass::limits::LimitExceeded;
 use crate::keepass::merge::{can_be_merged, entries_brought};
 use crate::keepass::{is_wrong_key, open_with_one_of};
+use crate::sync::config::CloudPlace;
 use crate::sync::graph::{self, GraphError};
 use crate::sync::icloud::ICloudError;
 use crate::sync::service::{self, ServiceError};
@@ -40,6 +42,17 @@ pub(crate) enum FileAt {
         name: String,
         token: AccessToken,
     },
+}
+
+impl FileAt {
+    /// What the place is called that it is in.
+    pub fn place(&self) -> CloudPlace {
+        match self {
+            Self::ICloudDrive(_) => CloudPlace::ICloudDrive,
+            Self::Microsoft { file, .. } => CloudPlace::of_address(&file.web_url),
+            Self::OwnOneDrive { .. } => CloudPlace::OneDrive,
+        }
+    }
 }
 
 /// One of the two files, for whoever has to choose.
@@ -150,6 +163,8 @@ impl Keys {
         let try_it = |key: &DatabaseKey| {
             let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
             let is_wanted = is_wanted.load(Ordering::Acquire);
+            #[cfg(test)]
+            tests::TRIES.set(tests::TRIES.get() + usize::from(is_wanted));
             is_wanted.then(|| open_with_one_of(bytes, vec![key.clone()]))
         };
         let mut why = None;
@@ -181,12 +196,36 @@ impl Keys {
 }
 
 impl AppState {
-    /// Gets the file at `at` and opens it with the keys of `vault`, or with `typed`,
-    /// which has opened it before. `None` if the vault is not open, or syncs by now.
-    pub(crate) fn look_at_a_file(
+    /// Gets the file at `at` for `vault`, or says why nobody can look into it. No key
+    /// takes part in it, and [`Self::look_at_a_file`] comes next. `None` if the vault
+    /// is not open, or syncs by now.
+    pub(crate) fn bring_a_file(
         &self,
         vault: &Path,
         at: FileAt,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<Result<FileThere, Look>>> {
+        if !self.is_unlocked_path(vault) || self.has_sync_binding_for(vault) {
+            return None;
+        }
+        let (open, vault) = (self.open_files(), vault.to_path_buf());
+        Some(cx.background_spawn(async move {
+            let no = |why: ServiceError| Look::No(no_look(&why));
+            let at = the_file_at(at).map_err(no)?;
+            if let Some(other) = whose_it_is(&at, &vault, &open) {
+                return Err(Look::BelongsTo(other));
+            }
+            bring(at, &vault).map_err(no)
+        }))
+    }
+
+    /// Opens the `file` that was brought here with the keys that `vault` has now, or
+    /// with `typed`, which has opened it before. `None` as with
+    /// [`Self::bring_a_file`].
+    pub(crate) fn look_at_a_file(
+        &self,
+        vault: &Path,
+        file: FileThere,
         typed: Option<DatabaseKey>,
         is_wanted: &Arc<AtomicBool>,
         cx: &mut Context<Self>,
@@ -196,25 +235,14 @@ impl AppState {
         if self.has_sync_binding_for(vault) {
             return None;
         }
-        // Without a copy, the vault has no other one.
+        // Without a copy, the vault has no other one. Whether only its key file is too
+        // much is a question about a password that somebody has typed.
         let keys = Keys {
             own: own.into_iter().next(),
             typed,
             without_file: None,
         };
-        let open = self.open_files();
-        let (path, wanted) = (vault.to_path_buf(), is_wanted.clone());
-        let task = cx.background_spawn(async move {
-            let no = |why: ServiceError| Look::No(no_look(&why));
-            let at = the_file_at(at).map_err(no)?;
-            if let Some(other) = whose_it_is(&at, &path, &open) {
-                return Err(Look::BelongsTo(other));
-            }
-            let file = bring(at, &path).map_err(no)?;
-            let opened = keys.open(&file.bytes, &wanted);
-            Ok((file, opened))
-        });
-        Some(self.see(vault, session, task, cx))
+        Some(self.see(vault, session, file, keys, is_wanted, cx))
     }
 
     /// Tries `password` for a file that was brought here before.
@@ -234,27 +262,27 @@ impl AppState {
             typed: Some(document.key_with(password)),
             without_file: has_a_key_file.then(|| DatabaseKey::new().with_password(password)),
         };
-        let wanted = is_wanted.clone();
-        let task = cx.background_spawn(async move {
-            let opened = keys.open(&file.bytes, &wanted);
-            Ok((file, opened))
-        });
-        Some(self.see(vault, session, task, cx))
+        Some(self.see(vault, session, file, keys, is_wanted, cx))
     }
 
     fn see(
         &self,
         vault: &Path,
         session: VaultSessionId,
-        looks: Task<Result<(FileThere, Opened), Look>>,
+        file: FileThere,
+        keys: Keys,
+        is_wanted: &Arc<AtomicBool>,
         cx: &mut Context<Self>,
     ) -> Task<Look> {
-        let vault = vault.to_path_buf();
+        let (vault, is_wanted) = (vault.to_path_buf(), is_wanted.clone());
+        let opens = cx.background_spawn(async move {
+            let opened = keys.open(&file.bytes, &is_wanted);
+            (file, opened)
+        });
         cx.spawn(async move |this, cx| {
-            let looked = looks.await;
-            let look = this.update(cx, |state, _| match looked {
-                Ok((file, opened)) => state.what_it_is(&vault, session, file, opened),
-                Err(look) => look,
+            let (file, opened) = opens.await;
+            let look = this.update(cx, |state, _| {
+                state.what_it_is(&vault, session, file, opened)
             });
             look.unwrap_or(Look::Nothing)
         })

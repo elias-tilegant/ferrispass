@@ -21,6 +21,7 @@ use crate::app::AppState;
 use crate::app::connect::copy::Cloud;
 use crate::app::connect::there::{Ask, Found, NotThis, Page, Sides, There};
 use crate::app::state::{Copied, CopyNumber, FileAt, FileThere, FirstSync, Look, SameVault};
+use crate::sync::config::CloudPlace;
 use crate::sync::service::NotCopied;
 use crate::sync::shared_vault::Stop;
 
@@ -32,7 +33,8 @@ pub struct FileThereService {
     at: Option<FileAt>,
     found: Kept,
     /// What somebody has typed and what has opened the file, while the vault is
-    /// being tied to it. If the file has changed, this opens the newer one.
+    /// being tied to it. If the file has changed, this opens the newer one once that
+    /// is here.
     typed: Option<DatabaseKey>,
     /// False as soon as nobody waits for the answer to the last question.
     is_wanted: Arc<AtomicBool>,
@@ -124,13 +126,25 @@ impl FileThereService {
             (Kept::File(_), Page::DoesNotOpen) | (Kept::Same(_), Page::Same | Page::Joining) => {}
             _ => self.found = Kept::Nothing,
         }
+        // "Try again" can still need it.
+        if !matches!(
+            self.there.page(),
+            Page::Joining | Page::Looking | Page::Stopped
+        ) {
+            self.typed = None;
+        }
         match ask {
             Some(Ask::Look) => self.look_at_it(cx),
             Some(Ask::Tie) => self.tie(cx),
             Some(Ask::Sync) => {
-                let vault = self.vault.clone();
-                self.state
-                    .update(cx, |state, cx| state.sync_now_for_path(&vault, cx));
+                let doing = self.state.update(cx, |state, cx| {
+                    state.sync_now_for_path(&self.vault, cx);
+                    self.number.map(|number| state.puts_together(number))
+                });
+                // What the sync before has written, nobody cancels any more.
+                if let Some(doing) = doing {
+                    self.there.goes_on(doing);
+                }
             }
             None => {}
         }
@@ -184,14 +198,39 @@ impl FileThereService {
         self.is_wanted.clone()
     }
 
+    /// Brings the file, which can take as long as a server does. The keys come after
+    /// that: a lock would not reach them while they wait for it.
     fn look_at_it(&mut self, cx: &mut Context<Self>) {
+        let question = self.there.question();
+        let at = self.at.clone();
+        let brings = at.and_then(|at| {
+            self.state
+                .update(cx, |state, cx| state.bring_a_file(&self.vault, at, cx))
+        });
+        cx.spawn(async move |service, cx| {
+            // Without one, the vault is locked or syncs by now.
+            let brought = match brings {
+                Some(brings) => brings.await,
+                None => Err(Look::Nothing),
+            };
+            let _ = service.update(cx, |service, cx| {
+                if service.there.question() != question {
+                    return;
+                }
+                match brought {
+                    Ok(file) => service.open_it(file, cx),
+                    Err(look) => service.looked(look, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn open_it(&mut self, file: FileThere, cx: &mut Context<Self>) {
         let is_wanted = self.asks();
         let typed = self.typed.take();
-        let at = self.at.clone();
-        let looks = at.and_then(|at| {
-            self.state.update(cx, |state, cx| {
-                state.look_at_a_file(&self.vault, at, typed, &is_wanted, cx)
-            })
+        let looks = self.state.update(cx, |state, cx| {
+            state.look_at_a_file(&self.vault, file, typed, &is_wanted, cx)
         });
         self.wait_for(looks, cx);
     }
@@ -199,7 +238,6 @@ impl FileThereService {
     fn wait_for(&mut self, looks: Option<Task<Look>>, cx: &mut Context<Self>) {
         let question = self.there.question();
         cx.spawn(async move |service, cx| {
-            // Without one, the vault is locked or syncs by now.
             let look = match looks {
                 Some(looks) => looks.await,
                 None => Look::Nothing,
@@ -250,9 +288,11 @@ impl FileThereService {
     // Both together.
 
     fn tie(&mut self, cx: &mut Context<Self>) {
-        let Kept::Same(same) = std::mem::replace(&mut self.found, Kept::Nothing) else {
+        let found = std::mem::replace(&mut self.found, Kept::Nothing);
+        let (Kept::Same(same), Some(at)) = (found, &self.at) else {
             return;
         };
+        let place = at.place();
         self.typed = same.is_typed.then(|| same.key());
         self.was_tied = false;
         let begun = (self.state).update(cx, |state, cx| state.sync_with_a_file(*same, cx));
@@ -262,11 +302,7 @@ impl FileThereService {
         };
         self.number = Some(number);
         let question = self.there.question();
-        let (state, vault, cloud) = (
-            self.state.downgrade(),
-            self.vault.clone(),
-            self.there.cloud(),
-        );
+        let (state, vault) = (self.state.downgrade(), self.vault.clone());
         cx.spawn(async move |service, cx| {
             let mut copied = Some(begun.await);
             let _ = service.update(cx, |service, cx| {
@@ -278,7 +314,7 @@ impl FileThereService {
             });
             // The window is closed, or FerrisPass is locked.
             if let Some(copied) = copied {
-                let _ = state.update(cx, |state, cx| say_late(state, &vault, cloud, &copied, cx));
+                let _ = state.update(cx, |state, cx| say_late(state, &vault, place, &copied, cx));
             }
         })
         .detach();
@@ -288,12 +324,7 @@ impl FileThereService {
         match copied {
             // See `look`, which has heard of it before.
             Copied::Tied => {}
-            Copied::Not(why) => {
-                self.act(cx, |there| there.not_tied(&why));
-                if self.there.page().is_tied() {
-                    self.typed = None;
-                }
-            }
+            Copied::Not(why) => self.act(cx, |there| there.not_tied(&why)),
             Copied::LockedBefore | Copied::Nothing => self.act(cx, There::given_up),
         }
     }
@@ -349,7 +380,7 @@ impl FileThereService {
 fn say_late(
     state: &mut AppState,
     vault: &Path,
-    cloud: Cloud,
+    place: CloudPlace,
     copied: &Copied,
     cx: &mut Context<AppState>,
 ) {
@@ -361,14 +392,10 @@ fn say_late(
     if is_tied_or_cancelled || state.has_another_copy(vault) {
         return;
     }
-    let cloud = match cloud {
-        Cloud::ICloudDrive => "iCloud Drive",
-        Cloud::OneDrive => "OneDrive",
-    };
     let says = crate::tr!(
         "vault_settings.connect.not_tied",
         vault = state.name_in_the_list(vault),
-        cloud = cloud
+        cloud = place.name()
     );
     state.leave_pending_notice(says);
     cx.notify();

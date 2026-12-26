@@ -723,6 +723,10 @@ impl AppState {
         let answered = document.answered(merged, theirs, answers, known, icons);
         self.replace_database_for_session(target, vault, answered, cx);
         self.came_from_there(target, brings);
+        if for_the_cloud.is_some() {
+            // The write can have to wait for another one.
+            self.both_are_put_together(target);
+        }
         let state = self.document_generation_for_session(target, vault);
         let state = state.unwrap_or_default();
         held.way = Way::InTheVault(state);

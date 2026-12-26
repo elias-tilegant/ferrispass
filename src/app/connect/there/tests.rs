@@ -101,6 +101,9 @@ pub(crate) fn every_page(cloud: Cloud, is_chosen: bool, name: &str) -> Vec<There
     for stop in [Stop::Offline, Stop::NoAccess, Stop::NoVault, Stop::Other] {
         at(&[&|there| there.found(Found::Stopped(stop))]);
     }
+    at(&[same, ties, &|there| {
+        there.not_tied(&ServiceError::SettingsChanged.into());
+    }]);
     for doing in [
         PutTogether::Compares,
         PutTogether::SavesHere,
@@ -200,6 +203,14 @@ fn a_file_that_has_changed_is_looked_at_again() {
         there.found(Found::Same(opened(is_typed)));
         assert_eq!(there.is_typed(), is_typed);
     }
+    // Whoever types its password has read that it is another one.
+    let mut there = joining();
+    there.not_tied(&NotCopied::IsAnotherNow);
+    there.found(Found::DoesNotOpen);
+    assert!(there.is_again());
+    there.try_it();
+    there.found(Found::Same(opened(true)));
+    assert!(!there.is_again());
 }
 
 #[test]
@@ -220,8 +231,12 @@ fn what_stands_in_the_way_has_a_page_of_its_own() {
         there.not_tied(&why);
         assert_eq!(there.page(), page);
         assert_eq!(there.stop().is_some(), page == Page::Stopped);
+        assert_eq!(there.was_the_tie(), page == Page::Stopped);
         assert_eq!(there.look(), again, "{page:?}");
+        assert!(!there.was_the_tie(), "that was about the one before");
     }
+    let there = found(Found::Stopped(Stop::Other));
+    assert_eq!((there.page(), there.was_the_tie()), (Page::Stopped, false));
     let mut there = found(NoLook::SignedOut.into());
     assert_eq!((there.page(), there.look()), (Page::SignedOut, None));
     let mut there = found(NoLook::TooLarge.into());

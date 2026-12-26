@@ -9,9 +9,9 @@ use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::share_state_for_test;
 use crate::app::state::PutTogether;
 use crate::app::state::file_there::{
-    BOTH, Bench, HERE, THERE, add, bench, bytes_with, change, key, titles, vault_with,
+    BOTH, Bench, HERE, THERE, add, bench, bytes_with, change, key, titles, tries, vault_with,
 };
-use crate::sync::config;
+use crate::sync::config::{self, SyncProvider};
 use crate::ui::windows::panel::tests::run_in_own_home;
 
 macro_rules! at_home {
@@ -305,7 +305,14 @@ fn a_lock_ends_the_pages(cx: &mut TestAppContext) {
             cx.run_until_parked();
             assert_eq!(window.page(cx), Page::Looking, "every answer is late");
             assert_eq!(app.settings().is_some(), is_tied);
-            assert_eq!(app.notice(cx).is_some(), !is_tied);
+            let notice = app.notice(cx);
+            assert_eq!(notice.is_some(), !is_tied);
+            // The address of the file is on a site.
+            let place = match provider {
+                SyncProvider::ICloudDrive => "iCloud Drive",
+                SyncProvider::SharePoint => "SharePoint",
+            };
+            assert!(notice.is_none_or(|says| says.contains(place)));
             config::delete(&app.vault()).unwrap();
         }
     }
@@ -341,17 +348,69 @@ fn a_first_sync_that_did_not_work_is_tried_again(cx: &mut TestAppContext) {
     let (mut mine, mut theirs) = (old.clone(), old);
     add(&mut mine, "Mine");
     add(&mut theirs, "Theirs");
-    let app = bench(BOTH[1], &mine, &theirs, HERE, cx);
-    let window = app.show(cx);
-    cx.run_until_parked();
-    app.there.receives.set(500);
-    window.begin(There::tie, cx);
-    cx.run_until_parked();
-    assert_eq!(window.page(cx), Page::Late);
-    app.there.receives.set(200);
-    window.begin(There::sync_again, cx);
-    cx.run_until_parked();
-    assert_eq!(window.page(cx), Page::Done);
-    assert_eq!(app.there(HERE, titles).len(), 3);
-    config::delete(&app.vault()).unwrap();
+    // Microsoft does not take it once the vault here is written, or cannot be reached
+    // before both were compared.
+    for is_written in [true, false] {
+        let app = bench(BOTH[1], &mine, &theirs, HERE, cx);
+        let window = app.show(cx);
+        cx.run_until_parked();
+        window.begin(There::tie, cx);
+        while app.settings().is_none() {
+            assert!(cx.executor().tick(), "it is never tied");
+        }
+        match is_written {
+            true => app.there.receives.set(500),
+            false => app.there.is_offline.set(true),
+        }
+        cx.run_until_parked();
+        assert_eq!(window.page(cx), Page::Late);
+        assert_eq!(app.here(titles).len(), if is_written { 3 } else { 2 });
+        app.there.receives.set(200);
+        app.there.is_offline.set(false);
+        window.begin(There::sync_again, cx);
+        // Right away: "Cancel" stands there only if it still does something.
+        let says = window.read(cx, |there| (there.doing(), there.can_cancel()));
+        let expected = match is_written {
+            true => (PutTogether::SavesThere, false),
+            false => (PutTogether::Compares, true),
+        };
+        assert_eq!((window.page(cx), says), (Page::Joining, expected));
+        cx.run_until_parked();
+        assert_eq!(window.page(cx), Page::Done);
+        assert_eq!(app.there(HERE, titles).len(), 3);
+        config::delete(&app.vault()).unwrap();
+    }
+}
+
+/// The file can be on its way for as long as a server takes. No key waits for it: the
+/// one counts that the vault has when it is here, and after a lock there is none.
+#[gpui::test]
+fn no_key_waits_for_the_file(cx: &mut TestAppContext) {
+    at_home!("no_key_waits_for_the_file");
+    for provider in BOTH {
+        let mine = vault_with(1);
+        let app = bench(provider, &mine, &mine, "a new one", cx);
+        let window = app.show(cx);
+        app.opens_with("a new one", cx);
+        cx.run_until_parked();
+        assert_eq!(window.page(cx), Page::Same);
+        assert!(!window.read(cx, There::is_typed));
+
+        for steps in 0.. {
+            let app = bench(provider, &mine, &mine, HERE, cx);
+            let window = app.show(cx);
+            (0..steps).for_each(|_| {
+                cx.executor().tick();
+            });
+            let (page, before) = (window.page(cx), tries());
+            cx.update(|cx| lock_all(LockReason::Session, cx));
+            cx.run_until_parked();
+            assert_eq!(tries(), before, "{steps}");
+            assert!(window.holds_nothing(cx));
+            if page == Page::Same {
+                assert!(steps > 2, "it has several steps");
+                break;
+            }
+        }
+    }
 }

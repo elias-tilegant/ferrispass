@@ -30,6 +30,16 @@ macro_rules! at_home {
 
 mod brought;
 mod marks;
+mod waits;
+
+thread_local! {
+    pub(super) static TRIES: Cell<usize> = const { Cell::new(0) };
+}
+
+/// How often a key was tried on a file that is there.
+pub(crate) fn tries() -> usize {
+    TRIES.get()
+}
 
 pub(crate) const HERE: &str = "pw";
 pub(crate) const THERE: &str = "an older one";
@@ -278,10 +288,27 @@ impl Bench {
     }
 
     fn look(&self, typed: Option<DatabaseKey>, cx: &mut TestAppContext) -> Look {
+        let brings = (self.state).update(cx, |state, cx| {
+            state.bring_a_file(&self.vault(), self.at(), cx)
+        });
+        let file = match self.came(brings.expect("it is open and has no sync"), cx) {
+            Ok(file) => file,
+            Err(look) => return look,
+        };
         let look = self.state.update(cx, |state, cx| {
-            state.look_at_a_file(&self.vault(), self.at(), typed, &self.wanted, cx)
+            state.look_at_a_file(&self.vault(), file, typed, &self.wanted, cx)
         });
         self.came(look.expect("it is open and has no sync"), cx)
+    }
+
+    /// The vault here has another master password by now.
+    pub(crate) fn opens_with(&self, password: &str, cx: &mut TestAppContext) {
+        let vault = self.here(Clone::clone);
+        fs::write(self.vault(), bytes_with(&vault, key(password))).unwrap();
+        let document = crate::keepass::KeePassRepository::open(self.vault(), password, None);
+        self.state.update(cx, |state, _| {
+            state.open_for_test(self.vault(), document.expect("it opens"));
+        });
     }
 
     fn try_it(&self, file: FileThere, password: &str, cx: &mut TestAppContext) -> Look {
@@ -483,6 +510,13 @@ fn it_says_that_the_key_file_does_not_fit(cx: &mut TestAppContext) {
     };
     let look = app.try_it(*file, THERE, cx);
     assert_eq!(says(&look), "the key file");
+    // The password of the vault, but without the key file. Only a password that somebody
+    // has typed is tried like that, so the first look says nothing of the key file.
+    app.there.put(bytes_with(&mine, key(HERE)));
+    let Look::DoesNotOpen(file) = app.look(None, cx) else {
+        panic!("it opens");
+    };
+    assert_eq!(says(&app.try_it(*file, HERE, cx)), "the key file");
     // With the older password and the same key file it does.
     let with_file = key(THERE).with_keyfile(&mut &b"a key file"[..]).unwrap();
     app.there.put(bytes_with(&mine, with_file));
@@ -528,21 +562,25 @@ fn no_try_begins_that_nobody_waits_for(cx: &mut TestAppContext) {
     assert_eq!(says(&app.look(None, cx)), "nothing");
 }
 
-/// The vault can be locked while the file is on its way.
+/// The vault can be locked while the file is on its way, and while it is opened.
 #[gpui::test]
 fn a_look_ends_with_a_lock(cx: &mut TestAppContext) {
     at_home!("a_look_ends_with_a_lock");
     let mine = vault_with(1);
     let app = bench(SyncProvider::ICloudDrive, &mine, &mine, HERE, cx);
+    let file = the_file_at(app.at()).expect("it is there");
+    let file = bring(file, &app.vault()).expect("it is there");
     let look = app.state.update(cx, |state, cx| {
-        let look = state.look_at_a_file(&app.vault(), app.at(), None, &app.wanted, cx);
+        let look = state.look_at_a_file(&app.vault(), file.clone(), None, &app.wanted, cx);
         let _ = state.lock_vault(cx);
         look
     });
     assert_eq!(says(&app.came(look.expect("it was open"), cx)), "nothing");
     app.state.update(cx, |state, cx| {
-        let look = state.look_at_a_file(&app.vault(), app.at(), None, &app.wanted, cx);
+        let look = state.look_at_a_file(&app.vault(), file, None, &app.wanted, cx);
         assert!(look.is_none(), "it is locked");
+        let brings = state.bring_a_file(&app.vault(), app.at(), cx);
+        assert!(brings.is_none(), "it is locked");
     });
 }
 

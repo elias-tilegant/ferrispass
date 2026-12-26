@@ -28,7 +28,7 @@ pub enum Page {
     DoesNotOpen,
     /// It is something else, see [`There::why_not`].
     NotThis,
-    /// Nobody could look, see [`There::stop`].
+    /// Nobody could look, or could tie the vault to it, see [`There::stop`].
     Stopped,
     /// The sign-in has run out. The pages for another one are somewhere else.
     SignedOut,
@@ -50,7 +50,8 @@ pub enum Page {
 pub enum Found {
     Same(Sides),
     DoesNotOpen,
-    /// The password fits, and the key file of the vault does not.
+    /// The password that somebody has typed fits, and the key file of the vault does
+    /// not. The first look never says that: it does not try the one without the other.
     KeyFileDoesNotFit,
     Not(NotThis),
     Stopped(Stop),
@@ -113,6 +114,8 @@ pub struct There {
     check: Check,
     why_not: Option<NotThis>,
     stop: Option<Stop>,
+    /// What has stopped is the tie. The look before it had worked.
+    was_the_tie: bool,
     /// The file has changed since the look, so this is another look.
     is_again: bool,
     doing: PutTogether,
@@ -137,6 +140,7 @@ impl There {
             check: Check::None,
             why_not: None,
             stop: None,
+            was_the_tie: false,
             is_again: false,
             doing: PutTogether::Compares,
             came: 0,
@@ -193,7 +197,13 @@ impl There {
         self.stop
     }
 
-    /// Whether the file has changed since somebody has seen this page last.
+    /// Whether it is the tie that did not work, and not the look.
+    pub fn was_the_tie(&self) -> bool {
+        self.was_the_tie
+    }
+
+    /// Whether the file has changed since somebody has seen this page last. Not any
+    /// more once they have typed its password.
     pub fn is_again(&self) -> bool {
         self.is_again
     }
@@ -229,6 +239,7 @@ impl There {
         self.check = Check::None;
         self.why_not = None;
         self.stop = None;
+        self.was_the_tie = false;
         self.doing = PutTogether::Compares;
         self.came = 0;
         self.open = 0;
@@ -259,6 +270,7 @@ impl There {
         }
         self.question += 1;
         self.check = Check::Runs;
+        self.is_again = false;
         true
     }
 
@@ -336,6 +348,7 @@ impl There {
                 };
                 self.go(Page::Stopped);
                 self.stop = Some(stop);
+                self.was_the_tie = true;
             }
         }
         None
@@ -388,7 +401,8 @@ impl There {
         }
     }
 
-    /// "Try again", on [`Page::Late`].
+    /// "Try again", on [`Page::Late`]. [`Self::goes_on`] says right away how far the
+    /// sync before has come.
     pub fn sync_again(&mut self) -> Option<Ask> {
         if self.page != Page::Late {
             return None;
