@@ -517,6 +517,7 @@ pub struct QuietVerb {
     busy: bool,
     chosen: bool,
     edged: bool,
+    at_edge: bool,
     ringed: bool,
     rings_for_any_focus: bool,
 }
@@ -546,6 +547,7 @@ impl QuietVerb {
             busy: false,
             chosen: false,
             edged: false,
+            at_edge: false,
             ringed: false,
             rings_for_any_focus: false,
         }
@@ -667,6 +669,14 @@ impl QuietVerb {
         self
     }
 
+    /// The verb stands at the end of a line, and the last letter of what it
+    /// shows is as far from its own end as [`Self::PADDING`] says. What is
+    /// before that keeps its place.
+    pub fn ends_at_edge(mut self) -> Self {
+        self.at_edge = true;
+        self
+    }
+
     /// A chevron downwards: the verb opens a pick, and whether it is open.
     pub fn opens(mut self, open: bool) -> Self {
         self.chevron = Some(FpIcon::ChevronDown);
@@ -748,6 +758,7 @@ impl QuietVerb {
         };
         // The keys take room as well, so a verb without its word loses them.
         let shown_keys = keys.clone().filter(|_| !self.wordless && !self.keys_unseen);
+        let word_is_last = self.chevron.is_none() && shown_keys.is_none();
         let whole = (self.wordless || short.is_some() || self.keys_unseen)
             .then(|| with_keys(&self.press.name, keys.as_ref()));
         let label = short.unwrap_or_else(|| self.press.name.clone());
@@ -778,6 +789,7 @@ impl QuietVerb {
                 }
             })
             .text_color(ink)
+            .when(self.at_edge && word_is_last, |this| this.ends_at_edge())
             .when(chosen, |this| this.bg(colors.row_selected_bg.hsla))
             .when(!rests, |this| {
                 this.hover(move |style| style.bg(hover).text_color(primary))
@@ -832,6 +844,7 @@ impl QuietVerb {
                         Underlay::Ground => secondary,
                         _ => colors.text_tertiary.hsla,
                     })
+                    .when(self.at_edge, |this| this.ends_at_edge())
                     .child(keys)
             }));
         let (button, ringed) = self.press.make(body, window, cx);

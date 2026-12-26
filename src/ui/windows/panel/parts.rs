@@ -358,6 +358,7 @@ pub(super) fn assemble_preview(
                         .truncate()
                         .text_style(TextStyle::Callout)
                         .text_color(colors.text_secondary.hsla)
+                        .ends_at_edge()
                         .child(vault),
                 ),
         )

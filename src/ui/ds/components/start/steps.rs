@@ -140,7 +140,7 @@ impl RenderOnce for Step {
                     .my(u((TextStyle::Body.line_height()
                         - dimension::HEIGHT_CONTROL)
                         / 2.))
-                    .child(verb)
+                    .child(verb.ends_at_edge())
             }))
     }
 }

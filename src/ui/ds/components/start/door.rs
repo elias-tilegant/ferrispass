@@ -261,6 +261,7 @@ impl RenderOnce for Ways {
                             .flex_none()
                             .text_style(TextStyle::Caption)
                             .text_color(colors.text_tertiary.hsla)
+                            .ends_at_edge()
                             .child(key.to_string()),
                     );
                 let (row, ringed) = Press::new(("start-way", key as usize), named)

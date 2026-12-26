@@ -297,7 +297,7 @@ pub(super) fn with_verb(
                 .flex_none()
                 .my(u(-over))
                 .mr(u(-QuietVerb::PADDING))
-                .child(verb),
+                .child(verb.ends_at_edge()),
         )
 }
 

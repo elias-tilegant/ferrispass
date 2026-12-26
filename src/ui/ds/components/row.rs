@@ -436,6 +436,7 @@ fn role_mark(word: SharedString, production: bool, selected: bool, colors: &Colo
         .whitespace_nowrap()
         .text_style(TextStyle::Callout)
         .text_color(color.hsla)
+        .ends_at_edge()
         .child(word)
 }
 
@@ -465,6 +466,7 @@ fn keys_hint(keys: SharedString, colors: &ColorSet) -> Div {
         .text_style(TextStyle::Caption)
         .font_features(tabular_figures())
         .text_color(colors.text_tertiary.hsla)
+        .ends_at_edge()
         .child(keys)
 }
 

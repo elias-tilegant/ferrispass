@@ -104,6 +104,7 @@ impl RenderOnce for NewsColumn {
                 .mr(u(-QuietVerb::PADDING))
                 .children(
                     self.back
+                        .map(|back| back.ends_at_edge())
                         .map(|back| div().debug_selector(|| "fp-news-back".into()).child(back)),
                 ),
         );

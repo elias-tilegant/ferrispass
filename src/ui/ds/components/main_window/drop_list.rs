@@ -394,6 +394,7 @@ pub(super) fn row(
             .flex_none()
             .text_style(TextStyle::Caption)
             .text_color(colors.text_tertiary.hsla)
+            .ends_at_edge()
             .child(words)
     };
     let ends = match &row.end {
@@ -409,6 +410,7 @@ pub(super) fn row(
                 .gap(u(5.))
                 .text_style(TextStyle::Identifier)
                 .text_color(colors.text_secondary.hsla)
+                .ends_at_edge()
                 .children(
                     sample
                         .split(' ')
@@ -889,6 +891,45 @@ mod tests {
         assert_eq!(empty("enter"), None);
         assert_eq!(empty("escape"), Some(Act::Close), "there is a way out");
         assert_eq!(empty("tab"), Some(Act::Close));
+    }
+
+    /// What a row ends with ends at one edge to the letter, which only what is
+    /// painted shows: the box of a text is wider than its letters.
+    #[gpui::test]
+    fn the_ends_are_at_one_edge(cx: &mut TestAppContext) {
+        let cx = probe::window(cx, |window, cx| {
+            window.set_rem_size(px(13.));
+            let ends = [
+                End::Digit(1),
+                End::Words("a".into()),
+                End::Words("abc".into()),
+                End::Sample("ab".into()),
+                End::Sample("abc abcd".into()),
+            ];
+            let list = DropList {
+                id: "list".into(),
+                name: "List".into(),
+                width: 200.,
+                style: TextStyle::Body,
+                rows: ends
+                    .map(|end| DropRow::new(Sign::Room, "Row").end(end))
+                    .into(),
+                at: 0,
+                typed: Typed::Nothing,
+                speaks: Speaks::Menu,
+                focus: None,
+                hands: Hands::default(),
+                room: None,
+            };
+            let list = list.build(window, cx);
+            div().underline().child(list).into_any_element()
+        });
+        let rows = cx.debug_bounds("fp-drop-rows").expect("the rows");
+        let edge = rows.right() - px(BY_END);
+        let lines = probe::painted_lines(cx);
+        let ends: Vec<_> = lines.iter().map(|(line, _)| line.right()).collect();
+        let at_edge = ends.iter().filter(|end| **end == edge).count();
+        assert_eq!(at_edge, 5, "{ends:?} and the edge at {edge:?}");
     }
 
     /// A key with a modifier belongs to the window: Cmd-1 is another vault,

@@ -36,7 +36,7 @@ impl StartRow {
         text: impl Into<SharedString>,
         verb: QuietVerb,
     ) -> Self {
-        let verb = div().mr(u(-QuietVerb::PADDING)).child(verb);
+        let verb = div().mr(u(-QuietVerb::PADDING)).child(verb.ends_at_edge());
         Self::new(icon, title, text, verb)
     }
 
@@ -142,6 +142,7 @@ impl RenderOnce for WaitingLine {
             .text_style(TextStyle::Callout)
             .font_features(tabular_figures())
             .text_color(colors.text_secondary.hsla)
+            .ends_at_edge()
             .child(self.left)
         });
         div()

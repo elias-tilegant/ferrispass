@@ -329,6 +329,7 @@ impl RenderOnce for VaultRows {
                         .pt(u(5.))
                         .text_style(TextStyle::Callout)
                         .text_color(colors.text_secondary.hsla)
+                        .ends_at_edge()
                         .child(saved)
                 }))
             })

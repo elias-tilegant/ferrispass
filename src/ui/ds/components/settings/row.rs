@@ -307,6 +307,11 @@ impl RenderOnce for OptionRow {
                 let last = verbs.len().saturating_sub(1);
                 let verbs = verbs.into_iter().enumerate().map(|(at, verb)| {
                     let over = (last - at) as f32 * dimension::SPACE_8;
+                    let verb = if at == last {
+                        verb.ends_at_edge()
+                    } else {
+                        verb
+                    };
                     div().relative().left(u(over)).child(verb)
                 });
                 Some(end.mr(u(-dimension::SPACE_8)).children(verbs))
@@ -314,6 +319,7 @@ impl RenderOnce for OptionRow {
             End::Words(words) => Some(
                 end.text_style(TextStyle::Body)
                     .text_color(colors.text_secondary.hsla)
+                    .ends_at_edge()
                     .child(words),
             ),
         };

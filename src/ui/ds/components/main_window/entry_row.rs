@@ -362,6 +362,7 @@ impl RenderOnce for EntryRow {
                         .items_center()
                         .pl(u(dimension::SPACE_4))
                         .bg(hover)
+                        .ends_at_edge()
                         .child(verb),
                 )
         });
@@ -371,6 +372,7 @@ impl RenderOnce for EntryRow {
             part.flex()
                 .min_w(px(0.))
                 .when(!compact, |this| this.max_w(relative(END_SHARE)))
+                .ends_at_edge()
         };
         let role = self.role.map(|(word, production)| {
             share(div())

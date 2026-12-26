@@ -18,7 +18,7 @@ use gpui::{
 };
 
 use super::name::{starts, tip};
-use crate::ui::ds::typography::u;
+use crate::ui::ds::typography::{TextStyled as _, u};
 
 /// The most lines of a label.
 pub(super) const LINES: usize = 3;
@@ -58,6 +58,7 @@ impl RenderOnce for LabelLines {
             .flex()
             .flex_col()
             .items_end()
+            .ends_at_edge()
             .children(lines.into_iter().enumerate().map(|(at, line)| {
                 div()
                     .debug_selector(move || format!("fp-label-line-{at}"))

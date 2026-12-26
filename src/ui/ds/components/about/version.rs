@@ -193,7 +193,12 @@ impl RenderOnce for VersionLine {
                     .py(u(11.))
                     .child(words)
                     // Its word ends where the hairline does.
-                    .child(div().flex_none().mr(u(-QuietVerb::PADDING)).child(verb)),
+                    .child(
+                        div()
+                            .flex_none()
+                            .mr(u(-QuietVerb::PADDING))
+                            .child(verb.ends_at_edge()),
+                    ),
             )
             .child(hairline(line))
     }

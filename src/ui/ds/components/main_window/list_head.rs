@@ -157,6 +157,7 @@ impl RenderOnce for SearchCapsule {
                         .flex_none()
                         .text_style(TextStyle::Caption)
                         .text_color(colors.text_tertiary.hsla)
+                        .ends_at_edge()
                         .child(keys_text(&parse_keys(keys)))
                 }))
             })
@@ -688,7 +689,8 @@ fn at_the_end(verb: Box<QuietVerb>) -> Div {
     div().flex_none().mr(u(-dimension::SPACE_8)).child(
         verb.size(VerbSize::Head)
             .tone(VerbTone::Primary)
-            .on(Underlay::List),
+            .on(Underlay::List)
+            .ends_at_edge(),
     )
 }
 

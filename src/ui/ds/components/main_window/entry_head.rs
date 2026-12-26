@@ -389,12 +389,14 @@ impl RenderOnce for Notice {
                     .when(narrow, |this| this.flex_wrap())
             })
             .child(sentence);
+        let at_edge = !several && !narrow;
         let verbs = self.verbs.into_iter().map(|verb| {
-            div()
-                .flex()
-                .min_w(px(0.))
-                .max_w_full()
-                .child(verb.in_shape(shape))
+            let verb = verb.in_shape(shape);
+            div().flex().min_w(px(0.)).max_w_full().child(if at_edge {
+                verb.ends_at_edge()
+            } else {
+                verb
+            })
         });
         let side = u(-dimension::SPACE_8);
         let says = if several {

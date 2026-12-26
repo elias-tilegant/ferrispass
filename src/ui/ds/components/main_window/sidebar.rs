@@ -566,6 +566,7 @@ impl RenderOnce for PlaceRow {
                         .text_style(TextStyle::Caption)
                         .font_features(tabular_figures())
                         .text_color(quiet)
+                        .ends_at_edge()
                         .child(words)
                         .into_any_element(),
                 )
