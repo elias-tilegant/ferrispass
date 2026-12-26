@@ -360,7 +360,10 @@ impl AppState {
         // window of its own.
         let activity = self.sync_activity_for(target);
         let busy = activity == Some(SyncActivity::Busy);
+        // Nor before the provider wants to hear of it again. Sending a whole file at
+        // every tick is what provokes the limit, and also a look counts.
         if busy
+            || self.sync_is_backing_off(target)
             || self.decides_before_the_cloud(session.vault)
             || matches!(self.overlay, Overlay::Conflict | Overlay::FileConflict)
         {
@@ -397,12 +400,6 @@ impl AppState {
             && !self.deferred_conflicts.contains_key(target)
             && !only_looks
         {
-            // A throttled vault waits. Retrying a full upload every tick is
-            // what provoked the limit, and the recovery push is the most
-            // expensive request this app makes.
-            if self.sync_is_backing_off(target) {
-                return;
-            }
             self.sync_now_for_path_inner(target, session, false, None, cx);
             return;
         }
@@ -668,6 +665,7 @@ impl AppState {
         match parsed {
             Ok((remote_db, key)) => {
                 self.note_copy_opened(target, session.vault, true);
+                self.forget_lost_marks(target, session.vault);
                 if self.asks_about(session.vault) || self.decides_before_the_cloud(session.vault) {
                     // The picks belong to the vault as it is, so the cloud
                     // waits. The save after the answer pushes, and meets what

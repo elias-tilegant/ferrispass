@@ -28,6 +28,7 @@ use chrono::{NaiveDate, TimeZone, Utc};
 use gpui::{SharedString, Task};
 use keepass::db::EntryId;
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use thiserror::Error;
 
 /// How many passwords are out for their estimate at a time.
@@ -98,6 +99,16 @@ impl Readers {
             (SyncProvider::ICloudDrive, _) => Self::Owner,
             (SyncProvider::SharePoint, true) => Self::OnlyOwnerThen,
             (SyncProvider::SharePoint, false) => Self::Others(config.place()),
+        }
+    }
+
+    /// Whether a mark in the vault hides the notices of this entry. Whoever set one in
+    /// a shared vault did not decide for the others, or it was not shared yet.
+    fn count_the_mark_of(self, entry: &str, notes: &VaultNotes) -> bool {
+        match self {
+            Self::Owner => true,
+            Self::OnlyOwnerThen => notes.own_marks.contains(entry),
+            Self::Others(_) => false,
         }
     }
 }
@@ -455,27 +466,60 @@ impl AppState {
     }
 
     /// The ids of the entries that are marked in the vault itself.
-    pub(super) fn marked_entries(&self, vault: OpenVaultId) -> Option<HashSet<String>> {
+    pub(super) fn marked_entries(&self, vault: OpenVaultId) -> Option<BTreeSet<String>> {
         let (_, document) = self.open_document(vault)?;
         let held = document.held_entries();
         let marked = held.iter().filter(|held| held.left_out());
         Some(marked.map(|held| held.entry.id.to_string()).collect())
     }
 
+    /// Whether a private vault has a mark that can be from somebody else.
+    pub(super) fn has_a_mark_in_doubt(&self, path: &Path, vault: VaultSessionId) -> bool {
+        let marked = self.marked_entries(OpenVaultId(vault)).unwrap_or_default();
+        let all_count = |notes: VaultNotes| marked.is_subset(&notes.own_marks);
+        !self.is_shared(path) && !self.notes_about(path).is_ok_and(all_count)
+    }
+
+    /// The marks of these entries are the owner's, as far as they are still there.
+    pub(super) fn keep_own_marks(
+        &mut self,
+        path: &Path,
+        vault: VaultSessionId,
+        own: &BTreeSet<String>,
+    ) {
+        let marked = self.marked_entries(OpenVaultId(vault));
+        let Some((marked, mut notes)) = marked.zip(self.notes_about(path).ok()) else {
+            return;
+        };
+        let own = own.intersection(&marked).cloned().collect();
+        if notes.own_marks != own {
+            notes.own_marks = own;
+            // Best effort: a mark that does not count hides nothing.
+            let _ = self.keep_notes_about(path, notes);
+            self.health.changes += 1;
+        }
+    }
+
+    pub(super) fn keep_only_marks_that_are_there(&mut self, path: &Path, vault: VaultSessionId) {
+        if let Ok(notes) = self.notes_about(path) {
+            self.keep_own_marks(path, vault, &notes.own_marks);
+        }
+    }
+
     /// A vault of one's own turns out to be shared. What its owner hid is marked in
     /// it, which no longer hides anything, so this Mac takes it over.
     pub(super) fn take_over_marks(&mut self, path: &Path, vault: VaultSessionId) {
-        let own = self.own_marks.remove(path);
-        let Some((_, own)) = own.filter(|(of, _)| *of == vault) else {
-            return;
-        };
-        let marked = self.marked_entries(OpenVaultId(vault)).unwrap_or_default();
+        self.keep_only_marks_that_are_there(path, vault);
         // Best effort: otherwise the notices are there again, which hides nothing.
         let Ok(mut notes) = self.notes_about(path) else {
             return;
         };
-        for id in own.intersection(&marked) {
-            notes.hidden.entry(id.clone()).or_insert(true);
+        let own = std::mem::take(&mut notes.own_marks);
+        if own.is_empty() {
+            return;
+        }
+        for id in own {
+            notes.hidden.entry(id).or_insert(true);
         }
         let _ = self.keep_notes_about(path, notes);
         self.health.changes += 1;
@@ -544,13 +588,14 @@ impl AppState {
         }
         let mut entries = Vec::new();
         for (at, vault) in vaults.iter().enumerate() {
+            let readers = self.readers(vault.path);
             for held in vault.document.held_entries() {
-                let here = vault.notes.hidden.get(&held.entry.id).copied();
+                let id = &held.entry.id;
+                let here = vault.notes.hidden.get(id).copied();
+                let is_marked = || held.left_out() && readers.count_the_mark_of(id, &vault.notes);
                 entries.push(EntryToCheck {
                     vault: at,
-                    // Who marked an entry in a shared vault did not decide for
-                    // the others, or it was not shared yet.
-                    hidden: here.unwrap_or_else(|| !vault.shared && held.left_out()),
+                    hidden: here.unwrap_or_else(is_marked),
                     held,
                 });
             }
@@ -714,13 +759,20 @@ impl AppState {
         // now. Another program, the command line, may have written them.
         self.health.read.borrow_mut().readers.remove(&path);
         let decides_alone = self.decides_alone(&path);
-        let is_marked = left_out && !self.is_shared(&path);
+        let is_private = self.readers(&path) == Readers::OnlyOwnerThen;
         let mut notes = self.notes_about(&path)?;
-        // What the entry says itself needs no note.
-        if !decides_alone && is_marked != hidden {
+        let is_marked = left_out && self.readers(&path).count_the_mark_of(&key.id, &notes);
+        // What the entry says itself needs no note. A mark that does not count can do
+        // so later, and what is decided here has to hold then too.
+        if !decides_alone && (is_marked != hidden || left_out != hidden) {
             notes.hidden.insert(key.id.to_string(), hidden);
         } else {
             notes.hidden.remove(&*key.id);
+        }
+        if decides_alone && is_private && hidden {
+            notes.own_marks.insert(key.id.to_string());
+        } else if decides_alone {
+            notes.own_marks.remove(&*key.id);
         }
         // The notes come first: they can fail, and then nothing has changed.
         self.keep_notes_about(&path, notes)?;
@@ -729,12 +781,6 @@ impl AppState {
                 .document_mut_for_session(&path, key.vault.0)
                 .ok_or(HideError::Gone)?;
             let changed = document.set_left_out(&key.id, hidden);
-            if let Some((_, own)) = self.own_marks.get_mut(&path) {
-                match hidden {
-                    true => own.insert(key.id.to_string()),
-                    false => own.remove(&*key.id),
-                };
-            }
             if changed.map_err(|_| HideError::Gone)? {
                 self.show_the_changed_entries();
                 self.request_save_for_session(path, key.vault.0, true, cx);

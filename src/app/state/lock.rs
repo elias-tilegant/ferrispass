@@ -206,7 +206,6 @@ impl AppState {
         self.parked_order.clear();
         self.may_only_read.clear();
         self.who_gets_to_it.clear();
-        self.own_marks.clear();
         self.gone_once.clear();
         self.only_folders_moved.clear();
         self.deferred_lock_sessions.clear();

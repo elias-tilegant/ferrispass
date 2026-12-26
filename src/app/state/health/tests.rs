@@ -698,7 +698,9 @@ fn what_others_hid_in_a_shared_vault_is_shown_here(cx: &mut TestAppContext) {
         state.hide_notice(&one, false, cx).expect("shown");
         assert_eq!(titles(state, |entry| entry.hidden), [""; 0]);
         assert_eq!(titles(state, |entry| entry.held.left_out()), ["One"]);
-        assert_eq!(notes::load(&path).expect("notes"), VaultNotes::default());
+        // Also if nobody else gets to the vault one day, and the mark counts.
+        let kept = notes::load(&path).expect("notes");
+        assert_eq!(kept.hidden.get(&*one.id), Some(&false));
         // Not for an entry or a vault that is gone.
         let gone = EntryInVault {
             id: "gone".into(),

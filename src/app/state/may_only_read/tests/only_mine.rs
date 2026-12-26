@@ -190,20 +190,24 @@ fn an_answer_that_comes_late_counts_for_nothing(cx: &mut TestAppContext) {
     at_home!("an_answer_that_comes_late_counts_for_nothing");
     let all = All::private(cx);
     let (mac, onedrive) = (&all.reader, &all.onedrive);
+    // Microsoft has answered, and the vault has not heard of it yet.
+    let is_answered = |cx: &mut TestAppContext| {
+        (mac.state).update(cx, |state, cx| state.ask_who_gets_to_it(&mac.vault, cx));
+        while onedrive.asked_who.borrow().len() < ALL_OF_IT.len() {
+            assert!(cx.executor().tick(), "nobody is asked");
+        }
+        onedrive.asked_who();
+    };
+    is_answered(cx);
     mac.act(cx, |state, cx| {
-        state.ask_who_gets_to_it(&mac.vault, cx);
         let session = state.sync_session_for(&mac.vault).unwrap();
         state.sees_who_gets_to_it(&mac.vault, session, true, cx);
     });
-    assert_eq!(onedrive.asked_who(), ALL_OF_IT);
     assert!(mac.is_shared(cx));
     mac.lock(cx);
     mac.unlock(cx);
-    mac.act(cx, |state, cx| {
-        state.ask_who_gets_to_it(&mac.vault, cx);
-        let _ = state.lock_vault(cx);
-    });
-    assert_eq!(onedrive.asked_who(), ALL_OF_IT);
+    is_answered(cx);
+    mac.lock(cx);
     assert!(mac.is_shared(cx) && !mac.settings().only_mine);
     mac.unlock(cx);
     mac.interval(cx);
@@ -261,24 +265,26 @@ fn what_was_hidden_in_a_private_vault_is_shown_in_a_shared_one(cx: &mut TestAppC
     assert_eq!(other.hidden(cx), NOBODY);
 }
 
+/// Marks an entry in the file there, or takes the mark away. As every program does
+/// it: what was there before is an earlier version.
+fn mark(all: &All, title: &str, is_marked: bool) {
+    all.others(|db| {
+        let entry = entry_called(db, title);
+        let mut entry = db.entry_mut(entry).unwrap();
+        let mut before = (*entry).clone();
+        before.history = None;
+        let at = before.times.last_modification.unwrap();
+        entry.history.get_or_insert_default().add_entry(before);
+        entry.quality_check = Some(!is_marked);
+        entry.times.last_modification = Some(at + TimeDelta::seconds(1));
+    });
+}
+
 /// The marks of somebody else can come in before Microsoft says that there is
 /// somebody else. For the owner they hide nothing all the same.
 #[gpui::test]
 fn only_the_marks_of_the_owner_are_taken_over(cx: &mut TestAppContext) {
     at_home!("only_the_marks_of_the_owner_are_taken_over");
-    let mark = |all: &All, title: &str| {
-        all.others(|db| {
-            let entry = entry_called(db, title);
-            let mut entry = db.entry_mut(entry).unwrap();
-            // As every program does it: what was there before is an earlier version.
-            let mut before = (*entry).clone();
-            before.history = None;
-            let at = before.times.last_modification.unwrap();
-            entry.history.get_or_insert_default().add_entry(before);
-            entry.quality_check = Some(false);
-            entry.times.last_modification = Some(at + TimeDelta::seconds(1));
-        });
-    };
     // It was shared while it was locked: a folder above it, or the file. Or since the
     // last look, with a sync before the next one.
     for case in ["folder", "file", "open"] {
@@ -288,7 +294,7 @@ fn only_the_marks_of_the_owner_are_taken_over(cx: &mut TestAppContext) {
         mac.hide("Entry 00", true, cx);
         // Another Mac of the owner.
         mac.add("Mine", cx);
-        mark(&all, "Mine");
+        mark(&all, "Mine", true);
         mac.interval(cx);
         mac.interval(cx);
         assert_eq!(mac.hidden(cx).len(), 2, "{case}");
@@ -301,8 +307,8 @@ fn only_the_marks_of_the_owner_are_taken_over(cx: &mut TestAppContext) {
         }
         onedrive.list.replace(list(&[READER, OTHER]));
         onedrive.is_shared.set(case != "folder");
-        mark(&all, "Entry 01");
-        mark(&all, "Seen");
+        mark(&all, "Entry 01", true);
+        mark(&all, "Seen", true);
         if case != "open" {
             mac.unlock(cx);
         }
@@ -317,6 +323,290 @@ fn only_the_marks_of_the_owner_are_taken_over(cx: &mut TestAppContext) {
         let mut hidden = mac.hidden(cx);
         hidden.sort();
         assert_eq!(hidden, ["Entry 00", "Mine"], "{case}");
+        let kept = crate::app::health::notes::load(&mac.vault).expect("notes");
+        assert!(kept.own_marks.is_empty(), "{case}");
         end(mac);
+    }
+}
+
+/// The vault is locked after a merge and before Microsoft has answered. Nobody can
+/// say then whose a new mark is, also after the next unlock, and its notice is shown.
+/// Those of the owner hide theirs, and the vault does not look like a shared one.
+#[gpui::test]
+fn a_mark_counts_only_after_a_later_answer(cx: &mut TestAppContext) {
+    at_home!("a_mark_counts_only_after_a_later_answer");
+    for is_shared in [false, true] {
+        let all = All::private(cx);
+        let (mac, onedrive) = (&all.reader, &all.onedrive);
+        mac.interval(cx);
+        onedrive.asked_who();
+        onedrive.list.replace((0, String::new()));
+        // Whose these are is no question.
+        mac.hide("Entry 00", true, cx);
+        mac.hide("Entry 01", true, cx);
+        mac.hide("Entry 01", false, cx);
+        let kept = crate::app::health::notes::load(&mac.vault).expect("notes");
+        assert_eq!(kept.own_marks.len(), 1, "{is_shared}");
+        assert_eq!(onedrive.asked_who(), NOBODY, "{is_shared}");
+        // A folder above it, which a look does not see.
+        let list = list(if is_shared {
+            &[READER, OTHER]
+        } else {
+            &[READER]
+        });
+        mark(&all, "Entry 01", true);
+        mac.interval(cx);
+        for round in 0..3 {
+            assert_eq!(mac.database(cx, marked).len(), 2, "{is_shared}, {round}");
+            assert_eq!(mac.hidden(cx), ["Entry 00"], "{is_shared}, {round}");
+            assert!(!mac.is_shared(cx), "{is_shared}, {round}");
+            if round < 2 {
+                mac.lock(cx);
+                mac.unlock(cx);
+                assert_eq!(onedrive.asked_who(), ALL_OF_IT, "{is_shared}, {round}");
+                assert_eq!(mac.hidden(cx), ["Entry 00"], "{is_shared}, {round}");
+                mac.interval(cx);
+            }
+        }
+        onedrive.asked_who();
+        onedrive.list.replace(list);
+        mac.interval(cx);
+        assert_eq!(onedrive.asked_who(), ALL_OF_IT, "{is_shared}");
+        assert_eq!(mac.is_shared(cx), is_shared);
+        let expected: &[&str] = match is_shared {
+            true => &["Entry 00"],
+            false => &["Entry 00", "Entry 01"],
+        };
+        for _ in 0..2 {
+            assert_eq!(mac.hidden(cx), expected, "{is_shared}");
+            mac.interval(cx);
+            assert_eq!(onedrive.asked_who(), NOBODY, "{is_shared}");
+            mac.lock(cx);
+            mac.unlock(cx);
+            assert_eq!(mac.hidden(cx), expected, "{is_shared}");
+            mac.interval(cx);
+            assert_eq!(onedrive.asked_who(), ALL_OF_IT, "{is_shared}");
+        }
+        end(mac);
+    }
+}
+
+/// The owner wants to see a notice again and says so on another Mac. If somebody else
+/// hides it after that, it is not a mark of the owner because it was one before.
+#[gpui::test]
+fn a_mark_that_was_taken_away_is_nobodys(cx: &mut TestAppContext) {
+    at_home!("a_mark_that_was_taken_away_is_nobodys");
+    for comes_back in [true, false] {
+        let all = All::private(cx);
+        let (mac, onedrive) = (&all.reader, &all.onedrive);
+        mac.interval(cx);
+        mac.hide("Entry 00", true, cx);
+        mark(&all, "Entry 00", false);
+        mac.interval(cx);
+        assert_eq!(mac.hidden(cx), NOBODY, "{comes_back}");
+        onedrive.list.replace((0, String::new()));
+        if comes_back {
+            mark(&all, "Entry 00", true);
+            mac.interval(cx);
+            assert_eq!(mac.database(cx, marked), ["Entry 00"]);
+        }
+        assert_eq!(mac.hidden(cx), NOBODY, "{comes_back}");
+        onedrive.is_shared.set(true);
+        mac.interval(cx);
+        assert!(mac.is_shared(cx), "{comes_back}");
+        assert_eq!(mac.hidden(cx), NOBODY, "{comes_back}");
+        end(mac);
+    }
+}
+
+/// Microsoft was asked before the mark came in, and answers after it.
+#[gpui::test]
+fn an_answer_is_about_the_marks_from_before(cx: &mut TestAppContext) {
+    at_home!("an_answer_is_about_the_marks_from_before");
+    let all = All::private(cx);
+    let (mac, onedrive) = (&all.reader, &all.onedrive);
+    let marks = |state: &mut AppState, title: &str, is_marked| {
+        let document = state.document_for_test();
+        let entry = entry_called(document.database(), title).to_string();
+        document.set_left_out(&entry, is_marked).unwrap();
+    };
+    mac.act(cx, |state, cx| {
+        marks(state, "Entry 00", true);
+        state.ask_who_gets_to_it(&mac.vault, cx);
+        marks(state, "Entry 01", true);
+    });
+    assert_eq!(onedrive.asked_who(), ALL_OF_IT);
+    assert!(!mac.is_shared(cx));
+    assert_eq!(mac.hidden(cx), ["Entry 00"]);
+    // It is asked again for the other one. Meanwhile the first mark goes, and
+    // somebody else sets it once more.
+    mac.act(cx, |state, cx| {
+        let vault = state.active_vault_session_id.unwrap();
+        state.ask_who_gets_to_it(&mac.vault, cx);
+        marks(state, "Entry 00", false);
+        state.forget_lost_marks(&mac.vault, vault);
+        marks(state, "Entry 00", true);
+    });
+    assert_eq!(onedrive.asked_who(), ALL_OF_IT);
+    assert_eq!(mac.hidden(cx), ["Entry 01"]);
+}
+
+/// What the owner decides while nobody can say whose a mark is holds afterwards too.
+#[gpui::test]
+fn a_decision_about_a_mark_in_doubt_holds(cx: &mut TestAppContext) {
+    at_home!("a_decision_about_a_mark_in_doubt_holds");
+    // Microsoft has said once that it is private, or has never said anything.
+    for was_private in [true, false] {
+        let all = All::private(cx);
+        let (mac, onedrive) = (&all.reader, &all.onedrive);
+        let is_private = onedrive.list.borrow().clone();
+        if was_private {
+            mac.interval(cx);
+        }
+        onedrive.list.replace((0, String::new()));
+        mark(&all, "Entry 00", true);
+        mark(&all, "Entry 01", true);
+        mac.interval(cx);
+        assert_eq!(mac.is_shared(cx), !was_private);
+        assert_eq!(mac.hidden(cx), NOBODY, "{was_private}");
+        for hidden in [true, false] {
+            mac.hide("Entry 00", hidden, cx);
+            let expected: &[&str] = if hidden { &["Entry 00"] } else { &[] };
+            assert_eq!(mac.hidden(cx), expected, "{was_private}");
+        }
+        onedrive.list.replace(is_private);
+        for _ in 0..2 {
+            mac.interval(cx);
+            assert_eq!(mac.hidden(cx), ["Entry 01"], "{was_private}");
+        }
+        end(mac);
+    }
+}
+
+/// The owner on two Macs, and from some day on somebody else, in any order. Whatever
+/// Microsoft says and when, the owner never misses a notice that they have not hidden
+/// themselves, and in the end what they have hidden on this Mac is hidden.
+#[gpui::test]
+fn nobody_else_hides_a_notice_for_the_owner(cx: &mut TestAppContext) {
+    at_home!("nobody_else_hides_a_notice_for_the_owner");
+    const ENTRIES: usize = 6;
+    for seed in 0..8 {
+        let all = All::new(ENTRIES, cx);
+        all.onedrive.may_write.set(true);
+        all.onedrive.whose.set(READER);
+        all.onedrive.list.replace(list(&[READER]));
+        let (mac, onedrive) = (&all.reader, all.onedrive.clone());
+        let mut dice = super::story::Dice(seed);
+        let mut story = vec![format!("seed {seed}")];
+        let mut answers = list(&[READER]);
+        let mut is_shared = false;
+        // Hidden on this Mac, and marked on the other one of the owner.
+        let (mut here, mut there) = (BTreeSet::new(), BTreeSet::new());
+        // Shown again on the other one, and this Mac has not heard of it yet.
+        let mut was_there = BTreeSet::new();
+        // Shown again elsewhere, which can be later than what was decided here.
+        let mut undone = BTreeSet::new();
+        // A look that says the vault is shared takes over what is marked, and what the
+        // other Mac has done comes in after that.
+        let hears_of_it =
+            |there: &mut BTreeSet<_>, was_there: &mut BTreeSet<_>, is_shared| match is_shared {
+                true => there.append(was_there),
+                false => was_there.clear(),
+            };
+        for _ in 0..40 {
+            let entry = format!("Entry {:02}", dice.roll(ENTRIES));
+            let what = dice.roll(10);
+            story.push(format!("{what} {entry}"));
+            if !mac.is_open(cx) {
+                mac.unlock(cx);
+            }
+            let is_marked = all.there(marked).contains(&entry);
+            match what {
+                0 | 1 => {
+                    let hides = !mac.hidden(cx).contains(&entry);
+                    // Otherwise the mark of the other Mac is still on its way.
+                    let has_the_mark = mac.database(cx, marked).contains(&entry);
+                    mac.hide(&entry, hides, cx);
+                    match hides {
+                        true => here.insert(entry.clone()),
+                        false => here.remove(&entry),
+                    };
+                    if !hides && has_the_mark {
+                        there.remove(&entry);
+                    }
+                }
+                2 if !is_shared && !is_marked => {
+                    mark(&all, &entry, true);
+                    there.insert(entry);
+                }
+                // Only one that this Mac has not hidden as well.
+                3 if !is_shared && is_marked && !here.contains(&entry) => {
+                    mark(&all, &entry, false);
+                    there.remove(&entry);
+                    undone.insert(entry.clone());
+                    was_there.insert(entry);
+                }
+                4 | 5 if is_shared => {
+                    mark(&all, &entry, !is_marked);
+                    if is_marked {
+                        undone.insert(entry.clone());
+                    }
+                    // For this Mac it has been there all the time.
+                    if was_there.remove(&entry) {
+                        there.insert(entry);
+                    }
+                }
+                6 => {
+                    mac.sync_now(cx);
+                    hears_of_it(&mut there, &mut was_there, is_shared);
+                }
+                7 => mac.lock(cx),
+                8 => {
+                    let is_silent = onedrive.list.borrow().0 == 0;
+                    let answer = if is_silent {
+                        answers.clone()
+                    } else {
+                        (0, String::new())
+                    };
+                    onedrive.list.replace(answer);
+                }
+                9 if !is_shared && story.len() > 20 => {
+                    is_shared = true;
+                    answers = list(&[READER, OTHER]);
+                    if onedrive.list.borrow().0 != 0 {
+                        onedrive.list.replace(answers.clone());
+                    }
+                    onedrive.is_shared.set(dice.roll(2) == 0);
+                }
+                _ => {
+                    mac.interval(cx);
+                    hears_of_it(&mut there, &mut was_there, is_shared);
+                }
+            }
+            if mac.is_open(cx) {
+                let mut hidden: BTreeSet<_> = mac.hidden(cx).into_iter().collect();
+                hidden.retain(|entry| {
+                    ![&here, &there, &was_there]
+                        .iter()
+                        .any(|own| own.contains(entry))
+                });
+                assert_eq!(hidden, BTreeSet::new(), "{}", story.join("\n"));
+            }
+        }
+        // Without a mark that is new nobody hears of a folder before the next unlock.
+        onedrive.list.replace(answers);
+        if mac.is_open(cx) {
+            mac.lock(cx);
+        }
+        mac.unlock(cx);
+        for _ in 0..3 {
+            mac.interval(cx);
+        }
+        assert_eq!(mac.is_shared(cx), is_shared, "{}", story.join("\n"));
+        let hidden = mac.hidden(cx);
+        here.retain(|entry| !undone.contains(entry) && !hidden.contains(entry));
+        assert_eq!(here, BTreeSet::new(), "{}", story.join("\n"));
+        end(mac);
+        all.onedrive.done();
     }
 }

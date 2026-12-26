@@ -466,6 +466,7 @@ pub fn upload_content(
             return match status {
                 200 | 201 => uploaded(&body),
                 412 => Ok(UploadOutcome::Conflict),
+                _ if is_throttle_status(status) => Err(GraphError::Throttled { retry_after: None }),
                 _ => Err(refused(status, &body)),
             };
         }

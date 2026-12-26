@@ -339,3 +339,136 @@ fn an_answer_that_waits_does_not_get_lost(cx: &mut TestAppContext) {
         }
     }
 }
+
+/// Another vault lies there now, and an entry of it is one of this vault. The two
+/// cannot be put together, and that is what the row says, not what the last upload
+/// said.
+#[gpui::test]
+fn another_vault_there_is_not_a_missing_permission(cx: &mut TestAppContext) {
+    at_home!("another_vault_there_is_not_a_missing_permission");
+    let all = All::new(3, cx);
+    let (reader, onedrive) = (&all.reader, &all.onedrive);
+    reader.act(cx, |state, _| state.ask_in_the_window());
+    reader.edit("Entry 01", "mine", cx);
+    assert!(reader.keeps_something(cx));
+    let (id, at) = reader.database(cx, |db| {
+        let entry = db.entry(entry_called(db, "Entry 01")).unwrap();
+        (entry.id(), entry.times.last_modification)
+    });
+    let mut another = Database::parse(&made_yesterday(1), key()).unwrap();
+    let mut top = another.root_mut();
+    let mut entry = top.add_entry_with_id(id);
+    entry.set_unprotected(fields::TITLE, "Entry 01");
+    entry.set_unprotected(fields::USERNAME, "theirs");
+    entry.times.last_modification = at;
+    onedrive.put(bytes_of(&another));
+    for _ in 0..2 {
+        reader.interval(cx);
+        assert_eq!(open_questions(reader, cx), None);
+        let why = SyncStage::Failed(SyncFailure::Other);
+        assert_eq!(reader.page(cx).stage, why);
+    }
+    assert_eq!(reader.username("Entry 01", cx), "mine");
+    end(reader);
+}
+
+/// The same once everything is answered: the vault here is another one by then.
+#[gpui::test]
+fn answers_nobody_can_take_are_not_a_missing_permission(cx: &mut TestAppContext) {
+    at_home!("answers_nobody_can_take_are_not_a_missing_permission");
+    let asked = Asked::new(false, cx);
+    let (reader, onedrive) = (&asked.all.reader, &asked.all.onedrive);
+    onedrive.may_read.set(false);
+    reader.interval(cx);
+    let no_access = SyncStage::Failed(SyncFailure::NoAccess);
+    assert_eq!(asked.stage(cx), no_access);
+    reader.act(cx, |state, _| {
+        let another = Database::parse(&made_yesterday(1), key()).unwrap();
+        let document = state.document_for_test();
+        let another = DecodedDatabase::of_known(another, document.known_icons());
+        document.replace_database(another);
+    });
+    // It is asked about something else first.
+    let mut answered = Answered::Marked { open: 1 };
+    while let Answered::Marked { .. } = answered {
+        let question = asked.question(cx);
+        answered = asked.answer(&question, Side::Local, cx);
+    }
+    assert_eq!(answered, Answered::Stale);
+    assert_eq!(asked.stage(cx), SyncStage::Failed(SyncFailure::Other));
+    end(reader);
+}
+
+/// Microsoft has asked to wait. Until then no interval sends anything, also while a
+/// question waits, and the row stays as it is. "Sync now" is somebody who wants it.
+#[gpui::test]
+fn nothing_is_sent_while_microsoft_wants_us_to_wait(cx: &mut TestAppContext) {
+    at_home!("nothing_is_sent_while_microsoft_wants_us_to_wait");
+    for has_a_question in [true, false] {
+        for by_hand in [true, false] {
+            let case = format!("{has_a_question} {by_hand}");
+            let titles: &[&str] = if has_a_question { &["Entry 01"] } else { &[] };
+            let asked = Asked::about(titles, true, cx);
+            let (reader, onedrive) = (&asked.all.reader, &asked.all.onedrive);
+            onedrive.done();
+            onedrive.is_busy.set(true);
+            match by_hand {
+                true => reader.sync_now(cx),
+                false => reader.interval(cx),
+            }
+            assert_eq!(onedrive.done(), [Done::PutOff], "{case}");
+            onedrive.is_busy.set(false);
+            let stage = asked.stage(cx);
+            for _ in 0..3 {
+                reader.interval(cx);
+                assert_eq!(onedrive.done(), [], "{case}");
+                assert_eq!(asked.stage(cx), stage, "{case}");
+                assert_eq!(open_questions(reader, cx).is_some(), has_a_question);
+            }
+            // The time is over.
+            let mut backoff = None;
+            reader.act(cx, |state, _| {
+                backoff = state.sync_backoff.get(&reader.vault).copied();
+                let wait = state.sync_backoff.get_mut(&reader.vault).expect("a wait");
+                wait.until = std::time::SystemTime::now();
+            });
+            reader.interval(cx);
+            assert_eq!(onedrive.done(), [Done::Looked], "{case}");
+            let expected = match has_a_question {
+                true => SyncStage::Conflict,
+                false => SyncStage::UpToDate,
+            };
+            assert_eq!(asked.stage(cx), expected, "{case}");
+            // And within it somebody can still ask for it.
+            reader.act(cx, |state, _| {
+                (state.sync_backoff).insert(reader.vault.clone(), backoff.expect("a wait"));
+            });
+            reader.sync_now(cx);
+            assert!(!onedrive.done().is_empty(), "{case}");
+            end(reader);
+        }
+    }
+}
+
+/// A look is on its way when somebody syncs, and Microsoft wants them to wait. What
+/// the look finds changes nothing about that.
+#[gpui::test]
+fn a_look_from_before_does_not_end_the_wait(cx: &mut TestAppContext) {
+    at_home!("a_look_from_before_does_not_end_the_wait");
+    let asked = Asked::new(true, cx);
+    let (reader, onedrive) = (&asked.all.reader, &asked.all.onedrive);
+    reader.act(cx, |state, cx| {
+        state.auto_sync_all(cx);
+        let session = state.sync_session_for(&reader.vault).unwrap();
+        let throttled = GraphError::Throttled { retry_after: None };
+        let status = state.note_sync_failure(&reader.vault, ServiceError::Graph(throttled));
+        state.apply_sync_status_for_session(&reader.vault, session, status, cx);
+    });
+    let failed = SyncStage::Failed(SyncFailure::Other);
+    assert_eq!(asked.stage(cx), failed);
+    onedrive.done();
+    reader.interval(cx);
+    assert_eq!(onedrive.done(), []);
+    assert_eq!(asked.stage(cx), failed);
+    end(reader);
+}

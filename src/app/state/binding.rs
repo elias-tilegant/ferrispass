@@ -116,10 +116,6 @@ impl AppState {
             // here and not where the answer came in: somebody may have ended
             // the sync since then, and its settings are to stay deleted.
             let _ = crate::sync::config::save(&config);
-            // Nothing of others comes in before the connection is there.
-            if config.only_mine {
-                self.hold_own_marks(path, session.vault);
-            }
             // A folder can have been opened, and saved, before it was there.
             self.note_moved_folders(path, session.vault);
         }

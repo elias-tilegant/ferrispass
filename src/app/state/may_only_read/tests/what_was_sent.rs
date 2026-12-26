@@ -170,8 +170,16 @@ fn a_sync_does_not_wait_for_a_save_that_failed(cx: &mut TestAppContext) {
         );
     });
     assert_eq!(reader.page(cx).stage, SyncStage::Waiting);
-    fill_disk(reader, false);
+    // Nor for one that owes nobody anything by now. And nothing is fetched to be
+    // thrown away.
+    reader.act(cx, |state, _| state.owed_pushes.clear());
+    onedrive.done();
     reader.interval(cx);
+    assert_eq!(onedrive.done(), [], "nobody can read the file either");
+    fill_disk(reader, false);
+    reader.act(cx, |state, _| state.sync_status = SyncStatus::Waiting);
+    reader.interval(cx);
+    assert_eq!(onedrive.done(), [Done::Looked, Done::Fetched]);
     assert!(reader.has("Theirs", cx) && reader.is_up_to_date(cx));
 
     // One that is on its way says itself how it ends. But not one from before the
