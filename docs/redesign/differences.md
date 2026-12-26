@@ -202,7 +202,7 @@ Nothing is lost by these. The other one is among the earlier versions, as far as
 
 ### What the files cannot say
 
-- A deletion by KeePassXC or by FerrisPass up to 0.9 leaves no record of what was known. It is asked about if the entry was changed after `together`. If that is not known, it is asked about if the entry was changed after the deletion, or if nobody believes the time of the deletion. Else the later of the two counts.
+- A deletion by KeePassXC or by FerrisPass up to 0.9 leaves no record of what was known. It is asked about if the entry was changed after `together` or after the deletion, or if `together` is not known and nobody believes the time of the deletion. Else the entry goes. One that was only moved after the deletion stays where it is, and nobody is asked.
 - A clock a day ahead throws a folder or an entry away and empties the trash, and another Mac has moved it before. Until that day has come this is asked about. After it nothing in the two files says that the clock was wrong. The folder goes, with the entries nobody has changed.
 - A program that drops plugin data drops the markers too. Then an answer is a change like any other.
 - Two deletions of one entry in one second leave one record.

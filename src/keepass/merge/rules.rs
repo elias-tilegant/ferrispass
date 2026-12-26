@@ -1548,9 +1548,13 @@ fn a_deletion_that_says_nothing_goes_by_the_last_exchange() {
     assert!(asked(&ours, &base, &known(2)).deleted.is_some());
     assert_eq!(compare(&ours, &base, &known(6)).questions(), []);
     assert_eq!(diff(&ours, &base).questions(), []);
-    // Changed after it was deleted: no need to know anything else.
+    // Changed after it was deleted: no need to know anything else. The two can
+    // have been the same since, and then the file of the program that has
+    // deleted it has replaced one of them.
     set(&mut ours, id, 9, fields::PASSWORD, "newer");
-    assert!(asked(&ours, &base, &Known::default()).deleted.is_some());
+    for known in [Known::default(), known(10)] {
+        assert!(asked(&ours, &base, &known).deleted.is_some());
+    }
 }
 
 /// Only the latest ones stay. One that comes back through a copy an older

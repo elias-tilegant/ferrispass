@@ -559,6 +559,17 @@ fn a_move_since_the_last_exchange_is_asked_about_when_nothing_says_what_was_know
     };
     assert!(asked(&ours, &theirs, &known(2)).deleted.is_some());
     assert_eq!(compare(&ours, &theirs, &known(6)).questions(), []);
+
+    // Moved after it was deleted: it stays where it is now.
+    let mut entry = ours.entry_mut(id).expect("it");
+    entry.times.location_changed = Some(at(9));
+    for known in [Known::default(), known(10)] {
+        let report = compare(&ours, &theirs, &known);
+        assert_eq!(report.questions(), []);
+        let merged = apply(&ours, &theirs, &Answers::default(), &report).expect("the merge");
+        assert_eq!(merged.entry(id).expect("it").parent().id(), root);
+        assert!(report.has_local_contribution(), "it goes back there");
+    }
 }
 
 /// The clock of the Mac that has changed it can be behind the one that dated

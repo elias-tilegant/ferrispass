@@ -548,13 +548,14 @@ impl Search<'_> {
                     place: !self.is_place_known(records, seconds(changed), moved, above, knew),
                 }
             }
-            // Another program has deleted it and has not said what it knew. No
-            // time proves nothing, and neither does a deletion of a day nobody
-            // believes.
+            // Another program has deleted it and has not said what it knew.
+            // Nothing that is later than that, also if the two were the same
+            // since: its file can have taken the place of theirs. No time proves
+            // nothing, and neither does a deletion of a day nobody believes.
             None => News {
-                version: changed.is_none_or(|time| match self.was_so_before(time) {
-                    Some(was_before) => !was_before,
-                    None => time > at || is_future_dated(at),
+                version: changed.is_none_or(|time| {
+                    let was_before = self.was_so_before(time);
+                    time > at || !was_before.unwrap_or(!is_future_dated(at))
                 }),
                 place: self.is_since(moved),
             },
