@@ -27,23 +27,27 @@ const HERE: Both<bool> = Both {
     there: false,
 };
 
+/// What a sync can leave behind that does not run any more.
+fn had_ended() -> [SyncStatus; 4] {
+    let (at, auto_merged) = (chrono::Local::now(), 0);
+    [
+        SyncStatus::Idle,
+        SyncStatus::Synced { at, auto_merged },
+        SyncStatus::Failed(SyncFailure::Offline),
+        SyncStatus::Question {
+            about: SyncQuestion::OtherPassword,
+            revision: "another".into(),
+        },
+    ]
+}
+
 /// The last sync has worked or has failed, and then a save meets the version of
 /// another program. The row leads to the question then, and says neither that all is
 /// well nor a reason that no other try could change. No sync goes on without the
 /// answer.
 #[gpui::test]
 fn a_question_about_the_file_holds_the_sync(cx: &mut TestAppContext) {
-    let (at, auto_merged) = (chrono::Local::now(), 0);
-    let had_ended = [
-        SyncStatus::Idle,
-        SyncStatus::Synced { at, auto_merged },
-        SyncStatus::Failed("no network".into()),
-        SyncStatus::Question {
-            about: SyncQuestion::OtherPassword,
-            revision: "another".into(),
-        },
-    ];
-    for before in had_ended {
+    for before in had_ended() {
         let app = bench(cx);
         let file = app.open("vault.kdbx", cx);
         app.state.update(cx, |state, cx| {
@@ -479,6 +483,36 @@ fn answers_that_are_not_saved_say_so(cx: &mut TestAppContext) {
         username(&file.saved(), file.bank).as_deref(),
         Some("theirs")
     );
+}
+
+/// No sync goes on before the answers are in the file. If they cannot get there,
+/// the first "Sync now" brings up the window that says so.
+#[cfg(unix)]
+#[gpui::test]
+fn answers_that_are_not_saved_hold_the_sync(cx: &mut TestAppContext) {
+    for before in had_ended() {
+        let app = bench(cx);
+        let file = app.open("work.kdbx", cx);
+        app.state.update(cx, |state, cx| {
+            state.sync_for_test(&file.path, before.clone(), cx);
+        });
+        app.change_the_same_thing(&file, cx);
+        app.save(cx);
+        let trouble = |cx: &mut TestAppContext| {
+            (app.state).read_with(cx, |state, _| state.sync_overview().trouble)
+        };
+        let bank = about(file.bank);
+        assert_eq!(app.decide(&bank, Side::Remote, cx), Answered::Saves);
+        assert_ne!(trouble(cx), Some(SyncTrouble::Waits), "it is being saved");
+        fs::rename(&file.path, file.path.with_extension("away")).expect("the file moves");
+        cx.run_until_parked();
+        let phase = app.page(cx).expect("it is not in the file").phase;
+        assert_eq!(phase, Phase::Failed(SaveTrouble::Missing));
+        assert_eq!(trouble(cx), Some(SyncTrouble::Waits), "{before:?}");
+        app.state.update(cx, |state, cx| {
+            assert_eq!(state.sync_every_vault_now(cx), SyncNeeds::Window);
+        });
+    }
 }
 
 /// Whoever wants to edit an entry in question decides first, and can edit it

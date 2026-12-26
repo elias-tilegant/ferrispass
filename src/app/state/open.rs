@@ -261,7 +261,6 @@ impl AppState {
             | VaultStatus::Opening { path }
             | VaultStatus::AwaitingPassword { path, .. } => Some(path.clone()),
             VaultStatus::Empty | VaultStatus::LockedPendingSave => None,
-            VaultStatus::Error { path, .. } => path.clone(),
         }
     }
 

@@ -29,10 +29,7 @@ use crate::ui::vm;
 const WIDTH: f32 = 440.;
 
 pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> Option<AnyElement> {
-    let sheet = {
-        let (trouble, message) = shell.state().read(cx).save_advice()?;
-        vm::save::sheet(trouble, message)
-    };
+    let sheet = vm::save::sheet(shell.state().read(cx).save_advice()?);
     let colors = cx.ds().colors;
     let close = Button::secondary("not-saved-close", tr!("action.close.label"))
         .on_click(cx.listener(|shell, _: &ClickEvent, _, cx| shell.close_save_advice(cx)));

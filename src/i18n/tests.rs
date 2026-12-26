@@ -1808,7 +1808,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 46] = [
+const MEANT_ALIKE: [&[&str]; 45] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not. After a question it is "anyway".
@@ -1955,11 +1955,6 @@ const MEANT_ALIKE: [&[&str]; 46] = [
     &[
         "vault_settings.remove.both_are_off",
         "vault_settings.remove.sync_is_off",
-    ],
-    // Why there is no copy, if FerrisPass knows it.
-    &[
-        "vault_settings.connect.no_copy",
-        "vault_settings.connect.not_copied",
     ],
     &[
         "vault_settings.disconnect.not_yet",

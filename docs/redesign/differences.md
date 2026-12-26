@@ -34,7 +34,7 @@ The rules under the page "Differences": what counts as a difference between two 
 | nothing the deletion did not know | is deleted, whatever its time says |
 | changed | asked. "Delete" means the trash |
 | moved to another folder, or taken out of the trash | asked, and the question says that it is in another folder now |
-| in the trash, with a version the deletion did not know | stays in the trash. `FerrisPass.Stayed.<time of the deletion>` says so to the others |
+| in the trash, with a version on top that the deletion did not know | stays in the trash. `FerrisPass.Stayed.<time of the deletion>` says so to the others |
 | in the trash, nothing new | is deleted |
 | a question about it is still open | asked |
 
@@ -42,7 +42,7 @@ The rules under the page "Differences": what counts as a difference between two 
 
 There is one more question about something in the trash: somebody has kept an entry in spite of a deletion, and somebody else has agreed to that deletion and has it in the trash. Those are two opposite answers.
 
-An entry without a time is never one the deletion knew. A change in the second of a move does not count as that move, and the other way round.
+An entry without a time is never one the deletion knew. A change in the second of a move does not count as that move, and the other way round. FerrisPass makes a version of a move, so a deletion can name one second as a version and as a move. A version of that second that was put where it is before that is another one, and not known. One that was put there later can be the same: KeePassXC moves an entry without a version.
 
 A folder has no earlier versions. A deletion knew where it is if it knew a later place of it. Of an entry the deletion names the places it knew, each with its time. Neither counts if the clock that dated the last place was ahead: somebody can have moved it since then, with a time that is earlier. An entry that was deleted in a folder in the trash is asked about if that folder is somewhere else here, unless its times say for certain that the trash came later.
 
@@ -184,14 +184,23 @@ In 14,000 other stories (`random/elsewhere.rs`) a program such as KeePassXC has 
 
 ### A password can go without a question
 
-**What helps: keep more versions, and update every Mac.** In the 14,000 stories in which every device runs FerrisPass, a merge by these rules loses a password only in vaults that keep two earlier versions or fewer. With more versions it still can if two things happen in one second. With the ten that KeePass and KeePassXC set by themselves it is still among them. The other two ways come at the end.
+**What helps: keep more versions, and update every Mac.** In the 14,000 stories in which every device runs FerrisPass, a merge by these rules loses a password only in vaults that keep two earlier versions or fewer. With more versions it still can if two things happen in one second, and out of the trash. With the ten that KeePass and KeePassXC set by themselves it is still among them. The other two ways come at the end.
 
-- **Two changes in one second** (14 stories, among them 427, 1164 and 8258). Times in a KDBX file have no fractions. If one password is changed on two Macs in the same second, an answer about one of the two counts for the other one as well.
+- **Two changes in one second** (14 stories, among them 427, 1164 and 8258). Times in a KDBX file have no fractions. If one password is changed on two Macs in the same second, an answer about one of the two counts for the other one as well. Two Macs are enough if one of them deletes the entry: somebody edits it there in the very second in which its password is changed on the other one, and deletes it for good before the two sync. The deletion names that second, so it seems to know both. The 14,000 stories have none of that. In a trial with two Macs whose clocks agree to the second and ten versions, where one step in seven comes in the second of the one before, it was 11 of 14,000. In 7 of those the other Mac had only thrown the entry away in that second. The time of that move tells the two apart now, and somebody is asked. The other 4 are two edits in one second, and nothing in the file tells those apart. With clocks that are seconds or minutes apart it was none. By hand nobody does that alone. Two people with one vault can, by chance.
+- **Out of the trash** (among them 9232 and 9757). Two people set two passwords, and one of them throws the entry away. Nobody is asked, because the other password stays among the earlier versions. If the one who has thrown it away then deletes it for good, before that Mac has seen the other password, the entry goes everywhere: the deletion knew the version on top, and the ones below are not looked at. In the trial with two Macs that was 9 of 14,000 stories, some of them by one second as well. The random test passes over what lay in the trash when it went, so it does not count them.
 - **A Mac that was offline** (2: 8125 and 10540). Somebody changes a password at 10:05 on a Mac without a connection. The other two sync at 10:10, and the first one gets there at 10:20. By its time that change is older than the last exchange, so it looks known. No version is left that says something else.
 - **FerrisPass up to 0.9 on one of the Macs** (28, among them 659, 1512 and 2176). It goes by the time, asks nobody and writes no answer down. To the others that looks like a change somebody has made. Two opposite answers, one of them given in 0.9, can end without a question.
 - **An answer nobody has given** (9, among them 3341 and 5981). Damaged markers count for nothing. One with times that could be real counts as an answer. Whoever can write that has opened the vault with its password. They could replace the passwords in it as well, and in an entry without versions the old one would be gone too, in every KeePass program.
 - **Pushed out later** (14, none of them with ten versions, among them 2090, 2541 and 4333). A full list drops its oldest version, whatever it holds. If one of two passwords stands without a question, in the trash or for one of the reasons above, a later change can push the other one out. Told once more in a vault that keeps all versions, the password is there in every one of these stories.
 - **FerrisPass up to 0.9 loses it itself** (13, among them 961, 1265 and 1908). It throws a version away that does not fit any more, and follows a deletion although the entry was changed since. These rules can't bring that back.
+
+The stories in which an answer waits (`random/waiting.rs`) are held against that list only on the Mac it waits on. In a trial that looked at the other Macs as well, a password went in three of these 14,000:
+
+- 904: one second again, with ten versions and three devices. The entry goes into the trash on one in the second in which another one changes a PIN. The answer about that PIN counts for the entry in the trash as well. With two Macs this has not come up in 28,000 stories.
+- 6829: nobody loses anything. Somebody goes back to the password both had, and somebody else replaces that one, with it on the screen. Only the test takes it for a new one.
+- 4320: 0.9, in a vault that keeps no versions. The entry was moved before somebody answered, so the answer names the time of the move. 0.9 then puts an older version back. To a third Mac that has not heard of the move it looks as if only its own password was new.
+
+In two more nobody is asked, and both passwords are there. In 1526 two people have answered in two ways, and their answers do not name the same two versions. In 3133 the entry is in the trash on both sides.
 
 ### Somebody is asked once too often
 
@@ -220,7 +229,7 @@ Nothing is lost by these. The other one is among the earlier versions, as far as
 
 - A deletion by KeePassXC or by FerrisPass up to 0.9 leaves no record of what was known. It is asked about if the entry was changed after `together` or after the deletion, or if `together` is not known and nobody believes the time of the deletion. Else the entry goes. One that was only moved after the deletion stays where it is, and nobody is asked.
 - A file from before the last exchange is put back, by another program or out of a backup. A deletion in it that has no marker takes along what was changed before that deletion, also if the program did not know the change. And the time of the last exchange is not true of such a file: it can make a password look known that is not. In 10 of the 14,000 stories with such a program that has lost a password (among them 1124, 2551 and 3084), all with two earlier versions or fewer.
-- A merge can give a version the very second in which somebody throws the entry away on another Mac. Emptying the trash there seems to know that version then, and the entry goes with it. That is one story of the 14,000 (8742), and it does not depend on how many versions the vault keeps.
+- The entry is changed on two devices in one second, and one of them deletes it for good. That is 2 of the 14,000 stories with such a program (5617 and 8075), and it does not depend on how many versions the vault keeps.
 - An entry was changed more often than the vault keeps versions and then deleted, all between two syncs. The marker names none of the versions the other Mac has, so that one asks. If a whole folder was deleted like that, it asks about each such entry.
 - A clock a day ahead throws a folder or an entry away and empties the trash, and another Mac has moved it before. Until that day has come this is asked about. After it nothing in the two files says that the clock was wrong. The folder goes, with the entries nobody has changed.
 - A program that drops plugin data drops the markers too. Then an answer is a change like any other.

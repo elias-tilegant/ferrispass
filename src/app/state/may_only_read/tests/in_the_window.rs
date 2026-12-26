@@ -368,7 +368,7 @@ fn a_save_that_failed_is_no_question(cx: &mut TestAppContext) {
         let vault = state.active_vault_session_id.expect("a vault");
         state.sync_status = SyncStatus::Syncing;
         let trouble = SaveTrouble::Other;
-        state.save_failed(&reader.vault, vault, trouble, true, "disk".into(), cx);
+        state.save_failed(&reader.vault, vault, trouble, true, cx);
         assert!(matches!(state.sync_status, SyncStatus::Waiting));
         assert!(!state.has_to_decide(&reader.vault));
         assert!(!state.show_differences(&reader.vault, cx));

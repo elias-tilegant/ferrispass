@@ -228,10 +228,7 @@ impl AppState {
             .into_iter()
             .map(|path| KnownVault {
                 standing: standing(&path),
-                signed_out: matches!(
-                    self.sync_status_for(&path),
-                    Some(SyncStatus::Reconnect { .. })
-                ),
+                signed_out: matches!(self.sync_status_for(&path), Some(SyncStatus::Reconnect)),
                 decides: self.has_to_decide(&path),
                 path,
             })

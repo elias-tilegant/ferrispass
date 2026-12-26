@@ -780,6 +780,92 @@ fn a_change_in_the_second_of_a_move_there_is_not_known() {
     assert!(asked(&ours, &theirs, &NOBODY_KNOWS()).deleted.is_some());
 }
 
+/// This app makes a version of a move, so its second is that of a version too.
+/// A password that was changed here in it is not the one the deletion knew,
+/// also if something was changed or moved there after that.
+#[test]
+fn a_password_from_the_second_of_a_move_there_is_not_known() {
+    let (base, id) = vault();
+    let (work, root, bin) = (folder(&base, "Work"), base.root().id(), trash(&base));
+    let mut ours = base.clone();
+    set(&mut ours, id, 5, fields::PASSWORD, "second");
+    let mut moved = base.clone();
+    relocate(&mut moved, id, 5, root);
+    let mut thrown = base.clone();
+    relocate(&mut thrown, id, 5, bin);
+    let mut noted = moved.clone();
+    set(&mut noted, id, 6, fields::NOTES, "later");
+    let mut moved_on = moved.clone();
+    relocate(&mut moved_on, id, 6, work);
+    // Also at once: this app dates a deletion a second later, and another one
+    // may give it the time of the move.
+    for (there, minute) in [
+        (&moved, 5),
+        (&moved, 8),
+        (&thrown, 5),
+        (&thrown, 8),
+        (&noted, 8),
+        (&moved_on, 8),
+    ] {
+        let mut gone = there.clone();
+        delete_for_good(&mut gone, id, minute);
+        assert!(asked(&ours, &gone, &NOBODY_KNOWS()).deleted.is_some());
+        // Without that password it goes, from where it was and from where it
+        // has been moved to.
+        for knew in [&base, there] {
+            assert!(without_a_word(knew, &gone, id).entry(id).is_none());
+        }
+    }
+}
+
+/// The same if it has been thrown away here since. Nobody is asked about that,
+/// and the password stays.
+#[test]
+fn a_password_from_the_second_of_a_move_there_stays_in_the_trash() {
+    let (base, id) = vault();
+    let (mut ours, mut gone) = (base.clone(), base);
+    set(&mut ours, id, 5, fields::PASSWORD, "second");
+    let bin = trash(&ours);
+    relocate(&mut ours, id, 6, bin);
+    let root = gone.root().id();
+    relocate(&mut gone, id, 5, root);
+    delete_for_good(&mut gone, id, 8);
+    let merged = without_a_word(&ours, &gone, id);
+    assert_eq!(value(&merged, id, fields::PASSWORD), "second");
+    assert_eq!(merged.entry(id).expect("it").parent().id(), bin);
+}
+
+/// KeePassXC dates a move and makes no version of it. So a version that came
+/// from a move of this app has a later place after that, and so has an entry
+/// nobody has changed since it was made. Both are still what the deletion knew:
+/// it goes out of the trash, and a question says that it was only moved.
+#[test]
+fn a_version_from_a_move_is_known_after_the_next_move() {
+    let (made, id) = vault();
+    let (work, root, bin) = (folder(&made, "Work"), made.root().id(), trash(&made));
+    let mut moved = made.clone();
+    relocate(&mut moved, id, 5, root);
+    for limit in [10, 0] {
+        for (base, to) in [(&made, root), (&moved, work)] {
+            let mut base = base.clone();
+            base.meta.history_max_items = Some(limit);
+            if limit == 0 {
+                base.entry_mut(id).expect("it").history = None;
+            }
+            let mut gone = base.clone();
+            delete_for_good(&mut gone, id, 8);
+            let mut thrown = base.clone();
+            only_move(&mut thrown, id, 7, bin);
+            assert!(without_a_word(&thrown, &gone, id).entry(id).is_none());
+            let mut ours = base;
+            only_move(&mut ours, id, 7, to);
+            let question = asked(&ours, &gone, &NOBODY_KNOWS());
+            let deleted = question.deleted.expect("a deletion");
+            assert!(deleted.is_moved && !deleted.is_changed);
+        }
+    }
+}
+
 /// The clock that made the version both had was two minutes ahead. Put in order
 /// by time, the password from here stands before it.
 #[test]

@@ -112,8 +112,15 @@ impl Record {
         self
     }
 
-    fn knew(&self, version: i64) -> bool {
-        version != 0 && (self.version == version || self.knew.contains(&version))
+    /// Whether it names this version. It does so by the time, and two Macs can
+    /// make one each in a second. If the entry was moved in that second where
+    /// it was deleted, the move made the version it names, and one that was put
+    /// where it is before that is another one. If it was put there later, it is
+    /// taken for the same: other programs move an entry and make no version.
+    fn knew(&self, version: i64, moved: i64) -> bool {
+        let is_named = self.version == version || self.knew.contains(&version);
+        let is_by_a_move = self.moved == version || self.places.contains(&version);
+        version != 0 && is_named && (moved >= version || !is_by_a_move)
     }
 
     /// A clock was ahead that has dated this. So something of an earlier time can
@@ -607,13 +614,13 @@ impl Search<'_> {
         let Some(changed) = told(entry.times.last_modification) else {
             return false;
         };
-        if records.knew(changed) {
+        if records.knew(changed, entry.times.location_changed) {
             return true;
         }
         let earlier = history::oldest_first(entry);
         let knew = |version: &EntryRef<'_>| {
             let time = told(version.times.last_modification);
-            time.is_some_and(|time| records.knew(time))
+            time.is_some_and(|time| records.knew(time, version.times.location_changed))
         };
         let Some(last) = earlier.iter().rposition(knew) else {
             return false;
@@ -703,9 +710,9 @@ struct Records<'r> {
 }
 
 impl<'r> Records<'r> {
-    fn knew(&self, version: NaiveDateTime) -> bool {
-        let version = seconds(Some(version));
-        self.every.iter().any(|record| record.knew(version))
+    fn knew(&self, version: NaiveDateTime, moved: Option<NaiveDateTime>) -> bool {
+        let (version, moved) = (seconds(Some(version)), seconds(moved));
+        self.every.iter().any(|record| record.knew(version, moved))
     }
 
     /// Somebody has kept it here in spite of a deletion, and somebody else has

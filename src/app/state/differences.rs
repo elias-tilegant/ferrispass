@@ -27,7 +27,6 @@
 //!    vault, and those about the cloud with the connection. Written down is only
 //!    which entries the cloud is asked about, by their ids.
 
-use super::sync::merge_blocked;
 use super::*;
 use crate::keepass::merge::question::{Both, Question, Thing};
 use crate::keepass::merge::{Answers, ApplyError, Known, apply, can_be_merged, compare};
@@ -237,6 +236,9 @@ pub(super) struct Decisions {
     /// may settle it and be given up again, or somebody is asked about the
     /// other of the two first. The next comparison goes on from there.
     still_known: HashMap<(VaultSessionId, bool), Asked>,
+    /// The state of a vault that has all answers about the cloud, if a question
+    /// about the file has come before that state was saved.
+    cloud_is_answered: HashMap<VaultSessionId, u64>,
     settled: HashMap<VaultSessionId, Vec<Thing>>,
     /// The wishes whose time has come.
     ready: HashMap<VaultSessionId, (Thing, Then)>,
@@ -263,6 +265,7 @@ impl Decisions {
         self.wanted = None;
         self.held.clear();
         self.still_known.clear();
+        self.cloud_is_answered.clear();
         self.settled.clear();
         self.ready.clear();
         self.next_stamp();
@@ -272,6 +275,7 @@ impl Decisions {
         self.wanted.take_if(|wanted| *wanted == vault);
         self.held.remove(&vault);
         self.still_known.retain(|(it, _), _| *it != vault);
+        self.cloud_is_answered.remove(&vault);
         self.settled.remove(&vault);
         self.ready.remove(&vault);
     }
@@ -310,6 +314,17 @@ impl Decisions {
         self.settled.entry(vault).or_default().extend(things);
         self.ready.extend(held.wish.map(|wish| (vault, wish)));
         Some(held.theirs)
+    }
+
+    /// The same for answers about the cloud that a question about the file has
+    /// taken the place of. A save that began before them does not have them.
+    fn has_the_cloud(&mut self, vault: VaultSessionId, state: u64) -> bool {
+        let answered = self.cloud_is_answered.get(&vault);
+        let is_in_it = answered.is_some_and(|answered| *answered <= state);
+        if is_in_it {
+            self.cloud_is_answered.remove(&vault);
+        }
+        is_in_it
     }
 }
 
@@ -395,6 +410,16 @@ impl AppState {
         let vault = self.vault_session_id_for(path);
         let held = vault.and_then(|vault| self.decisions.held.get(&vault));
         held.is_some_and(|held| held.way == Way::Asking)
+    }
+
+    /// Whether everything about the vault at `path` is answered and the save of
+    /// it has failed. Not while the first try runs.
+    pub(super) fn answers_are_not_saved(&self, path: &Path) -> bool {
+        let vault = self.vault_session_id_for(path);
+        vault.is_some_and(|vault| {
+            let held = self.decisions.held.get(&vault);
+            held.is_some_and(|held| matches!(self.phase_of(vault, held), Phase::Failed(_)))
+        })
     }
 
     /// Another window leads to the questions about the vault at `path`, which
@@ -616,20 +641,19 @@ impl AppState {
         let Some((target, mut held)) = target.zip(self.decisions.held.remove(&vault)) else {
             return Answered::Stale;
         };
-        let Err(error) = self.take_the_answers(&target, vault, &mut held, cx) else {
+        if self.take_the_answers(&target, vault, &mut held, cx).is_ok() {
             self.decisions.held.insert(vault, held);
             return Answered::Saves;
-        };
+        }
         // The next save or sync compares again, and somebody can answer
         // something else then.
-        let message = merge_blocked(&error);
         match &*held.theirs {
             Theirs::Cloud { session, .. } => {
-                self.fails_with(&target, *session, message, cx);
+                let status = SyncStatus::Failed(SyncFailure::Other);
+                self.apply_sync_status_for_session(&target, *session, status, cx);
             }
             Theirs::File(_) => {
-                let trouble = SaveTrouble::ChangedElsewhere;
-                self.save_failed(&target, vault, trouble, false, message, cx);
+                self.save_failed(&target, vault, SaveTrouble::ChangedElsewhere, false, cx);
             }
         }
         Answered::Stale
@@ -713,10 +737,7 @@ impl AppState {
             {
                 // It always has to go out: somebody has just decided.
                 let revision = revision.clone();
-                let rows = Vec::new();
-                self.commit_merged_for(
-                    target, *session, merged, revision, 0, true, rows, state, cx,
-                );
+                self.commit_merged_for(target, *session, merged, revision, 0, true, state, cx);
             }
             _ => self.request_save_for_session(target.to_path_buf(), vault, true, cx),
         }
@@ -800,7 +821,6 @@ impl AppState {
     ) {
         let has_failed = matches!(self.sync_status_for(target), Some(SyncStatus::Failed(_)));
         if has_failed && self.revision_in_question(target).is_some() {
-            self.sync_failures.remove(target);
             self.apply_sync_status_for_session(target, session, SyncStatus::Waiting, cx);
         }
     }
@@ -828,9 +848,10 @@ impl AppState {
         let Some((document, binding)) = document.zip(binding) else {
             return;
         };
-        if let Err(error) = can_be_merged(document.database(), &theirs) {
+        if can_be_merged(document.database(), &theirs).is_err() {
+            let status = SyncStatus::Failed(SyncFailure::Other);
             self.nobody_asks(session.vault, true, cx);
-            self.fails_with(target, session, merge_blocked(&error), cx);
+            self.apply_sync_status_for_session(target, session, status, cx);
             return;
         }
         let asked = Asked::new(report, known, document.generation());
@@ -878,11 +899,17 @@ impl AppState {
             asked.follow(&before, false);
         }
         let mut before = self.decisions.held.remove(&vault);
-        if let Some(other) = before.take_if(|it| it.theirs.is_cloud() != is_cloud)
-            && other.way == Way::Asking
-        {
-            let place = (vault, !is_cloud);
-            self.decisions.still_known.insert(place, other.asked);
+        if let Some(other) = before.take_if(|it| it.theirs.is_cloud() != is_cloud) {
+            match other.way {
+                Way::Asking => {
+                    let place = (vault, !is_cloud);
+                    self.decisions.still_known.insert(place, other.asked);
+                }
+                Way::InTheVault(_) if is_cloud => {}
+                Way::InTheVault(state) => {
+                    self.decisions.cloud_is_answered.insert(vault, state);
+                }
+            }
         }
         if let Some(before) = before {
             asked.follow(&before.asked, before.way != Way::Asking);
@@ -970,6 +997,7 @@ impl AppState {
             self.decisions.held.remove(&vault);
         }
         self.decisions.still_known.remove(&(vault, true));
+        self.decisions.cloud_is_answered.remove(&vault);
     }
 
     /// Whatever the file of this vault has now, it has for good. Returns
@@ -981,8 +1009,16 @@ impl AppState {
         let document = self.document_for_session(&target, vault);
         let state = document.map(VaultDocument::state_in_file);
         let theirs = state.and_then(|state| self.decisions.is_in_the_file(vault, state));
-        if let Some(Theirs::Cloud { session, .. }) = theirs.as_deref() {
-            self.note_what_is_open(&target, *session);
+        // Only answers close what the settings name. After a start those can be
+        // questions that nobody has looked at yet.
+        let was_answered = state.is_some_and(|state| self.decisions.has_the_cloud(vault, state));
+        let session = match theirs.as_deref() {
+            Some(Theirs::Cloud { session, .. }) => Some(*session),
+            _ if was_answered => self.sync_session_for(&target),
+            _ => None,
+        };
+        if let Some(session) = session {
+            self.note_what_is_open(&target, session);
         }
         theirs.is_some()
     }

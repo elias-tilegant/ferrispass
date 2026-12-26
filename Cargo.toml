@@ -158,7 +158,6 @@ tempfile = "3"
 # brings it along anyway.
 xattr = "1"
 security-framework = "3"
-security-framework-sys = "2"
 core-foundation = "0.10"
 # Biometric verification for Touch ID. The keychain item itself lives in
 # the legacy file-based macOS keychain (no entitlement required); the

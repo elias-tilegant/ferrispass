@@ -779,3 +779,52 @@ fn a_password_an_answer_only_names_is_no_proof() {
     let question = asked(&ours, &theirs, &NOBODY_KNOWS());
     assert_eq!(whats(&question), [What::Password]);
 }
+
+/// Two people have answered in two ways, and one of them has seen an older
+/// version of the password they both had. So the two answers are not about the
+/// same pair. Somebody is asked, or nothing is lost.
+#[test]
+fn two_answers_about_two_versions_of_one_password_do_not_lose_one() {
+    let answers = |in_trash: bool, limit, ahead| {
+        let (mut base, id) = vault();
+        base.meta.history_max_items = Some(limit);
+        let (mut ours, mut theirs) = (base.clone(), base);
+        set(&mut ours, id, 5, fields::PASSWORD, "ours");
+        set(&mut theirs, id, ahead + 6, fields::PASSWORD, "theirs");
+        if in_trash {
+            let bin = trash(&ours);
+            relocate(&mut ours, id, 7, bin);
+            relocate(&mut theirs, id, ahead + 8, bin);
+        }
+        let mut starred = ours.clone();
+        change(&mut starred, id, 15, |entry| {
+            entry.tags = vec!["star".into()]
+        });
+        let there = answered_at(20, &ours, &theirs, Side::Remote);
+        let here = answered_at(30, &starred, &theirs, Side::Local);
+        (here, there, id)
+    };
+    const A_DAY: i64 = 1_440;
+    for (in_trash, limit) in [false, true]
+        .into_iter()
+        .flat_map(|in_trash| [0, 1, 2, 10].map(|limit| (in_trash, limit)))
+    {
+        for ahead in [0, A_DAY] {
+            let (here, there, id) = answers(in_trash, limit, ahead);
+            for (one, two) in [(&here, &there), (&there, &here)] {
+                let report = diff(one, two);
+                if !report.questions().is_empty() {
+                    continue;
+                }
+                let case = format!("trash {in_trash}, limit {limit}, ahead {ahead}");
+                assert!(in_trash, "nobody was asked: {case}");
+                let merged = apply(one, two, &Answers::default(), &report).expect("the merge");
+                let mut left = passwords_before(&merged, id);
+                left.push(value(&merged, id, fields::PASSWORD));
+                for password in ["ours", "theirs"] {
+                    assert!(left.iter().any(|it| it == password), "{password}: {case}");
+                }
+            }
+        }
+    }
+}

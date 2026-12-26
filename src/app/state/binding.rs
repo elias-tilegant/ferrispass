@@ -24,7 +24,7 @@ impl AppState {
         // it was being disconnected. What is on disk by now says nothing before
         // that is over.
         if self.settings_are_in_doubt(&path) {
-            if self.is_being_connected(&path) {
+            if self.is_being_copied(&path) {
                 self.apply_sync_status_for_session(&path, session, SyncStatus::Connecting, cx);
             }
             return;
@@ -161,31 +161,20 @@ impl AppState {
                     repaint: self.route_sync_status_for_session(path, session, SyncStatus::Idle),
                 }
             }
-            Err(crate::sync::service::ServiceError::Auth(
-                crate::sync::auth::AuthError::InvalidGrant(detail),
-            )) => RestoreOutcome {
+            Err(ServiceError::Auth(AuthError::InvalidGrant(_))) => RestoreOutcome {
                 bound: false,
-                repaint: self.route_sync_status_for_session(
-                    path,
-                    session,
-                    SyncStatus::Reconnect { detail },
-                ),
+                repaint: self.route_sync_status_for_session(path, session, SyncStatus::Reconnect),
             },
             Err(error) => {
                 // Transient (network, etc.) - park in Failed. Nothing
                 // retries on its own from here: the next save or "Sync now"
-                // does, and so does the Retry button on the restore card
-                // (`retry_sync_restore`).
-                if self.sync_session_is_current(path, session) {
-                    self.sync_failures
-                        .insert(path.to_path_buf(), SyncFailure::of(&error));
-                }
+                // does.
                 RestoreOutcome {
                     bound: false,
                     repaint: self.route_sync_status_for_session(
                         path,
                         session,
-                        SyncStatus::Failed(error.to_string()),
+                        SyncStatus::Failed(SyncFailure::of(&error)),
                     ),
                 }
             }
@@ -253,7 +242,7 @@ impl AppState {
     /// one that somebody connects or disconnects at this moment.
     fn waits_for_a_sign_in(&self, vault: &Path) -> Option<SyncSession> {
         let is_waiting = match self.sync_status_for(vault)? {
-            SyncStatus::Reconnect { .. } => true,
+            SyncStatus::Reconnect => true,
             // Not one that waits for the provider.
             SyncStatus::Failed(_) => !self.sync_is_backing_off(vault),
             _ => false,
@@ -268,42 +257,16 @@ impl AppState {
         matches!(error, ServiceError::Auth(AuthError::InvalidGrant(_))) && sign_ins != self.sign_ins
     }
 
-    /// Re-run the sync-binding restore for the active vault after a
-    /// transient failure (network blip at unlock). Dispatched by the
-    /// Retry button on the Sync settings restore card. Safe to call
-    /// repeatedly: `try_restore_sync_binding` no-ops when a binding
-    /// already exists or no config is on disk.
     /// Classify a sync failure and record a throttle if that is what it was.
     /// Both the plain push and the merge-commit path funnel through here, so
     /// the backoff cannot be armed on one and missed on the other.
-    pub(super) fn note_sync_failure(
-        &mut self,
-        target: &Path,
-        error: crate::sync::service::ServiceError,
-    ) -> SyncStatus {
-        self.sync_failures
-            .insert(target.to_path_buf(), SyncFailure::of(&error));
+    pub(super) fn note_sync_failure(&mut self, target: &Path, error: ServiceError) -> SyncStatus {
         if let Some(retry_after) = error.throttle_retry_after() {
             self.record_sync_throttle(target, retry_after);
-            return SyncStatus::Failed(
-                "The cloud provider is rate-limiting this account. \
-                 Your vault is saved locally and FerrisPass will retry on its own."
-                    .into(),
-            );
-        }
-        if let Some(kind) = error.network_kind() {
-            // The raw transport text named a URL and a crate rather than
-            // anything the user could act on, and the UI used to recover this
-            // case by matching on the start of that string. The kind comes
-            // from the transport itself now, so the sentence can say which
-            // way it failed without guessing.
-            return SyncStatus::Failed(format!("{} Your vault is saved locally.", kind.hint()));
         }
         match error {
-            crate::sync::service::ServiceError::Auth(
-                crate::sync::auth::AuthError::InvalidGrant(detail),
-            ) => SyncStatus::Reconnect { detail },
-            other => SyncStatus::Failed(other.to_string()),
+            ServiceError::Auth(AuthError::InvalidGrant(_)) => SyncStatus::Reconnect,
+            error => SyncStatus::Failed(SyncFailure::of(&error)),
         }
     }
 
@@ -506,7 +469,9 @@ impl AppState {
         self.sync_now_for_path_inner(restored, request.session, request.bytes, cx);
     }
 
-    pub fn retry_sync_restore(&mut self, cx: &mut Context<Self>) {
+    /// Looks for the sync of the vault in front, as an unlock does.
+    #[cfg(test)]
+    pub(crate) fn retry_sync_restore(&mut self, cx: &mut Context<Self>) {
         let VaultStatus::Open { path, .. } = &self.vault else {
             return;
         };

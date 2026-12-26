@@ -107,10 +107,11 @@ impl World {
 }
 
 /// How often each kind comes up in the first 14,000 stories. The others never do.
-const MANY: [(Rare, u64); 14] = [
+const MANY: [(Rare, u64); 15] = [
     (Rare::WrongClock, 10),
     (Rare::AskedByWrongClock, 41),
-    (Rare::LostInOneSecond, 8),
+    (Rare::LostInOneSecond, 7),
+    (Rare::GoneInOneSecond, 2),
     (Rare::NewTime, 85),
     (Rare::BroughtBack, 14),
     (Rare::OneSecond, 31),
@@ -118,7 +119,10 @@ const MANY: [(Rare, u64); 14] = [
     (Rare::AskedAsItSaid, 84),
     (Rare::AskedLater, 114),
     (Rare::NeverAtRest, 8),
-    (Rare::NoteByTime, 938),
+    // 938 while a deletion did not tell a move from a change of the same second.
+    // In 4681 a password went without a word by that. Now somebody is asked, the
+    // entry stays, and later in the story a note of it goes by its time.
+    (Rare::NoteByTime, 939),
     (Rare::InTheTrash, 877),
     (Rare::PushedOut, 2),
     // Each of them loses a password, and the vault keeps two versions at most.
@@ -126,12 +130,10 @@ const MANY: [(Rare, u64); 14] = [
 ];
 
 /// Stories in which something is out of order, and none of the kinds says why.
-/// 8742 loses a password: a merge gives a version the second in which the entry
-/// is thrown away on the other Mac, and its deletion seems to know that version.
-/// Nothing is lost in the others. 4444 asks about a deletion again, 6947 about a
+/// Nothing is lost in them. 4444 asks about a deletion again, 6947 about a
 /// password that did not have to be asked about, and 13450 has the older one of
 /// two notes on top.
-const KNOWN: [u64; 4] = [4444, 6947, 8742, 13450];
+const KNOWN: [u64; 3] = [4444, 6947, 13450];
 
 fn run(seed: u64, is_told: bool) {
     let mut dice = Dice::new(seed);

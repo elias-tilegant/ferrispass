@@ -366,12 +366,6 @@ impl AppShell {
     }
 }
 
-fn is_kdbx_path(path: &std::path::Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("kdbx"))
-}
-
 #[cfg(test)]
 mod activity_tests;
 #[cfg(test)]

@@ -15,7 +15,7 @@ use super::tests::{SHOWS, choose};
 use super::*;
 use crate::app::registry::{self, CommandCtx, Surface};
 use crate::app::services::clipboard::{ClipboardService, Countdown};
-use crate::app::{SyncOverview, SyncStatus, SyncTrouble};
+use crate::app::{SyncFailure, SyncOverview, SyncStatus, SyncTrouble};
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::i18n::{Language, shown_in};
 use crate::keepass::{VaultDocument, repository::snapshot_from_database};
@@ -825,7 +825,7 @@ fn sync_now_starts_a_sync_in_the_background(cx: &mut TestAppContext) {
     assert_eq!(SHOWS.get(), 0);
 
     // A sign-in that expired needs the user, where the sign-in is.
-    set(SyncStatus::Reconnect { detail: None }, cx);
+    set(SyncStatus::Reconnect, cx);
     choose(cx, CommandId::APP_SYNC_NOW);
     assert!(!cx.update(|cx| panel::is_open(cx)));
     assert!(settings_are_open(cx));
@@ -881,7 +881,7 @@ fn no_name_from_a_vault_reaches_the_item_or_its_menu(cx: &mut TestAppContext) {
             menus.push(menu_now(cx));
             choose(cx, CommandId::APP_SYNC_NOW);
             bench.state.update(cx, |state, cx| {
-                let status = SyncStatus::Failed("SENTINEL-ERROR-7Qx".into());
+                let status = SyncStatus::Failed(SyncFailure::Other);
                 state.sync_for_test(&vault("SENTINEL-OTHER-7Qx"), status, cx);
             });
             cx.run_until_parked();

@@ -152,16 +152,8 @@ impl AppState {
     /// The next thing there is to say, once.
     #[cfg(test)]
     pub(crate) fn take_pending_notice(&mut self) -> Option<String> {
-        self.take_answer().or_else(|| {
-            let waiting = &mut self.notices.waiting;
-            (!waiting.is_empty()).then(|| waiting.remove(0).text.to_string())
-        })
-    }
-
-    /// Why the file that somebody has just chosen is not opened, if an open
-    /// vault stands behind that.
-    pub(crate) fn take_answer(&mut self) -> Option<String> {
-        self.vault_selection_error.take()
+        let waiting = &mut self.notices.waiting;
+        (!waiting.is_empty()).then(|| waiting.remove(0).text.to_string())
     }
 
     /// Nothing is to be said any more about a removal of `vault`, or about its

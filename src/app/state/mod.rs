@@ -5,7 +5,6 @@ use crate::app::confirmed::Confirmed;
 use crate::app::recents::{self, RecentEntry};
 use crate::app::start::flow::Contents;
 use crate::app::start::made_here::MadeHere;
-use crate::app::sync_history::{self, SyncHistoryEntry};
 use crate::app::unlock::failure::UnlockFailure;
 use crate::autotype::CancellationToken;
 use crate::biometric::{
@@ -19,7 +18,7 @@ use crate::keepass::{
     DecodedDatabase, Deleted, EditDone, EditOutcome, EntryDraft, KeyNumber, MutationError,
     OtpDisplay, PublishedBytes, SavePayload, VaultDocument,
 };
-use crate::sync::auth::{AccessToken, AuthError, DeviceCodeChallenge};
+use crate::sync::auth::{AccessToken, AuthError};
 use crate::sync::config::{LastExchange, SyncConfig};
 use crate::sync::graph::DriveItemHit;
 use crate::sync::service::ServiceError;
@@ -64,7 +63,6 @@ mod news;
 mod notices;
 mod only_mine;
 mod open;
-mod present;
 pub mod read;
 mod removal;
 mod routing;
@@ -82,6 +80,7 @@ mod vault_page;
 mod versions;
 
 pub use editor::{EditorDiscard, EditorSave, EditorState, PreviousCopy};
+pub use failed_saves::NotWritten;
 pub(crate) use failed_saves::UnsavedVault;
 pub use health::{
     EntryInVault, FileState, HealthStamp, HideError, OpenVaultId, VaultHealth, VaultPasswords,
@@ -348,10 +347,6 @@ pub struct AppState {
     /// boundary.
     auto_type_cancellation: CancellationToken,
     overlay: Overlay,
-    /// Last file-picker validation error. Kept separate from `VaultStatus` so
-    /// a bad selection can never replace an unlocked document and discard its
-    /// in-memory state.
-    vault_selection_error: Option<String>,
     notices: notices::Notices,
     /// Background-save lifecycle of the open vault. Drives the status indicator
     /// and gates retry / explicit-save UX.
@@ -376,22 +371,12 @@ pub struct AppState {
     /// starts or fails. Nothing in it comes from inside a vault, so a lock
     /// leaves it.
     last_synced: HashMap<PathBuf, DateTime<Local>>,
-    /// Session-scoped log of entries that flowed in from remote (silent
-    /// merges + user-resolved conflicts). Surfaced as the "Recent
-    /// activity" list in Settings → Sync. Cleared on lock and on sync
-    /// disconnect; capped at `sync_history::MAX_SYNC_HISTORY`. Not
-    /// persisted - entry titles are sensitive, see the module-level
-    /// note on `app::sync_history` for the reasoning.
-    sync_history: Vec<SyncHistoryEntry>,
-    /// Active during the multi-step Connect overlay (provider pick → URL →
-    /// device code → download). `None` when overlay isn't Connect.
+    /// The vault that is on its way to this Mac, if one is.
     connect_flow: Option<ConnectFlow>,
-    /// Cancels stale async Connect callbacks and orders persistent publication
-    /// against cleanup without blocking the UI thread.
+    /// Tells the vault that is on its way now from the ones before, and puts what
+    /// is written for a sync and what is deleted in order without blocking the UI
+    /// thread.
     connect_operations: ConnectOperationGate,
-    /// The vault whose new sign-in is being written, and with which of the
-    /// operations.
-    connecting: Option<(PathBuf, u64)>,
     /// The first copies that are on their way. See [`CopyOnItsWay`].
     copies: Vec<CopyOnItsWay>,
     /// The vaults whose sync settings are being deleted.
@@ -401,15 +386,6 @@ pub struct AppState {
     /// the matching vault unlock succeeds so the previously-active vault's
     /// binding is never overwritten while adding a second cloud vault.
     pending_sync: Option<PendingSync>,
-    /// Set while a user-driven *reconnect* is running its device-code
-    /// re-auth. Holds the existing on-disk `SyncConfig` of the vault being
-    /// reconnected - captured up front so the token poll loop can rebind it
-    /// (via `finish_reconnect`), reusing its drive/item ids, instead of
-    /// dropping into the file-picker connect flow. `None` for a normal
-    /// first-time Connect. Cleared on overlay teardown (`unwind_connect_flow`)
-    /// and on lock so a stale target can never mis-route a later plain
-    /// Connect into a rebind.
-    reconnect_target: Option<SyncConfig>,
     /// In-memory mirror of the on-disk recents list. Loaded once at
     /// construction (`with_resume`), prepended on every successful unlock,
     /// persisted async. Most-recent first.
@@ -552,9 +528,6 @@ pub struct AppState {
     /// racy status writes. We insert before spawning and remove on
     /// completion; the auto-sync tick skips any path already present.
     auto_sync_in_flight: HashSet<PathBuf>,
-    /// Why the sync of a vault is `Failed`, for the page of the vault. Goes
-    /// with that status.
-    sync_failures: HashMap<PathBuf, SyncFailure>,
     /// The vaults whose last upload was refused because the account may not change
     /// the file there. See [`may_only_read`].
     may_only_read: HashMap<PathBuf, SyncSession>,
@@ -762,7 +735,6 @@ impl Default for AppState {
             active_vault_session_id: None,
             auto_type_cancellation: CancellationToken::new(),
             overlay: Overlay::default(),
-            vault_selection_error: None,
             notices: notices::Notices::default(),
             save_status: SaveStatus::default(),
             sync: None,
@@ -770,14 +742,11 @@ impl Default for AppState {
             sign_ins: 0,
             sync_status: SyncStatus::default(),
             last_synced: HashMap::new(),
-            sync_history: Vec::new(),
             connect_flow: None,
             connect_operations: ConnectOperationGate::default(),
-            connecting: None,
             copies: Vec::new(),
             being_disconnected: Vec::new(),
             pending_sync: None,
-            reconnect_target: None,
             recents: Vec::new(),
             favicon_status: FaviconDownloadStatus::default(),
             favicon_session: None,
@@ -815,7 +784,6 @@ impl Default for AppState {
             biometric_answered: None,
             biometric_failure: None,
             auto_sync_in_flight: HashSet::new(),
-            sync_failures: HashMap::new(),
             may_only_read: HashMap::new(),
             who_gets_to_it: HashMap::new(),
             gone_once: HashMap::new(),
@@ -857,10 +825,6 @@ pub struct ParkedSession {
     pub save_status: SaveStatus,
     pub sync: Option<SyncBinding>,
     pub sync_status: SyncStatus,
-    /// Per-vault sync activity log. Mirrors `AppState::sync_history`
-    /// across park/unpark so each vault keeps the events that
-    /// happened while it was active.
-    pub sync_history: Vec<SyncHistoryEntry>,
 }
 
 /// Minimal save-only state kept after a lock request. UI-derived caches and
@@ -882,8 +846,8 @@ pub enum SaveStatus {
     Saving,
     /// The most recent save succeeded.
     Saved,
-    /// The most recent save failed. The sheet "Not saved" shows the message.
-    Failed(String),
+    /// The most recent save failed. The sheet "Not saved" says why.
+    Failed(NotWritten),
 }
 
 /// What a background tick needs to know about a vault's sync state, without
@@ -912,7 +876,7 @@ impl SyncActivity {
             SyncStatus::Failed(_) | SyncStatus::Waiting => SyncActivity::Failed,
             SyncStatus::Question { .. } => SyncActivity::Waiting,
             SyncStatus::Synced { .. } | SyncStatus::Idle => SyncActivity::Resting,
-            SyncStatus::Disconnected | SyncStatus::Reconnect { .. } => SyncActivity::Inactive,
+            SyncStatus::Disconnected | SyncStatus::Reconnect => SyncActivity::Inactive,
         }
     }
 }
@@ -932,7 +896,8 @@ struct PendingSync {
     binding: SyncBinding,
 }
 
-/// How the sync of a vault stands.
+/// How the sync of a vault stands. What a person reads about it is made of
+/// this in `ui::vm`, so there are no words in it.
 #[derive(Clone, Debug, Default)]
 pub enum SyncStatus {
     /// No sync configured for this vault, or no vault open.
@@ -940,11 +905,10 @@ pub enum SyncStatus {
     Disconnected,
     /// Synced, idle. Equivalent to "everything's good".
     Idle,
-    /// Initial connect in progress (multi-step - see `ConnectFlow` for which step).
+    /// The first copy of the vault is being made.
     Connecting,
     /// Restoring an existing sync binding from `sync/<hash>.json` + the
-    /// keychain refresh token. Distinct from `Connecting` (which is the
-    /// device-code OAuth dance). Renders the same "Connecting…" pill.
+    /// keychain refresh token.
     Restoring,
     /// Push or pull in flight.
     Syncing,
@@ -964,18 +928,16 @@ pub enum SyncStatus {
         revision: String,
     },
     /// Last operation failed. Caller (UI) decides whether to retry.
-    Failed(String),
+    Failed(SyncFailure),
     /// Nothing failed: the sync goes on with the next save of the vault. It
     /// found something new in the cloud while the person is asked about the
     /// vault's file, or something that was saved here can't be sent because
     /// another program has written the file since. The next check in the
     /// background tries it too.
     Waiting,
-    /// Refresh token is gone or revoked - user must re-run Connect. The
-    /// optional `detail` carries the Azure `AADSTS…` reason (from
-    /// `AuthError::InvalidGrant`) so the reconnect screen can tell the
-    /// user *why* their sign-in expired instead of a generic message.
-    Reconnect { detail: Option<String> },
+    /// The sign-in has expired or was revoked. The sync goes on once somebody
+    /// has signed in again.
+    Reconnect,
 }
 
 /// Lifecycle of the explicit "Download favicons" action. Surfaced in the
@@ -1005,45 +967,15 @@ impl FaviconDownloadStatus {
     }
 }
 
-/// Step machine for the Connect overlay. The Connect screen renders a
-/// stepper (Choose provider → Authorize → Pick vault) keyed off this.
-#[derive(Clone, Debug)]
+/// A vault that is on its way to this Mac.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConnectFlow {
-    /// Initial: three provider buttons (only SharePoint is wired in this MVP).
-    PickProvider,
-    /// iCloud has no app-level authorization. The user chooses whether to
-    /// open an existing remote or publish the active local vault.
-    ICloudActions,
-    /// Requesting the device code (reconnect path): a brief spinner shown
-    /// between opening the overlay and the code arriving, so the user never
-    /// sees the provider picker during a reconnect (clicking it there could
-    /// spawn a second, non-reconnect connect flow). Replaced by `SigningIn`
-    /// once the challenge is in hand.
-    Authorizing,
-    /// Device code shown; background task is polling for token. No file
-    /// has been chosen yet - that comes after sign-in completes.
-    SigningIn { challenge: DeviceCodeChallenge },
-    /// Token in hand. Initial state shows a loading spinner while we fetch
-    /// the user's `.kdbx` files; once `results` is populated the picker
-    /// renders. `query` is the live filter the user types into the picker.
-    Picking {
-        token: AccessToken,
-        results: Vec<DriveItemHit>,
-        query: String,
-        loading: bool,
-        error: Option<String>,
-    },
-    /// User picked a file; downloading + persisting config.
+    /// One that somebody shares in SharePoint.
     Downloading,
-    /// Coordinated iCloud download/publication is running.
-    ICloudTransferring {
-        message: String,
-        /// The first copy of a vault that this is about. `None` for a new vault.
-        publishes: Option<CopyNumber>,
-    },
-    /// Anything went wrong before we hit the unlock screen. Carries a
-    /// human-readable message for the UI.
-    Failed(String),
+    /// A file in iCloud Drive that somebody has chosen.
+    FromICloudDrive,
+    /// It could not come. Whoever waits for it says so.
+    Failed,
 }
 
 #[derive(Debug, Default)]
@@ -1071,10 +1003,6 @@ pub enum VaultStatus {
     /// User access is already revoked, but one or more decrypted documents are
     /// retained privately until their latest local state is durable.
     LockedPendingSave,
-    Error {
-        message: String,
-        path: Option<PathBuf>,
-    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1150,91 +1078,12 @@ pub struct UnlockPrompt {
     pub kdf_confirmation: Option<KdfCost>,
 }
 
-/// Health tone for the sidebar header's status dot. Derived from the live
-/// `SyncStatus` (not from `is_open`) so the header agrees with the bottom
-/// sync chip and the Settings → Sync card instead of always showing a
-/// green "Synced" the moment a vault is open.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum SyncTone {
-    /// Synced / idle - everything's good (green).
-    Synced,
-    /// An operation is in flight (connecting / restoring / syncing) (blue).
-    Connecting,
-    /// Needs the user's attention: sign-in expired, last sync failed, or a
-    /// conflict is awaiting resolution (orange).
-    Attention,
-    /// The sync goes on by itself with the next save (muted).
-    Waiting,
-    /// No cloud sync for this vault, or no vault open - local-only (muted).
-    #[default]
-    Neutral,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VaultSummary {
-    pub title: String,
-    pub subtitle: String,
-    pub status: String,
-    pub entries: usize,
-    pub groups: usize,
-    pub is_open: bool,
-    pub is_busy: bool,
-    /// Health tone for the header status dot, derived from `SyncStatus`.
-    /// `Neutral` for non-open / local-only vaults.
-    pub sync_tone: SyncTone,
-    /// Provider name from the active SyncBinding. `None` when the open vault
-    /// is local-only.
-    pub provider: Option<String>,
-    /// Human-readable last-synced indicator (e.g. "just now", "2m ago",
-    /// "Failed", "Connecting…"). Derived from `SyncStatus`. Compact form
-    /// ("16s ago" not "16 seconds ago") so the sidebar pill can fit
-    /// provider + time + an optional merge badge on one line.
-    pub synced_at: Option<String>,
-    /// Number of entries the most recent sync silently merged from
-    /// remote (`remote_only` adds + timestamp-resolved divergences).
-    /// `Some(n)` only when `synced_at` is also `Some` and the count is
-    /// non-zero. Rendered next to `synced_at` as a `[+N]` chip.
-    pub auto_merged: Option<usize>,
-}
-
 fn file_name(path: &Path) -> String {
     path.file_name()
         .and_then(|name| name.to_str())
         .map_or_else(|| path.display().to_string(), ToString::to_string)
 }
 
-/// Map `SyncStatus` to a short, user-facing string for the header / status pill.
-/// `None` means "no sync indicator at all" - used when the vault is local-only.
-fn sync_status_label(status: &SyncStatus) -> Option<String> {
-    use chrono::Local;
-    match status {
-        SyncStatus::Disconnected => None,
-        // Bound to a provider, but nothing has been checked against the
-        // server yet this session. Saying "Synced" here promised a round trip
-        // that never happened.
-        SyncStatus::Idle => Some("Connected".into()),
-        SyncStatus::Connecting => Some("Connecting…".into()),
-        SyncStatus::Restoring => Some("Connecting…".into()),
-        SyncStatus::Syncing => Some("Syncing…".into()),
-        // Compact time only - the merge count rides as a separate
-        // `auto_merged` badge in `VaultSummary`, rendered next to this
-        // string by the sidebar pill. Keeping them separate stops the
-        // pill from overflowing in narrow sidebars and lets the badge
-        // be styled independently.
-        SyncStatus::Synced { at, .. } => Some(crate::app::time::relative_time_label_short(
-            *at,
-            Local::now(),
-        )),
-        SyncStatus::Failed(_) | SyncStatus::Question { .. } => Some("Sync failed".into()),
-        SyncStatus::Waiting => Some(crate::tr!("main.sync.waiting").to_string()),
-        SyncStatus::Reconnect { .. } => Some("Sign-in expired".into()),
-    }
-}
-
-/// Map a `SyncStatus` to the header dot's health tone. Keeps the sidebar
-/// header in lockstep with `sync_status_label` (which produces the text):
-/// green when healthy, blue while working, orange when the user needs to
-/// act, muted when there's no sync at all.
 /// Whether there is known to be no sync config for this vault, asked
 /// cheaply enough for the UI thread.
 ///
@@ -1247,20 +1096,6 @@ fn known_to_have_no_sync_config(
     config_path: Result<PathBuf, crate::sync::config::ConfigError>,
 ) -> bool {
     config_path.is_ok_and(|config| matches!(config.try_exists(), Ok(false)))
-}
-
-fn sync_status_tone(status: &SyncStatus) -> SyncTone {
-    match status {
-        SyncStatus::Idle | SyncStatus::Synced { .. } => SyncTone::Synced,
-        SyncStatus::Connecting | SyncStatus::Restoring | SyncStatus::Syncing => {
-            SyncTone::Connecting
-        }
-        SyncStatus::Reconnect { .. } | SyncStatus::Failed(_) | SyncStatus::Question { .. } => {
-            SyncTone::Attention
-        }
-        SyncStatus::Waiting => SyncTone::Waiting,
-        SyncStatus::Disconnected => SyncTone::Neutral,
-    }
 }
 
 #[cfg(test)]
