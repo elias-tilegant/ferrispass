@@ -98,6 +98,16 @@ fn expected(stage: SyncStage) -> ([&'static str; 2], Act) {
             ["Für den Abgleich braucht FerrisPass deine Entscheidung."; 2],
             Act::MainWindow,
         ),
+        SyncStage::SignInNeeded => (
+            ["Die Kopie ist da und der Abgleich eingerichtet. Für den ersten Abgleich fragt Microsoft";
+                2],
+            Act::SignInForIt,
+        ),
+        // It goes on with the next save, and not with another try.
+        SyncStage::Waiting => (
+            ["Der Abgleich geht beim nächsten Sichern weiter."; 2],
+            Act::Done,
+        ),
         // Another try would come too early.
         SyncStage::Failed(Paused) => (
             ["Die Kopie ist da und der Abgleich eingerichtet. OneDrive bittet um eine Pause. "; 2],
@@ -107,9 +117,7 @@ fn expected(stage: SyncStage) -> ([&'static str; 2], Act) {
         | SyncStage::Connecting
         | SyncStage::Running
         | SyncStage::Ready
-        | SyncStage::UpToDate
-        | SyncStage::SignInNeeded
-        | SyncStage::Waiting => ([TIED; 2], Act::TryAgain),
+        | SyncStage::UpToDate => ([TIED; 2], Act::TryAgain),
     }
 }
 
@@ -143,7 +151,8 @@ fn only_what_goes_on_by_itself_says_so() {
     let both = Both::new();
     for stage in every_stage() {
         let facts = stopped_at(stage);
-        let can_go_on = matches!(expected(stage).1, Act::TryAgain | Act::Done);
+        let paused = SyncStage::Failed(SyncFailure::Paused);
+        let can_go_on = stage == paused || expected(stage).1 == Act::TryAgain;
         for (language, goes_on, is_asked) in [
             (Language::English, "by itself", "Sync again later."),
             (
@@ -164,7 +173,7 @@ fn only_what_goes_on_by_itself_says_so() {
     }
 }
 
-/// A locked vault does not sync.
+/// A locked vault does not sync. Somebody can sign in for it all the same.
 #[test]
 fn a_locked_vault_is_only_closed() {
     let both = Both::new();
@@ -173,8 +182,12 @@ fn a_locked_vault_is_only_closed() {
             is_open: false,
             ..stopped_at(stage)
         };
+        let acts = match stage {
+            SyncStage::SignInNeeded => vec![Act::SignInForIt, Act::Done],
+            _ => vec![Act::Done],
+        };
         for page in both.pages(&facts, true) {
-            assert_eq!(page.acts(), [Act::Done], "{stage:?}");
+            assert_eq!(page.acts(), acts, "{stage:?}");
         }
     }
 }

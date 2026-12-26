@@ -1,5 +1,6 @@
-//! The page for a first sync that has not worked. The tie holds, for a new copy as
-//! for a file that was there before, so both say the same and offer the same.
+//! The pages for a first sync that has not worked, or that waits for a sign-in. The tie
+//! holds, for a new copy as for a file that was there before, so both say the same and
+//! offer the same.
 
 use super::{Act, Block, Fact, Facts, Page, Stage, try_again};
 use crate::app::{SyncFailure, SyncQuestion, SyncStage};
@@ -22,6 +23,8 @@ pub(super) fn page(late: Late, facts: &Facts, by_itself: bool) -> Page {
     let stage = facts.sync.as_ref().map(|sync| sync.stage);
     // Another try only helps where nobody has to do anything first.
     let (text, helps) = match stage {
+        // Until then nothing syncs, neither by itself nor with another try.
+        Some(SyncStage::SignInNeeded) => return not_signed_in(late),
         Some(SyncStage::Failed(SyncFailure::MayNotChange)) if late.has_come => {
             (tr!("connect.already.late.read_only"), Act::Settings)
         }
@@ -58,7 +61,21 @@ pub(super) fn page(late: Late, facts: &Facts, by_itself: bool) -> Page {
             let then = format!("{paused} {}", after_a_pause(by_itself));
             (tr!("connect.late.text", then = then), Act::Done)
         }
-        _ => {
+        // Another program has written the file on this Mac. Another try would only find
+        // that again.
+        Some(SyncStage::Waiting) => {
+            let then = tr!("save.sync_waits");
+            (tr!("connect.again.worked.waiting", then = then), Act::Done)
+        }
+        // The next one can run already. The page turns once that has worked.
+        Some(
+            SyncStage::Failed(SyncFailure::Offline | SyncFailure::Other)
+            | SyncStage::Connecting
+            | SyncStage::Running
+            | SyncStage::Ready
+            | SyncStage::UpToDate,
+        )
+        | None => {
             let then = after_a_pause(by_itself);
             (tr!("connect.late.text", then = then), Act::TryAgain)
         }
@@ -77,4 +94,15 @@ pub(super) fn page(late: Late, facts: &Facts, by_itself: bool) -> Page {
         _ => try_again(page),
     };
     page.other(Act::Done, tr!("connect.late.later"))
+}
+
+/// Microsoft wants somebody to sign in once more before the first sync.
+pub(super) fn not_signed_in(late: Late) -> Page {
+    let then = tr!("connect.not_signed_in.then");
+    Page::new(late.stage, tr!("connect.not_signed_in.title"))
+        .lead(tr!("connect.late.text", then = then))
+        .block(Block::Facts(vec![late.file]))
+        .main(Act::SignInForIt, tr!("join.blocked.sign_in_again"))
+        .other(Act::Done, tr!("connect.late.later"))
+        .wrong()
 }

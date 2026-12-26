@@ -75,8 +75,8 @@ fn page_at(
         At::Joining => joining(there, shown),
         At::Decide => decide(there, shown),
         At::Done => done(there, facts, shown, synced_at),
-        At::Late => late(there, facts, shown),
-        At::NotSignedIn => not_signed_in(there, shown),
+        At::Late => late::page(late(there, shown), facts, shown.by_itself),
+        At::NotSignedIn => late::not_signed_in(late(there, shown)),
     }
 }
 
@@ -496,21 +496,11 @@ fn done(there: &There, facts: &Facts, shown: &Shown, synced_at: Option<DateTime<
         .other(Act::OtherMac, tr!("vault_settings.elsewhere.name"))
 }
 
-fn late(there: &There, facts: &Facts, shown: &Shown) -> Page {
-    let late = Late {
+fn late(there: &There, shown: &Shown) -> Late {
+    Late {
         stage: stage(there, shown, Leg::Interrupted),
         place: place(there, shown),
         file: the_file(there, shown),
         has_come: true,
-    };
-    late::page(late, facts, shown.by_itself)
-}
-
-fn not_signed_in(there: &There, shown: &Shown) -> Page {
-    let then = tr!("connect.not_signed_in.then");
-    cut(there, shown, tr!("connect.not_signed_in.title"))
-        .lead(tr!("connect.late.text", then = then))
-        .block(Block::Facts(vec![the_file(there, shown)]))
-        .main(Act::SignInForIt, tr!("join.blocked.sign_in_again"))
-        .other(Act::Done, tr!("connect.late.later"))
+    }
 }

@@ -348,6 +348,44 @@ fn a_late_sync_with_a_file_says_what_helps(cx: &mut TestAppContext) {
     a_late_sync_says_what_helps("turning-late-file", shows, cx);
 }
 
+/// Microsoft takes the vault and refuses the sign-in right after that. No try helps
+/// before somebody has signed in, and the way there ends with a vault that syncs.
+#[gpui::test]
+fn a_first_sync_without_a_sign_in_leads_to_one(cx: &mut TestAppContext) {
+    let app = haus("turning-late-sign-in", cx);
+    app.microsoft.runs_out_with_the_file.set(true);
+    app.microsoft.has_signed_in.set(true);
+    to_the_browser(cx);
+    wait(cx);
+    assert_eq!(at(cx), At::Copy(CopyPage::Plan));
+    read(cx);
+    press(cx, "enter");
+    let asks = |cx: &mut TestAppContext| {
+        assert_eq!(at(cx), At::Copy(CopyPage::Late));
+        assert_eq!(page(cx).acts(), [Act::SignInForIt, Act::Done]);
+    };
+    asks(cx);
+    app.state.update(cx, |state, cx| {
+        state.auto_sync_all(cx);
+        state.sync_now_for_path(&app.vault(), cx);
+    });
+    cx.run_until_parked();
+    asks(cx);
+
+    app.microsoft.has_run_out.set(false);
+    read(cx);
+    click(cx, "fp-main-action");
+    assert_eq!(at(cx), At::Again(AgainPage::Code));
+    assert!(app.settings().is_some(), "the vault stays tied");
+    read(cx);
+    press(cx, "enter");
+    wait(cx);
+    assert_eq!(at(cx), At::Again(AgainPage::Done));
+    assert_eq!(page(cx).title, "Up to date again");
+    assert_eq!(page(cx).acts(), [Act::Done]);
+    app.end();
+}
+
 /// Two versions wait for an answer. The main window shows its page for them.
 #[gpui::test]
 fn two_versions_lead_to_the_questions(cx: &mut TestAppContext) {

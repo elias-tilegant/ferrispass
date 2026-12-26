@@ -69,8 +69,8 @@ fn page_at(copy: &FirstCopy, facts: &Facts, shown: Shown, now: SystemTime) -> Pa
         At::Syncing => doing(copy, 1),
         At::Done if in_icloud => in_icloud_drive(copy, facts),
         At::Done => in_onedrive(copy, facts, shown),
-        At::Late => late(copy, facts, shown),
-        At::NotSignedIn => not_signed_in(copy),
+        At::Late => late::page(late(copy), facts, shown.by_itself),
+        At::NotSignedIn => late::not_signed_in(late(copy)),
         At::NoRoom => no_room(copy, facts),
         At::FolderTaken => folder_taken(),
         At::NoAccess if !in_icloud => no_access(copy),
@@ -299,26 +299,13 @@ fn in_onedrive(copy: &FirstCopy, facts: &Facts, shown: Shown) -> Page {
     .main(Act::Done, tr!("connect.done.close"))
 }
 
-fn late(copy: &FirstCopy, facts: &Facts, shown: Shown) -> Page {
-    let late = Late {
+fn late(copy: &FirstCopy) -> Late {
+    Late {
         stage: Route::to(place(copy), true, Leg::Interrupted, Leg::Open),
         place: place(copy),
         file: Fact::file(tr!("connect.there"), copy.name()).second(folder(copy)),
         has_come: false,
-    };
-    late::page(late, facts, shown.by_itself)
-}
-
-fn not_signed_in(copy: &FirstCopy) -> Page {
-    let stage = Route::to(place(copy), true, Leg::Interrupted, Leg::Open);
-    let there = Fact::file(tr!("connect.there"), copy.name()).second(folder(copy));
-    let then = tr!("connect.not_signed_in.then");
-    Page::new(stage, tr!("connect.not_signed_in.title"))
-        .lead(tr!("connect.late.text", then = then))
-        .block(Block::Facts(vec![there]))
-        .main(Act::SignInForIt, tr!("join.blocked.sign_in_again"))
-        .other(Act::Done, tr!("connect.late.later"))
-        .wrong()
+    }
 }
 
 fn no_room(copy: &FirstCopy, facts: &Facts) -> Page {
