@@ -288,14 +288,31 @@ pub(crate) fn takes_the_place_of(main: AnyWindowHandle, state: &Entity<AppState>
         let keyboard = main.update(cx, |_, window, _| window.is_window_active());
         let last_page = super::last_page::from_the_settings();
         let keyboard = keyboard.unwrap_or(false);
-        come(state, Purpose::First, None, last_page, keyboard, cx).await;
-        cx.update(|cx| {
-            if let Some(start) = handle(cx) {
-                cx.set_global(actions::MainWindow(start));
-            }
-            let _ = main.update(cx, |_, window, _| window.remove_window());
-        });
+        come(state.clone(), Purpose::First, None, last_page, keyboard, cx).await;
+        cx.update(|cx| one_of_them_goes(main, &state, cx));
     });
+}
+
+/// The end of `main`, or of the first start that was to take its place: a vault
+/// may have come while it was opening. If it did not open at all, `main` stays.
+fn one_of_them_goes(main: AnyWindowHandle, state: &Entity<AppState>, cx: &mut App) {
+    let windows = cx.windows();
+    let start = handle(cx).filter(|start| windows.contains(start));
+    let main_is_there = windows.contains(&main);
+    if main_is_there
+        && is_wanted(state, cx)
+        && let Some(start) = start
+    {
+        cx.set_global(actions::MainWindow(start));
+        let _ = main.update(cx, |_, window, _| window.remove_window());
+        return;
+    }
+    if main_is_there {
+        cx.set_global(actions::MainWindow(main));
+    }
+    if let Some(start) = start {
+        let _ = start.update(cx, |_, window, cx| closed(window, cx));
+    }
 }
 
 /// The pages are busy with something else, and stay where they are. Somebody

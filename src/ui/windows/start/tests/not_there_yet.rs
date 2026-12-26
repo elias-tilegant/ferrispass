@@ -238,6 +238,88 @@ fn the_next_window_is_there_before_the_last_one_goes(cx: &mut TestAppContext) {
     close_all(cx);
 }
 
+/// What the first start finds in the turn between its window and the end of the
+/// main one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Meanwhile {
+    /// The main window asks for the password of another vault.
+    AnotherVault,
+    /// A file from the Finder. If the first start has it and goes, the main
+    /// window asks for its password.
+    AFile,
+    MainGoes,
+    StartGoes,
+}
+
+/// The last vault is gone, and the first start is on its way to take the place
+/// of the main window. Whatever comes in between: one window is there, it
+/// leads to the vault if there is one, and what asks for the main window finds
+/// it.
+#[gpui::test]
+fn the_first_start_looks_again_before_the_main_window_goes(cx: &mut TestAppContext) {
+    use Meanwhile::*;
+    let there = |cx: &mut TestAppContext| {
+        let windows = cx.update(|cx| cx.windows());
+        let ways = cx.update(|cx| [handle(cx), actions::main_window(cx)]);
+        let [start, main] = ways.map(|way| way.filter(|window| windows.contains(window)));
+        (windows, start, main)
+    };
+    for meanwhile in [AnotherVault, AFile, MainGoes, StartGoes] {
+        let mut in_between = 0;
+        for turns in 0..3 * TURNS {
+            let main = main_window(cx, &["Geht"]);
+            main.unlock(cx, "Geht");
+            let vault = file("Kommt dazwischen");
+            fs::write(&vault, "a vault").unwrap();
+            main.state.update(cx, |state, cx| {
+                state.remove_vault(&file("Geht"), cx).expect("it goes");
+            });
+            for _ in 0..turns {
+                cx.executor().tick();
+            }
+            let (windows, start, _) = there(cx);
+            let both = windows.contains(&main.window) && start.is_some();
+            in_between += usize::from(both);
+            match (meanwhile, start) {
+                (AnotherVault, _) => (main.state).update(cx, |state, cx| {
+                    state.request_password(vault.clone(), cx);
+                }),
+                (AFile, _) => cx.update(|cx| incoming::open(vault.clone(), cx)),
+                (MainGoes, _) => {
+                    let _ = (main.window).update(cx, |_, window, _| window.remove_window());
+                }
+                (StartGoes, Some(start)) => {
+                    let _ = start.update(cx, |_, window, _| window.remove_window());
+                    cx.update(first_start::end);
+                }
+                (StartGoes, None) => {}
+            }
+            cx.run_until_parked();
+
+            let case = format!("{meanwhile:?}, {turns} turns later");
+            let (windows, start, the_main_one) = there(cx);
+            assert_eq!(the_main_one, windows.first().copied(), "{case}");
+            let is_running = cx.update(|cx| first_start::running(cx)).is_some();
+            assert_eq!(is_running, start.is_some(), "{case}");
+            match meanwhile {
+                AnotherVault if both => {
+                    assert_eq!(windows, [main.window], "{case}");
+                    assert_eq!(main.asks_for(cx), Some(vault), "{case}");
+                }
+                AFile => {
+                    assert_eq!(windows.len(), 1, "{case}");
+                    assert_eq!(main.asks_for(cx), Some(vault), "{case}");
+                }
+                MainGoes if both => assert!(windows.is_empty(), "{case}"),
+                StartGoes if both => assert_eq!(windows, [main.window], "{case}"),
+                _ => {}
+            }
+            close_all(cx);
+        }
+        assert!(in_between > 0, "{meanwhile:?}");
+    }
+}
+
 /// Without a main window it is made for what somebody wants to see there.
 #[gpui::test]
 fn what_waits_for_the_main_window_finds_it(cx: &mut TestAppContext) {
