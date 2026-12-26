@@ -254,6 +254,9 @@ fn a_vault_that_syncs_by_now_is_not_offered_a_sync(cx: &mut TestAppContext) {
 fn a_lock_closes_the_last_pages_too(cx: &mut TestAppContext) {
     prepare(cx);
     let app = copies::without_a_window("window-lock-last", cx);
+    // It stays on the list then, as every vault that somebody has opened before.
+    app.state
+        .update(cx, |state, _| state.remember_for_test(app.vault()));
     for (leads, page) in LAST_PAGES {
         if matches!(page, At::Again(_)) {
             continue;

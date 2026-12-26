@@ -143,6 +143,11 @@ fn somebody_knows_the_password_of_the_file(cx: &mut TestAppContext) {
 
     types(cx, "a guess");
     assert!(!says_what_is_missing(cx));
+    // And whoever takes it away again has not pressed anything.
+    tap(cx, "cmd-a");
+    tap(cx, "backspace");
+    assert!(typed(cx).is_empty() && !says_what_is_missing(cx));
+    types(cx, "a guess");
     assert!(!is_calm(cx) && is_held(&app, cx));
     tap(cx, "enter");
     assert_eq!(at(cx), At::There(TherePage::DoesNotOpen));
@@ -237,6 +242,7 @@ fn minimizing_takes_the_password_away(cx: &mut TestAppContext) {
     let app = haus("there-dock", cx);
     is_there(&app, OLDER);
     meets_the_file(cx);
+    const GUESS: &str = "a guess";
     type Way = fn(&mut TestAppContext);
     let ways: [(&str, Way); 2] = [
         ("⌘M", |cx| {
@@ -248,7 +254,7 @@ fn minimizing_takes_the_password_away(cx: &mut TestAppContext) {
             see(cx).simulate_visibility_change(WindowVisibility::Hidden);
             cx.executor().advance_clock(TO_THE_DOCK[0]);
             cx.run_until_parked();
-            assert!(typed(cx) == OLDER, "nobody knows yet");
+            assert!(typed(cx) == GUESS, "nobody knows yet");
             let name = with(cx, |view, _, _| view.name.to_string());
             minimized::fake::put(Some(&name));
             cx.executor().advance_clock(TO_THE_DOCK[1]);
@@ -256,12 +262,10 @@ fn minimizing_takes_the_password_away(cx: &mut TestAppContext) {
         }),
     ];
     for (what, goes) in ways {
-        types(cx, "a guess");
+        types(cx, GUESS);
         read(cx);
         tap(cx, "enter");
         assert!(says_what_is_wrong(cx));
-        tap(cx, "cmd-a");
-        types(cx, OLDER);
         with(cx, |view, window, cx| {
             let field = view.fields.password.clone();
             field.update(cx, |field, cx| field.set_masked(false, window, cx));
@@ -272,7 +276,7 @@ fn minimizing_takes_the_password_away(cx: &mut TestAppContext) {
             let field = view.fields.password.read(cx);
             field.presentation().is_masked()
         });
-        assert!(is_covered && typed(cx) == OLDER, "{what}");
+        assert!(is_covered && typed(cx) == GUESS, "{what}");
         see(cx).update(|window, _| window.activate_window());
         cx.run_until_parked();
         goes(cx);
@@ -282,6 +286,15 @@ fn minimizing_takes_the_password_away(cx: &mut TestAppContext) {
         see(cx).simulate_visibility_change(WindowVisibility::Visible);
         minimized::fake::put(None);
     }
+    // A try that runs goes on. Somebody waits for its answer.
+    types(cx, OLDER);
+    with(cx, |view, window, cx| {
+        view.run(Act::Check, window, cx);
+        view.goes_to_the_dock(window, cx);
+        assert!(view.is_checking(cx));
+    });
+    assert_eq!(at(cx), At::There(TherePage::Same));
+    assert!(typed(cx).is_empty() && !is_held(&app, cx));
     app.end();
 }
 

@@ -367,9 +367,12 @@ fn a_first_sync_that_did_not_work_is_tried_again(cx: &mut TestAppContext) {
         assert_eq!(app.here(titles).len(), if is_written { 3 } else { 2 });
         app.there.receives.set(200);
         app.there.is_offline.set(false);
-        window.begin(There::sync_again, cx);
-        // Right away: "Cancel" stands there only if it still does something.
-        let says = window.read(cx, |there| (there.doing(), there.can_cancel()));
+        // Right away, before the state has said anything: "Cancel" stands there only if
+        // it still does something.
+        let says = window.service.update(cx, |service, cx| {
+            service.act(cx, There::sync_again);
+            (service.there.doing(), service.there.can_cancel())
+        });
         let expected = match is_written {
             true => (PutTogether::SavesThere, false),
             false => (PutTogether::Compares, true),
@@ -379,6 +382,46 @@ fn a_first_sync_that_did_not_work_is_tried_again(cx: &mut TestAppContext) {
         assert_eq!(window.page(cx), Page::Done);
         assert_eq!(app.there(HERE, titles).len(), 3);
         config::delete(&app.vault()).unwrap();
+    }
+}
+
+/// What has opened the file is there for the newer one, and for a second try to get
+/// that. A page about something else needs nothing of it.
+#[gpui::test]
+fn what_was_typed_waits_only_for_the_newer_file(cx: &mut TestAppContext) {
+    at_home!("what_was_typed_waits_only_for_the_newer_file");
+    for provider in BOTH {
+        let mine = vault_with(1);
+        let mut newer = mine.clone();
+        add(&mut newer, "Newer");
+        let app = bench(provider, &mine, &mine, THERE, cx);
+        let window = app.show(cx);
+        cx.run_until_parked();
+        window.check(THERE, cx);
+        cx.run_until_parked();
+        assert_eq!(window.page(cx), Page::Same);
+        app.there.put(bytes_with(&newer, key(THERE)));
+        window.begin(There::tie, cx);
+        window.until(Page::Looking, cx);
+        assert!(!window.holds_nothing(cx));
+        match provider {
+            SyncProvider::SharePoint => {
+                app.there.is_offline.set(true);
+                cx.run_until_parked();
+                assert_eq!(window.page(cx), Page::Stopped);
+                app.there.is_offline.set(false);
+                window.begin(There::look, cx);
+                cx.run_until_parked();
+                assert_eq!(window.page(cx), Page::Same);
+                assert!(window.read(cx, There::is_typed));
+            }
+            SyncProvider::ICloudDrive => {
+                app.there.put(b"this is no vault".to_vec());
+                cx.run_until_parked();
+                assert_eq!(window.page(cx), Page::NotThis);
+                assert!(window.holds_nothing(cx));
+            }
+        }
     }
 }
 
@@ -405,6 +448,7 @@ fn no_key_waits_for_the_file(cx: &mut TestAppContext) {
             let (page, before) = (window.page(cx), tries());
             cx.update(|cx| lock_all(LockReason::Session, cx));
             cx.run_until_parked();
+            assert_eq!(window.page(cx), Page::Looking, "every answer is late");
             assert_eq!(tries(), before, "{steps}");
             assert!(window.holds_nothing(cx));
             if page == Page::Same {
