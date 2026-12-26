@@ -489,7 +489,7 @@ fn the_form_waits_for_the_dialog(cx: &mut TestAppContext) {
 #[gpui::test]
 fn nothing_opens_somewhere_else(cx: &mut TestAppContext) {
     type Goes = fn(&App, &mut TestAppContext);
-    let ways: [(&str, Goes); 4] = [
+    let ways: [(&str, Goes); 5] = [
         ("the empty search field", |app, cx| app.keys(cx, "cmd-f")),
         ("the name of a folder", |app, cx| {
             app.dispatch(cx, &MainNewFolder);
@@ -499,6 +499,16 @@ fn nothing_opens_somewhere_else(cx: &mut TestAppContext) {
             app.keys(cx, "cmd-f");
             app.see(cx).simulate_input("mail");
             cx.run_until_parked();
+            assert!(app.shown(cx).is_some());
+        }),
+        ("what a search has found", |app, cx| {
+            app.keys(cx, "cmd-f");
+            app.see(cx).simulate_input("mail");
+            cx.run_until_parked();
+            app.with(cx, |view, window, cx| {
+                view.focus_list(window, cx);
+                assert!(!view.search_has_focus(window, cx));
+            });
             assert!(app.shown(cx).is_some());
         }),
         ("the page about a version", |app, cx| {

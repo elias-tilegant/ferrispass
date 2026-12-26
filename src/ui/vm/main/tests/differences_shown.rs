@@ -541,7 +541,9 @@ proptest! {
                 }
                 Turn::Answer(at) => {
                     window.answers(SIDES[*at]);
-                    if let Some(page) = &page {
+                    // After the last answer they are saved, and none counts.
+                    let asks = page.as_ref().filter(|page| page.outcome.is_none());
+                    if let Some(page) = asks {
                         is_the_same = answers.insert(page.thing.clone(), SIDES[*at]) == Some(SIDES[*at]);
                     }
                 }
