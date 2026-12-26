@@ -414,6 +414,8 @@ struct Story {
     /// Every password the vault has had.
     passwords: Vec<String>,
     is_full: bool,
+    /// Whether the page "Differences" asks, as it does in the new window.
+    has_a_page: bool,
     steps: Vec<String>,
 }
 
@@ -428,15 +430,19 @@ fn opened(bytes: &[u8], passwords: &[String]) -> (Database, usize) {
 }
 
 impl Story {
-    fn new(seed: usize, cx: &mut TestAppContext) -> Self {
+    fn new(seed: usize, has_a_page: bool, cx: &mut TestAppContext) -> Self {
         let all = All::new(3, cx);
         all.onedrive.may_write.set(true);
+        if has_a_page {
+            all.reader.act(cx, |state, _| state.ask_in_the_window());
+        }
         Self {
             all,
             dice: Dice(seed as u64),
             passwords: vec!["pw".into()],
             is_full: false,
-            steps: vec![format!("seed {seed}")],
+            has_a_page,
+            steps: vec![format!("seed {seed}, a page: {has_a_page}")],
         }
     }
 
@@ -451,7 +457,7 @@ impl Story {
 
     fn step(&mut self, cx: &mut TestAppContext) {
         let number = self.steps.len();
-        let what = self.dice.roll(18);
+        let what = self.dice.roll(if self.has_a_page { 20 } else { 18 });
         let hurries = self.dice.roll(3) == 0;
         self.steps.push(format!("{what}, waits: {}", !hurries));
         let onedrive = self.all.onedrive.clone();
@@ -540,7 +546,8 @@ impl Story {
                     reader.toggle("Folder 00", cx);
                 }
             }
-            _ => reader.interval(cx),
+            17 => reader.interval(cx),
+            _ => self.both_change(number, cx),
         }
         self.all.reader.hurries.set(false);
         if !hurries {
@@ -548,11 +555,65 @@ impl Story {
         }
     }
 
+    /// The same entry here and there, within one second.
+    fn both_change(&self, number: usize, cx: &mut TestAppContext) {
+        let (reader, onedrive) = (&self.all.reader, &self.all.onedrive);
+        let title = "Entry 01";
+        let has_it = |db: &Database| {
+            let mut all = db.iter_all_entries();
+            all.any(|it| it.get(fields::TITLE) == Some(title))
+        };
+        // An older copy can have been without it.
+        let is_there = has_it(&opened(&onedrive.file.borrow(), &self.passwords).0);
+        if !is_there || !reader.database(cx, has_it) {
+            return;
+        }
+        let is_offline = onedrive.is_offline.replace(true);
+        reader.edit(title, &format!("mine {number}"), cx);
+        onedrive.go_offline(is_offline);
+        let at = reader.database(cx, |db| {
+            let entry = db.entry(entry_called(db, title)).unwrap();
+            entry.times.last_modification
+        });
+        let there = onedrive.file.borrow().clone();
+        onedrive.put(self.change_a_file(&there, |db| {
+            let mut entry = db.entry_mut(entry_called(db, title)).unwrap();
+            entry.set_unprotected(fields::USERNAME, format!("theirs {number}"));
+            entry.times.last_modification = at;
+        }));
+    }
+
+    /// One answer after the other, until nobody is asked any more.
+    fn answer_on_the_page(&mut self, cx: &mut TestAppContext) {
+        for _ in 0..20 {
+            let next = self.all.reader.state.read_with(cx, |state, _| {
+                let vault = OpenVaultId(state.active_vault_session_id?);
+                let asked = state.differences(vault)?;
+                let mut open = asked.questions().iter();
+                let open = open.find(|it| asked.answer(&it.thing).is_none())?;
+                Some((vault, open.thing.clone(), asked.stamp()))
+            });
+            let Some((vault, thing, stamp)) = next else {
+                return;
+            };
+            let side = [Side::Local, Side::Remote][self.dice.roll(2)];
+            self.steps.push(format!("  answers {side:?}"));
+            self.all.reader.act(cx, |state, cx| {
+                state.answer_difference(vault, &thing, side, stamp, cx);
+            });
+        }
+        panic!("asked again and again\n{}", self.steps.join("\n"));
+    }
+
     /// What the settings say of the file there is true, as long as it is the one
     /// they know.
     fn check(&mut self, cx: &mut TestAppContext) {
-        let reader = &self.all.reader;
         cx.run_until_parked();
+        // Somebody may take their time.
+        if self.has_a_page && self.dice.roll(3) == 0 {
+            self.answer_on_the_page(cx);
+        }
+        let reader = &self.all.reader;
         let asks = |state: &AppState| state.overlay == Overlay::FileConflict;
         if reader.state.read_with(cx, |state, _| asks(state)) {
             self.steps.push("  answers".into());
@@ -589,6 +650,7 @@ impl Story {
             self.all.reader.act(cx, |state, cx| state.save_async(cx));
             self.check(cx);
             self.all.reader.interval(cx);
+            self.answer_on_the_page(cx);
         }
         let reader = &self.all.reader;
         let page = reader.page(cx);
@@ -606,12 +668,14 @@ fn what_the_settings_call_sent_is_there(cx: &mut TestAppContext) {
     at_home!("what_the_settings_call_sent_is_there");
     // In the last one a new password is in the file, and the vault has not heard of it
     // when the sign-in comes back.
-    for seed in (0..12).chain([301]) {
-        let mut story = Story::new(seed, cx);
-        for _ in 0..30 {
-            story.step(cx);
+    for has_a_page in [false, true] {
+        for seed in (0..12).chain([301]) {
+            let mut story = Story::new(seed, has_a_page, cx);
+            for _ in 0..30 {
+                story.step(cx);
+            }
+            story.come_to_rest(cx);
+            end(&story.all.reader);
         }
-        story.come_to_rest(cx);
-        end(&story.all.reader);
     }
 }
