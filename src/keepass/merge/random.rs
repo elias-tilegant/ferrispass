@@ -2371,7 +2371,10 @@ impl World {
                 );
             }
         }
-        let sends = report.has_local_contribution() || !report.questions().is_empty();
+        // As the sync does it: an answer always goes out, and the rest only if the
+        // other copy has something to get out of it.
+        let sends = !report.questions().is_empty()
+            || (report.has_local_contribution() && has_something_new_for(&merged, &remote));
         if is_looked_at {
             self.look_after_what_was_taken_back(&before, &report, &merged);
         }

@@ -90,9 +90,7 @@ fn open_vault_with(
     cx.simulate_keystrokes(window.into(), "down");
     cx.run_until_parked();
     let view = shell.read_with(cx, |shell, _| shell.main_view_for_test());
-    let shown = view
-        .expect("the view")
-        .read_with(cx, |view, _| view.shown_title());
+    let shown = view.read_with(cx, |view, _| view.shown_title());
     assert_eq!(shown.as_deref(), Some("Two factor"));
     assert_eq!(
         cx.update(|cx| idle_check_runs(cx)),
@@ -144,7 +142,6 @@ fn background_tick_does_not_reset_the_clock(cx: &mut TestAppContext) {
     let view = harness
         .shell
         .read_with(cx, |shell, _| shell.main_view_for_test());
-    let view = view.expect("the view");
     let drawn = |cx: &TestAppContext| view.read_with(cx, |view, cx| view.drawings_of_the_page(cx));
     let before = drawn(cx);
     let last_input = SystemTime::now() - TEN_MINUTES;

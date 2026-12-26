@@ -107,18 +107,15 @@ impl fmt::Debug for CancellationToken {
 }
 
 /// What happened on an auto-type attempt. Each variant maps to one
-/// user-visible outcome (toast, notification, or silent action). The
-/// caller (AppShell) picks the wording - we keep this enum free of
-/// UI strings so it's easy to translate or restyle later.
+/// user-visible outcome, or to none. The caller (AppShell) picks the wording,
+/// so there are no texts for people in here.
 #[derive(Debug)]
 pub enum Outcome {
     /// The vault context that authorized this attempt was locked or replaced.
     /// This is intentionally silent in the UI.
     Cancelled,
-    /// Successfully typed credentials for `entry_title`. The caller
-    /// may want to surface a toast confirming the action so the user
-    /// has feedback even when the typing happened into a backgrounded
-    /// window.
+    /// Successfully typed credentials for `entry_title`. The caller can
+    /// confirm it to somebody who did not see it happen.
     Typed { entry_title: String },
     /// No window is in front: the app that has the focus has none open, or
     /// the OS is in an unusual state (lock screen, screensaver).
@@ -149,8 +146,7 @@ pub enum Outcome {
     /// any KeePass client) explicitly excluded it from auto-typing, which
     /// binds the forced in-app route too.
     AutoTypeDisabled { entry_title: String },
-    /// The user's sequence template is broken. Carries the parse
-    /// error so the toast can name what's wrong.
+    /// The user's sequence template is broken. The parse error says where.
     BadSequence(ParseError),
     /// enigo or the OS rejected the keystroke dispatch.
     TypingFailed(String),

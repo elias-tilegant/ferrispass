@@ -167,6 +167,22 @@ impl AppState {
                 self.owed_pushes.insert(session_id);
             }
         }
+        // A sync can have left the rest to this save. Without one nothing would end
+        // it, and as long as it runs nobody looks at the copy. An upload from before
+        // the vault was locked says nothing to this session. The next interval takes it
+        // up like a sync that has failed.
+        let session = self.sync_session_for(target);
+        let is_on_its_way = self.remote_merges_in_flight.contains_key(target)
+            || self.syncs_in_flight.get(target).is_some_and(|sync| {
+                let waits = sync.pending.as_ref().map(|pending| pending.session);
+                session == Some(sync.owner) || (session.is_some() && session == waits)
+            });
+        if session.is_some_and(|session| session.vault == session_id)
+            && !is_on_its_way
+            && let Some(status @ SyncStatus::Syncing) = self.sync_status_mut_for(target)
+        {
+            *status = SyncStatus::Waiting;
+        }
         self.apply_save_status_for_session(target, session_id, SaveStatus::Failed(message), cx);
         cx.notify();
     }
@@ -528,8 +544,7 @@ mod tests {
         state.read_with(cx, |state, _| {
             assert_eq!(state.save_status, SaveStatus::Saved);
             let push = state.syncs_in_flight[&there].pending.as_ref();
-            let push = push.expect("the push was forgotten");
-            assert!(!push.interactive, "it would open a question");
+            assert!(push.is_some(), "the push was forgotten");
             assert!(!state.owes_a_push(session));
         });
     }
@@ -629,12 +644,11 @@ mod tests {
             "quitting lost an edit nobody was told about"
         );
         cx.run_until_parked();
-        // The push that the first failure left behind is not forgotten, and
-        // it still opens no question.
+        // The push that the first failure left behind is not forgotten.
         state.read_with(cx, |state, _| {
             assert_eq!(state.save_status, SaveStatus::Saved);
             let push = state.syncs_in_flight[&there].pending.as_ref();
-            assert!(!push.expect("the push was forgotten").interactive);
+            assert!(push.is_some(), "the push was forgotten");
         });
     }
 
@@ -705,7 +719,6 @@ mod tests {
             true,
             Vec::new(),
             generation,
-            true,
             cx,
         );
     }

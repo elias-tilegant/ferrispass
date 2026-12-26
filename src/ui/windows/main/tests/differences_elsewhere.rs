@@ -194,7 +194,6 @@ fn only_the_vault_that_is_shown_is_asked_about(cx: &mut TestAppContext) {
 /// edge or below, and the main button follows as after any other notice.
 #[gpui::test]
 fn the_line_is_a_part_of_the_page(cx: &mut TestAppContext) {
-    let _mode = ds::tests::lock_mode();
     let app = undecided(cx);
     app.pick(cx, "Mail");
     for (width, height, text) in [

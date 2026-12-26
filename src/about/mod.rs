@@ -43,25 +43,17 @@ pub enum Part {
     FerrisPass,
     /// The type secrets are set in.
     Atkinson,
-    /// The one before it, which steps in where that is missing.
-    JetBrains,
     /// The glyphs.
     Lucide,
 }
 
 impl Part {
-    pub const ALL: [Self; 4] = [
-        Self::FerrisPass,
-        Self::Atkinson,
-        Self::JetBrains,
-        Self::Lucide,
-    ];
+    pub const ALL: [Self; 3] = [Self::FerrisPass, Self::Atkinson, Self::Lucide];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::FerrisPass => "FerrisPass",
             Self::Atkinson => "Atkinson Hyperlegible Mono",
-            Self::JetBrains => "JetBrains Mono",
             Self::Lucide => "Lucide",
         }
     }
@@ -72,7 +64,6 @@ impl Part {
             Self::Atkinson => {
                 include_str!("../../assets/licenses/OFL-AtkinsonHyperlegibleMono.txt")
             }
-            Self::JetBrains => include_str!("../../assets/licenses/OFL-JetBrainsMono.txt"),
             Self::Lucide => include_str!("../../assets/licenses/ISC-Lucide.txt"),
         }
     }
@@ -116,7 +107,6 @@ mod tests {
         for (part, begins) in Part::ALL.into_iter().zip([
             "GNU GENERAL PUBLIC LICENSE Version 3",
             "Copyright 2020-2024 The Atkinson Hyperlegible Mono Project Authors",
-            "Copyright 2020 The JetBrains Mono Project Authors",
             "ISC License",
         ]) {
             let text = paragraphs(part.license()).join(" ").replace('\n', " ");

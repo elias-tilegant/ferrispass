@@ -154,6 +154,34 @@ fn cmd_c_copies_text_selected_in_the_search_the_ordinary_way(cx: &mut TestAppCon
     assert_eq!(pasted(cx).as_deref(), Some("hq"), "the user name did");
 }
 
+/// Cut, Undo and Redo mean the search field alone. What is pasted into it is
+/// one line of words, such as a name out of a table.
+#[gpui::test]
+fn the_other_edit_keys_stay_in_the_search(cx: &mut TestAppContext) {
+    let app = open_app(cx, &sample());
+    let panel = app.open_panel(cx);
+    let paste = |cx: &mut TestAppContext, text: &str| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
+        keys(cx, panel, "cmd-v");
+    };
+    paste(cx, "from elsewhere");
+    keys(cx, panel, "cmd-a backspace");
+    for key in ["cmd-x", "cmd-shift-z"] {
+        keys(cx, panel, key);
+        assert!(app.copied() == (0, None), "{key}");
+        assert!(pasted(cx).as_deref() == Some("from elsewhere"), "{key}");
+        assert!(panel_is_open(cx), "{key}");
+    }
+    paste(cx, "nhq\t\r\n");
+    assert_eq!(app.query(cx), "nhq");
+    keys(cx, panel, "cmd-a");
+    paste(cx, "sales\r\nforce");
+    assert_eq!(app.query(cx), "sales force");
+    keys(cx, panel, "cmd-z cmd-z cmd-z cmd-z cmd-z cmd-z");
+    assert!(panel_is_open(cx));
+    assert!(app.copied() == (0, None));
+}
+
 /// A card with everything a card can have, and what any other entry has.
 fn card() -> Fixture {
     entry("Everyday")
@@ -896,8 +924,8 @@ fn an_entry_that_takes_the_place_of_another_starts_the_time_again(cx: &mut TestA
     }
 }
 
-/// The panel closes and opens again with its search: the row has to be in
-/// view of the new window for as long as in the first.
+/// The panel closes and opens again with its search: the row has to be in view
+/// there for as long as in the first one.
 #[gpui::test]
 fn a_panel_opened_again_starts_the_time_again(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());

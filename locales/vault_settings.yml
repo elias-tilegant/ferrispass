@@ -112,11 +112,6 @@ vault_settings:
     saving:
       en: Saving the new master password…
       de: Das neue Master-Passwort wird gesichert …
-    # The question about a changed file is in the main window, maybe behind
-    # the settings.
-    asks:
-      en: In the main window FerrisPass asks which version stays. The new password waits for the answer.
-      de: Im Hauptfenster fragt FerrisPass, welche Fassung bleibt. Das neue Passwort wartet auf die Antwort.
     done:
       en: The new master password is active now.
       de: Ab jetzt gilt das neue Master-Passwort.
@@ -143,13 +138,6 @@ vault_settings:
     unchanged:
       en: The password has not changed.
       de: Es bleibt beim bisherigen Passwort.
-    # What to do next where trying again at the same place does not help. The
-    # same thing was changed here and in the file, and nobody was asked or
-    # nobody has answered.
-    choose:
-      en: Bring the vault to the front in the main window and try again. FerrisPass may ask there which version stays.
-      de: Hol den Tresor im Hauptfenster nach vorn und versuch es noch einmal. Vielleicht fragt FerrisPass dort, welche Fassung bleibt.
-    # The same where the main window has the page “Differences”.
     decide:
       en: First decide under “Differences” in the main window what stays.
       de: Entscheide erst im Hauptfenster unter „Unterschiede“, was bleibt.
@@ -236,10 +224,11 @@ vault_settings:
     may_not_change:
       en: "%{account} isn’t allowed to change the file in %{place}."
       de: "%{account} darf die Datei in %{place} nicht ändern."
-    ask_to_edit:
-      en: Whoever owns it can let you edit it.
-      de: Die Person, der sie gehört, kann sie dir zum Bearbeiten freigeben.
-    # After it, and after the same about the access.
+    # After that.
+    only_here:
+      en: What others change still arrives. Your changes stay on this Mac until you are allowed to edit the file.
+      de: Was andere ändern, kommt weiter an. Deine Änderungen bleiben auf diesem Mac, bis du die Datei bearbeiten darfst.
+    # After somebody was asked for the access.
     then_again:
       en: Then sync again.
       de: Gleiche danach noch einmal ab.
@@ -554,10 +543,6 @@ vault_settings:
   # What becomes of a vault while it is connected. Mostly notices: another vault
   # can be in front by then.
   connect:
-    # Above the dialog, while it is about a vault that is not in front.
-    for_vault:
-      en: This is about the vault “%{vault}”.
-      de: Es geht um den Tresor „%{vault}“.
     already_there:
       en: “%{vault}” is already in iCloud Drive. Connect the file there instead, and choose a place outside iCloud Drive for the copy on this Mac.
       de: „%{vault}“ liegt schon in iCloud Drive. Verbinde stattdessen die Datei dort und leg die Kopie auf diesem Mac außerhalb von iCloud Drive ab.

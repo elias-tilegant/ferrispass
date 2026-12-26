@@ -11,7 +11,7 @@ use crate::app::health::{Due, Finding, Reason, Shared};
 use crate::app::kinds::{EntryKind, SapSystem, classify};
 use crate::app::{AppState, EntryInVault, VaultHealth};
 use crate::ui::vm::panel::web_url;
-use crate::ui::vm::save::not_saved_with_a_page;
+use crate::ui::vm::save::not_saved;
 use crate::{tp, tr};
 
 #[derive(Clone, PartialEq, Eq)]
@@ -208,7 +208,7 @@ pub(super) fn after_a_new_password(
     });
     let (tone, headline, why) = match progress {
         Progress::NotSaved(trouble) => {
-            let not_saved = not_saved_with_a_page(trouble, false);
+            let not_saved = not_saved(trouble, false);
             let rest = sentences([not_saved.still_here, Some(not_saved.next)]);
             (Tone::Attention, not_saved.said, Some(rest))
         }

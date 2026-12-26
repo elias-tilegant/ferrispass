@@ -709,7 +709,6 @@ fn use_vault(document: &mut VaultDocument, rng: &mut StdRng) {
     matcher::held_back_in_browser(&snapshot, &foreground);
     for entry in snapshot.entries_recursive().into_iter().take(50) {
         let _ = document.totp_for_entry(&entry.id);
-        let _ = document.strength_for_entry(&entry.id);
         let _ = document.password_for_entry(&entry.id);
         let _ = crate::launch::primary_launcher_for(entry);
         for field in &entry.custom_fields {
@@ -893,7 +892,7 @@ fn show(database: &Database) {
     let left = after_leave(&state, vault, Abilities::default(), around.now);
     assert!(left.is_some(), "a page for a shared vault");
 
-    let snapshot = state.vault_browser().expect("open").snapshot.clone();
+    let snapshot = state.open_vault().expect("open").snapshot().clone();
     let contents = Contents::of(&snapshot);
     assert!(contents.sap_systems + contents.remote <= contents.entries);
     for entry in snapshot.entries_recursive().into_iter().take(20) {

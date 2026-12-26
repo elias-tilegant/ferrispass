@@ -105,6 +105,9 @@ differences:
     file:
       en: In the file
       de: In der Datei
+    both:
+      en: On both sides
+      de: Auf beiden Seiten
   # In the middle of a sentence. No line ends between "at" and the time: the
   # blank there is one that does not break.
   when:
@@ -736,3 +739,99 @@ differences:
     until_then:
       en: "%{saved} Until then you can change all of them."
       de: "%{saved} Bis dahin kannst du alles ändern."
+    # With many entries, once the few secrets have their answers.
+    rest:
+      verb:
+        en: The rest at once…
+        de: Den Rest auf einmal …
+      go_on:
+        en: Continue with the rest
+        de: Weiter mit dem Rest
+      title:
+        en: Answer the rest at once
+        de: Den Rest auf einmal beantworten
+      passwords:
+        one:
+          en: The password is answered and stays as it is.
+          de: Das Passwort ist beantwortet und bleibt, wie es ist.
+        other:
+          en: The %{count} passwords are answered and stay as they are.
+          de: Die %{count} Passwörter sind beantwortet und bleiben, wie sie sind.
+      secrets:
+        one:
+          en: The secret is answered and stays as it is.
+          de: Das Geheimnis ist beantwortet und bleibt, wie es ist.
+        other:
+          en: The %{count} secrets are answered and stay as they are.
+          de: Die %{count} Geheimnisse sind beantwortet und bleiben, wie sie sind.
+  # The page before the first question, from a hundred entries on.
+  many:
+    title:
+      en: "%{count} entries are different"
+      de: "%{count} Einträge sind verschieden"
+    still_open:
+      en: "%{count} entries are still open"
+      de: "%{count} Einträge sind noch offen"
+    # With folders or settings of the vault among them.
+    with_folders:
+      title:
+        en: "%{count} differences"
+        de: "%{count} Unterschiede"
+      still_open:
+        en: "%{count} differences are still open"
+        de: "%{count} Unterschiede sind noch offen"
+    only_look_at:
+      one:
+        en: You only have to look at one of them.
+        de: Nur einen davon musst du dir ansehen.
+      other:
+        en: You only have to look at %{count} of them.
+        de: Nur %{count} davon musst du dir ansehen.
+    look_at:
+      en: You have to look at %{count} of them.
+      de: "%{count} davon musst du dir ansehen."
+    all_at_once:
+      en: You can answer all of them at once.
+      de: Du kannst sie alle auf einmal beantworten.
+    some_at_once:
+      en: You can answer %{count} of them at once.
+      de: "%{count} davon kannst du auf einmal beantworten."
+    verb:
+      passwords:
+        one:
+          en: Look at the password
+          de: Passwort ansehen
+        other:
+          en: Look at the passwords
+          de: Passwörter ansehen
+      secrets:
+        one:
+          en: Look at the secret
+          de: Geheimnis ansehen
+        other:
+          en: Look at the secrets
+          de: Geheimnisse ansehen
+    # The number and "Passwords" stand before these.
+    sign_in:
+      en: You notice a wrong one only when you sign in.
+      de: Ein falsches merkst du erst beim Anmelden.
+    afterwards:
+      en: You answer these all at once afterwards.
+      de: Die beantwortest du danach auf einmal.
+    # Labels. A sentence with names stands beside each.
+    one_by_one:
+      en: One by one
+      de: Einzeln
+    why_label:
+      en: Why so many
+      de: Warum so viele
+    why:
+      future:
+        en: "%{on_first} all of them are dated in the future. So FerrisPass can’t tell what is newer."
+        de: "%{on_first} sind sie alle in die Zukunft datiert. Was neuer ist, weiß FerrisPass deshalb nicht."
+      no_time:
+        en: "%{on_first} none of them has a time. So FerrisPass can’t tell what is newer."
+        de: "%{on_first} steht bei keinem eine Zeit. Was neuer ist, weiß FerrisPass deshalb nicht."
+      same_time:
+        en: All of them have the same time on both sides. So FerrisPass can’t tell what is newer.
+        de: Bei allen steht auf beiden Seiten dieselbe Zeit. Was neuer ist, weiß FerrisPass deshalb nicht.

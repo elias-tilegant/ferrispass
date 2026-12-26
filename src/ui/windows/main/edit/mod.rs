@@ -767,6 +767,7 @@ impl MainView {
     fn form_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(editor) = &mut self.editor {
             editor.is_changed_by_hand();
+            editor.pastes_are_past(cx);
         }
         self.lay_out_form(window, cx);
         self.keep_the_keyboard(window, cx);

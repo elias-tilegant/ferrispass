@@ -26,7 +26,7 @@ use crate::ui::ds::typography::u;
 use crate::ui::vm::settings::new_password::Field;
 use crate::ui::vm::settings::vault::Act;
 use crate::ui::vm::settings::{Page, quick, touch_id};
-use crate::ui::widgets::SecretInput;
+use crate::ui::widgets::secret_input::{Secret, SecretInput};
 
 /// How far the eye of a password field goes towards the edge, in points. The
 /// Kit leaves room there for an edge of its own.
@@ -140,10 +140,7 @@ impl Fields {
 
     fn wipe(&mut self, window: &mut Window, cx: &mut App) {
         for input in &self.passwords {
-            input.update(cx, |input, cx| {
-                input.set_masked(true, window, cx);
-                input.set_value("", window, cx);
-            });
+            SecretInput::empty(input, window, cx);
         }
         self.guard = None;
         self.unguarded = false;
@@ -366,15 +363,14 @@ impl SettingsView {
         window: &Window,
         cx: &App,
     ) -> AskField {
-        let input = SecretInput::new(
-            self.fields.password(field),
-            true,
-            Some(InputContentType::Password),
-        )
-        .name(name)
-        .framed_elsewhere();
+        let state = self.fields.password(field);
+        let input = SecretInput::new(state, true, Some(InputContentType::Password))
+            .name(name)
+            .framed_elsewhere();
         let input = div().mr(u(-EYE)).child(input);
-        AskField::new(id, input).focused(self.fields.has_focus(field, window, cx))
+        AskField::new(id, input)
+            .focused(self.fields.has_focus(field, window, cx))
+            .hint(SecretInput::turned_away(state, Secret::Password, cx))
     }
 
     /// That other programs could read along, under the fields.

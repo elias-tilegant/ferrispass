@@ -2,7 +2,7 @@ use gpui::{
     Action as _, AnyWindowHandle, App, Global, KeyBinding, Menu, MenuItem, OsAction, SharedString,
     Unbind, Window, actions,
 };
-use gpui_component::{WindowExt as _, input};
+use gpui_component::input;
 
 use super::services::lock::{self, LockReason};
 use super::services::settings::SettingsStore;
@@ -62,7 +62,6 @@ actions!(
     [
         OpenVault,
         OpenVaultSwitcher,
-        OpenAddVault,
         AddSharePointVault,
         SubmitPassword,
         /// Triggered by the "Unlock with Touch ID" button on the Unlock
@@ -100,14 +99,8 @@ actions!(
         /// Copy the one-time code of the selected entry, or the next one
         /// when this one is about to end.
         CopyCode,
-        OpenConnect,
-        /// Re-authenticate an *existing* synced vault whose refresh token
-        /// expired. Unlike `OpenConnect` (which runs the full provider →
-        /// device-code → file-picker flow and writes a brand-new local
-        /// copy), this reuses the active vault's on-disk `SyncConfig` and
-        /// only swaps in a fresh access/refresh token - no new file, no
-        /// duplicate binding. Dispatched by the "Reconnect" button on the
-        /// Sync settings card and the sidebar's expired-sign-in affordance.
+        /// Sign in again for the synced vault on the screen, whose sign-in has
+        /// expired. It keeps its file and its settings.
         OpenReconnect,
         OpenSettings,
         OpenSyncSettings,
@@ -119,7 +112,6 @@ actions!(
         /// app menu for as long as it is not there.
         InstallTerminalCommand,
         SyncNow,
-        DownloadFavicons,
         NewEntry,
         /// Start a new entry with a password from the generator in it. From
         /// the quick access panel, which has no generator of its own.
@@ -267,16 +259,6 @@ pub(crate) fn real_main_window(cx: &App) -> Option<AnyWindowHandle> {
     main_window(cx).filter(|main| start::handle(cx) != Some(*main))
 }
 
-/// Whether anybody can see the main window. Closing it only hides it, and a
-/// vault can be unlocked from the quick access panel then. Not from inside an
-/// update of the main window, where the answer is no.
-pub(crate) fn main_window_is_visible(cx: &mut App) -> bool {
-    real_main_window(cx).is_some_and(|main| {
-        main.update(cx, |_root, window, _cx| window.is_visible())
-            .unwrap_or(false)
-    })
-}
-
 /// Runs a command of the main window there. It may have waited for a save, and
 /// another window or another app can be in front by now.
 pub(crate) fn run_in_the_main_window(action: &impl gpui::Action, cx: &mut App) {
@@ -308,12 +290,8 @@ pub(crate) fn notify_main_window(
 /// Once whoever is at work with the main window's shell is done: it is the one
 /// that knows where its window says something.
 fn tell(window: &mut Window, message: SharedString, cx: &mut App) {
-    window.defer(cx, move |window, cx| {
-        let words = message.clone();
-        let told = super::with_shared_shell(cx, |shell, cx| shell.tell(words, window, cx));
-        if told.is_none() {
-            window.push_notification(message, cx);
-        }
+    window.defer(cx, move |_, cx| {
+        super::with_shared_shell(cx, |shell, cx| shell.tell(message, cx));
     });
 }
 
@@ -345,36 +323,6 @@ fn say_what_holds_it_back(
             }
         });
     });
-}
-
-/// Open the "New group" modal targeting the database root. Dispatched by
-/// the `+` button next to the "Groups" section heading.
-#[derive(Clone, PartialEq, Default, Debug, gpui::Action)]
-#[action(namespace = ferrispass, no_json)]
-pub struct NewGroup;
-
-/// Open the "New subgroup" modal targeting a specific parent group.
-/// Dispatched from the right-click context menu on a group row.
-#[derive(Clone, PartialEq, Default, Debug, gpui::Action)]
-#[action(namespace = ferrispass, no_json)]
-pub struct NewSubgroup {
-    pub parent_group_id: String,
-}
-
-/// Open the "Rename group" modal for a specific group. Suffixed with `Op`
-/// to keep the action name out of the way of `Overlay::RenameGroup`.
-#[derive(Clone, PartialEq, Default, Debug, gpui::Action)]
-#[action(namespace = ferrispass, no_json)]
-pub struct RenameGroupOp {
-    pub group_id: String,
-}
-
-/// Soft-delete a group: move the subtree to the Recycle Bin. Dispatched
-/// from the group row context menu.
-#[derive(Clone, PartialEq, Default, Debug, gpui::Action)]
-#[action(namespace = ferrispass, no_json)]
-pub struct DeleteGroup {
-    pub group_id: String,
 }
 
 /// What holds quitting back, in words.
@@ -413,27 +361,18 @@ pub(crate) fn quit_waits_for_a_save(cx: &mut App) -> bool {
 /// tells the app once it ends. The entry is lost then, and so are changes
 /// whose save had not replaced the vault's file yet.
 ///
-/// Returns `true` when the caller must stand down. The first attempt arms the
-/// discard banner in the editor and refuses; repeating the gesture goes
-/// through, the same two-step Escape has always used.
-///
-/// The editor of the new main window asks in its own bar. It does `then` once
-/// it has an answer, so nobody has to repeat anything.
+/// Returns `true` when the caller must stand down. The editor asks in its own
+/// bar and does `then` once it has an answer, so nobody has to repeat anything.
 fn block_lifecycle_action_over_dirty_editor(
     window: Option<&mut Window>,
     then: impl FnOnce(&mut App) + 'static,
     cx: &mut App,
 ) -> bool {
-    let asks = super::with_shared_shell(cx, |shell, cx| shell.unsaved_entry_holds_back(then, cx));
-    if asks == Some(true) {
-        say_what_holds_it_back(window, None, cx);
-        return true;
-    }
-    if super::with_shared_shell(cx, |shell, cx| shell.entry_draft_blocks_close(cx)) != Some(true) {
+    let asks = super::with_shared_shell(cx, |shell, cx| shell.draft_keeps_the_vault(then, cx));
+    if asks != Some(true) {
         return false;
     }
-    let message = "This entry has unsaved changes. Save it, or repeat this to discard it.";
-    say_what_holds_it_back(window, Some(message.into()), cx);
+    say_what_holds_it_back(window, None, cx);
     true
 }
 
@@ -664,10 +603,8 @@ pub fn init(cx: &mut App) {
     });
 
     cx.bind_keys([
-        // ⌘O opens the vault switcher (recents + filter + Browse…). The
-        // raw file-dialog action `OpenVault` is still wired so the
-        // switcher's "Browse other vault…" row, the Welcome screen, and
-        // the Unlock screen's fallback can dispatch it directly.
+        // ⌘O opens the vault switcher. `OpenVault` goes straight to the file
+        // dialog, for the menus.
         KeyBinding::new("cmd-o", OpenVaultSwitcher, Some(APP_CONTEXT)),
         KeyBinding::new("enter", SubmitPassword, Some(APP_CONTEXT)),
         KeyBinding::new("escape", CancelUnlock, Some(APP_CONTEXT)),

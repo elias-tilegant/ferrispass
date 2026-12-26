@@ -81,7 +81,7 @@ pub struct LaunchHandle {
 #[derive(Debug, thiserror::Error)]
 pub enum LaunchError {
     /// Entry is missing a field the backend requires (e.g. no
-    /// `SAP_CONN` for SAP). Caller renders this as a toast.
+    /// `SAP_CONN` for SAP). The caller says which.
     #[error("missing required field: {0}")]
     MissingField(&'static str),
 

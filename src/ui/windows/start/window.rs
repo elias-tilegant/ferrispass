@@ -279,12 +279,7 @@ pub(crate) fn takes_the_place_of(main: AnyWindowHandle, state: &Entity<AppState>
 /// has asked for `file` in the main window, which is in front and says why
 /// nothing came.
 fn file_did_not_come(file: &Path, cx: &mut App) {
-    let Some(main) = actions::main_window(cx) else {
-        return;
-    };
-    let _ = main.update(cx, |_, window, cx| {
-        with_shared_shell(cx, |shell, cx| shell.file_did_not_come(file, window, cx));
-    });
+    with_shared_shell(cx, |shell, cx| shell.file_did_not_come(file, cx));
 }
 
 /// Opens the window or brings it to the front, with the keyboard or without.

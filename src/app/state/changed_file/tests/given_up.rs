@@ -3,7 +3,7 @@
 //! decided first. Whatever comes next is compared with what was asked and
 //! answered before, so nobody's answer is lost.
 
-use super::in_the_window::{THERE, about, window};
+use super::in_the_window::{THERE, about};
 #[cfg(target_os = "macos")]
 use super::since_the_last_sync::on_disk;
 use super::*;
@@ -64,7 +64,7 @@ fn an_answer_stays_when_a_merge_with_the_cloud_is_given_up(cx: &mut TestAppConte
         return;
     }
     for is_saving in [false, true] {
-        let app = window(cx);
+        let app = bench(cx);
         let drive = tempfile::tempdir().expect("a folder for the cloud");
         let file = app.open("work.kdbx", cx);
         let cloud = app.connect(&file, drive.path(), cx);
@@ -97,7 +97,7 @@ fn an_answer_stays_when_a_merge_with_the_file_is_given_up(cx: &mut TestAppContex
     use std::os::unix::fs::PermissionsExt as _;
 
     for can_write in [true, false] {
-        let app = window(cx);
+        let app = bench(cx);
         let folder = |mode| {
             let mode = fs::Permissions::from_mode(mode);
             fs::set_permissions(app.folder.path(), mode).expect("chmod");
@@ -138,7 +138,7 @@ fn an_answer_about_the_cloud_stays_when_the_file_is_merged(cx: &mut TestAppConte
         return;
     }
     for is_asked in [false, true] {
-        let app = window(cx);
+        let app = bench(cx);
         let drive = tempfile::tempdir().expect("a folder for the cloud");
         let file = app.open("work.kdbx", cx);
         let cloud = app.connect(&file, drive.path(), cx);
@@ -185,7 +185,7 @@ fn an_answer_about_the_cloud_waits_for_one_about_the_file(cx: &mut TestAppContex
         return;
     }
     for has_a_third in [false, true] {
-        let app = window(cx);
+        let app = bench(cx);
         let drive = tempfile::tempdir().expect("a folder for the cloud");
         let file = app.open("work.kdbx", cx);
         let cloud = app.connect(&file, drive.path(), cx);
@@ -241,7 +241,7 @@ fn what_the_vault_has_does_not_come_back_after_the_file(cx: &mut TestAppContext)
     ) {
         return;
     }
-    let app = window(cx);
+    let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
     let file = app.open("work.kdbx", cx);
     let cloud = app.connect(&file, drive.path(), cx);
@@ -287,7 +287,7 @@ fn an_answer_about_the_file_stays_when_the_cloud_is_asked_about(cx: &mut TestApp
     ) {
         return;
     }
-    let app = window(cx);
+    let app = bench(cx);
     let folder = |mode| {
         let mode = fs::Permissions::from_mode(mode);
         fs::set_permissions(app.folder.path(), mode).expect("chmod");
@@ -330,7 +330,7 @@ fn an_answer_about_the_file_stays_when_the_cloud_is_asked_about(cx: &mut TestApp
 fn what_was_asked_goes_when_the_file_is_as_before(cx: &mut TestAppContext) {
     use std::os::unix::fs::PermissionsExt as _;
 
-    let app = window(cx);
+    let app = bench(cx);
     let folder = |mode| {
         let mode = fs::Permissions::from_mode(mode);
         fs::set_permissions(app.folder.path(), mode).expect("chmod");
@@ -390,7 +390,7 @@ fn what_was_asked_goes_with_the_copy_it_was_about(cx: &mut TestAppContext) {
         End::Removed,
         End::TheSameAgain,
     ] {
-        let app = window(cx);
+        let app = bench(cx);
         let drive = tempfile::tempdir().expect("a folder for the cloud");
         // Without another one a vault that is removed would be a lock.
         app.open("another.kdbx", cx);
@@ -457,7 +457,7 @@ fn what_a_merge_has_settled_is_not_open(cx: &mut TestAppContext) {
     if !run_in_own_home(module_path!(), "what_a_merge_has_settled_is_not_open") {
         return;
     }
-    let app = window(cx);
+    let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
     let file = app.open("work.kdbx", cx);
     let cloud = app.connect(&file, drive.path(), cx);
@@ -496,7 +496,7 @@ fn what_the_file_has_is_not_open_after_the_lock(cx: &mut TestAppContext) {
         return;
     }
     for is_answered in [true, false] {
-        let app = window(cx);
+        let app = bench(cx);
         let drive = tempfile::tempdir().expect("a folder for the cloud");
         let file = app.open("work.kdbx", cx);
         let cloud = app.connect(&file, drive.path(), cx);
@@ -556,7 +556,7 @@ fn what_nobody_has_answered_is_open_after_the_lock(cx: &mut TestAppContext) {
         return;
     }
     for is_asked_about_the_file in [false, true] {
-        let app = window(cx);
+        let app = bench(cx);
         let drive = tempfile::tempdir().expect("a folder for the cloud");
         let file = app.open("work.kdbx", cx);
         let cloud = app.connect(&file, drive.path(), cx);

@@ -4,6 +4,7 @@
 use uuid::Uuid;
 
 use super::super::differences::{AllAtOnce, Other};
+use super::apart::one_vault;
 use super::differences::{
     SECRET, a_folder, details, one_of_each, one_password, two_passwords, two_secrets,
 };
@@ -319,6 +320,45 @@ fn an_answer_for_all_changes_no_other() {
     }
 }
 
+/// Others get the answers of a shared vault, and only of one. With an account that
+/// may only read they stay on this Mac. Both can come out while the page is there.
+#[test]
+fn a_page_says_who_gets_the_answers() {
+    let names = ["Kino", "Mail"];
+    for count in 1..=names.len() {
+        let (mut window, vault) = one_vault("only reads", &["Buchladen"]);
+        let questions = names[..count].iter();
+        window.is_asked(
+            questions
+                .map(|name| another(&two_passwords(), name))
+                .collect(),
+        );
+        window.go_to_differences();
+        window.asks_about_all();
+        assert_eq!(window.all().is_some(), count > 1);
+        let is_for_everyone = |window: &Window| {
+            let one = || window.vm.difference()?.saved.clone();
+            let all = window.all().map(|page| page.fate[1].clone());
+            let says = all.or_else(one).expect("when it is saved");
+            says.contains("for everyone in “only reads”")
+        };
+        assert!(is_for_everyone(&window), "{count}");
+        let path = window.state.open_vault_path(vault).expect("it is open");
+        let path = path.to_path_buf();
+        // Microsoft says who gets to the file after the unlock.
+        AppState::share_no_more_for_test(&path);
+        assert!(window.refresh().any(), "{count}");
+        assert!(!is_for_everyone(&window), "{count}");
+        AppState::share_for_test(&path);
+        assert!(window.refresh().any(), "{count}");
+        assert!(is_for_everyone(&window), "{count}");
+
+        window.state.may_only_read_for_test(&path);
+        assert!(window.refresh().any(), "{count}");
+        assert!(!is_for_everyone(&window), "{count}");
+    }
+}
+
 /// Back leads to the question somebody came from, and from there to what was
 /// before. A row in the list leads to its question.
 #[test]
@@ -460,6 +500,7 @@ fn the_page_says_no_secret() {
     ]);
     window.asks_about_all();
     let AllAtOnce {
+        title,
         about,
         kinds,
         stays_open,
@@ -467,7 +508,7 @@ fn the_page_says_no_secret() {
         answers,
         fate,
     } = window.all().expect("the page");
-    let mut said = vec![about, asks];
+    let mut said = vec![title, about, asks];
     said.extend(kinds.iter().flat_map(|kind| [&kind.name, &kind.why]));
     said.extend(stays_open);
     said.extend(

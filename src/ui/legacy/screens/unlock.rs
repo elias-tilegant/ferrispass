@@ -26,16 +26,18 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::InputContentType;
+use gpui_component::tooltip::Tooltip;
 
 use crate::app::actions::{
     CancelUnlock, ForgetBiometric, OpenVaultSwitcher, SubmitBiometricUnlock,
     ToggleBiometricEnrollment,
 };
-use crate::keepass::limits::{Argon2Variant, KdfCost};
 use crate::tr;
 use crate::ui::app_shell::{AppShell, LockScreen};
 use crate::ui::ds::ActiveTokens as _;
-use crate::ui::ds::components::main_window::{GONE, GROUND_MARGIN, fold, fold_above, gone_above};
+use crate::ui::ds::components::main_window::{
+    Announcement, GONE, GROUND_MARGIN, fold, fold_above, gone_above,
+};
 use crate::ui::ds::components::{
     Button, CapsuleField, Ferris, LOCK_SCREEN_WIDTH, NoteTone, Switch, TextField, WakeUp,
     field_note, field_with_notes,
@@ -44,8 +46,7 @@ use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use crate::ui::vm::lock::{Ask, CostQuestion, KeyFile, PasswordField, Stage, Way};
-use crate::ui::widgets::interaction::Labelled as _;
-use crate::ui::widgets::secret_input::SecretInput;
+use crate::ui::widgets::secret_input::{Secret, SecretInput};
 use crate::ui::windows::main::{Laid, STRIP};
 
 /// How wide the content is, in points at text size 13.
@@ -86,7 +87,7 @@ pub fn render(
     cx: &mut Context<AppShell>,
 ) -> AnyElement {
     let notice = shell.notice_on_the_lock_screen(window, cx);
-    let place = place(shell, notice.as_ref(), window);
+    let place = place(notice.as_ref(), window);
     let figure = if screen.uncovered {
         Ferris::breathing("lock-ferris")
     } else {
@@ -142,13 +143,13 @@ pub fn leaving(
     cx: &Context<AppShell>,
 ) -> AnyElement {
     let notice = shell.notice_on_the_lock_screen(window, cx);
-    let place = place(shell, notice.as_ref(), window);
+    let place = place(notice.as_ref(), window);
     let heading = wake_up.text(heading(title(cx), Some(name(vault, false, cx))), cx);
     let content = content(&place, wake_up.figure(place.figure, cx), heading);
     let ground = cx.ds().colors.bg_window.hsla;
     let surface = wake_up.ground(ground, cx);
     let scene = frame()
-        .child(div().flex_none().h(u(bar_above(shell))))
+        .child(div().flex_none().h(u(STRIP)))
         .child(
             its_place()
                 .overflow_hidden()
@@ -211,21 +212,12 @@ pub(super) struct Place {
     over_action: f32,
 }
 
-/// What a window without a title bar has in its place, above the screen.
-fn bar_above(shell: &AppShell) -> f32 {
-    if shell.has_the_new_window() {
-        STRIP
-    } else {
-        0.0
-    }
-}
-
 /// The place of the figure in this window, the same for every state. A notice
 /// at the foot takes its room from the window.
-pub(super) fn place(shell: &AppShell, notice: Option<&Laid>, window: &Window) -> Place {
+pub(super) fn place(notice: Option<&Laid>, window: &Window) -> Place {
     let height = window.viewport_size().height - notice.map_or(px(0.), Laid::height);
     let height = height / u(1.0).to_pixels(window.rem_size());
-    place_in(height, bar_above(shell))
+    place_in(height, STRIP)
 }
 
 /// The same for a window that is this high, below a bar of this height.
@@ -279,12 +271,13 @@ pub(super) fn spoken_heading(
         .aria_label(tr!("lock.title"))
         .aria_level(1);
     let name = vault.map(|(vault, path)| {
+        let path = path.clone();
         name(vault, several, cx)
             .id("lock-vault")
             .debug_selector(|| "lock-vault".into())
             .role(Role::Label)
             .aria_value(vault.clone())
-            .labelled(path.clone())
+            .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx))
     });
     heading(title, name)
 }
@@ -436,7 +429,7 @@ fn password_way(
                 .debug_selector(|| "unlock-submit".into())
                 .w(u(width))
                 .child(capsule),
-            notes(ask, field, width, cx),
+            notes(ask, field, shell, width, cx),
         ))
         .when(field.key_file == KeyFile::Field, |this| {
             this.child(
@@ -483,10 +476,21 @@ pub(super) type Said = (&'static str, NoteTone, SharedString);
 
 /// The sentences right below the password field, which is `width` wide. One
 /// about the key file stands at the field for that.
-fn notes(ask: &Ask, field: &PasswordField, width: f32, cx: &Context<AppShell>) -> Option<Div> {
+fn notes(
+    ask: &Ask,
+    field: &PasswordField,
+    shell: &AppShell,
+    width: f32,
+    cx: &Context<AppShell>,
+) -> Option<Div> {
     let error = said(ask)
         .filter(|_| !field.key_file_wrong)
         .map(|(id, tone, sentence)| field_note(id, tone, sentence, cx).into_any_element());
+    let pasted = SecretInput::turned_away(shell.password_input(), Secret::Password, cx);
+    // Nothing else happens after such a paste, so VoiceOver says it by itself.
+    let heard = (pasted.clone()).map(|sentence| Announcement::new("lock-pasted-said", sentence));
+    let pasted = pasted
+        .map(|sentence| field_note("lock-pasted", NoteTone::Hint, sentence, cx).into_any_element());
     let written_down = field.written_down.then(|| {
         field_note("lock-hint", NoteTone::Hint, tr!("lock.written_down"), cx).into_any_element()
     });
@@ -497,7 +501,7 @@ fn notes(ask: &Ask, field: &PasswordField, width: f32, cx: &Context<AppShell>) -
         let says = tr!("lock.secure_input_refused");
         field_note("lock-shield", NoteTone::Attention, says, cx).into_any_element()
     });
-    let notes: Vec<AnyElement> = [others_can_read, caps_lock, error, written_down]
+    let notes: Vec<AnyElement> = [others_can_read, caps_lock, error, pasted, written_down]
         .into_iter()
         .flatten()
         .collect();
@@ -512,6 +516,7 @@ fn notes(ask: &Ask, field: &PasswordField, width: f32, cx: &Context<AppShell>) -
             .px(u(dimension::SPACE_16))
             .gap(u(dimension::SPACE_8))
             .children(notes)
+            .children(heard)
     })
 }
 
@@ -705,47 +710,6 @@ fn footer(screen: &LockScreen, shell: &AppShell, cx: &mut Context<AppShell>) -> 
                     .child(touch_id_switch(screen.enrolment_pending, shell, cx)),
             )
         })
-}
-
-/// The four values an allowed cost is remembered by, for the notice in
-/// Settings, which is still English only. The lock screen has its own words.
-pub(crate) fn kdf_settings(cost: &KdfCost) -> String {
-    let variant = match cost.variant {
-        Argon2Variant::Argon2d => "Argon2d",
-        Argon2Variant::Argon2id => "Argon2id",
-    };
-    let threads = match cost.parallelism {
-        1 => "1 thread".to_string(),
-        n => format!("{n} threads"),
-    };
-    format!(
-        "{variant}, {}, {} iterations, {threads}",
-        memory_label(cost.memory),
-        cost.iterations
-    )
-}
-
-/// Exact, because the notice says the exact values are what gets allowed:
-/// whole MiB when it is one (every KeePassXC setting is), else KiB or bytes.
-fn memory_label(bytes: u64) -> String {
-    const KIB: u64 = 1024;
-    const MIB: u64 = 1024 * 1024;
-    if bytes.is_multiple_of(MIB) {
-        format!("{} MiB", bytes / MIB)
-    } else if bytes.is_multiple_of(KIB) {
-        format!("{} KiB", bytes / KIB)
-    } else {
-        format!("{bytes} bytes")
-    }
-}
-
-/// "about 7 seconds" / "over a minute", for the same notice. Past a minute
-/// the exact figure is noise.
-pub(crate) fn unlock_duration(cost: &KdfCost) -> String {
-    match cost.estimated_seconds() {
-        seconds @ ..60 => format!("about {seconds} seconds"),
-        _ => "over a minute".to_string(),
-    }
 }
 
 #[cfg(test)]

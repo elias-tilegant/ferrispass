@@ -46,7 +46,7 @@ src/
 │               there. No GPUI.
 ├── platform/   One file per macOS API without a safe wrapper. New `unsafe`
 │               code goes here (`tests/architecture.rs` keeps the list).
-├── ui/         GPUI views, screens, widgets. AppShell is the top-level
+├── ui/         GPUI views and screens. AppShell is the top-level
 │               component that observes AppState and renders the active screen.
 │               `ui/vm/` holds view models: what a window shows and decides,
 │               as plain data that is tested without a window.
@@ -152,7 +152,7 @@ pub fn start_some_async_thing(&mut self, cx: &mut Context<Self>) {
 
 Reference implementation: `try_restore_sync_binding` in `app/state/binding.rs`, whose completion body is split out as `apply_sync_binding_restore` so it can be tested. Copy that shape for any new async operation. No line number here: it would be wrong by the next commit.
 
-`AppShell` (in `src/ui/legacy/shell/`, split the same way) holds UI-local state (input fields, scroll positions, focus handles, debounce tasks) and subscribes to `AppState` via `cx.observe`. AppShell never mutates AppState directly - it dispatches actions or calls public methods on the `Entity<AppState>`.
+`AppShell` (in `src/ui/legacy/shell/`, split the same way) is the root of the main window: it has the lock screen, the sheets over a vault and the commands, and draws `MainView` (`src/ui/windows/main/`) while a vault is open. It subscribes to `AppState` via `cx.observe`. AppShell never mutates AppState directly - it dispatches actions or calls public methods on the `Entity<AppState>`.
 
 What has to work without a window lives in `src/app/services/`, one global for each: the clipboard, the settings, the lock with its idle check, the launch files, the global shortcuts, what macOS has allowed (the login item, typing into other apps), the command for Terminal and the menu bar item. `services::lock::lock_all` is the only way to lock.
 
@@ -324,7 +324,7 @@ enter the runtime synchronously. That Tokio runtime is the only one: everything 
 
 GPUI is element-based, not retained-tree. Every render of a screen produces a fresh element tree. State changes trigger re-renders via `cx.notify()` on the relevant `Entity`. GPUI Kit (gpui-component, gpui-base) provides h_flex/v_flex layout, theme-aware styling, and ready-made widgets (Input, Slider, Icon).
 
-Screens live in `src/ui/legacy/screens/` (still reachable as `crate::ui::screens`) and follow the convention:
+The lock screen and what is shown in its place or over a vault live in `src/ui/legacy/screens/` (still reachable as `crate::ui::screens`) and follow the convention:
 
 ```rust
 pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {
@@ -341,7 +341,7 @@ Listeners use `cx.listener(|shell, event, window, cx| ...)` to capture mutations
 
 ### View models
 
-New windows keep what they show apart from how it looks. A view model in `src/ui/vm/` draws nothing: it turns the state into rows, labels and flags, holds the rules between them, and is tested without a window. The view calls `refresh` when the state changes, draws what it finds and sends commands to `AppState`. Quick access has `ui/vm/panel.rs`; the main window that will replace AppShell has `ui/vm/main/`, which nothing in the app uses yet.
+Every window keeps what it shows apart from how it looks. A view model in `src/ui/vm/` draws nothing: it turns the state into rows, labels and flags, holds the rules between them, and is tested without a window. The view calls `refresh` when the state changes, draws what it finds and sends commands to `AppState`. Quick access has `ui/vm/panel.rs`, the main window has `ui/vm/main/`.
 
 `ui/vm/main/` reads the vault through `app/state/read.rs`. The functions there take `&self` and lend the open vault out, so a second window can list any place and any search without moving the selection of the first, and without a copy of an entry, which would hold protected values in plain text. Three rules hold for the model:
 

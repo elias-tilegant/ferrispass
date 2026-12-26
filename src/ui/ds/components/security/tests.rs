@@ -144,7 +144,7 @@ fn the_overview_reads_as_sentences(cx: &mut TestAppContext) {
                 "counts",
                 shape,
                 [
-                    Tally::new(2, "Expired", "The date has passed."),
+                    Tally::new(1_200, "Expired", "The date has passed."),
                     Tally::new(1, "Reused", "It opens the others too."),
                 ],
             ))
@@ -174,7 +174,7 @@ fn the_overview_reads_as_sentences(cx: &mut TestAppContext) {
             "Label: 7 of 48 entries.",
             "Label: First, Library. Expired 3 days ago",
             "Button: Start here",
-            "Label: Expired, 2. The date has passed.",
+            "Label: Expired, 1,200. The date has passed.",
             "Label: Reused, 1. It opens the others too.",
             "Label: Family is locked. Its entries are not checked.",
             "Button: Unlock…",
@@ -257,6 +257,35 @@ fn the_words_stand_on_the_axis_in_every_shape(cx: &mut TestAppContext) {
                 assert!(button.left() >= title.right(), "{width}: {button:?}");
                 let first_line = title.top() + u(9.).to_pixels(rem);
                 assert!(near(button.center().y, first_line), "{width}");
+            }
+        }
+    }
+}
+
+/// One of the numbers can have four digits and the next one a single one. The
+/// names and the sentences stand below each other all the same.
+#[gpui::test]
+fn a_long_number_moves_no_other_line(cx: &mut TestAppContext) {
+    for step in [EntryStep::Full, EntryStep::Narrow, EntryStep::Stacked] {
+        let shape = EntryShape::of(step);
+        let [short, long] = [4, 5_008].map(|number| {
+            let cx = probe::window(cx, move |_, _| {
+                let tally = Tally::new(number, "Passwords", "They differ.");
+                let tallies = Tallies::new("counts", shape, [tally]);
+                div().w(px(500.)).child(tallies).into_any_element()
+            });
+            ["fp-mark-number", "fp-line-title", "fp-line-sentence"]
+                .map(|part| cx.debug_bounds(part).expect(part))
+        });
+        for [mark, title, sentence] in [short, long] {
+            assert!(mark.right() < title.left(), "{step:?}");
+            // The hairline over the words is lost in rounding.
+            assert!((mark.top() - title.top()).abs() < px(1.), "{step:?}");
+            assert_eq!(sentence.left(), short[2].left(), "{step:?}");
+            if step == EntryStep::Stacked {
+                assert_eq!(mark.left(), sentence.left(), "{step:?}");
+            } else {
+                assert_eq!(title.left(), short[1].left(), "{step:?}");
             }
         }
     }

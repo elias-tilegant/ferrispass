@@ -249,7 +249,8 @@ fn a_vault_behind_another_one_signs_in_for_all_of_its_account(cx: &mut TestAppCo
 
 /// Somebody who was invited to an organization has to sign in there. 0.9.6 does
 /// not write down which one it is, nor the id of the account, but the address of
-/// the file names it. With an id the settings say what is so.
+/// the file names it. With an id the settings say what is so. A try after one
+/// that failed goes to the same place.
 #[gpui::test]
 fn it_signs_in_where_the_file_is(cx: &mut TestAppContext) {
     let app = bench("where", cx);
@@ -267,7 +268,10 @@ fn it_signs_in_where_the_file_is(cx: &mut TestAppContext) {
         (false, None, renamed, None),
         (true, unknown, FILE, None),
     ];
-    for (way, (has_id, tenant, address, expected)) in ways.into_iter().enumerate() {
+    let ways = ways.into_iter().enumerate();
+    for ((way, (has_id, tenant, address, expected)), fails_first) in
+        ways.flat_map(|way| [(way, false), (way, true)])
+    {
         let settings = app.settings("mine");
         let settings = SyncConfig {
             tenant: tenant.map(str::to_owned),
@@ -278,7 +282,16 @@ fn it_signs_in_where_the_file_is(cx: &mut TestAppContext) {
         config::save(&settings).unwrap();
         app.microsoft.at.take();
         app.microsoft.person.take();
+        app.microsoft
+            .odd
+            .set(fails_first.then_some(("devicecode", 0, "")));
         let service = app.start("mine", cx);
+        if fails_first {
+            assert_eq!(page(&service, cx), Page::Offline, "{way}");
+            app.microsoft.odd.set(None);
+            app.microsoft.at.take();
+            once_more(&service, cx);
+        }
         app.signs_in(&app.me);
         wait(cx);
         assert_eq!(page(&service, cx), Page::Done, "{way}");

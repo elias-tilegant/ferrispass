@@ -8,6 +8,7 @@ use crate::app::services::menubar;
 use crate::app::start::purpose::Way;
 use crate::app::{Overlay, with_shared_shell};
 use crate::ui::windows::main::tests::unsaved;
+use crate::ui::windows::main::tests::window_says;
 use crate::ui::windows::settings::tests as options;
 
 const WORK: &str = "/nonexistent/ferrispass-one-more-tests/Work.kdbx";
@@ -323,7 +324,7 @@ fn a_new_vault_that_was_removed_stays_away(cx: &mut TestAppContext) {
         assert!(!app.is_there(cx) && is_in_front(cx, main));
         assert_eq!(on_screen(cx, &app), (Some(WORK.into()), true));
         assert!(!is_listed(cx, &app, &file(&name)));
-        assert_eq!(notices(cx, main), 0);
+        assert_eq!(window_says(cx), [None, None]);
     }
 }
 

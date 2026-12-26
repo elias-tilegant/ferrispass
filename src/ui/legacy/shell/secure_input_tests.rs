@@ -117,14 +117,6 @@ fn shell_holds(cx: &mut TestAppContext, harness: &Harness) -> bool {
         .read_with(cx, |shell, _| shell.secure_input.is_some())
 }
 
-/// Notifications on the window. Their text cannot be read back from a
-/// headless window, but their number can.
-fn notices(cx: &mut TestAppContext, harness: &Harness) -> usize {
-    AnyWindowHandle::from(harness.window)
-        .update(cx, |_, window, cx| window.notifications(cx).len())
-        .unwrap()
-}
-
 #[gpui::test]
 fn password_focus_holds_and_blur_releases(cx: &mut TestAppContext) {
     let harness = unlock_screen(cx, FakeApi::new());
@@ -301,8 +293,6 @@ fn unsupported_hold_is_logged_once_and_never_shown(cx: &mut TestAppContext) {
         harness.fake.notes(),
         ["secure event input is not available on this platform"]
     );
-    let before = notices(cx, &harness);
-
     focus_password(cx, &harness);
     focus_keyfile(cx, &harness);
     focus_password(cx, &harness);
@@ -311,11 +301,10 @@ fn unsupported_hold_is_logged_once_and_never_shown(cx: &mut TestAppContext) {
 
     assert!(!shell_holds(cx, &harness));
     assert!(!harness.fake.held());
-    assert_eq!(
-        notices(cx, &harness),
-        before,
-        "there is nothing to tell the user at every focus"
-    );
+    let says = harness.shell.read_with(cx, |shell, _| {
+        shell.visit.shield_refused || shell.answer_on_the_lock_screen().is_some()
+    });
+    assert!(!says, "there is nothing to tell the user at every focus");
     assert_eq!(
         harness.fake.notes().len(),
         1,

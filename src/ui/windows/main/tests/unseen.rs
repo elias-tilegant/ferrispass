@@ -275,14 +275,14 @@ impl Happens {
             .find(|(other, gone)| other != id && !gone)
             .map(|(other, _)| other.clone());
         let edit = |state: &mut AppState, cx: &mut Context<AppState>, title: &str, url: &str| {
-            let opened = state.document_for_test().open_entry(id).expect("it");
-            let mut mine = opened.fields().clone();
-            mine.title = title.to_string();
-            if !url.is_empty() {
-                mine.url = url.to_string();
-                mine.custom_fields.clear();
-            }
-            let _ = state.save_entry_edit(&opened, &mine, None, None, cx);
+            let change = |mine: &mut crate::keepass::EntryDraft| {
+                mine.title = title.to_string();
+                if !url.is_empty() {
+                    mine.url = url.to_string();
+                    mine.custom_fields.clear();
+                }
+            };
+            state.edit_for_test(id, change, cx);
         };
         match self {
             Self::Nothing => {}

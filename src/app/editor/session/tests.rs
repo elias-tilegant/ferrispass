@@ -1,3 +1,5 @@
+mod answers;
+
 use std::path::PathBuf;
 
 use super::super::testing::{editor, new_editor, system};

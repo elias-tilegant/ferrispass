@@ -177,7 +177,6 @@ fn the_files_of_0_9_6_open_the_window_as_somebody_left_it(cx: &mut TestAppContex
             crate::app::with_shared_shell(cx, |shell, _| shell.main_view_for_test())
         })
         .expect("the window")
-        .flatten()
         .expect("its view");
     let app = App {
         state,
@@ -198,7 +197,7 @@ fn the_files_of_0_9_6_open_the_window_as_somebody_left_it(cx: &mut TestAppContex
     assert!(has_row(cx, "Work"));
     assert!(has_row(cx, "Wiki"));
 
-    // The news wait in the sidebar. Nothing of the old window comes up.
+    // The news wait in the sidebar. Nothing comes up by itself.
     assert_eq!(app.overlay(cx), Overlay::None);
     assert_eq!(app.line(cx).as_deref(), Some("New in version 1.0"));
 

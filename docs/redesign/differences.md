@@ -1,6 +1,6 @@
 # What two copies of a vault ask
 
-The rules under the page "Differences": what counts as a difference between two copies of a vault, what FerrisPass settles by itself and what a person has to answer. The old conflict screen and the command line work on the same rules. The code is in `src/keepass/merge/`, and what waits for an answer is in `src/app/state/differences.rs`. The new main window has the page. The old one asks on its conflict screen.
+The rules under the page "Differences": what counts as a difference between two copies of a vault, what FerrisPass settles by itself and what a person has to answer. The command line works on the same rules. The code is in `src/keepass/merge/`, and what waits for an answer is in `src/app/state/differences.rs`. The main window has the page.
 
 ## The rules
 
@@ -60,7 +60,7 @@ What somebody sees of this: an entry that was deleted for good elsewhere can sti
 
 **A question stays open until somebody answers it.** `Known` holds the ids of open questions. A star, another icon or another folder on the entry in question does not settle it. If its folder is asked about and somebody moves it, the question is the same with the new folder.
 
-**When both were last the same is noted with the sync**, in `last_exchange` of its settings: the time, and what is asked about by then, as ids with a letter for the content, the place or a deletion. The time is about one file, the one of `uploaded_local_revision`, and counts only while the open vault goes on from that very file by changes of its own. If something else comes in, such as what another program has written into the file, it brings older times along that the cloud has never heard of. Then the time says nothing until the next sync. The same happens if the clock of this Mac is set back while the vault is open, by a second or by an hour: what is changed next could look older than the file. If the vault is opened while the clock is behind, the time it was opened counts, since that is the earlier one. FerrisPass 0.9.6 leaves `last_exchange` out when it writes the settings. Without it somebody is asked more often, and nothing is decided wrongly.
+**When both were last the same is noted with the sync**, in `last_exchange` of its settings: the time, and what is asked about by then, as ids with a letter for the content, the place or a deletion. The time is about one file, the one of `uploaded_local_revision`, and counts only while the open vault goes on from that very file by changes of its own. If something else comes in, such as what another program has written into the file, it brings older times along that the cloud has never heard of. Then the time says nothing until the next sync. The same happens if the clock of this Mac is set back while the vault is open, by a second or by an hour: what is changed next could look older than the file. If the vault is opened while the clock is behind, the time it was opened counts, since that is the earlier one. With an account that may only read, the vault can hold all that is there and changes of its own that never got there. The two are not the same then, and no time is noted. FerrisPass 0.9.6 leaves `last_exchange` out when it writes the settings. Without it somebody is asked more often, and nothing is decided wrongly.
 
 No marker holds a title, a value or a digest of a value. Versions of FerrisPass up to 0.9 carry the markers along and ignore them, and other programs keep them as plugin data.
 
@@ -74,13 +74,12 @@ No marker holds a title, a value or a digest of a value. Versions of FerrisPass 
 | `Question::kind`, `later`, `changed_since` | a secret or something else; the side with the later time; which side has changed since an earlier question |
 | `Answers` | one side per question. `missing` says what is still open |
 | `apply(local, remote, &Answers, &report)` | merges, or refuses with `Unanswered` while an answer is missing. Neither copy is touched then |
-| `diff`, `apply_picks` | the same for the old conflict screen, whose rows hold only what the answer decides. It cannot show a deletion, so the entry stays |
+| `diff`, `apply_picks` | the same with one side for each entry, for the command line. It has no question about a deletion, so the entry stays |
 
 What the page works with, all on the state of the app:
 
 | Name | What it is for |
 |---|---|
-| `ask_in_the_window()` | the main window has a page for questions. From then on they wait, and nothing opens by itself. Without this call the old conflict screen asks as before |
 | `differences(vault)` | the questions with their answers, how many are open, whether they are about the file or the cloud, and how far the save is |
 | `answer_difference`, `answer_differences`, `take_back_answer` | one answer, one for several, none after all. The last answer saves. With a `stamp` from before the latest change, an answer does nothing |
 | `look_at_differences(vault)` | the page comes up: the two copies are compared once more if the vault has changed |
@@ -93,6 +92,17 @@ While a question about the cloud is open, saves go on, and each one compares aga
 
 If another copy takes the place of the one in question and cannot be opened or merged, the questions go, and the save or the sync says why. The same happens if the merge fails after the last answer. The next try compares again.
 
+What becomes of a question about the cloud if something happens to the copy it is about:
+
+| What happens | The page | The row in the settings | An answer |
+|---|---|---|---|
+| The account no longer gets to the file | keeps the question | says that the account has no access | goes into the vault and its file. It goes up once the account gets there again |
+| The file is gone | keeps the question | says that the file is not there | the same |
+| A damaged copy comes | the question goes | says that the vault does not sync | does nothing. It is asked again when a good copy is there |
+| An older copy comes that has nothing against the change here | the question goes | as after every sync | does nothing. The change here counts |
+
+An answer that still waits for another question stays with that question. If the other one settles itself, the answer goes into the vault. After a damaged copy it is asked for again, and so it is after an older one if nobody has the version any more that was taken. If a question is still open when the file is back, the row leads to it again. With an account that may only read, an answer stays on this Mac as every other change does, and the row says so. Once an upload was refused, the page no longer says that an answer is saved for everyone. The tests are in `may_only_read/tests/in_the_window.rs`.
+
 If a merge settles everything that was asked, the page ends at once, and the merge is on its way into the file. It is given up if somebody edits the vault meanwhile, and one with the file also if it cannot be saved. So what was asked and answered stays known until the vault has that merge, and the next comparison goes on from there. A merge with the file says nothing about the cloud, and the other way round. Without that, an answer that waited would be lost if a third Mac decides otherwise just then.
 
 No type prints a value or its length. Texts out of the vault are wiped when they are dropped, and hidden ones say that they are.
@@ -101,7 +111,7 @@ No type prints a value or its length. Texts out of the vault are wiped when they
 
 "Differences" is a page of the main window that is no place, like "Security" (`src/ui/vm/main/differences/list.rs`). A row stands for an entry, a folder or a setting. An entry this Mac has deleted has a row too, and two of the same name say which folder they are in.
 
-The key of a row is that of no entry, also where the row is about one. So no key, no menu and no command of the menu bar does anything to an entry from here. One row is always selected: first the one nobody has answered, and when it goes away the one next to it. Without a question the page ends.
+The key of a row is that of no entry, also where the row is about one. So no key, no menu and no command of the menu bar does anything to an entry from here. One row is selected, apart from the two pages about all of them: first the one nobody has answered, and when it goes away the one next to it. Without a question the page ends.
 
 ## The ways to it
 
@@ -136,7 +146,7 @@ Below an answer that was given a button leads on to the next question without on
 
 A sentence warns of the other side only where it would be gone. A setting can be set again at any time, so nothing is said about its other value. If fewer earlier versions per entry would delete some, that is said, and so it is for data of another program, which nobody can type in again.
 
-**Leaving.** "Later" and Escape go back to where somebody came from, with the search and the entry they had. A click on "Later" counts after 300 ms too, since "Back" of the page for all of them stands in the same place. Another question begins at the top of its page. If the question on the page goes away by itself, by a sync for instance, the keyboard goes to the list and not to the next question's buttons.
+**Leaving.** "Later" and Escape go back to where somebody came from, with the search and the entry they had. A click on "Later" counts after 300 ms too, since "Back" of the page for all of them stands in the same place. Another question begins at the top of its page. If the question on the page goes away by itself, by a sync for instance, the keyboard goes to the list and not to the next question's buttons. Most of them are the same ones for every question, so nothing else would take the keyboard away from them.
 
 | Key | Does |
 |---|---|
@@ -156,17 +166,21 @@ From two open entries on, "All at once…" stands over the list. It answers noth
 
 The page is only about open entries where the other side stays among the earlier versions, whichever side somebody takes. So it leaves out folders and settings, an entry that one side has deleted or that lies in two folders, and one whose vault keeps too few versions. It names what it leaves out, and those are asked about one by one. An answer that was given before stays.
 
-"Back", Escape and a row in the list lead back to the single questions. While the page is there the verb is marked and does nothing. The page ends by itself when fewer than two entries are left for it, and it is never the first thing somebody sees: a lock, another place and a second visit begin with a question.
+"Back", Escape and a row in the list lead back to the single questions. While the page is there the verb is marked and does nothing. The page ends by itself when fewer than two entries are left for it, and it is never the first thing somebody sees: a lock, another place and a second visit begin with a question, or with the page below.
 
 Under the list stands what waits while something is open: until somebody decides, the vault does not sync.
 
-## Still missing for many entries
+## A hundred entries and more
 
-After an old backup was brought back, or with a clock that is far off, hundreds of entries can differ. The list and the page for all of them work with that many, but nothing helps to find the few that matter. With 100 open entries and more this has to come before 1.0:
+After an old backup was brought back, or with a clock that is far off, hundreds of entries can differ, and only a few of them in something that matters. So with a hundred open entries and more the place begins with a page about all of them: how many differ, how many of those somebody has to look at, how many there are of each kind, and one verb. It answers nothing, and no row is marked beside it. The model is in `src/ui/vm/main/differences/many.rs`, the page in `src/ui/windows/main/many.rs`.
 
-- **A page the place begins with.** It says how many differ and how many of them somebody has to look at, "5,012 entries are different. You only have to look at 4 of them.", counts both kinds, and its verb "Look at the passwords" leads to the first of these.
-- **"Why so many"**, only if one reason is true for all of them, such as a copy whose times are all in the future.
-- **The rest at once.** If up to 20 of them have a different password, "All at once…" is not offered until these are answered. Then it is about everything else and leaves the answers to the passwords as they are. With more than 20 it is there from the start, and its page says how many passwords it is about.
+- **A few secrets come first.** With up to 20 of them the verb leads to the first one, and "All at once…" is not offered until each has an answer. From one of them it goes on to the next one, and back to those somebody has left out. After them comes what no single answer can be about, and last the one answer for the rest. A detail that somebody has picked in the list goes on to the next open one. From then on the verb over the list says "The rest at once…", since that page leaves the answers to the secrets as they are.
+- **With more than 20, or with none,** one answer for all is there from the start. The verb leads to its page, which says how many passwords it is about. Nobody looks at three hundred of them one by one, and whichever side somebody takes, the other one stays among the earlier versions.
+- **What no single answer can be about,** a deleted entry for instance, is called by its name. It counts for what somebody has to look at, and so do folders and settings of the vault. With one of them among the open ones the title speaks of differences and not of entries.
+- **"Why so many"** stands there only if one reason is true for all: times in the future, no times, or the same time on both sides.
+- **Where an entry leads here,** its question comes up and not this page. Once somebody has picked a row, the page is there again with the next visit. It is not there if no two entries are left for one answer.
+
+Return does what the verb says, and counts after 300 ms like everything on these pages.
 
 ## Limits
 

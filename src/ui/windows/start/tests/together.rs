@@ -6,8 +6,6 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use gpui_component::WindowExt as _;
-
 use super::*;
 use crate::app::PasswordChange;
 use crate::app::services::hotkeys::Shortcut as Which;
@@ -24,7 +22,6 @@ use crate::platform::{minimized, on_display};
 use crate::ui::ds::a11y_prefs::fake::VOICEOVER;
 use crate::ui::ds::components::main_window::heard::{self, Heard};
 use crate::ui::ds::tokens::{TEXT_SIZE_LARGE, TEXT_SIZE_STANDARD};
-use crate::ui::screens::drawn;
 use crate::ui::vm::settings::Page;
 use crate::ui::vm::settings::vault::Act;
 use crate::ui::vm::start::sheet_page;
@@ -84,12 +81,6 @@ pub(super) fn to_the_front(cx: &mut TestAppContext, window: AnyWindowHandle) {
 pub(super) fn is_in_front(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
     window
         .update(cx, |_, window, _| window.is_window_active())
-        .expect("the window")
-}
-
-pub(super) fn notices(cx: &mut TestAppContext, window: AnyWindowHandle) -> usize {
-    window
-        .update(cx, |_, window, cx| window.notifications(cx).len())
         .expect("the window")
 }
 
@@ -834,11 +825,8 @@ fn an_entry_ends_the_wait_for_a_file(cx: &mut TestAppContext) {
     app.with(cx, |view, _, cx| view.act(cx, FirstStart::existing_file));
 
     to_the_front(cx, app.window);
-    drawn::take();
     app.at_once(cx, |view, _, cx| view.take_file(vault.clone(), cx));
     app.on(cx, Step::Unlock);
-    let old = drawn::take();
-    assert!(old.is_empty(), "{old:?}");
     app.at_once(cx, |view, window, cx| {
         let is_here = view.service.read(cx).is_here(cx);
         assert!(!is_here && !view.asks_for_password(window, cx), "not yet");

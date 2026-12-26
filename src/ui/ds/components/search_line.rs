@@ -19,7 +19,7 @@ use gpui::{
 use gpui_component::input::{Input, InputState};
 use gpui_component::{FocusableExt as _, Icon};
 
-use super::{AccessibilityId, CopyThread};
+use super::{AccessibilityId, CopyThread, InputKeys as _, OneLine};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
@@ -158,7 +158,9 @@ impl SearchLine {
 
 impl RenderOnce for SearchLine {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let input = self.input();
+        let input = div()
+            .keys_of_one_line(&self.state, OneLine::Words)
+            .child(self.input());
         search_frame(input, self.thread, cx)
     }
 }

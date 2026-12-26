@@ -1,24 +1,17 @@
 //! The question about two versions of the same thing: that an answer counts
-//! whatever happens next to it, and that the question is only there while
-//! somebody can see it.
+//! whatever happens next to it.
 
+use super::in_the_window::about;
 use super::*;
 
 impl Bench {
-    /// The question about all three things is up, every pick is `side`, and
-    /// the answer has just been given.
+    /// The question about all three things is up, and `side` has just been the
+    /// answer to each of them.
     fn answer_all_three(&self, name: &str, side: Side, cx: &mut TestAppContext) -> File {
         let file = self.open(name, cx);
         self.change_three_things(&file, cx);
         self.save(cx);
-        self.state.update(cx, |state, cx| {
-            let conflict = state.file_conflict().expect("the question");
-            assert_eq!(conflict.report.conflicts.len(), 1);
-            assert_eq!(conflict.report.group_conflicts.len(), 1);
-            assert!(conflict.report.metadata_conflict.is_some());
-            state.set_all_conflict_picks(side, cx);
-            state.apply_file_conflict(cx);
-        });
+        assert_eq!(self.start_answer(side, cx), 3);
         file
     }
 }
@@ -140,11 +133,7 @@ fn an_answer_about_a_time_to_come_is_the_last_word(cx: &mut TestAppContext) {
         theirs.config.kdf_config = KdfConfig::Aes { rounds: 2_000 };
     });
     app.save(cx);
-    app.state.update(cx, |state, cx| {
-        state.set_all_conflict_picks(Side::Local, cx);
-        state.apply_file_conflict(cx);
-    });
-    cx.run_until_parked();
+    app.answer(Side::Local, cx);
     assert!(!app.asks(cx), "asked again");
     app.is_saved(&file, cx);
     for when in ["after the answer", "after another edit"] {
@@ -199,41 +188,8 @@ fn an_answer_is_written_or_discarded_behind_the_lock(cx: &mut TestAppContext) {
     }
 }
 
-/// The other program writes the file again while the question is up, and now
-/// it would be clear which side is newer. A save that somebody asks for then
-/// must not settle it past the person who is just choosing.
-#[gpui::test]
-fn a_save_leaves_the_open_question_alone(cx: &mut TestAppContext) {
-    let app = bench(cx);
-    let file = app.open("work.kdbx", cx);
-    app.change_the_same_thing(&file, cx);
-    app.save(cx);
-    app.state.update(cx, |state, cx| {
-        state.set_all_conflict_picks(Side::Remote, cx)
-    });
-    let theirs = file.change(|theirs| {
-        let mut bank = theirs.entry_mut(file.bank).expect("the entry");
-        bank.times.last_modification = Some(an_hour_ago());
-    });
-    app.save(cx);
-    app.state.update(cx, |state, _| {
-        let conflict = state.file_conflict().expect("the question");
-        assert_eq!(conflict.picks, all_picks(&conflict.report, Side::Remote));
-    });
-    assert_eq!(file.read(), theirs);
-    app.state
-        .update(cx, |state, cx| state.apply_file_conflict(cx));
-    cx.run_until_parked();
-    assert!(!app.asks(cx), "asked again");
-    app.is_saved(&file, cx);
-    assert_eq!(
-        username(&file.saved(), file.bank).as_deref(),
-        Some("theirs")
-    );
-}
-
-/// A sync ends while the question is up. What somebody has picked by then
-/// stays, and what the cloud has new comes with the answer.
+/// A sync ends while the question is up. What somebody has answered by then
+/// stays, and what the cloud has new comes with the last answer.
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn a_sync_waits_for_the_answer(cx: &mut TestAppContext) {
@@ -242,62 +198,30 @@ fn a_sync_waits_for_the_answer(cx: &mut TestAppContext) {
     }
     let app = bench(cx);
     let drive = tempfile::tempdir().expect("a folder for the cloud");
-    for answered in [true, false] {
-        let file = app.open(&format!("{answered}.kdbx"), cx);
-        let cloud = app.connect(&file, drive.path(), cx);
-        app.change_three_things(&file, cx);
-        cloud.change(|theirs| {
-            add_entry(theirs, "Another Mac");
-        });
-        app.save(cx);
-        app.state.update(cx, |state, cx| {
-            state.set_all_conflict_picks(Side::Remote, cx);
-            let session = state.sync_session_for(&file.path).expect("it is synced");
-            state.apply_sync_status_for_session(&file.path, session, SyncStatus::Syncing, cx);
-            let etag = "of the other Mac".to_string();
-            state.handle_remote_conflict_for(&file.path, session, cloud.read(), etag, true, cx);
-        });
-        cx.run_until_parked();
-        app.state.update(cx, |state, _| {
-            let conflict = state.file_conflict().expect("the question is still there");
-            assert_eq!(
-                conflict.picks,
-                all_picks(&conflict.report, Side::Remote),
-                "the picks"
-            );
-            assert!(matches!(state.sync_status, SyncStatus::Waiting));
-        });
-        assert_eq!(
-            app.trouble(cx),
-            Some(SaveTrouble::BothChanged),
-            "a timer runs under the question"
-        );
-        if !answered {
-            app.state.update(cx, |state, cx| {
-                state.auto_sync_all(cx);
-                assert!(matches!(state.sync_status, SyncStatus::Waiting));
-                state.close_overlay(cx);
-                // Nothing is asked any more, so the next check goes on with it.
-                state.auto_sync_all(cx);
-                assert!(matches!(state.sync_status, SyncStatus::Syncing));
-            });
-            cx.run_until_parked();
-            app.save(cx);
-            app.state.update(cx, |state, cx| {
-                state.set_all_conflict_picks(Side::Remote, cx)
-            });
-        }
-        app.state
-            .update(cx, |state, cx| state.apply_file_conflict(cx));
-        cx.run_until_parked();
-        app.is_saved(&file, cx);
-        app.state.read_with(cx, |state, _| {
-            assert!(matches!(state.sync_status, SyncStatus::Synced { .. }));
-        });
-        for copy in [&file, &cloud] {
-            assert!(titles(&copy.saved()).contains("Another Mac"), "{answered}");
-            copy.has_the_answer(Side::Remote, "after the sync");
-        }
+    let file = app.open("work.kdbx", cx);
+    let cloud = app.connect(&file, drive.path(), cx);
+    app.change_three_things(&file, cx);
+    cloud.change(|theirs| {
+        add_entry(theirs, "Another Mac");
+    });
+    app.save(cx);
+    app.decide(&about(file.bank), Side::Remote, cx);
+    app.state.update(cx, |state, cx| {
+        let session = state.sync_session_for(&file.path).expect("it is synced");
+        state.apply_sync_status_for_session(&file.path, session, SyncStatus::Syncing, cx);
+        let etag = "of the other Mac".to_string();
+        state.handle_remote_conflict_for(&file.path, session, cloud.read(), etag, cx);
+    });
+    cx.run_until_parked();
+    assert!(matches!(app.sync_status(cx), SyncStatus::Waiting));
+    let trouble = Some(SaveTrouble::BothChanged);
+    assert_eq!(app.trouble(cx), trouble, "a timer runs under the question");
+    assert_eq!(app.answer(Side::Remote, cx), 2, "the first one stays");
+    app.is_saved(&file, cx);
+    assert!(matches!(app.sync_status(cx), SyncStatus::Synced { .. }));
+    for copy in [&file, &cloud] {
+        assert!(titles(&copy.saved()).contains("Another Mac"));
+        copy.has_the_answer(Side::Remote, "after the sync");
     }
 }
 
@@ -307,8 +231,6 @@ fn a_sync_waits_for_the_answer(cx: &mut TestAppContext) {
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn an_edit_right_after_an_answer_to_the_sync_keeps_it(cx: &mut TestAppContext) {
-    use crate::app::sync_history::SyncChangeKind;
-
     if !run_in_own_home(
         module_path!(),
         "an_edit_right_after_an_answer_to_the_sync_keeps_it",
@@ -326,11 +248,7 @@ fn an_edit_right_after_an_answer_to_the_sync_keeps_it(cx: &mut TestAppContext) {
         let cloud = app.connect(&file, drive.path(), cx);
         app.change_three_things(&cloud, cx);
         app.save(cx);
-        app.state.update(cx, |state, cx| {
-            assert_eq!(state.overlay(), &Overlay::Conflict, "{when}");
-            state.set_all_conflict_picks(side, cx);
-            state.apply_conflict_resolution(cx);
-        });
+        assert_eq!(app.start_answer(side, cx), 3, "{when}");
         for _ in 0..step {
             cx.executor().tick();
         }
@@ -345,25 +263,9 @@ fn an_edit_right_after_an_answer_to_the_sync_keeps_it(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
         app.is_saved(&file, cx);
-        app.state.read_with(cx, |state, _| {
-            assert_eq!(state.overlay(), &Overlay::None, "asked again: {when}");
-            let status = &state.sync_status;
-            assert!(matches!(status, SyncStatus::Synced { .. }), "{when}");
-            // One line for each answer.
-            let kinds: Vec<_> = state.sync_history().iter().map(|it| it.kind).collect();
-            let entry = match side {
-                Side::Local => SyncChangeKind::ResolvedKeptLocal,
-                Side::Remote => SyncChangeKind::ResolvedKeptRemote,
-            };
-            let mut expected = [
-                SyncChangeKind::GroupResolved,
-                SyncChangeKind::SettingsResolved,
-                entry,
-            ]
-            .to_vec();
-            expected.retain(|kind| kinds.contains(kind));
-            assert_eq!((expected.len(), kinds.len()), (3, 3), "{when}: {kinds:?}");
-        });
+        assert!(!app.asks(cx), "asked again: {when}");
+        let status = app.sync_status(cx);
+        assert!(matches!(status, SyncStatus::Synced { .. }), "{when}");
         for copy in [&file, &cloud] {
             copy.has_the_answer(side, &when);
             let saved = copy.saved();
@@ -372,7 +274,6 @@ fn an_edit_right_after_an_answer_to_the_sync_keeps_it(cx: &mut TestAppContext) {
                 assert_eq!(entry.get(fields::NOTES), Some("new"), "{when}");
             }
         }
-        app.state.update(cx, |state, _| state.sync_history.clear());
     }
 }
 
@@ -394,15 +295,10 @@ fn what_is_saved_while_an_answer_goes_out_follows_it(cx: &mut TestAppContext) {
     let cloud = app.connect(&file, drive.path(), cx);
     app.change_three_things(&cloud, cx);
     app.save(cx);
-    app.state.update(cx, |state, cx| {
-        state.set_all_conflict_picks(Side::Remote, cx);
-        state.apply_conflict_resolution(cx);
-        assert!(!state.saves_in_flight.is_empty(), "it is not written yet");
-    });
-    while app
-        .state
-        .read_with(cx, |state, _| !state.saves_in_flight.is_empty())
-    {
+    assert_eq!(app.start_answer(Side::Remote, cx), 3);
+    let is_written = |state: &AppState, _: &gpui::App| state.saves_in_flight.is_empty();
+    assert!(!app.state.read_with(cx, is_written), "not yet");
+    while !app.state.read_with(cx, is_written) {
         assert!(cx.executor().tick(), "the save never ended");
     }
     app.state.read_with(cx, |state, _| {
@@ -410,8 +306,8 @@ fn what_is_saved_while_an_answer_goes_out_follows_it(cx: &mut TestAppContext) {
     });
     app.edit(file.mail, "later", cx);
     app.is_saved(&file, cx);
+    assert!(!app.asks(cx), "asked again");
     app.state.read_with(cx, |state, _| {
-        assert_eq!(state.overlay(), &Overlay::None, "asked again");
         assert!(matches!(state.sync_status, SyncStatus::Synced { .. }));
         assert!(state.syncs_in_flight.is_empty());
     });
@@ -422,8 +318,7 @@ fn what_is_saved_while_an_answer_goes_out_follows_it(cx: &mut TestAppContext) {
 }
 
 /// The other way round: something else is on its way into the cloud when the
-/// answer has been written. The question goes from the screen when the answer
-/// is in the cloud, whichever way it gets there.
+/// answer has been written. The answer follows it into the cloud.
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn an_answer_waits_for_what_is_on_its_way(cx: &mut TestAppContext) {
@@ -443,12 +338,10 @@ fn an_answer_waits_for_what_is_on_its_way(cx: &mut TestAppContext) {
         app.save(cx);
         let theirs = cloud.read();
         let owner = app.state.update(cx, |state, cx| {
-            assert_eq!(state.overlay(), &Overlay::Conflict, "{when}");
             let owner = state.sync_session_for(&file.path).expect("it is synced");
             let first = QueuedSync::new(owner);
             state.syncs_in_flight.insert(file.path.clone(), first);
-            state.set_all_conflict_picks(side, cx);
-            state.apply_conflict_resolution(cx);
+            assert_eq!(state.answer_all_for_test(side, cx), 3, "{when}");
             owner
         });
         cx.run_until_parked();
@@ -464,8 +357,8 @@ fn an_answer_waits_for_what_is_on_its_way(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
         app.is_saved(&file, cx);
+        assert!(!app.asks(cx), "still asks: {when}");
         app.state.read_with(cx, |state, _| {
-            assert_eq!(state.overlay(), &Overlay::None, "still asks: {when}");
             let status = &state.sync_status;
             assert!(matches!(status, SyncStatus::Synced { .. }), "{when}");
             assert!(state.syncs_in_flight.is_empty(), "{when}");
@@ -476,8 +369,8 @@ fn an_answer_waits_for_what_is_on_its_way(cx: &mut TestAppContext) {
     }
 }
 
-/// Whoever takes what the cloud has leaves nothing to send. The question goes
-/// from the screen then as well, also if the answer had to wait first.
+/// Whoever takes what the cloud has leaves nothing to send, also if the answer
+/// had to wait first. The question has its end then as well.
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn an_answer_with_nothing_to_send_ends_the_question(cx: &mut TestAppContext) {
@@ -507,12 +400,10 @@ fn an_answer_with_nothing_to_send_ends_the_question(cx: &mut TestAppContext) {
     });
     app.save(cx);
     let owner = app.state.update(cx, |state, cx| {
-        assert_eq!(state.overlay(), &Overlay::Conflict);
         let owner = state.sync_session_for(&file.path).expect("it is synced");
         let first = QueuedSync::new(owner);
         state.syncs_in_flight.insert(file.path.clone(), first);
-        state.set_all_conflict_picks(Side::Remote, cx);
-        state.apply_conflict_resolution(cx);
+        assert_eq!(state.answer_all_for_test(Side::Remote, cx), 1);
         owner
     });
     cx.run_until_parked();
@@ -525,22 +416,16 @@ fn an_answer_with_nothing_to_send_ends_the_question(cx: &mut TestAppContext) {
     assert_eq!(cloud.read(), theirs, "there was nothing to send");
     let name = file.saved().meta.database_name.clone();
     assert_eq!(name.as_deref(), Some("theirs"));
-    app.state.read_with(cx, |state, _| {
-        assert_eq!(state.overlay(), &Overlay::None, "still asks");
-        assert!(matches!(state.sync_status, SyncStatus::Synced { .. }));
-    });
+    assert!(!app.asks(cx), "still asks");
+    assert!(matches!(app.sync_status(cx), SyncStatus::Synced { .. }));
 }
 
-/// A merge in the background asks nothing, also when a third Mac was faster
-/// and left something that only a person can decide. Somebody may be in the
-/// middle of something else.
+/// A merge nobody had to decide about is saved, and a third Mac was faster and
+/// left something that only a person can decide. That waits as any question.
 #[cfg(target_os = "macos")]
 #[gpui::test]
-fn a_merge_in_the_background_leaves_the_question_for_later(cx: &mut TestAppContext) {
-    if !run_in_own_home(
-        module_path!(),
-        "a_merge_in_the_background_leaves_the_question_for_later",
-    ) {
+fn a_merge_can_end_with_a_question(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "a_merge_can_end_with_a_question") {
         return;
     }
     let app = bench(cx);
@@ -558,7 +443,7 @@ fn a_merge_in_the_background_leaves_the_question_for_later(cx: &mut TestAppConte
             }
             // What the background has fetched, a moment before the third Mac.
             let revision = crate::sync::icloud::revision(&before);
-            state.handle_remote_conflict_for(&file.path, owner, before, revision, false, cx);
+            state.handle_remote_conflict_for(&file.path, owner, before, revision, cx);
         });
         cx.run_until_parked();
         app.is_saved(&file, cx);
@@ -571,11 +456,8 @@ fn a_merge_in_the_background_leaves_the_question_for_later(cx: &mut TestAppConte
             });
             cx.run_until_parked();
         }
-        app.state.read_with(cx, |state, _| {
-            assert_eq!(state.overlay(), &Overlay::None, "{behind_another}");
-            assert!(matches!(state.sync_status, SyncStatus::Failed(_)));
-            assert!(state.deferred_conflicts.contains_key(&file.path));
-        });
+        assert!(app.asks(cx), "{behind_another}");
+        assert!(matches!(app.sync_status(cx), SyncStatus::Waiting));
     }
 }
 
@@ -621,9 +503,8 @@ fn a_lock_drops_what_waits_behind_a_push(cx: &mut TestAppContext) {
     }
 }
 
-/// What changed in the vault while the question of the sync was on the screen
-/// is not replaced by the answer. It is asked again, about the vault as it is
-/// by then.
+/// What changed in the vault while the sync had a question is not replaced by
+/// the answer.
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn an_answer_to_the_sync_counts_only_for_what_was_asked(cx: &mut TestAppContext) {
@@ -646,20 +527,10 @@ fn an_answer_to_the_sync_counts_only_for_what_was_asked(cx: &mut TestAppContext)
             .change_entry(&mail, |draft| draft.username = "meanwhile".to_string())
             .expect("the entry is there");
     });
-    for asked in ["before the change", "about the vault with it"] {
-        app.state.update(cx, |state, cx| {
-            assert_eq!(state.overlay(), &Overlay::Conflict, "{asked}");
-            state.set_all_conflict_picks(Side::Remote, cx);
-            state.apply_conflict_resolution(cx);
-            let vault = state.document_for_test().database();
-            let kept = username(vault, file.mail);
-            assert_eq!(kept.as_deref(), Some("meanwhile"), "{asked}");
-        });
-        cx.run_until_parked();
-    }
+    assert_eq!(app.answer(Side::Remote, cx), 3);
     app.is_saved(&file, cx);
     for copy in [&file, &cloud] {
-        copy.has_the_answer(Side::Remote, "after the second answer");
+        copy.has_the_answer(Side::Remote, "after the answer");
         let kept = username(&copy.saved(), file.mail);
         assert_eq!(kept.as_deref(), Some("meanwhile"));
     }
@@ -686,19 +557,15 @@ fn an_answer_to_the_sync_is_kept_until_it_is_written(cx: &mut TestAppContext) {
         app.save(cx);
         let away = file.path.with_extension("away");
         fs::rename(&file.path, &away).expect("the file moves");
-        app.state.update(cx, |state, cx| {
-            state.set_all_conflict_picks(Side::Remote, cx);
-            state.apply_conflict_resolution(cx);
-        });
+        assert_eq!(app.start_answer(Side::Remote, cx), 3);
         (file, cloud, away)
     };
     let (file, cloud, away) = answered("kept.kdbx", cx);
     cx.run_until_parked();
     assert_eq!(app.trouble(cx), Some(SaveTrouble::Missing));
-    app.state.update(cx, |state, cx| {
+    app.state.update(cx, |state, _| {
         let vault = state.document_for_test().database();
         assert_eq!(username(vault, file.bank).as_deref(), Some("theirs"));
-        state.close_overlay(cx);
     });
     fs::rename(&away, &file.path).expect("the file comes back");
     app.save(cx);
@@ -718,44 +585,4 @@ fn an_answer_to_the_sync_is_kept_until_it_is_written(cx: &mut TestAppContext) {
     assert!(gone, "the first try failed, so it can be given up");
     cx.run_until_parked();
     assert_eq!([file.read(), cloud.read()], before);
-}
-
-/// Nobody sees a question in a window that is closed or was never opened. The
-/// copy of the file is not kept for it, the save counts as failed, and the
-/// question comes when somebody asks for it.
-#[gpui::test]
-fn a_question_nobody_can_see_does_not_come_up(cx: &mut TestAppContext) {
-    if !run_in_own_home(module_path!(), "a_question_nobody_can_see_does_not_come_up") {
-        return;
-    }
-    let app = bench(cx);
-    let file = app.open("work.kdbx", cx);
-    app.change_the_same_thing(&file, cx);
-    let waits = |cx: &mut TestAppContext| {
-        app.state.read_with(cx, |state, _| {
-            assert!(state.file_conflict.is_none(), "a copy nobody looks at");
-            assert_eq!(state.overlay(), &Overlay::None);
-        });
-        assert_eq!(app.trouble(cx), Some(SaveTrouble::BothChanged));
-        assert_eq!(app.unsaved(cx), 1);
-    };
-    cx.simulate_window_visibility_change(app.main, WindowVisibility::Hidden);
-    app.save(cx);
-    waits(cx);
-    cx.simulate_window_visibility_change(app.main, WindowVisibility::Visible);
-    waits(cx);
-    app.save(cx);
-    assert!(app.asks(cx));
-
-    // Unlocked from the quick access panel, over the closed window.
-    app.lock(cx);
-    cx.simulate_window_visibility_change(app.main, WindowVisibility::Hidden);
-    app.state
-        .update(cx, |state, cx| state.unlock_unsaved_vault(cx));
-    assert!(app.unlock(PASSWORD, cx));
-    waits(cx);
-
-    cx.update(|cx| cx.remove_global::<MainWindow>());
-    app.save(cx);
-    waits(cx);
 }

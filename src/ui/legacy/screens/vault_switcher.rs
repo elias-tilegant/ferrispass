@@ -46,7 +46,6 @@ pub struct VaultSwitcher {
     scroll: ScrollHandle,
     /// Where somebody has put the mark, since the last letter.
     put: Option<Stop>,
-    ways: &'static [Stop],
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -80,14 +79,8 @@ impl VaultSwitcher {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             put: None,
-            ways: &WAYS[1..],
             _subscriptions,
         }
-    }
-
-    /// The new window can also make a vault.
-    pub fn offer_new_vaults(&mut self) {
-        self.ways = &WAYS;
     }
 
     /// Begins anew, with an empty field that has the keyboard.
@@ -120,7 +113,7 @@ impl VaultSwitcher {
         let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
         let query = self.input.read(cx).value();
         let vaults = self.state.read(cx).known_vaults();
-        Switcher::new(&vaults, self.ways, &query, home.as_deref())
+        Switcher::new(&vaults, &WAYS, &query, home.as_deref())
     }
 
     fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -338,7 +331,6 @@ impl Render for VaultSwitcher {
             ),
         ]
         .into_iter()
-        .filter(|(stop, ..)| self.ways.contains(stop))
         .map(|(stop, icon, words)| self.way(stop, icon, words, &marked, cx))
         .collect();
         let above = if !rows.is_empty() {
