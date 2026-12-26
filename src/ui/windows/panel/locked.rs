@@ -24,7 +24,7 @@
 //!    the answer.
 //! 4. The field is a plain element with the role of a text input and the
 //!    name "Search". Its description is the title and the sentence under it,
-//!    so that VoiceOver says with the focus that FerrisPass is locked. It
+//!    so that VoiceOver says with the focus what is locked. It
 //!    never has a value: the dots are a text without an
 //!    id, which assistive technology does not read, and `build` reads how
 //!    many characters were typed only for them, and the sentence only
@@ -250,6 +250,8 @@ pub(super) struct Look {
     pub(super) reads: bool,
     pub(super) notice: Option<Notice>,
     pub(super) hint: Option<Hint>,
+    /// Another vault is unlocked, so FerrisPass is not locked.
+    pub(super) another_is_open: bool,
 }
 
 impl Look {
@@ -285,14 +287,18 @@ pub(super) enum Sentence {
     Notice(Box<Announced>),
 }
 
-/// The title for `kind`: that FerrisPass is locked, that a vault is being
-/// unlocked, or that there is none yet.
-pub(super) fn title(kind: &Kind) -> SharedString {
-    match kind {
+/// The title for `look`: that FerrisPass is locked, or only the vault in the
+/// main window, that a vault is being unlocked, or that there is none yet.
+pub(super) fn title(look: &Look) -> SharedString {
+    match &look.kind {
         Kind::NotSetUp => tr!("quick.locked.not_set_up"),
         Kind::Unlocking => tr!("quick.locked.unlocking"),
         Kind::TouchId { .. } | Kind::NeedsMainWindow | Kind::FileMissing(_) => {
-            tr!("quick.locked.title")
+            if look.another_is_open {
+                tr!("quick.locked.title_of_one")
+            } else {
+                tr!("quick.locked.title")
+            }
         }
     }
 }
@@ -320,7 +326,7 @@ pub(super) fn sentence(look: &Look) -> SharedString {
 
 /// What VoiceOver says of the field besides its name: what the page says.
 fn described(look: &Look) -> SharedString {
-    [title(&look.kind).as_ref(), ". ", sentence(look).as_ref()]
+    [title(look).as_ref(), ". ", sentence(look).as_ref()]
         .concat()
         .into()
 }
@@ -412,10 +418,7 @@ pub(super) fn build(look: &Look, focus: &FocusHandle, colors: &ColorSet) -> Buil
         field,
         placeholder: placeholder(look),
         dots: Text::new_inaccessible(dots(look.dots)),
-        title: Text::new(
-            ElementId::Name("panel-locked-title".into()),
-            title(&look.kind),
-        ),
+        title: Text::new(ElementId::Name("panel-locked-title".into()), title(look)),
         sentence: {
             let id = ElementId::Name("panel-locked-sentence".into());
             let text = sentence(look);
@@ -529,6 +532,7 @@ impl PanelView {
             reads: self.waits_for_the_header(cx),
             notice: self.locked.notice,
             hint: self.vm.read(cx).hint,
+            another_is_open: self.state.read(cx).has_any_unlocked(),
         }
     }
 

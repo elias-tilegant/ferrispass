@@ -179,17 +179,22 @@ quick:
     unlock:
       en: Switch in main window
       de: Im Hauptfenster wechseln
-  # There can be one vault or several, so these speak of FerrisPass.
+  # There can be one vault or several, and nothing here counts them.
   locked:
     # As on the lock screen.
     title:
       en: FerrisPass is locked
       de: FerrisPass ist gesperrt
+    # In its place while another vault is unlocked behind the panel, which names
+    # neither of them.
+    title_of_one:
+      en: The vault in the main window is locked
+      de: Der Tresor im Hauptfenster ist gesperrt
     typed_ahead:
       en: You can already type your search.
       de: Du kannst deine Suche schon eintippen.
     search_waits:
-      en: Your search starts once FerrisPass is unlocked.
+      en: Your search starts after unlocking.
       de: Deine Suche startet nach dem Entsperren.
     failed:
       en: Unlocking didn’t work. Try again, or open FerrisPass.

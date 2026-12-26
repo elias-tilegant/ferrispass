@@ -7,6 +7,7 @@
 use std::cell::Cell;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -923,6 +924,7 @@ fn every_locked_case_renders_its_sentence(cx: &mut TestAppContext) {
             reads: false,
             notice: None,
             hint: None,
+            another_is_open: false,
         };
         let parts = parts_of(cx, shown_as(0));
         let value = |name: &str| {
@@ -1146,16 +1148,84 @@ fn the_field_says_that_ferrispass_is_locked(cx: &mut TestAppContext) {
     }
 }
 
-/// Whether there is one vault or several, the page says the same, in the
-/// words of the lock screen.
+/// FerrisPass is not locked while another vault is open behind the panel. The
+/// title and VoiceOver speak of the one in the main window then, and follow
+/// when the other one is locked or unlocked under the open panel.
+#[gpui::test]
+fn the_title_is_about_one_vault_while_another_is_open(cx: &mut TestAppContext) {
+    let app = locked_app(cx, Setup::TouchId);
+    let open_another = |cx: &mut TestAppContext| {
+        let other = app.state.update(cx, |state, cx| {
+            let path = Path::new("/nonexistent/ferrispass-locked-tests/Other.kdbx");
+            let other = state.open_in_front_for_test(path, Database::new());
+            state.request_password(app.path.clone(), cx);
+            cx.notify();
+            other
+        });
+        cx.run_until_parked();
+        other
+    };
+    let says = |cx: &mut TestAppContext| {
+        let parts = drawn_parts(cx);
+        let node = |name: &str| {
+            let part = parts.iter().find(|part| part.name == name);
+            &part.expect(name).node
+        };
+        let title = node("title").value().map(str::to_string);
+        let field = node("field").description().map(str::to_string);
+        (title.expect("a title"), field.expect("a description"))
+    };
+    let all = "FerrisPass is locked";
+    let one = "The vault in the main window is locked";
+    let starts = "Your search starts after unlocking.";
+
+    let other = open_another(cx);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    let hint = "You can already type your search.";
+    assert_eq!(says(cx), (one.into(), format!("{one}. {hint}")));
+    type_into(cx, panel, "nhq");
+    assert_eq!(says(cx), (one.into(), format!("{one}. {starts}")));
+
+    let drawn = Rc::new(Cell::new(0));
+    let counts = drawn.clone();
+    let shown = view(cx);
+    cx.update(|cx| cx.observe(&shown, move |_, _| counts.set(counts.get() + 1)))
+        .detach();
+    app.state.update(cx, |state, cx| {
+        state.close_for_test(other);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    assert!(drawn.take() > 0, "the panel is drawn again");
+    assert_eq!(says(cx), (all.into(), format!("{all}. {starts}")));
+    open_another(cx);
+    assert!(drawn.take() > 0, "and once more");
+    assert_eq!(says(cx), (one.into(), format!("{one}. {starts}")));
+    assert!(panel_is_open(cx));
+}
+
+/// Whether there is one vault or several, the page counts none. While all are
+/// locked it has the words of the lock screen.
 #[test]
 fn the_locked_panel_does_not_count_the_vaults() {
+    let titled = |another_is_open| {
+        title(&Look {
+            kind: Kind::NeedsMainWindow,
+            dots: 0,
+            asks: false,
+            reads: false,
+            notice: None,
+            hint: None,
+            another_is_open,
+        })
+    };
     for language in Language::ALL {
         shown_in::with(language, || {
-            let title = title(&Kind::NeedsMainWindow);
-            assert_eq!(title, tr!("lock.title"));
+            assert_eq!(titled(false), tr!("lock.title"));
             let words = [
-                title,
+                titled(false),
+                titled(true),
                 tr!("quick.locked.typed_ahead"),
                 tr!("quick.locked.search_waits"),
                 tr!("quick.locked.failed"),
@@ -1505,7 +1575,7 @@ fn the_locked_panel_names_no_vault(cx: &mut TestAppContext, missing: &mut TestAp
             asks,
             ..look.clone()
         };
-        assert_eq!(title(&shown.kind), tr!("quick.locked.unlocking"));
+        assert_eq!(title(&shown), tr!("quick.locked.unlocking"));
         assert_eq!(sentence(&shown), said, "{dots} dots, asks: {asks}");
     }
 }
@@ -1525,6 +1595,7 @@ fn a_failed_unlock_is_read_out(cx: &mut TestAppContext) {
         reads: false,
         notice,
         hint: None,
+        another_is_open: false,
     };
     for (shown, live, said) in [
         (None, None, tr!("quick.locked.typed_ahead")),
