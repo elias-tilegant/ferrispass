@@ -290,7 +290,7 @@ fn in_onedrive(copy: &FirstCopy, facts: &Facts, shown: Shown) -> Page {
         done_stage(copy, facts),
         tr!("vault_settings.sync.up_to_date"),
     )
-    .lead(tr!("connect.done.onedrive", time = time))
+    .lead(tr!("connect.done.microsoft", time = time, place = ONEDRIVE))
     .block(Block::Heading(tr!("connect.elsewhere.heading")))
     .block(Block::Steps(steps))
     .main(Act::Done, tr!("connect.done.close"))

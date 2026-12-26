@@ -215,6 +215,33 @@ fn a_first_sync_that_has_stopped_says_what_helps() {
     }
 }
 
+/// A site of SharePoint is looked at in the same way as a OneDrive, and nobody should
+/// look for their vault in the wrong one of the two.
+#[test]
+fn every_page_names_the_place_the_file_is_in() {
+    for there in there_steps::every_page(Cloud::OneDrive, true, "Haus") {
+        for (is_on_a_site, name, other) in [
+            (false, "OneDrive", "SharePoint"),
+            (true, "SharePoint", "OneDrive"),
+        ] {
+            let at = Shown {
+                place: Some("Haus".into()),
+                is_on_a_site,
+                ..shown(&there)
+            };
+            let page = || page_of(&there, &facts(), &at);
+            let Stage::Route(route) = page().stage else {
+                panic!("the way");
+            };
+            assert_eq!(route.place.as_deref(), Some(name), "{:?}", there.page());
+            for language in Language::ALL {
+                let says = with(language, || texts(&page()));
+                assert!(!says.has(other), "{:?}", there.page());
+            }
+        }
+    }
+}
+
 /// The check is the promise that both files are the same.
 #[test]
 fn the_check_stands_only_at_the_end() {

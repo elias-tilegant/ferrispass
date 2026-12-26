@@ -16,6 +16,7 @@ use crate::app::connect::copy::Cloud;
 use crate::app::connect::there::{Check, NotThis, Page as At, Sides, There};
 use crate::app::{PutTogether, SyncFailure, SyncQuestion, SyncStage, Version};
 use crate::i18n::fmt;
+use crate::sync::config::CloudPlace;
 use crate::sync::shared_vault::Stop;
 use crate::ui::vm::join;
 use crate::ui::vm::panel::display_untrusted;
@@ -33,6 +34,8 @@ pub struct Shown {
     pub is_typed: bool,
     /// Where the file is, if somebody has pointed to it.
     pub place: Option<SharedString>,
+    /// That is a site of SharePoint, which is reached the way a OneDrive is.
+    pub is_on_a_site: bool,
     /// What the vault is called that the file belongs to.
     pub belongs_to: Option<SharedString>,
 }
@@ -61,22 +64,23 @@ fn page_at(
     synced_at: Option<DateTime<Local>>,
 ) -> Page {
     match there.page() {
-        At::Looking | At::SignedOut => looking(there),
+        At::Looking | At::SignedOut => looking(there, shown),
         At::Same => same(there, facts, shown),
         At::DoesNotOpen => closed(there, facts, shown),
         At::NotThis => not_this(there, facts, shown),
         At::Stopped => stopped(there, shown),
-        At::Joining => joining(there),
-        At::Decide => decide(there),
+        At::Joining => joining(there, shown),
+        At::Decide => decide(there, shown),
         At::Done => done(there, facts, shown, synced_at),
         At::Late => late(there, facts, shown),
         At::NotSignedIn => not_signed_in(there, shown),
     }
 }
 
-fn place(there: &There) -> &'static str {
+fn place(there: &There, shown: &Shown) -> &'static str {
     match there.cloud() {
         Cloud::ICloudDrive => ICLOUD,
+        Cloud::OneDrive if shown.is_on_a_site => CloudPlace::SharePoint.name(),
         Cloud::OneDrive => ONEDRIVE,
     }
 }
@@ -85,12 +89,12 @@ fn file(there: &There) -> SharedString {
     display_untrusted(there.name())
 }
 
-fn stage(there: &There, first: Leg) -> Stage {
-    Route::to(place(there), true, first, Leg::Open)
+fn stage(there: &There, shown: &Shown, first: Leg) -> Stage {
+    Route::to(place(there, shown), true, first, Leg::Open)
 }
 
-fn cut(there: &There, title: SharedString) -> Page {
-    Page::new(stage(there, Leg::Interrupted), title).wrong()
+fn cut(there: &There, shown: &Shown, title: SharedString) -> Page {
+    Page::new(stage(there, shown, Leg::Interrupted), title).wrong()
 }
 
 /// The file somebody has pointed to, and where it is.
@@ -98,13 +102,13 @@ fn the_file(there: &There, shown: &Shown) -> Fact {
     let fact = Fact::file(tr!("connect.there"), there.name());
     match &shown.place {
         Some(place) => fact.second(place.clone()),
-        None => fact.second(place(there).into()),
+        None => fact.second(place(there, shown).into()),
     }
 }
 
 // The look.
 
-fn looking(there: &There) -> Page {
+fn looking(there: &There, shown: &Shown) -> Page {
     let name = file(there);
     let (title, text) = match there.is_chosen() {
         true => (
@@ -116,11 +120,11 @@ fn looking(there: &There) -> Page {
             tr!(
                 "connect.already.look.text",
                 file = name,
-                place = place(there)
+                place = place(there, shown)
             ),
         ),
     };
-    Page::new(stage(there, Leg::Open), title)
+    Page::new(stage(there, shown, Leg::Open), title)
         .lead(text)
         .strong(name)
         .block(Block::Doing(vec![tr!("connect.already.look.step")], 0))
@@ -177,7 +181,7 @@ fn same(there: &There, facts: &Facts, shown: &Shown) -> Page {
         true => tr!("connect.already.same.chosen.title"),
         false => tr!("connect.already.same.title"),
     };
-    let page = Page::new(stage(there, Leg::Open), title)
+    let page = Page::new(stage(there, shown, Leg::Open), title)
         .lead(text)
         .block(Block::Facts(sides.unwrap_or_default()));
     let page = is_another_now(page, there);
@@ -220,7 +224,7 @@ fn second_copy(shown: &Shown) -> Way {
 
 fn closed(there: &There, facts: &Facts, shown: &Shown) -> Page {
     let (name, needs) = (file(there), facts.needs());
-    let place = place(there);
+    let place = place(there, shown);
     let (title, text, what_for) = if there.is_chosen() {
         let text = match needs {
             Needs::Password => tr!("connect.already.closed.chosen.password", file = name),
@@ -260,7 +264,7 @@ fn closed(there: &There, facts: &Facts, shown: &Shown) -> Page {
         }
         Check::AnotherVault => Some(tr!("connect.already.closed.wrong_vault.taken")),
     };
-    let page = cut(there, title)
+    let page = cut(there, shown, title)
         .lead(text)
         .strong(name)
         .block(Block::Password(wrong.clone()));
@@ -320,7 +324,7 @@ fn not_this(there: &There, facts: &Facts, shown: &Shown) -> Page {
         Some(NotThis::NotReadable) => tr!(
             "connect.already.not_this.not_readable",
             file = name,
-            place = place(there)
+            place = place(there, shown)
         ),
         Some(NotThis::TooLarge) => tr!(
             "connect.already.not_this.too_large",
@@ -330,7 +334,7 @@ fn not_this(there: &There, facts: &Facts, shown: &Shown) -> Page {
         Some(NotThis::TakesTooLong) => tr!("connect.already.not_this.too_long", file = name),
     };
     if there.is_chosen() {
-        return cut(there, tr!("connect.already.not_this.title"))
+        return cut(there, shown, tr!("connect.already.not_this.title"))
             .lead(text)
             .strong(name)
             .main(
@@ -338,7 +342,7 @@ fn not_this(there: &There, facts: &Facts, shown: &Shown) -> Page {
                 tr!("connect.already.not_this.another_file"),
             );
     }
-    let page = cut(there, tr!("connect.taken.title"))
+    let page = cut(there, shown, tr!("connect.taken.title"))
         .lead(text)
         .strong(name)
         .block(Block::Ways(ways_on(there, shown)));
@@ -387,7 +391,7 @@ fn stopped(there: &There, shown: &Shown) -> Page {
         ),
     };
     let here = Fact::new(tr!("connect.here"), tr!("connect.offline.here"));
-    let page = cut(there, title)
+    let page = cut(there, shown, title)
         .lead(text)
         .block(Block::Facts(vec![here, the_file(there, shown)]));
     something_else(try_again(outside(page, shown)), there)
@@ -395,14 +399,17 @@ fn stopped(there: &There, shown: &Shown) -> Page {
 
 // Both together.
 
-fn joining(there: &There) -> Page {
+fn joining(there: &There, shown: &Shown) -> Page {
     let (last, takes) = match there.cloud() {
         Cloud::ICloudDrive => (
             tr!("connect.already.joining.icloud"),
             tr!("connect.doing.a_moment"),
         ),
         Cloud::OneDrive => (
-            tr!("connect.already.joining.onedrive"),
+            tr!(
+                "connect.already.joining.microsoft",
+                place = place(there, shown)
+            ),
             tr!("connect.doing.depends"),
         ),
     };
@@ -422,16 +429,16 @@ fn joining(there: &There) -> Page {
         (PutTogether::SavesThere, Cloud::OneDrive) => tr!("connect.already.joining.uploads"),
         _ => tr!("connect.doing.goes_on"),
     };
-    Page::new(stage(there, Leg::Runs), tr!("connect.doing.sync"))
+    Page::new(stage(there, shown, Leg::Runs), tr!("connect.doing.sync"))
         .lead(takes)
         .block(Block::Doing(steps, done))
         .block(Block::Small(without_the_window))
 }
 
-fn decide(there: &There) -> Page {
+fn decide(there: &There, shown: &Shown) -> Page {
     let page = tr!("differences.name");
     Page::new(
-        stage(there, Leg::Plain),
+        stage(there, shown, Leg::Plain),
         tr!("connect.already.decide.title"),
     )
     .lead(tp!("connect.already.decide.text", there.open()))
@@ -448,7 +455,11 @@ fn done(there: &There, facts: &Facts, shown: &Shown, synced_at: Option<DateTime<
         Cloud::ICloudDrive => tr!("connect.done.icloud.text"),
         Cloud::OneDrive => {
             let time = fmt::time(&synced_at.unwrap_or(facts.now));
-            tr!("connect.done.onedrive", time = time)
+            tr!(
+                "connect.done.microsoft",
+                time = time,
+                place = place(there, shown)
+            )
         }
     };
     let came = (there.came() > 0).then(|| {
@@ -466,11 +477,12 @@ fn done(there: &There, facts: &Facts, shown: &Shown, synced_at: Option<DateTime<
     });
     let all = came.into_iter().chain(others);
     let all = all.chain([the_file(there, shown)]).collect();
-    let stage = Route::to(place(there), true, Leg::Connected, Leg::Plain);
+    let stage = Route::to(place(there, shown), true, Leg::Connected, Leg::Plain);
     Page::new(stage, tr!("vault_settings.sync.up_to_date"))
         .lead(text)
         .block(Block::Facts(all))
         .main(Act::Done, tr!("connect.done.close"))
+        .other(Act::OtherMac, tr!("vault_settings.elsewhere.name"))
 }
 
 fn late(there: &There, facts: &Facts, shown: &Shown) -> Page {
@@ -501,7 +513,7 @@ fn late(there: &There, facts: &Facts, shown: &Shown) -> Page {
         }
     };
     let here = Fact::new(tr!("connect.here"), tr!("connect.late.here"));
-    let page = cut(there, tr!("connect.late.title"))
+    let page = cut(there, shown, tr!("connect.late.title"))
         .lead(text)
         .block(Block::Facts(vec![here, the_file(there, shown)]));
     // A locked vault does not sync.
@@ -516,7 +528,7 @@ fn late(there: &There, facts: &Facts, shown: &Shown) -> Page {
 
 fn not_signed_in(there: &There, shown: &Shown) -> Page {
     let then = tr!("connect.not_signed_in.then");
-    cut(there, tr!("connect.not_signed_in.title"))
+    cut(there, shown, tr!("connect.not_signed_in.title"))
         .lead(tr!("connect.late.text", then = then))
         .block(Block::Facts(vec![the_file(there, shown)]))
         .main(Act::SignInForIt, tr!("join.blocked.sign_in_again"))

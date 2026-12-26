@@ -268,6 +268,8 @@ pub enum Act {
     PasteLink,
     WithoutLink,
     ShowTheCopy,
+    /// How another Mac gets to the vault.
+    OtherMac,
     CopyLink,
     Unlock,
     /// It asks what the sync cannot decide.

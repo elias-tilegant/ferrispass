@@ -370,6 +370,25 @@ fn a_sign_in_that_has_run_out_is_asked_for_again(cx: &mut TestAppContext) {
 }
 
 /// Whoever is slower than the answer never sees that FerrisPass looks.
+/// The address of the file says whether it is in a OneDrive or on a site.
+#[gpui::test]
+fn the_page_names_the_place_of_the_file(cx: &mut TestAppContext) {
+    let app = haus("place-of-it", cx);
+    for (cloud, is_chosen, name) in [
+        (Cloud::OneDrive, true, "SharePoint"),
+        (Cloud::OneDrive, false, "OneDrive"),
+        (Cloud::ICloudDrive, false, "iCloud Drive"),
+    ] {
+        let there = files::tests::every_page(cloud, is_chosen, "Haus").remove(1);
+        shows_a_file(there, "Haus", cx);
+        let vm::Stage::Route(route) = page(cx).stage else {
+            panic!("the way");
+        };
+        assert_eq!(route.place.as_deref(), Some(name));
+    }
+    app.end();
+}
+
 #[gpui::test]
 fn a_short_look_does_not_flash_up(cx: &mut TestAppContext) {
     let app = haus("there-quiet", cx);

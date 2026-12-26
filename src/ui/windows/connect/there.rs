@@ -17,6 +17,7 @@ use crate::app::services::file_there::FileThereService;
 use crate::app::services::first_copy::CopyService;
 use crate::app::services::join::{Chosen, JoinService};
 use crate::app::start::join::{Ask as JoinAsk, Join};
+use crate::sync::config::CloudPlace;
 use crate::sync::graph::DriveItemHit;
 use crate::ui::vm::connect::{self as vm};
 use crate::ui::vm::join::place_of_it;
@@ -277,6 +278,9 @@ impl ConnectView {
             }
             None => Some(vm::copy::folder(copy)),
         };
+        let is_on_a_site = pointed
+            .as_ref()
+            .is_some_and(|it| CloudPlace::of_address(&it.file.web_url) == CloudPlace::SharePoint);
         let belongs_to = match there.read(cx).there().why_not() {
             Some(NotThis::BelongsTo(vault)) => Some(self.state.read(cx).name_in_the_list(vault)),
             _ => None,
@@ -286,6 +290,7 @@ impl ConnectView {
             is_outside: copy.is_outside(),
             is_typed: self.fields.has_a_password(cx),
             place,
+            is_on_a_site,
             belongs_to,
         }
     }

@@ -667,6 +667,7 @@ impl ConnectView {
                 None
             }),
             Act::SignInForIt => self.begin(About::SignInAgain, true, window, cx),
+            Act::OtherMac => self.begin(About::Elsewhere, true, window, cx),
             Act::ShowTheCopy => {
                 if let Some(file) = self.file_there(cx) {
                     finder::show(&file, cx);

@@ -393,9 +393,10 @@ connect:
       icloud:
         en: Saving in iCloud Drive
         de: In iCloud Drive sichern
-      onedrive:
-        en: Uploading to OneDrive
-        de: Zu OneDrive hochladen
+      # OneDrive or SharePoint.
+      microsoft:
+        en: Uploading to %{place}
+        de: Zu %{place} hochladen
       cancel:
         en: If you cancel while it compares, everything stays as it is, here and there.
         de: Brichst du beim Vergleichen ab, bleibt alles, wie es ist, hier und dort.
@@ -495,9 +496,10 @@ connect:
       text:
         en: macOS uploads the copy as soon as your Mac is online. From now on FerrisPass keeps both files the same, also when you delete something. So this is not a backup.
         de: macOS lädt die Kopie hoch, sobald dein Mac online ist. Ab jetzt hält FerrisPass beide Dateien gleich, auch wenn du etwas löschst. Ein Backup ist das also nicht.
-    onedrive:
-      en: Synced at %{time}. From now on, what you save here goes to OneDrive right away.
-      de: Abgeglichen um %{time}. Was du hier sicherst, geht ab jetzt sofort zu OneDrive.
+    # OneDrive or SharePoint.
+    microsoft:
+      en: Synced at %{time}. From now on, what you save here goes to %{place} right away.
+      de: Abgeglichen um %{time}. Was du hier sicherst, geht ab jetzt sofort zu %{place}.
     close:
       en: Done
       de: Fertig

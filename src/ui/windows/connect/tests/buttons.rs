@@ -148,6 +148,7 @@ fn every_button_about_a_file_that_is_there_does_something(cx: &mut TestAppContex
         "OtherAccount",
         "SignIn",
         "NewCode",
+        "OtherMac",
         "MainWindow",
     ] {
         assert!(pressed.contains(act), "never {act}: {pressed:?}");
