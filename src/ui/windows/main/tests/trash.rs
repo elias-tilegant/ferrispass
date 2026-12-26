@@ -9,6 +9,7 @@ use crate::app::actions::{
     CopyUrl, DeleteEntry, DuplicateEntry, EditEntry, MoveEntryToGroup, PerformAutoTypeForSelected,
 };
 use crate::autotype::typer::fake::take_typed;
+use crate::i18n::{Language, shown_in};
 use crate::tr;
 
 impl App {
@@ -241,7 +242,7 @@ fn what_is_restored_says_where_it_is(cx: &mut TestAppContext) {
     for (title, says) in [
         ("Bank", "Back in Private: Bank"),
         ("Portal", "Back in Family: Portal"),
-        ("Mailbox", "Back, but not in a folder: Mailbox"),
+        ("Mailbox", "Back, not in a folder: Mailbox"),
     ] {
         let key = app.pick(cx, title);
         app.keys(cx, "cmd-backspace cmd-z");
@@ -275,6 +276,22 @@ fn what_is_restored_says_where_it_is(cx: &mut TestAppContext) {
         assert!(app.folder(cx, name).is_some(), "{name} is back");
         assert_eq!(app.news(cx).as_deref(), Some(says));
     }
+}
+
+/// An entry that never was in a folder is back where it was. Nothing sounds
+/// as if something was lost.
+#[gpui::test]
+fn what_was_in_no_folder_is_simply_back(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    let key = app.show_in_trash(cx, "Mailbox");
+    let words = shown_in::with(Language::German, || {
+        app.with(cx, |view, window, cx| {
+            view.run(&key, crate::ui::vm::main::Does::Restore, window, cx);
+        });
+        app.news(cx)
+    });
+    let says = "Wieder da, in keinem Ordner: Mailbox";
+    assert_eq!(words.as_deref(), Some(says));
 }
 
 /// Taking back does not work: the head says so, and offers it again.

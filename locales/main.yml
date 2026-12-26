@@ -661,15 +661,15 @@ main:
       en: Undo
       de: Widerrufen
   # Something came out of the trash and is not in the list any more, which
-  # shows the trash. It is back where it was. Where that folder is gone too, it
-  # is in none.
+  # shows the trash. It is back where it was. That can be in no folder, and
+  # where the folder is gone too, it is in none.
   restored:
     in_folder:
       en: "Back in %{folder}: %{entry}"
       de: "Wieder in %{folder}: %{entry}"
     loose:
-      en: "Back, but not in a folder: %{entry}"
-      de: "Wieder da, aber in keinem Ordner: %{entry}"
+      en: "Back, not in a folder: %{entry}"
+      de: "Wieder da, in keinem Ordner: %{entry}"
     # A folder that is in no other one.
     folder:
       en: "Back in the sidebar: %{folder}"
