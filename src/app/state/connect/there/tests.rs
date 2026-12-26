@@ -458,6 +458,15 @@ fn a_look_says_what_is_there_and_changes_nothing(cx: &mut TestAppContext) {
                 assert!(same.here.saved.is_some() && same.there.saved.is_some());
             }
         }
+        // One of the entries here can be in memory only.
+        let app = bench(provider, &mine, &newer, HERE, cx);
+        app.state.update(cx, |state, _| {
+            state.fail_save_for_test(crate::keepass::SaveTrouble::NoRoom);
+        });
+        let Look::IsTheSame(same) = app.look(None, cx) else {
+            panic!("it is the same vault");
+        };
+        assert!(same.here.saved.is_none() && same.there.saved.is_some());
         let app = bench(provider, &mine, &newer, HERE, cx);
         app.there.put(b"no vault at all".to_vec());
         let look = app.changes_nothing(|| app.look(None, cx));

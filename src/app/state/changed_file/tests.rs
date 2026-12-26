@@ -714,6 +714,44 @@ fn no_timer_saves_past_a_question(cx: &mut TestAppContext) {
     assert_eq!(file.read(), theirs);
 }
 
+/// Not in the file as long as the save fails, also behind the lock, and not before a
+/// question is answered. That says nothing about another vault.
+#[gpui::test]
+fn somebody_can_ask_whether_the_last_save_is_in_the_file(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let is_there = |file: &File, cx: &mut TestAppContext| {
+        let state = &app.state;
+        state.read_with(cx, |state, _| state.last_save_is_in_the_file(&file.path))
+    };
+    let other = app.open("other.kdbx", cx);
+    let file = app.open("work.kdbx", cx);
+    app.edit(file.bank, "first", cx);
+    assert!(is_there(&file, cx));
+
+    app.change_the_same_thing(&file, cx);
+    app.save(cx);
+    assert!(app.asks(cx) && !is_there(&file, cx) && is_there(&other, cx));
+    app.answer(Side::Local, cx);
+    app.is_saved(&file, cx);
+    assert!(is_there(&file, cx));
+
+    let away = file.path.with_extension("away");
+    fs::rename(&file.path, &away).expect("the file moves");
+    app.edit(file.bank, "second", cx);
+    assert_eq!(app.trouble(cx), Some(SaveTrouble::Missing));
+    assert!(!is_there(&file, cx) && is_there(&other, cx));
+    app.lock(cx);
+    app.state.read_with(cx, |state, _| {
+        assert!(matches!(state.vault, VaultStatus::LockedPendingSave));
+    });
+    assert!(!is_there(&file, cx) && is_there(&other, cx));
+    fs::rename(&away, &file.path).expect("the file comes back");
+    app.save(cx);
+    assert!(is_there(&file, cx));
+    let bank = username(&file.saved(), file.bank);
+    assert_eq!(bank.as_deref(), Some("second"));
+}
+
 /// A save is on its way, and somebody goes to another vault. What it has to
 /// ask waits in the vault it is about.
 #[gpui::test]

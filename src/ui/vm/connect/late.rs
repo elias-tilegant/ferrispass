@@ -80,11 +80,8 @@ pub(super) fn page(late: Late, facts: &Facts, by_itself: bool) -> Page {
             (tr!("connect.late.text", then = then), Act::TryAgain)
         }
     };
-    // Another program can have written the file on this Mac. A save of ours waits for an
-    // answer then, and nobody can say that the file has it.
-    let can_wait = matches!(stage, Some(SyncStage::Waiting | SyncStage::Conflict));
     let here = Fact::new(tr!("connect.here"), tr!("connect.late.here"));
-    let here = (!can_wait).then_some(here);
+    let here = facts.has_the_last_save.then_some(here);
     let page = Page::new(late.stage, tr!("connect.late.title"))
         .lead(text)
         .block(Block::Facts(here.into_iter().chain([late.file]).collect()))

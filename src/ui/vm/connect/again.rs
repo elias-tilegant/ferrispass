@@ -112,7 +112,8 @@ fn begins(letters: SharedString, account: Option<&str>, facts: &Facts) -> Page {
     page.block(Block::Small(tr!("connect.again.others", names = names)))
 }
 
-/// Which account it takes, and what is where meanwhile.
+/// Which account it takes, and what is where meanwhile. Nothing about that if the
+/// changes are not even in the file on this Mac.
 fn until_then(account: Option<&str>, facts: &Facts) -> Vec<Fact> {
     let sync = facts.sync.as_ref();
     let says = match sync.map(|sync| (sync.ahead, sync.last)) {
@@ -125,9 +126,10 @@ fn until_then(account: Option<&str>, facts: &Facts) -> Vec<Fact> {
         Some((false, _)) | None => tr!("connect.again.safe.changes"),
     };
     let until_then = Fact::new(tr!("connect.again.until_then"), says);
+    let until_then = facts.has_the_last_save.then_some(until_then);
     account_line(account)
         .into_iter()
-        .chain([until_then])
+        .chain(until_then)
         .collect()
 }
 
@@ -182,7 +184,8 @@ fn done(settings: Option<&SyncConfig>, facts: &Facts, shown: Shown) -> Page {
         SyncStage::UpToDate => {
             let time = fmt::time(&sync.last.unwrap_or(facts.now));
             let place = place(settings);
-            let says = match place.clone().filter(|_| shown.was_ahead && !sync.ahead) {
+            let has_all = shown.was_ahead && !sync.ahead && facts.has_the_last_save;
+            let says = match place.clone().filter(|_| has_all) {
                 Some(place) => tr!(
                     "connect.again.up_to_date.with_changes",
                     time = time,

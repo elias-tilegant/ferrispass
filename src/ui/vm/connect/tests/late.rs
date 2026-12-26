@@ -123,21 +123,22 @@ fn expected(stage: SyncStage) -> ([&'static str; 2], Act) {
 
 /// The tie stays, whatever has stopped the first sync. Another try is offered where
 /// nobody has to do anything first. What somebody changes is in the file on this Mac
-/// only as long as no save has to wait for an answer.
+/// only if the last save is.
 #[test]
 fn each_reason_says_what_helps() {
     let both = Both::new();
-    for stage in every_stage() {
-        let facts = stopped_at(stage);
+    let every_case = every_stage().into_iter();
+    for (stage, is_saved) in every_case.flat_map(|stage| [(stage, true), (stage, false)]) {
+        let facts = Facts {
+            has_the_last_save: is_saved,
+            ..stopped_at(stage)
+        };
         let (says, helps) = expected(stage);
         let acts = match helps {
             Act::Done => vec![Act::Done],
             helps => vec![helps, Act::Done],
         };
-        let is_in_the_file = !matches!(
-            stage,
-            SyncStage::Waiting | SyncStage::Conflict | SyncStage::SignInNeeded
-        );
+        let is_in_the_file = is_saved && stage != SyncStage::SignInNeeded;
         for (n, says) in says.into_iter().enumerate() {
             let page = || both.pages(&facts, true)[n].clone();
             whole(&[], || texts(&page()));
@@ -146,7 +147,7 @@ fn each_reason_says_what_helps() {
             let lead = german(|| page().lead).expect("a sentence");
             assert!(lead.starts_with(says), "{stage:?} on {n}: {lead}");
             let is_said = german(|| texts(&page())).has("steht in der Datei auf diesem Mac");
-            assert_eq!(is_said, is_in_the_file, "{stage:?} on {n}");
+            assert_eq!(is_said, is_in_the_file, "{stage:?} {is_saved} on {n}");
         }
     }
 }

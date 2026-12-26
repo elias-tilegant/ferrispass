@@ -7,8 +7,9 @@ use gpui::MouseButton;
 
 use super::*;
 use crate::app::connect::again;
-use crate::app::differences::made_up::MadeUp;
+use crate::app::differences::{Other, Phase, made_up::MadeUp};
 use crate::app::{OpenVaultId, SyncFailure, SyncQuestion, SyncStatus, VaultStatus};
+use crate::keepass::SaveTrouble;
 use crate::keepass::limits::{Argon2Variant, KdfCost};
 use crate::ui::vm::main::tests::differences::two_passwords;
 use crate::ui::windows::main::tests::unsaved;
@@ -294,6 +295,87 @@ fn it_follows_a_change_in_the_settings(cx: &mut TestAppContext) {
     cx.update(|cx| crate::ui::vm::settings::vault::set_often(None, cx));
     cx.run_until_parked();
     assert!(drawn_again.get());
+    app.end();
+}
+
+/// Where the changes are can change while a page about it is there: a save fails or
+/// waits for an answer, and it works later.
+#[gpui::test]
+fn it_follows_the_saves_of_the_vault(cx: &mut TestAppContext) {
+    let app = haus("turning-saves", cx);
+    let (_, view) = cx.update(|cx| window::view(cx)).expect("the window");
+    let drawn_again = Rc::new(Cell::new(false));
+    let seen = drawn_again.clone();
+    let _follows = cx.update(|cx| cx.observe(&view, move |_, _| seen.set(true)));
+    let vault = app.state.read_with(cx, |state, _| {
+        let shown = state.open_vault().expect("a vault").id();
+        OpenVaultId::of(shown.session()).expect("a vault")
+    });
+    type Change = Box<dyn Fn(&mut AppState, &mut Context<AppState>)>;
+    let made_up = |phase| -> Change {
+        let question = MadeUp {
+            other: Other::File,
+            phase,
+            ..MadeUp::new(vec![two_passwords()])
+        };
+        Box::new(move |state, cx| {
+            state.make_up(vault, question.clone());
+            cx.notify();
+        })
+    };
+    let is_full: Change = Box::new(|state, cx| {
+        state.fail_save_for_test(SaveTrouble::NoRoom);
+        cx.notify();
+    });
+    let is_answered: Change = Box::new(move |state, cx| {
+        state.made_up_is_saved(vault);
+        cx.notify();
+    });
+    // Each with whether the file has everything then.
+    let saves: [(Change, bool); 5] = [
+        (is_full, false),
+        (Box::new(|state, cx| state.save_async_local_only(cx)), true),
+        (made_up(Phase::Asking), false),
+        (made_up(Phase::Saving), false),
+        (is_answered, true),
+    ];
+    type Shows = fn(&copies::Bench, &mut TestAppContext);
+    let pages: [(Shows, &str); 2] = [
+        (
+            |app, cx| {
+                shows_a_copy(CopyPage::Late, cx);
+                ends_with(SyncStatus::Failed(SyncFailure::Offline.into()), app, cx);
+            },
+            "What you change is in the file on this Mac.",
+        ),
+        (
+            |app, cx| {
+                ask_for(About::SignInAgain, app.vault(), cx);
+                ends_with(SyncStatus::Reconnect, app, cx);
+                shows_again(AgainPage::Code, cx);
+            },
+            "Your data is safe.",
+        ),
+    ];
+    for (n, (shows, says)) in pages.into_iter().enumerate() {
+        shows(&app, cx);
+        let shown = at(cx);
+        let says_it = |cx: &mut TestAppContext| {
+            page(cx).blocks.into_iter().any(|block| match block {
+                vm::Block::Facts(facts) => facts.iter().any(|fact| fact.says.contains(says)),
+                _ => false,
+            })
+        };
+        assert!(says_it(cx), "page {n}");
+        for (step, (change, is_saved)) in saves.iter().enumerate() {
+            drawn_again.set(false);
+            app.state.update(cx, |state, cx| change(state, cx));
+            cx.run_until_parked();
+            assert_eq!(at(cx), shown);
+            assert_eq!(says_it(cx), *is_saved, "page {n}, step {step}");
+            assert!(drawn_again.get(), "page {n}, step {step}");
+        }
+    }
     app.end();
 }
 
