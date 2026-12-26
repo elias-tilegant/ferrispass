@@ -54,7 +54,7 @@ What somebody sees of this: an entry that was deleted for good elsewhere can sti
 
 **A question stays open until somebody answers it.** `Known` holds the ids of open questions. A star, another icon or another folder on the entry in question does not settle it. If its folder is asked about and somebody moves it, the question is the same with the new folder.
 
-**When both were last the same is noted with the sync**, in `last_exchange` of its settings: the time, and what is asked about by then, as ids with a letter for the content, the place or a deletion. The time is about one file, the one of `uploaded_local_revision`, and counts only while the open vault goes on from that very file by changes of its own. If something else comes in, such as what another program has written into the file, it brings older times along that the cloud has never heard of. Then the time says nothing until the next sync. The same happens if the clock of this Mac is set back while the vault is open, by a second or by an hour: what is changed next could look older than the file. If the vault is opened while the clock is behind, the time it was opened counts, since that is the earlier one. FerrisPass 0.9.6 leaves `last_exchange` out when it writes the settings. Without it somebody is asked more often, and nothing is decided wrongly.
+**When both were last the same is noted with the sync**, in `last_exchange` of its settings: the time, and what is asked about by then, as ids with a letter for the content, the place or a deletion. The time is about one file, the one of `uploaded_local_revision`, and counts only while the open vault goes on from that very file by changes of its own. If something else comes in, such as what another program has written into the file, it brings older times along that the cloud has never heard of. Then the time says nothing until the next sync. The same happens if the clock of this Mac is set back while the vault is open, by a second or by an hour: what is changed next could look older than the file. If the vault is opened while the clock is behind, the time it was opened counts, since that is the earlier one. With an account that may only read, the vault can hold all that is there and changes of its own that never got there. The two are not the same then, and no time is noted. FerrisPass 0.9.6 leaves `last_exchange` out when it writes the settings. Without it somebody is asked more often, and nothing is decided wrongly.
 
 No marker holds a title, a value or a digest of a value. Versions of FerrisPass up to 0.9 carry the markers along and ignore them, and other programs keep them as plugin data.
 
@@ -86,6 +86,17 @@ An answer to several leaves out what one of the two answers would take away for 
 While a question about the cloud is open, saves go on, and each one compares again. An answer stays if neither side has anything else in what it decides, and nobody has decided it there since. The timer sends nothing, and looks only at a copy that is another one than before. A question about the file comes first: a vault that cannot be saved has nothing to send. If one about the cloud was open by then, it comes back after that with the answers that waited. An answer about the file says nothing about the cloud, and the other way round.
 
 If another copy takes the place of the one in question and cannot be opened or merged, the questions go, and the save or the sync says why. The same happens if the merge fails after the last answer. The next try compares again.
+
+What becomes of a question about the cloud if something happens to the copy it is about:
+
+| What happens | The page | The row in the settings | An answer |
+|---|---|---|---|
+| The account no longer gets to the file | keeps the question | says that the account has no access | goes into the vault and its file. It goes up once the account gets there again |
+| The file is gone | keeps the question | says that the file is not there | the same |
+| A damaged copy comes | the question goes | says that the vault does not sync | does nothing. It is asked again when a good copy is there |
+| An older copy comes that has nothing against the change here | the question goes | as after every sync | does nothing. The change here counts |
+
+An answer that still waits for another question stays with that question. If the other one settles itself, the answer goes into the vault. After a damaged copy it is asked for again, and so it is after an older one if nobody has the version any more that was taken. If a question is still open when the file is back, the row leads to it again. With an account that may only read, an answer stays on this Mac as every other change does, and the row says so. The tests are in `may_only_read/tests/in_the_window.rs`.
 
 If a merge settles everything that was asked, the page ends at once, and the merge is on its way into the file. It is given up if somebody edits the vault meanwhile, and one with the file also if it cannot be saved. So what was asked and answered stays known until the vault has that merge, and the next comparison goes on from there. A merge with the file says nothing about the cloud, and the other way round. Without that, an answer that waited would be lost if a third Mac decides otherwise just then.
 

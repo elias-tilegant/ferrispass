@@ -57,10 +57,12 @@ mod held;
 mod launch_file;
 mod lock;
 mod master_password;
+mod may_only_read;
 mod merge_save;
 mod mutate;
 mod news;
 mod notices;
+mod only_mine;
 mod open;
 mod present;
 pub mod read;
@@ -579,6 +581,17 @@ pub struct AppState {
     /// Why the sync of a vault is `Failed`, for the page of the vault. Goes
     /// with that status.
     sync_failures: HashMap<PathBuf, SyncFailure>,
+    /// The vaults whose last upload was refused because the account may not change
+    /// the file there. See [`may_only_read`].
+    may_only_read: HashMap<PathBuf, SyncSession>,
+    /// What was asked about the others who get to the file of a vault. See
+    /// [`only_mine`].
+    who_gets_to_it: HashMap<PathBuf, (SyncSession, only_mine::Access)>,
+    /// The vaults whose file was not there at the last look.
+    gone_once: HashMap<PathBuf, SyncSession>,
+    /// Of a vault in which folders were opened or closed: up to which state the file
+    /// that was sent as this revision has all of it but that.
+    only_folders_moved: HashMap<VaultSessionId, (u64, String)>,
     /// Disk-save serialization per vault path. A key being present means a
     /// background `save_to` is running for that path; the value records
     /// whether another save was requested in the meantime. Only one writer
@@ -888,6 +901,10 @@ impl Default for AppState {
             auto_sync_in_flight: HashSet::new(),
             deferred_conflicts: HashMap::new(),
             sync_failures: HashMap::new(),
+            may_only_read: HashMap::new(),
+            who_gets_to_it: HashMap::new(),
+            gone_once: HashMap::new(),
+            only_folders_moved: HashMap::new(),
             saves_in_flight: HashMap::new(),
             syncs_in_flight: HashMap::new(),
             pushes_awaiting_restore: HashMap::new(),

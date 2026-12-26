@@ -113,6 +113,9 @@ pub(crate) fn microsoft(item: &'static str, download: u16) -> Answering {
                 );
                 (200, file)
             }
+            "content" if here.download == 403 => {
+                (403, r#"{"error": {"code": "accessDenied"}}"#.into())
+            }
             "content" => (here.download, VAULT.into()),
             other => panic!("nobody asks for {other}"),
         }

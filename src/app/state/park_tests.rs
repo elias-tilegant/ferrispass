@@ -275,6 +275,7 @@ fn fake_binding(email: &str) -> SyncBinding {
             tenant: None,
             uploaded_local_revision: None,
             last_exchange: Default::default(),
+            only_mine: false,
         },
         access_token: AccessToken {
             access_token: "token-0".into(),
@@ -313,6 +314,7 @@ pub(super) fn fake_binding_for(email: &str, local_path: PathBuf, item_id: &str) 
             tenant: None,
             uploaded_local_revision: None,
             last_exchange: Default::default(),
+            only_mine: false,
         },
         access_token: AccessToken {
             access_token: "token-0".into(),

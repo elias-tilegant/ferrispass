@@ -97,6 +97,11 @@ pub struct SyncConfig {
         deserialize_with = "LastExchange::or_unknown"
     )]
     pub last_exchange: LastExchange,
+    /// Microsoft has said that nobody else gets to the file. Without it the vault
+    /// counts as shared, and 0.9.6 drops it. It can be old, so it decides what is
+    /// shown and not what is written into the vault.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_mine: bool,
 }
 
 /// What two copies of a vault cannot say themselves when they are compared the
@@ -260,6 +265,7 @@ impl SyncConfig {
             authenticated_at: now_unix(),
             remote_bookmark: Some(bookmark),
             tenant: None,
+            only_mine: false,
         }
     }
 
@@ -411,7 +417,8 @@ pub fn save_unlocked(config: &SyncConfig) -> Result<(), ConfigError> {
 }
 
 /// What is known since the last exchange stays as well, if it is the same one.
-/// What is open by now only [`note_what_is_open`] changes.
+/// What is open by now only [`note_what_is_open`] changes, and who gets to the
+/// file only [`note_who_gets_to_it`].
 fn with_what_is_there(config: &SyncConfig, there: SyncConfig) -> SyncConfig {
     let mut config = config.clone();
     if !same_relationship(&there, &config) {
@@ -423,6 +430,7 @@ fn with_what_is_there(config: &SyncConfig, there: SyncConfig) -> SyncConfig {
     }
     config.account_id = config.account_id.or(there.account_id);
     config.tenant = config.tenant.or(there.tenant);
+    config.only_mine = there.only_mine;
     config
 }
 
@@ -436,15 +444,34 @@ fn is_the_same_exchange(one: &SyncConfig, other: &SyncConfig) -> bool {
 /// line can have synced since these were read. Then its settings are newer, and
 /// what is open here is about an exchange before that.
 pub fn note_what_is_open(config: &SyncConfig) -> Result<(), ConfigError> {
+    note(config, |there| {
+        if is_the_same_exchange(there, config) {
+            let open = &config.last_exchange.in_question;
+            there.last_exchange.in_question.clone_from(open);
+        }
+    })
+}
+
+/// The same for who gets to the file there. That is about the file, and not about
+/// one exchange.
+pub fn note_who_gets_to_it(config: &SyncConfig) -> Result<(), ConfigError> {
+    note(config, |there| there.only_mine = config.only_mine)
+}
+
+/// Changes something in the settings that are there now, if they are about the
+/// same copy as `config`.
+fn note(config: &SyncConfig, change: impl FnOnce(&mut SyncConfig)) -> Result<(), ConfigError> {
     let note = || {
         let there = load_unlocked(&config.local_path)?;
-        let there = there.filter(|there| is_the_same_exchange(there, config));
-        let open = &config.last_exchange.in_question;
-        let Some(mut there) = there.filter(|it| it.last_exchange.in_question != *open) else {
+        let Some(there) = there.filter(|there| same_relationship(there, config)) else {
             return Ok(());
         };
-        there.last_exchange.in_question.clone_from(open);
-        write_unlocked(&there)
+        let mut changed = there.clone();
+        change(&mut changed);
+        if changed == there {
+            return Ok(());
+        }
+        write_unlocked(&changed)
     };
     super::lock::held(super::lock::INTERACTIVE, note).unwrap_or_else(|reason| Err(reason.into()))
 }
@@ -808,6 +835,7 @@ mod tests {
             tenant: None,
             uploaded_local_revision: None,
             last_exchange: Default::default(),
+            only_mine: false,
         }
     }
 
@@ -833,6 +861,7 @@ mod tests {
             tenant: None,
             uploaded_local_revision: None,
             last_exchange: Default::default(),
+            only_mine: false,
         };
 
         let mut moved = base.clone();
@@ -1083,6 +1112,31 @@ mod tests {
             ..without("2")
         };
         assert_eq!(saved(&another_vault), LastExchange::default());
+    }
+
+    /// Whoever syncs has read the settings before that, and Microsoft can have said
+    /// since who gets to the file.
+    #[test]
+    fn who_gets_to_the_file_stays_with_the_file() {
+        for only_mine in [true, false] {
+            let there = SyncConfig {
+                only_mine,
+                ..fixture("/tmp/only_mine.kdbx")
+            };
+            let copy = SyncConfig {
+                only_mine: !only_mine,
+                last_etag: "newer".into(),
+                ..there.clone()
+            };
+            let saved = with_what_is_there(&copy, there.clone());
+            assert_eq!((saved.only_mine, &*saved.last_etag), (only_mine, "newer"));
+            let another_file = SyncConfig {
+                item_id: "another".into(),
+                ..copy
+            };
+            let saved = with_what_is_there(&another_file, there);
+            assert_eq!(saved.only_mine, !only_mine);
+        }
     }
 
     /// An id that was noted meanwhile ends no relationship, another one does.

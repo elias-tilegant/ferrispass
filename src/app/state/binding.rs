@@ -116,6 +116,8 @@ impl AppState {
             // here and not where the answer came in: somebody may have ended
             // the sync since then, and its settings are to stay deleted.
             let _ = crate::sync::config::save(&config);
+            // A folder can have been opened, and saved, before it was there.
+            self.note_moved_folders(path, session.vault);
         }
         // Also for a parked vault, with which the window has nothing new to
         // show: the menu bar says whether it can be synced and what is wrong.
@@ -357,19 +359,24 @@ impl AppState {
     /// while the pill says Synced. The cost is one upload per vault, once,
     /// after which the recorded revision answers properly.
     pub(super) fn local_is_ahead_of_the_cloud(target: &Path, config: &SyncConfig) -> bool {
-        let Some(uploaded) = config.uploaded_local_revision.as_deref() else {
-            return true;
+        // Unreadable means the next push will fail and say so. Guessing
+        // "ahead" here would upload nothing and report a failure twice.
+        Self::file_is_ahead(target, config).unwrap_or(false)
+    }
+
+    /// The same, and `None` if the file cannot be read.
+    pub(super) fn file_is_ahead(target: &Path, config: &SyncConfig) -> Option<bool> {
+        let uploaded = config.uploaded_local_revision.as_deref();
+        // An empty name says that what is here was not sent.
+        let Some(uploaded) = uploaded.filter(|name| !name.is_empty()) else {
+            return Some(true);
         };
         // The file on disk, not the in-memory document: re-encrypting to
         // compare would cost an Argon2 pass per tick, and the saved file is
         // what an upload would send. Unsaved edits are not this function's
         // problem, their save chains a sync of its own.
-        match std::fs::read(target) {
-            Ok(bytes) => crate::sync::config::local_revision(&bytes) != uploaded,
-            // Unreadable means the next push will fail and say so. Guessing
-            // "ahead" here would upload nothing and report a failure twice.
-            Err(_) => false,
-        }
+        let bytes = std::fs::read(target).ok()?;
+        Some(crate::sync::config::local_revision(&bytes) != uploaded)
     }
 
     /// True when a finished save has somewhere to go.

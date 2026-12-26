@@ -642,8 +642,7 @@ impl AppState {
         let message = merge_blocked(&error);
         match &*held.theirs {
             Theirs::Cloud { session, .. } => {
-                let status = SyncStatus::Failed(message);
-                self.apply_sync_status_for_session(&target, *session, status, cx);
+                self.fails_with(&target, *session, message, cx);
             }
             Theirs::File(_) => {
                 let trouble = SaveTrouble::ChangedElsewhere;
@@ -808,6 +807,21 @@ impl AppState {
         }
     }
 
+    /// The copy somebody is asked about is still the one there. If a sync has
+    /// failed since, that is over, and the question is what is left.
+    pub(super) fn waits_for_answers(
+        &mut self,
+        target: &Path,
+        session: SyncSession,
+        cx: &mut Context<Self>,
+    ) {
+        let has_failed = matches!(self.sync_status_for(target), Some(SyncStatus::Failed(_)));
+        if has_failed && self.revision_in_question(target).is_some() {
+            self.sync_failures.remove(target);
+            self.apply_sync_status_for_session(target, session, SyncStatus::Waiting, cx);
+        }
+    }
+
     fn sync_binding_for(&self, target: &Path) -> Option<&SyncBinding> {
         if self.is_active_vault(target) {
             return self.sync.as_ref();
@@ -832,9 +846,8 @@ impl AppState {
             return;
         };
         if let Err(error) = can_be_merged(document.database(), &theirs) {
-            let status = SyncStatus::Failed(merge_blocked(&error));
             self.nobody_asks(session.vault, true, cx);
-            self.apply_sync_status_for_session(target, session, status, cx);
+            self.fails_with(target, session, merge_blocked(&error), cx);
             return;
         }
         let asked = Asked::new(report, known, document.generation());

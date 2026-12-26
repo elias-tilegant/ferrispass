@@ -644,6 +644,8 @@ fn moved_last(local: &GroupRef<'_>, remote: &GroupRef<'_>) -> Option<Side> {
     }
 }
 
+/// Which folders are open is no difference. It is how somebody looks at the
+/// vault, and goes along with the next change.
 fn structural_state_differs(local: &Database, remote: &Database) -> bool {
     if local.deleted_objects != remote.deleted_objects || meta_local_contributes(local, remote) {
         return true;
@@ -667,7 +669,6 @@ fn structural_state_differs(local: &Database, remote: &Database) -> bool {
             || local_group.notes != remote_group.notes
             || !group_icons_equivalent(&local_group, &remote_group)
             || !custom_data_equivalent(&local_group.custom_data, &remote_group.custom_data)
-            || local_group.is_expanded != remote_group.is_expanded
             || local_group.default_autotype_sequence != remote_group.default_autotype_sequence
             || local_group.enable_autotype != remote_group.enable_autotype
             || local_group.enable_searching != remote_group.enable_searching
