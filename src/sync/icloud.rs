@@ -469,7 +469,7 @@ mod platform {
                 None,
                 None,
             )
-            .map_err(|error| ICloudError::Bookmark(error.localizedDescription().to_string()))?;
+            .map_err(|error| unresolved(&error))?;
         Ok(base64::engine::general_purpose::STANDARD.encode(data.to_vec()))
     }
 
@@ -492,8 +492,9 @@ mod platform {
         Ok((path(&resolved)?, stale.as_bool()))
     }
 
-    /// A bookmark to a file that was deleted does not resolve at all, so
-    /// nobody gets as far as looking for the file.
+    /// A bookmark to a file that was deleted does not resolve at all, and none is
+    /// made for one that is not there, so nobody gets as far as looking for the
+    /// file.
     fn unresolved(error: &NSError) -> ICloudError {
         let is_gone = error.domain().to_string() == "NSCocoaErrorDomain"
             && [NSFileNoSuchFileError, NSFileReadNoSuchFileError].contains(&error.code());
