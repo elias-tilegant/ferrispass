@@ -607,12 +607,7 @@ impl Search<'_> {
         let Some(changed) = told(entry.times.last_modification) else {
             return false;
         };
-        // This copy was the other one then. The limit of the vault can have
-        // taken it away since, with all that were older.
-        let was_the_other = self.on == Side::Remote
-            && self.was_so_before(changed) == Some(true)
-            && !records.name_an_older_one(changed);
-        if was_the_other || records.knew(changed) {
+        if records.knew(changed) {
             return true;
         }
         let earlier = history::oldest_first(entry);
@@ -657,15 +652,7 @@ impl Search<'_> {
                     None => false,
                 }
         });
-        // The other copy can have got it since the last exchange from a device
-        // that was offline until then. What came after the last place the
-        // deletion knew was not known.
-        let last = records.every.iter().map(|record| record.moved).max();
-        let is_before = |at| {
-            let can_be_known = self.on == Side::Remote || Some(time) <= last;
-            can_be_known && self.was_so_before(at) == Some(true)
-        };
-        !is_out && moved.is_none_or(|at| knew(time) || is_before(at))
+        !is_out && (moved.is_none() || knew(time))
     }
 
     /// Whether the folder an entry was in when it was deleted is deleted too, or
@@ -719,12 +706,6 @@ impl<'r> Records<'r> {
     fn knew(&self, version: NaiveDateTime) -> bool {
         let version = seconds(Some(version));
         self.every.iter().any(|record| record.knew(version))
-    }
-
-    fn name_an_older_one(&self, than: NaiveDateTime) -> bool {
-        let than = seconds(Some(than));
-        let mut knew = self.every.iter().flat_map(|record| &record.knew);
-        knew.any(|time| *time < than)
     }
 
     /// Somebody has kept it here in spite of a deletion, and somebody else has

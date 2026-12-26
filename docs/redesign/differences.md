@@ -27,7 +27,7 @@ The rules under the page "Differences": what counts as a difference between two 
 - It was to stay, and is in the trash there by now. It stays there and is not deleted.
 - In the trash the version that somebody took is on top, and the other one stays among the earlier versions.
 
-**Deletions for good count for what they knew.** A KDBX file keeps only an id and a time of a deletion. So `deleted.rs` writes a marker into the plugin data of the vault, `FerrisPass.Deleted.<id>.<time>`, with the times of the versions and places that were known. The latest 200 stay.
+**Deletions for good count for what they knew.** A KDBX file keeps only an id and a time of a deletion. So `deleted.rs` writes a marker into the plugin data of the vault, `FerrisPass.Deleted.<id>.<time>`, with the times of the versions and places that were known. The latest 200 stay. What the marker does not name was not known, also if it is older than the last exchange: the other file can be an old one that somebody has put back since.
 
 | Here | Deleted for good on the other side |
 |---|---|
@@ -175,7 +175,7 @@ The random test (`src/keepass/merge/random.rs`) lets two or three Macs change on
 - **FerrisPass up to 0.9 on one of the Macs** (28, among them 659, 1512 and 2176). It goes by the time, asks nobody and writes no answer down. To the others that looks like a change somebody has made. Two opposite answers, one of them given in 0.9, can end without a question.
 - **An answer nobody has given** (9, among them 3341 and 5981). Damaged markers count for nothing. One with times that could be real counts as an answer. Whoever can write that has opened the vault with its password. They could replace the passwords in it as well, and in an entry without versions the old one would be gone too, in every KeePass program.
 - **Pushed out later** (14, none of them with ten versions, among them 2090, 2541 and 4333). A full list drops its oldest version, whatever it holds. If one of two passwords stands without a question, in the trash or for one of the reasons above, a later change can push the other one out. Told once more in a vault that keeps all versions, the password is there in every one of these stories.
-- **FerrisPass up to 0.9 loses it itself** (14, among them 961, 1265 and 1908). It throws a version away that does not fit any more, and follows a deletion although the entry was changed since. These rules can't bring that back.
+- **FerrisPass up to 0.9 loses it itself** (13, among them 961, 1265 and 1908). It throws a version away that does not fit any more, and follows a deletion although the entry was changed since. These rules can't bring that back.
 
 ### Somebody is asked once too often
 
@@ -203,6 +203,7 @@ Nothing is lost by these. The other one is among the earlier versions, as far as
 ### What the files cannot say
 
 - A deletion by KeePassXC or by FerrisPass up to 0.9 leaves no record of what was known. It is asked about if the entry was changed after `together` or after the deletion, or if `together` is not known and nobody believes the time of the deletion. Else the entry goes. One that was only moved after the deletion stays where it is, and nobody is asked.
+- An entry was changed more often than the vault keeps versions and then deleted, all between two syncs. The marker names none of the versions the other Mac has, so that one asks. If a whole folder was deleted like that, it asks about each such entry.
 - A clock a day ahead throws a folder or an entry away and empties the trash, and another Mac has moved it before. Until that day has come this is asked about. After it nothing in the two files says that the clock was wrong. The folder goes, with the entries nobody has changed.
 - A program that drops plugin data drops the markers too. Then an answer is a change like any other.
 - Two deletions of one entry in one second leave one record.

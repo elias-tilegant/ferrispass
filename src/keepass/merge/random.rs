@@ -199,18 +199,18 @@ const RARE_ONES: [(Rare, u64, u64); 22] = [
     (Rare::WrongClock, 1, 41),
     // 154 before, all others by the first of these reasons. In return it was 16
     // for `LostInOneSecond` and 507 for `NewTime`.
-    (Rare::AskedByWrongClock, 4, 168),
+    (Rare::AskedByWrongClock, 4, 167),
     (Rare::LostByAThird, 1, 2),
     (Rare::LostInOneSecond, 1, 14),
     (Rare::LostWith095, 1, 28),
-    (Rare::LostBy095, 1, 14),
+    (Rare::LostBy095, 1, 13),
     // 68 as long as all copies stayed in memory. Every third story reads them
     // from files, which leave empty fields out, and next to its own file 0.9.5
     // gives an entry a new time that nobody has changed. By that 1494, 1566,
     // 2187, 4341, 7794, 10017 and 10062 have come, and 1530, 2736 and 8067 have
     // gone. `run` tells each of the 72 once more without 0.9.5.
     (Rare::SettledBy095, 1, 72),
-    (Rare::NewTime, 15, 476),
+    (Rare::NewTime, 15, 477),
     (Rare::BroughtBack, 1, 50),
     (Rare::OneSecond, 1, 100),
     (Rare::InBetween, 1, 62),
@@ -220,7 +220,7 @@ const RARE_ONES: [(Rare, u64, u64); 22] = [
     (Rare::AskedLater, 14, 430),
     (Rare::NeverAtRest, 1, 35),
     (Rare::NotTheSame, 1, 11),
-    (Rare::NoteByTime, 26, 1536),
+    (Rare::NoteByTime, 26, 1535),
     (Rare::InTheTrash, 22, 1038),
     (Rare::PushedOut, 1, 14),
     (Rare::Invented, 1, 24),

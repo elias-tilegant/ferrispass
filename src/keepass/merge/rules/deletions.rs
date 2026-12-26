@@ -489,11 +489,10 @@ fn everything_in_a_folder_is_deleted_after_its_own_times() {
     }
 }
 
-/// Two questions nobody needs: about a move out of the trash both sides know
-/// of, and about one that another program has made.
+/// Taken out of the trash long before, and thrown away again. Both sides know of
+/// the first, so nobody has to be asked.
 #[test]
 fn what_the_deletion_knew_is_not_asked_about() {
-    // Taken out of the trash long before, and thrown away again.
     let (mut base, id) = vault();
     let (bin, root) = (trash(&base), base.root().id());
     relocate(&mut base, id, 1, bin);
@@ -506,24 +505,85 @@ fn what_the_deletion_knew_is_not_asked_about() {
         delete_for_good(&mut gone, id, 8);
         assert!(without_a_word(&base, &gone, id).entry(id).is_none());
     }
+}
 
-    // KeePassXC dates a move and leaves no version of it.
+/// A deletion names what it knew. Whatever it does not name is asked about, also
+/// if it is older than the last exchange: another program can have put a file
+/// there since that has never heard of it.
+#[test]
+fn what_a_deletion_does_not_name_is_asked_about() {
+    let is_asked = |ours: &Database, gone: &Database| {
+        for together in [None, Some(at(9))] {
+            let known = Known {
+                together,
+                ..Known::default()
+            };
+            for (here, there) in [(ours, gone), (gone, ours)] {
+                assert!(asked(here, there, &known).deleted.is_some());
+            }
+        }
+    };
+    // In the trash on both sides, and taken out of it by that program.
+    let (mut base, id) = vault();
+    let (bin, root) = (trash(&base), base.root().id());
+    relocate(&mut base, id, 1, bin);
+    let (mut ours, mut gone) = (base.clone(), base);
+    relocate(&mut ours, id, 5, root);
+    delete_for_good(&mut gone, id, 8);
+    is_asked(&ours, &gone);
+    // KeePassXC dates a move and leaves no version of it. So nothing says any
+    // more where the entry was before that.
     let (base, id) = vault();
     let mut gone = base.clone();
     let mut entry = gone.entry_mut(id).expect("it");
     entry.move_to(trash(&base)).expect("the trash");
     entry.times.location_changed = Some(at(5));
     delete_for_good(&mut gone, id, 8);
-    // So nothing says there where it was before, but the last exchange does.
-    assert!(asked(&base, &gone, &NOBODY_KNOWS()).deleted.is_some());
-    let known = Known {
-        together: Some(at(3)),
-        ..Known::default()
-    };
-    let report = compare(&base, &gone, &known);
-    assert_eq!(report.questions(), []);
-    let merged = apply(&base, &gone, &Answers::default(), &report).expect("the merge");
-    assert!(merged.entry(id).is_none());
+    is_asked(&base, &gone);
+}
+
+/// The vault keeps ten versions. Entries were changed more often than that and
+/// deleted, all between two syncs. No version is left there that the other Mac
+/// has, and it is asked about each of them.
+#[test]
+fn an_entry_that_was_changed_very_often_before_it_was_deleted_is_asked_about() {
+    let (mut base, id) = vault();
+    base.meta.history_max_items = Some(10);
+    let (work, bin) = (folder(&base, "Work"), trash(&base));
+    let mut entries = vec![id];
+    for _ in 0..4 {
+        let mut folder = base.group_mut(work).expect("the folder");
+        let mut entry = folder.add_entry();
+        entry.times.last_modification = Some(at(0));
+        entry.times.location_changed = Some(at(0));
+        entries.push(entry.id());
+    }
+    for (changes, questions) in [(9, 0), (11, 1)] {
+        let change = |db: &mut Database, id| {
+            for minute in 1..=changes {
+                set(db, id, minute, fields::NOTES, &format!("note {minute}"));
+            }
+        };
+        let mut gone = base.clone();
+        change(&mut gone, id);
+        relocate(&mut gone, id, 20, bin);
+        delete_for_good(&mut gone, id, 21);
+        let known = Known::new(Some(at(0)), []);
+        assert_eq!(compare(&base, &gone, &known).questions().len(), questions);
+
+        // With their folder. That one is known, so nobody is asked about it.
+        let mut gone = base.clone();
+        for id in &entries {
+            change(&mut gone, *id);
+        }
+        relocate_folder(&mut gone, work, 20, bin);
+        delete_folder_for_good(&mut gone, work, 21);
+        let report = compare(&base, &gone, &known);
+        let is_entry = |one: &&Question| matches!(one.thing, Thing::Entry(_));
+        let about_entries = report.questions().iter().filter(is_entry).count();
+        assert_eq!(about_entries, questions * entries.len());
+        assert_eq!(about_entries, report.questions().len());
+    }
 }
 
 /// The other device had both passwords, took one and deleted the entry then. It
