@@ -669,7 +669,8 @@ impl Render for SidebarPane {
                 SyncState::Waiting | SyncState::Undecided => Mark::Waiting,
                 SyncState::NotSaved => Mark::NotSaved,
             };
-            let mut line = SyncLine::new("main-sync", mark, words.clone());
+            let line = SyncLine::new("main-sync", mark, words.clone());
+            let mut line = line.or_short(vm.sync.in_short());
             if let Some(press) = MainView::sync_press(vm.sync) {
                 line = line.on_click(on(&this, move |main, click: &ClickEvent, window, cx| {
                     press(main, click, window, cx);

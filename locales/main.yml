@@ -204,6 +204,18 @@ main:
     not_saved:
       en: Not saved
       de: Nicht gesichert
+    # The same at the foot of the sidebar where that has no room: with large
+    # text it is about fifteen letters wide.
+    short:
+      up_to_date:
+        en: Up to date
+        de: Aktuell
+      decision:
+        en: Decision needed
+        de: Frage offen
+      failed:
+        en: Not synced
+        de: Kein Abgleich
     # The page over the foot of the sidebar when the sync needs somebody.
     popover:
       name:

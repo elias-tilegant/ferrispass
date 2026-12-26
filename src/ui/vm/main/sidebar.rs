@@ -268,6 +268,21 @@ impl SyncState {
             Self::NotSaved => tr!("main.sync.not_saved"),
         })
     }
+
+    /// The same in fewer words, for large text in a small window. `None` is
+    /// for what is short enough.
+    pub fn in_short(self) -> Option<SharedString> {
+        Some(match self {
+            Self::UpToDate(_) => tr!("main.sync.short.up_to_date"),
+            Self::Asks(SyncQuestion::Cost { .. }) => tr!("main.sync.short.decision"),
+            Self::Failed | Self::Asks(SyncQuestion::OtherPassword) => {
+                tr!("main.sync.short.failed")
+            }
+            Self::Waiting => tr!("main.sync.undecided"),
+            Self::Silent | Self::Running | Self::Saving | Self::SignInNeeded => return None,
+            Self::Undecided | Self::Offline | Self::NotSaved => return None,
+        })
+    }
 }
 
 #[derive(Clone, PartialEq)]

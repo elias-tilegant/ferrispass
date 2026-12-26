@@ -348,6 +348,44 @@ fn the_foot_says_how_the_sync_stands_and_a_failed_save_comes_first() {
     });
 }
 
+/// With large text the foot of the smallest window has room for fifteen
+/// letters. A state that needs more has fewer words for it.
+#[test]
+fn every_state_of_the_sync_has_words_for_little_room() {
+    let cost = KdfCost {
+        variant: Argon2Variant::Argon2id,
+        memory: 256 * 1024 * 1024,
+        iterations: 160,
+        parallelism: 4,
+    };
+    for language in Language::ALL {
+        shown_in::with(language, || {
+            for state in [
+                SyncState::Silent,
+                SyncState::UpToDate(Local::now()),
+                SyncState::Running,
+                SyncState::Saving,
+                SyncState::SignInNeeded,
+                SyncState::Asks(SyncQuestion::OtherPassword),
+                SyncState::Asks(SyncQuestion::Cost {
+                    here: None,
+                    there: cost,
+                    put_off: false,
+                }),
+                SyncState::Failed,
+                SyncState::Waiting,
+                SyncState::Undecided,
+                SyncState::Offline,
+                SyncState::NotSaved,
+            ] {
+                let words = state.in_short().or(state.text()).unwrap_or_default();
+                let letters = words.chars().count();
+                assert!(letters <= 15, "{language:?}, {state:?}: {letters}");
+            }
+        });
+    }
+}
+
 /// On a train nothing is wrong with the vault, and nobody has to do anything.
 /// Any other reason is a failure, and so is one that nobody noted.
 #[test]
