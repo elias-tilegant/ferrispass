@@ -211,6 +211,28 @@ const CASES: [Case; 12] = [
     },
 ];
 
+/// Whoever takes the user or the password is about to sign in. An address that
+/// is passed on is no use of the entry, and neither is a code.
+#[gpui::test]
+fn only_what_signs_in_counts_as_a_use(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.pick(cx, "NHQ 100");
+    app.dispatch(cx, &CopyUrl);
+    let address = app.copied().expect("the address is copied");
+    assert!(app.used(cx).is_empty(), "after the address");
+    app.keys(cx, "alt-cmd-c");
+    app.wait(cx, Duration::from_secs(6));
+    assert_ne!(app.copied(), Some(address), "the code is copied");
+    assert!(app.used(cx).is_empty(), "after the code");
+    app.keys(cx, "cmd-c");
+    assert_eq!(app.used(cx), ["NHQ 100"]);
+    app.pick(cx, "Mailbox");
+    app.keys(cx, "cmd-shift-c");
+    let mut used = app.used(cx);
+    used.sort();
+    assert_eq!(used, ["Mailbox", "NHQ 100"]);
+}
+
 /// ⇧⌘T that types nothing says why, and then nothing is typed: also not the
 /// entry whose countdown was still running, wherever the press is turned away.
 #[gpui::test]

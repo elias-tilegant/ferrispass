@@ -4,7 +4,8 @@ use gpui::{px, size};
 
 use super::*;
 use crate::app::actions::{
-    self, GeneratePassword, OpenAddVault, OpenConnect, OpenReconnect, OpenVault, OpenVaultSwitcher,
+    self, GeneratePassword, MoveEntryToGroup, OpenAddVault, OpenConnect, OpenReconnect, OpenVault,
+    OpenVaultSwitcher,
 };
 use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::settings::{TextSize, ThemeChoice};
@@ -445,19 +446,51 @@ fn a_dialog_over_the_form_asks_nothing(cx: &mut TestAppContext) {
     }
 }
 
-/// A lock that comes by itself asks nobody, and says what it took.
+/// A lock that comes by itself asks nobody, and says what it took. Another
+/// folder is a change like any other.
 #[gpui::test]
 fn a_lock_by_itself_does_not_ask(cx: &mut TestAppContext) {
     let app = open(cx, family());
+    for is_moved in [false, true] {
+        app.unlock(cx, "Other", family());
+        app.lock_screen_is_gone(cx);
+        if is_moved {
+            app.pick(cx, "Mailbox");
+            app.dispatch(cx, &MoveEntryToGroup);
+            app.keys(cx, "down enter");
+        } else {
+            app.edit_entry(cx, "Mailbox");
+            app.typed(cx, "X");
+        }
+        cx.update(|cx| lock_all(LockReason::Idle, cx));
+        cx.run_until_parked();
+        assert!(!app.is_open(cx) && !app.is_editing(cx));
+        app.state.update(cx, |state, cx| {
+            let (notice, _) = state.notice().expect("it says so");
+            assert_eq!(notice.text, tr!("notice.lost_draft"), "{is_moved}");
+            let number = notice.number;
+            state.close_notice(number, cx);
+        });
+    }
+}
+
+/// Another folder is a change like any other for whoever leaves, too.
+#[gpui::test]
+fn another_folder_alone_is_asked_about(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.pick(cx, "Mailbox");
+    app.dispatch(cx, &MoveEntryToGroup);
+    let folder = |cx: &mut TestAppContext| app.form(cx, |form| form.session.folder().to_string());
+    let before = folder(cx);
+    app.keys(cx, "down enter");
+    assert_ne!(folder(cx), before);
+    app.wait(cx, QUESTION_RESTS);
+    app.keys(cx, "escape");
+    assert!(app.is_editing(cx) && app.asks_to_save(cx));
+    app.answers(cx, "cmd-backspace");
+    assert!(!app.is_editing(cx));
     app.edit_entry(cx, "Mailbox");
-    app.typed(cx, "X");
-    cx.update(|cx| lock_all(LockReason::Idle, cx));
-    cx.run_until_parked();
-    assert!(!app.is_open(cx) && !app.is_editing(cx));
-    app.state.read_with(cx, |state, _| {
-        let (notice, _) = state.notice().expect("it says so");
-        assert_eq!(notice.text, tr!("notice.lost_draft"));
-    });
+    assert_eq!(folder(cx), before, "it is where it was");
 }
 
 /// A command in the same moment as such a lock has nothing to wait for: the

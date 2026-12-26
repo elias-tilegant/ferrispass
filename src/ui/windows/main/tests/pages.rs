@@ -2,7 +2,11 @@
 
 use super::super::list::Says;
 use super::*;
+use crate::app::settings::{TextSize, ThemeChoice};
+use crate::i18n::{Language, shown_in};
 use crate::keepass::SaveTrouble;
+use crate::ui::ds::{self, A11yPrefs, Appearance};
+use crate::ui::vm::save;
 
 /// A household has no word of a customer or a system anywhere, and a vault
 /// without a folder has no zone for them.
@@ -217,6 +221,50 @@ fn the_list_has_the_keyboard_when_nothing_else_has(cx: &mut TestAppContext) {
     app.lock(cx);
     app.unlock(cx, "Work", consultant());
     assert!(in_list(cx), "after a lock");
+}
+
+/// In the smallest window, at both text sizes and in both languages, the line
+/// above the list has whole words for every failure and all of its button.
+#[gpui::test]
+fn no_word_of_a_failed_save_is_cut(cx: &mut TestAppContext) {
+    let _mode = ds::tests::lock_mode();
+    let app = open(cx, consultant());
+    let least = gpui::size(px(LEAST_SIZE.0), px(LEAST_SIZE.1));
+    app.see(cx).simulate_resize(least);
+    for text in [TextSize::Standard, TextSize::Large] {
+        let look = Appearance {
+            choice: ThemeChoice::Light,
+            prefs: A11yPrefs::default(),
+            text_size: ds::text_size_points(text),
+        };
+        cx.update(|cx| ds::apply(cx, look));
+        for (language, trouble) in Language::ALL
+            .into_iter()
+            .flat_map(|language| save::tests::ALL.map(|trouble| (language, trouble)))
+        {
+            let when = format!("{trouble:?}, {language:?}, {text:?}");
+            shown_in::with(language, || {
+                app.state.update(cx, |state, cx| {
+                    state.fail_save_for_test(trouble);
+                    cx.notify();
+                });
+                cx.run_until_parked();
+                let line = app.at(cx, "fp-list-voice").expect("the line");
+                // Other parts of the window choose their wording too.
+                let words = ["fp-wording-0", "fp-wording-last"]
+                    .into_iter()
+                    .filter_map(|part| app.at(cx, part))
+                    .find(|words| line.contains(&words.center()))
+                    .unwrap_or_else(|| panic!("{when}: no words"));
+                let verb = app.at(cx, "fp-quiet-verb").expect("the button");
+                assert!(line.contains(&verb.center()), "{when}");
+                // Words that are cut take all the room there is.
+                assert!(words.right() < verb.left() - px(1.), "{when}: {words:?}");
+                let head = app.at(cx, "fp-list-head").expect("the head");
+                assert!(verb.right() <= head.right(), "{when}: {verb:?}");
+            });
+        }
+    }
 }
 
 /// A dialog lies over the window, and no key reaches what is under it.

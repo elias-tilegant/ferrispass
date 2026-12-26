@@ -7,6 +7,7 @@ mod asked;
 mod asks_on_the_page;
 mod at_once;
 pub(super) mod blank_names;
+mod code;
 mod commands;
 mod damaged;
 mod decide;
