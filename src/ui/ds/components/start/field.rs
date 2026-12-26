@@ -12,6 +12,7 @@ use gpui_component::FocusableExt as _;
 use gpui_component::input::{Input, InputState};
 
 use super::super::main_window::control::{outside_edge, outside_ring};
+use super::super::{InputKeys as _, OneLine};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -50,7 +51,10 @@ impl LargeField {
             .focus_ring(false)
             .px_0()
             .text_style(TextStyle::Identifier);
-        Self::new(label, input)
+        Self::new(
+            label,
+            div().keys_of_one_line(state, OneLine::Words).child(input),
+        )
     }
 
     /// The ring shows whenever the field has the focus: the page opens to be

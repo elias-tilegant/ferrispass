@@ -15,6 +15,7 @@ mod kinds;
 mod leaving;
 mod lists;
 mod news;
+mod pasted;
 mod random;
 mod room;
 mod saving;

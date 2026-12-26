@@ -18,6 +18,7 @@ use crate::keepass::EntryField;
 use crate::launch::sap::KEY_HOST;
 use crate::platform::key_repeat;
 use crate::tr;
+use crate::ui::ds::components::forget_refused_paste;
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::widgets::secret_input::SecretInput;
 
@@ -205,6 +206,7 @@ impl FieldBox {
         match &self.body {
             Body::Line(state) => {
                 state.update(cx, |state, cx| state.set_value(value, window, cx));
+                forget_refused_paste(state, cx);
             }
             Body::Area(state) => {
                 state.update(cx, |state, cx| state.set_value(value, window, cx));
@@ -509,6 +511,14 @@ impl Editor {
             .into_iter()
             .filter(|judged| *judged != key || self.is_wrong(judged))
             .collect();
+    }
+
+    /// The form changed in another way than by typing, such as with a throw of
+    /// the die. A paste that a secret did not take is no news any more.
+    pub(super) fn pastes_are_past(&self, cx: &mut App) {
+        for state in self.boxes.iter().filter_map(FieldBox::line) {
+            forget_refused_paste(state, cx);
+        }
     }
 
     /// Somebody begins to replace the secret in `key`. It is the one that comes
@@ -982,6 +992,7 @@ impl MainView {
         editor.replaces(key);
         editor.write(key, "");
         editor.is_changed_by_hand();
+        editor.pastes_are_past(cx);
         editor.rolled_last = false;
         if *key == EntryField::Password.into() {
             editor.before_roll = None;

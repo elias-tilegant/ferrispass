@@ -20,6 +20,7 @@ use gpui::{
 use gpui_component::FocusableExt as _;
 use gpui_component::input::{Enter, Escape, Input, InputState, MoveDown, MoveUp};
 
+use super::super::{InputKeys as _, OneLine};
 use super::EntryShape;
 use super::drop_list::{
     Act, DROP_ROW, DropList, DropRow, End, Hands, HangRoom, Hangs, Sign, Speaks, Typed, hang,
@@ -455,7 +456,13 @@ impl Tree {
                     .flex_none()
                     .text_color(colors.text_secondary.hsla),
             )
-            .child(div().flex_1().min_w(px(0.)).child(input));
+            .child(
+                div()
+                    .keys_of_one_line(&self.search, OneLine::Words)
+                    .flex_1()
+                    .min_w(px(0.))
+                    .child(input),
+            );
         let drawn = rows(&self.id, &self.places, at, Speaks::Tree, &self.hands, cx);
         // The search, the line and the last row stay in view.
         let rem = window.rem_size();

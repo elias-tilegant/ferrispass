@@ -37,6 +37,7 @@ mod no_vault;
 mod on_its_way;
 mod one_more;
 mod outside;
+mod pasted;
 mod room;
 mod secret_keys;
 mod together;

@@ -44,8 +44,8 @@ use gpui::{
 use gpui_component::FocusableExt as _;
 use gpui_component::input::{Input, InputState};
 
-use super::super::AccessibilityId;
 use super::super::button::{ClickHandler, PRESSED_OPACITY, voiceover_press};
+use super::super::{AccessibilityId, InputKeys as _, OneLine};
 use super::control::{
     MenuHandler, Press, Tool, Underlay, inside_edge, inside_ring, keep_press, opens_menu,
     outside_ring,
@@ -413,6 +413,7 @@ fn name_box(
         .text_color(colors.text_primary.hsla);
     keep_press(div(), focus.clone())
         .debug_selector(|| "fp-place-field".into())
+        .keys_of_one_line(field, OneLine::Words)
         .cursor_text()
         .relative()
         .flex()
