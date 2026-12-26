@@ -19,9 +19,9 @@ incremental = false
 
 # Build scripts and proc macros keep their symbols. They run on the build
 # machine and never end up in the app. With Apple's toolchain 27 and a
-# deployment target of 12.0 or later, dyld refuses the stripped proc-macro
-# dylibs ("mis-aligned LINKEDIT string pool") and the build stops with
-# E0463 for ztracing_macro. The shipped binaries are still stripped.
+# deployment target of 12.0 or later, dyld refuses a stripped proc-macro
+# dylib ("mis-aligned LINKEDIT string pool") and the build stops with E0463,
+# whichever macro crate comes first. The shipped binaries are still stripped.
 [profile.release.build-override]
 strip = "none"
 

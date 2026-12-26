@@ -374,7 +374,7 @@ cat ~/.ferrispass/minisign.key | pbcopy
 ```
 Then update the GitHub Secret with the full clipboard content. Re-run the workflow via Actions → failed run → "Re-run failed jobs."
 
-The pre-flight check in `release.yml`'s "Stage minisign private key" step now catches this case before the build runs and prints a clear remediation message.
+The pre-flight check in `release.yml`'s "Stage minisign private key" step now catches this case before anything is signed and prints a clear remediation message.
 
 ### "errSecInternalComponent" during codesign
 
