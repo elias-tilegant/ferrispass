@@ -27,12 +27,23 @@ const HERE: Both<bool> = Both {
     there: false,
 };
 
-/// The last sync has worked, and then a save meets the version of another program.
-/// Nothing says that all is well then, and no sync goes on without the answer.
+/// The last sync has worked or has failed, and then a save meets the version of
+/// another program. The row leads to the question then, and says neither that all is
+/// well nor a reason that no other try could change. No sync goes on without the
+/// answer.
 #[gpui::test]
-fn a_question_about_the_file_holds_a_sync_that_had_worked(cx: &mut TestAppContext) {
+fn a_question_about_the_file_holds_the_sync(cx: &mut TestAppContext) {
     let (at, auto_merged) = (chrono::Local::now(), 0);
-    for before in [SyncStatus::Idle, SyncStatus::Synced { at, auto_merged }] {
+    let had_ended = [
+        SyncStatus::Idle,
+        SyncStatus::Synced { at, auto_merged },
+        SyncStatus::Failed("no network".into()),
+        SyncStatus::Question {
+            about: SyncQuestion::OtherPassword,
+            revision: "another".into(),
+        },
+    ];
+    for before in had_ended {
         let app = bench(cx);
         let file = app.open("vault.kdbx", cx);
         app.state.update(cx, |state, cx| {

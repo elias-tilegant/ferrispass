@@ -132,15 +132,20 @@ impl AppState {
 
     /// Whether the sync of the vault at `path`, which stands at `status`, goes
     /// on only once somebody has answered, be it about the cloud copy or about
-    /// the file. A save asks about the file, and the last sync can have worked
-    /// before that. One that failed is not held: it is tried again, and until
-    /// then it says why it failed.
+    /// the file. A save asks about the file, however the last sync had ended, and
+    /// nothing is sent before the answer. Beside a question about the cloud copy
+    /// one that failed is tried again, and until then it says why it failed.
     pub(super) fn sync_waits_for_answers(&self, path: &Path, status: &SyncStatus) -> bool {
-        let is_over = matches!(
-            status,
-            SyncStatus::Idle | SyncStatus::Synced { .. } | SyncStatus::Waiting
-        );
-        is_over && self.has_to_decide(path)
+        let about_the_file = || {
+            let vault = self.vault_session_id_for(path);
+            vault.is_some_and(|vault| self.decides_before_the_cloud(vault))
+        };
+        let waits = match status {
+            SyncStatus::Idle | SyncStatus::Synced { .. } | SyncStatus::Waiting => true,
+            SyncStatus::Failed(_) | SyncStatus::Question { .. } => about_the_file(),
+            _ => false,
+        };
+        waits && self.has_to_decide(path)
     }
 
     fn unlocked(&self) -> impl Iterator<Item = UnlockedVault<'_>> {
@@ -548,7 +553,8 @@ mod tests {
     }
 
     /// A sync that failed is tried again, in view or not. The row says why it
-    /// failed, and what helps, and an open question does not change that.
+    /// failed, and what helps, and an open question about the cloud copy does not
+    /// change that.
     #[gpui::test]
     fn a_failed_sync_is_tried_again_beside_a_question(cx: &mut TestAppContext) {
         for is_in_view in [true, false] {

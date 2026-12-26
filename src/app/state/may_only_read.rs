@@ -55,9 +55,9 @@ impl AppState {
 
     /// Whether what a look in the background has found still counts. Not after
     /// somebody has started a sync, nor if that has ended with Microsoft asking to
-    /// wait.
+    /// wait. Nor if somebody is asked about the file by now: no look begins then.
     pub(super) fn takes_a_look(&self, target: &Path, session: SyncSession) -> bool {
-        if self.sync_is_backing_off(target) {
+        if self.sync_is_backing_off(target) || self.decides_before_the_cloud(session.vault) {
             return false;
         }
         match self.sync_activity_for(target) {

@@ -386,6 +386,58 @@ fn an_answer_that_waits_does_not_get_lost(cx: &mut TestAppContext) {
     }
 }
 
+/// A look was on its way when a save met another program's version. What it finds
+/// changes nothing then, as no look begins before the answer.
+#[gpui::test]
+fn a_look_does_not_count_beside_a_question_about_the_file(cx: &mut TestAppContext) {
+    at_home!("a_look_does_not_count_beside_a_question_about_the_file");
+    for is_another_there in [false, true] {
+        let all = All::new(3, cx);
+        let (reader, onedrive) = (&all.reader, &all.onedrive);
+        reader.edit("Entry 02", "mine", cx);
+        assert!(reader.keeps_something(cx));
+        onedrive.put(fs::read(&reader.vault).unwrap());
+        reader.interval(cx);
+        assert!(reader.is_up_to_date(cx));
+
+        let mut file = Database::parse(&fs::read(&reader.vault).unwrap(), key()).unwrap();
+        let mut entry = file.entry_mut(entry_called(&file, "Entry 01")).unwrap();
+        entry.history = None;
+        entry.set_protected(fields::PASSWORD, "theirs");
+        entry.times.last_modification = Some(keepass::db::Times::now());
+        fs::write(&reader.vault, bytes_of(&file)).unwrap();
+        reader.change(
+            "Entry 01",
+            |mine| mine.password = "mine".to_string().into(),
+            cx,
+        );
+        assert_eq!(open_questions(reader, cx), Some(1));
+        if is_another_there {
+            let mut bytes = Vec::new();
+            let another = DatabaseKey::new().with_password("another");
+            file.save(&mut bytes, another).unwrap();
+            onedrive.put(bytes);
+        }
+        onedrive.done();
+        reader.act(cx, |state, cx| {
+            let session = state.sync_session_for(&reader.vault).unwrap();
+            state.look_there(&reader.vault, session, Look::IfItChanged, cx);
+        });
+        let found = match is_another_there {
+            true => vec![Done::Looked, Done::Fetched],
+            false => vec![Done::Looked],
+        };
+        assert_eq!(onedrive.done(), found);
+        assert_eq!(open_questions(reader, cx), Some(1));
+        assert_eq!(reader.page(cx).stage, SyncStage::Conflict);
+        reader.state.read_with(cx, |state, _| {
+            let status = state.sync_status();
+            assert!(matches!(status, SyncStatus::Synced { .. }), "{status:?}");
+        });
+        end(reader);
+    }
+}
+
 /// Another vault lies there now, and an entry of it is one of this vault. The two
 /// cannot be put together, and that is what the row says, not what the last upload
 /// said.
