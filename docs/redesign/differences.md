@@ -172,12 +172,20 @@ In 14,000 other stories (`random/elsewhere.rs`) a program such as KeePassXC has 
 
 **What helps: keep more versions, and update every Mac.** In the 14,000 stories in which every device runs FerrisPass, a merge by these rules loses a password only in vaults that keep two earlier versions or fewer. With more versions it still can if two things happen in one second. With the ten that KeePass and KeePassXC set by themselves it is still among them. The other two ways come at the end.
 
-- **Two changes in one second** (14 stories, among them 427, 1164 and 8258). Times in a KDBX file have no fractions. If one password is changed on two Macs in the same second, an answer about one of the two counts for the other one as well.
+- **Two changes in one second** (14 stories, among them 427, 1164 and 8258). Times in a KDBX file have no fractions. If one password is changed on two Macs in the same second, an answer about one of the two counts for the other one as well. Two Macs are enough if one of them deletes the entry: it goes into the trash there in the very second in which its password is changed on the other one, and is deleted for good before the two sync. The deletion names that second, so it seems to know both. In a trial with two Macs whose clocks agree to the second and ten versions, that was 8 of 14,000 stories, in which one step in seven comes in the second of the one before. With clocks that are seconds or minutes apart it was none. By hand nobody does that alone. Two people with one vault can, by chance.
 - **A Mac that was offline** (2: 8125 and 10540). Somebody changes a password at 10:05 on a Mac without a connection. The other two sync at 10:10, and the first one gets there at 10:20. By its time that change is older than the last exchange, so it looks known. No version is left that says something else.
 - **FerrisPass up to 0.9 on one of the Macs** (28, among them 659, 1512 and 2176). It goes by the time, asks nobody and writes no answer down. To the others that looks like a change somebody has made. Two opposite answers, one of them given in 0.9, can end without a question.
 - **An answer nobody has given** (9, among them 3341 and 5981). Damaged markers count for nothing. One with times that could be real counts as an answer. Whoever can write that has opened the vault with its password. They could replace the passwords in it as well, and in an entry without versions the old one would be gone too, in every KeePass program.
 - **Pushed out later** (14, none of them with ten versions, among them 2090, 2541 and 4333). A full list drops its oldest version, whatever it holds. If one of two passwords stands without a question, in the trash or for one of the reasons above, a later change can push the other one out. Told once more in a vault that keeps all versions, the password is there in every one of these stories.
 - **FerrisPass up to 0.9 loses it itself** (13, among them 961, 1265 and 1908). It throws a version away that does not fit any more, and follows a deletion although the entry was changed since. These rules can't bring that back.
+
+The stories in which an answer waits (`random/waiting.rs`) are held against that list only on the Mac it waits on. In a trial that looked at the other Macs as well, a password went in three of these 14,000:
+
+- 904: one second again, with ten versions and three devices. The entry goes into the trash on one in the second in which another one changes a PIN. The answer about that PIN counts for the entry in the trash as well. With two Macs this has not come up in 28,000 stories.
+- 6829: nobody loses anything. Somebody goes back to the password both had, and somebody else replaces that one, with it on the screen. Only the test takes it for a new one.
+- 4320: 0.9, in a vault that keeps no versions. The entry was moved before somebody answered, so the answer names the time of the move. 0.9 then puts an older version back. To a third Mac that has not heard of the move it looks as if only its own password was new.
+
+In two more nobody is asked, and both passwords are there. In 1526 two people have answered in two ways, and their answers do not name the same two versions. In 3133 the entry is in the trash on both sides.
 
 ### Somebody is asked once too often
 
