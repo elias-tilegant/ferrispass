@@ -340,6 +340,43 @@ fn the_button_leads_to_the_entry_wherever_it_is(cx: &mut TestAppContext) {
     }
 }
 
+/// Mostly the answer changes neither. Then the list is the one somebody came
+/// from, and a search in it goes on.
+#[gpui::test]
+fn the_button_leads_back_to_the_list_the_entry_was_in(cx: &mut TestAppContext) {
+    for is_searching in [false, true] {
+        let mut cx = cx.new_app();
+        let cx = &mut cx;
+        let (vault, _) = asked_about::one_of_each();
+        let app = open(cx, vault);
+        app.lock_screen_is_gone(cx);
+        let entry = app.id(cx, "Buchladen");
+        let question = about(asked_about::two_passwords(), &entry);
+        app.has_to_decide(cx, answered(vec![question]));
+        app.go_to_folder(cx, "Haushalt");
+        if is_searching {
+            app.keys(cx, "cmd-f");
+            app.see(cx).simulate_input("buchl");
+            cx.run_until_parked();
+        }
+        app.pick(cx, "Buchladen");
+        let list = |cx: &mut TestAppContext| {
+            app.view.read_with(cx, |view, _| {
+                (view.vm.place().clone(), view.vm.is_searching())
+            })
+        };
+        let before = list(cx);
+        assert_eq!(before.1, is_searching);
+        app.goes_to_the_differences(cx);
+        app.made_up_is_saved(cx);
+        app.wait(cx, QUESTION_RESTS);
+        app.click_on(cx, "fp-main-action");
+        assert_eq!(app.shown(cx), Some(entry), "{is_searching}");
+        assert!(list(cx) == before, "{is_searching}");
+        assert!(app.is_on_the_list(cx), "{is_searching}");
+    }
+}
+
 /// The entry of the vault is in question, and somebody wants to begin with its
 /// form. Without a field it is the key that edits.
 #[track_caller]
