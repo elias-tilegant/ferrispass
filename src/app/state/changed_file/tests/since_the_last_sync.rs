@@ -288,6 +288,56 @@ fn what_comes_from_another_file_ends_what_is_known(cx: &mut TestAppContext) {
     assert!(app.known(&file, cx).together.is_some());
 }
 
+/// Another program has taken an entry out of the trash in the file, at a time
+/// from before the last sync, and the vault has that by now. In the cloud the
+/// trash was emptied after that sync, and nobody there has heard of it.
+#[gpui::test]
+fn a_deletion_did_not_know_what_came_from_another_file(cx: &mut TestAppContext) {
+    if !run_in_own_home(
+        module_path!(),
+        "a_deletion_did_not_know_what_came_from_another_file",
+    ) {
+        return;
+    }
+    let clock = StoppedClock::stop();
+    clock.goes_on(-86_400);
+    let app = window(cx);
+    let drive = tempfile::tempdir().expect("a folder for the cloud");
+    let file = app.open("work.kdbx", cx);
+    let cloud = app.connect(&file, drive.path(), cx);
+    app.state.update(cx, |state, cx| {
+        let thrown_away = state.delete_entry(&file.mail.to_string(), cx);
+        thrown_away.expect("the trash");
+    });
+    cx.run_until_parked();
+    clock.goes_on(120);
+    app.sync_once(&file, "first", cx);
+
+    file.change(|theirs| {
+        let top = theirs.root().id();
+        let mut mail = theirs.entry_mut(file.mail).expect("the entry");
+        mail.move_to(top).expect("the top folder");
+        let thrown_away = mail.times.location_changed.expect("a time");
+        mail.times.location_changed = Some(thrown_away + Duration::seconds(60));
+    });
+    clock.goes_on(60);
+    let there = KeePassRepository::open_with_password(&cloud.path, PASSWORD);
+    let mut there = there.expect("it opens");
+    let emptied = there.delete_entry_permanent(&file.mail.to_string());
+    emptied.expect("the entry was in the trash");
+    cloud.write(&bytes_of(there.database(), PASSWORD));
+
+    clock.goes_on(60);
+    app.edit(file.bank, "ours", cx);
+    assert!(file.saved().entry(file.mail).is_some());
+    let page = app.page(cx).expect("the question");
+    assert_eq!(page.open, 1);
+    app.decide(&about(file.mail), Side::Local, cx);
+    cx.run_until_parked();
+    app.is_synced(cx);
+    assert!(cloud.saved().entry(file.mail).is_some());
+}
+
 /// The same while somebody is asked about the cloud. What is open stays open,
 /// but the time from when it was asked does not.
 #[gpui::test]
