@@ -20,6 +20,8 @@ The unlock screen of the main window is new: Ferris asleep on the treasure chest
 
 Below the field stands one quiet way, never two. Where Touch ID or the Mac password is offered, that is the one, and the key file is not mentioned. Its field shows by itself when a key file lies next to the vault, when Touch ID uses one, or when the one in use does not work.
 
+Over the name stands "FerrisPass is locked". While another vault is unlocked that would not be true, so it is "This vault is locked" then.
+
 The name is the file's name without its ending. When another vault the app knows, a recent or an unlocked one, has the same name, the folder stands next to it, "Team in Customers North", with as many folders as it takes to tell the two apart (`shown_name`). The full path is in the tooltip either way.
 
 The figure, the title and the name keep their place in all of them, for a given window and text size. The place follows from the height of the window alone (`place_in` in `screens/unlock.rs`): the resting content stands in the middle where the largest state still fits below, else as much higher as that state needs. In a window so low that this leaves less than 16 points above the figure, the figure gives way first, down to two thirds of its width. What a state adds grows downwards. The largest state is 431 points high in the fonts of the app, a third wrong password with Caps Lock on, and with that every state fits into the smallest window, 860 by 560, in both languages and at both text sizes. Should one ever need more, it takes the space above the figure, then the content scrolls, and the field that gets the focus is scrolled into view.

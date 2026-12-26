@@ -8,6 +8,10 @@ lock:
   title:
     en: FerrisPass is locked
     de: FerrisPass ist gesperrt
+  # In its place while another vault is unlocked. The name stands below it.
+  title_of_one:
+    en: This vault is locked
+    de: Dieser Tresor ist gesperrt
   # A notice in a window that opens after the lock, when a save the lock was
   # waiting for has failed meanwhile.
   not_saved:

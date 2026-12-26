@@ -97,7 +97,8 @@ pub fn render(
     .after(shell.ride())
     .width(place.figure);
     let footer = footer(&screen, shell, cx);
-    let heading = spoken_heading(Some((&screen.vault, &screen.path)), false, cx);
+    let vault = Some((&screen.vault, &screen.path));
+    let heading = spoken_heading(screen.title.clone(), vault, false, cx);
     let action = match &screen.stage {
         Stage::Confirm(way) => pending(
             match way {
@@ -136,7 +137,7 @@ pub fn render(
 /// far up as the screen before it, of which so much was `gone` above.
 pub fn leaving(
     wake_up: &WakeUp,
-    vault: &SharedString,
+    (words, vault): (&SharedString, &SharedString),
     gone: Pixels,
     shell: &AppShell,
     window: &Window,
@@ -144,7 +145,8 @@ pub fn leaving(
 ) -> AnyElement {
     let notice = shell.notice_on_the_lock_screen(window, cx);
     let place = place(notice.as_ref(), window);
-    let heading = wake_up.text(heading(title(cx), Some(name(vault, false, cx))), cx);
+    let words = heading(title(words.clone(), cx), Some(name(vault, false, cx)));
+    let heading = wake_up.text(words, cx);
     let content = content(&place, wake_up.figure(place.figure, cx), heading);
     let ground = cx.ds().colors.bg_window.hsla;
     let surface = wake_up.ground(ground, cx);
@@ -261,14 +263,15 @@ pub(super) fn content(place: &Place, figure: impl IntoElement, heading: Div) -> 
 /// file to the pointer that rests on it. Several names, of a lock that waits
 /// for all of them, take as many lines as they need.
 pub(super) fn spoken_heading(
+    words: SharedString,
     vault: Option<(&SharedString, &SharedString)>,
     several: bool,
     cx: &Context<AppShell>,
 ) -> Div {
-    let title = title(cx)
+    let title = title(words.clone(), cx)
         .id("lock-title")
         .role(Role::Heading)
-        .aria_label(tr!("lock.title"))
+        .aria_label(words)
         .aria_level(1);
     let name = vault.map(|(vault, path)| {
         let path = path.clone();
@@ -282,11 +285,11 @@ pub(super) fn spoken_heading(
     heading(title, name)
 }
 
-fn title(cx: &Context<AppShell>) -> Div {
+fn title(words: SharedString, cx: &Context<AppShell>) -> Div {
     div()
         .text_style(TextStyle::Display)
         .text_color(cx.ds().colors.text_primary.hsla)
-        .child(tr!("lock.title"))
+        .child(words)
 }
 
 fn name(vault: &SharedString, several: bool, cx: &Context<AppShell>) -> Div {

@@ -1808,7 +1808,10 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 50] = [
+const MEANT_ALIKE: [&[&str]; 51] = [
+    // A vault that is locked, over its lock screen, and in the settings one that
+    // was not a moment ago.
+    &["lock.title_of_one", "vault_settings.new_password.locked"],
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not. After a question it is "anyway".

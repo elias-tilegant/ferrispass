@@ -980,6 +980,46 @@ fn another_vault_begins_with_its_own_way_in(cx: &mut TestAppContext) {
     assert!(!lock.password_has_focus(cx));
 }
 
+/// FerrisPass is not locked while another vault is open. The screen speaks of
+/// the one it is for then, whose name stands below, and says the same while it
+/// fades.
+#[gpui::test]
+fn the_title_is_about_one_vault_while_another_is_open(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_title_is_about_one_vault_while_another_is_open") {
+        return;
+    }
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    let says = |cx: &mut TestAppContext| {
+        lock.in_window(cx, |shell, window, cx| {
+            shell.lock_screen(window, cx).map(|screen| screen.title)
+        })
+    };
+    let (all, one) = ("FerrisPass is locked", "This vault is locked");
+    assert_eq!(says(cx).as_deref(), Some(all));
+    lock.send(cx, "pw", Input::Keyboard);
+    assert!(lock.is_open(cx));
+
+    let other = lock.path.with_file_name("other.kdbx");
+    write_vault(&other);
+    lock.state
+        .update(cx, |state, cx| state.request_password(other, cx));
+    cx.run_until_parked();
+    assert_eq!(says(cx).as_deref(), Some(one));
+    lock.send(cx, "pw", Input::Pointer);
+    let leaves = cx.read(|cx| {
+        let leaving = lock.shell.read(cx).leaving.as_ref();
+        leaving.map(|leaving| leaving.title.clone())
+    });
+    assert_eq!(leaves.as_deref(), Some(one));
+
+    lock.state.update(cx, |state, cx| {
+        let _ = state.lock_vault(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(says(cx).as_deref(), Some(all));
+}
+
 #[gpui::test]
 fn caps_lock_is_named_while_a_password_can_be_typed(cx: &mut TestAppContext) {
     app(cx);
