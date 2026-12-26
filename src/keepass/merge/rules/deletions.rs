@@ -992,6 +992,24 @@ fn what_went_with_a_folder_stays_gone_if_the_folder_is_kept_for_something_else()
         assert_eq!(diff(before, &kept).questions(), []);
         assert_eq!(diff(&kept, before).questions(), []);
     }
+
+    // Of the folder too, no more records are read than this app writes.
+    for (made_up, is_asked) in [(199, false), (200, true)] {
+        let mut kept = kept.clone();
+        for minute in 100..100 + made_up {
+            let time = at(minute).and_utc().timestamp();
+            let item = CustomDataItem {
+                value: Some(CustomDataValue::String("version 0 moved 1".into())),
+                last_modification_time: None,
+            };
+            let key = format!("FerrisPass.Deleted.{}.{time}", work.uuid());
+            kept.meta.custom_data.insert(key, item);
+        }
+        let report = diff(&ours, &kept);
+        let mut questions = report.questions().iter();
+        let about_it = questions.any(|question| question.thing == Thing::Entry(other.uuid()));
+        assert_eq!(about_it, is_asked, "{made_up}");
+    }
 }
 
 /// Thrown away by a clock that is ahead, and moved by another device after

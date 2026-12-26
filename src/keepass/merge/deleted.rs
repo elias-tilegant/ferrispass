@@ -161,14 +161,21 @@ impl Record {
     /// them. That goes by the order and not by the time: a clock can have been
     /// wrong. Nothing stands before them if it names all there were, or if a
     /// version or a place is missing here. Then this is not the list it was made
-    /// from. It is full with twenty of either, see [`Self::of_entry`].
+    /// from. It is full with twenty of either, see [`Self::of_entry`], and a
+    /// place comes with its version.
     fn begins_at(&self, versions: &[[i64; 2]]) -> usize {
         if self.knew.len().max(self.places.len()) < VERSIONS {
             return 0;
         }
-        let latest = |one: usize, time| versions.iter().rposition(|times| times[one] == time);
-        let made = self.knew.iter().map(|time| latest(0, *time));
-        let placed = self.places.iter().map(|time| latest(1, *time));
+        let latest = |is_it: &dyn Fn(&[i64; 2]) -> bool| versions.iter().rposition(is_it);
+        let made = self
+            .knew
+            .iter()
+            .map(|time| latest(&|[made, _]| made == time));
+        let placed = self
+            .places
+            .iter()
+            .map(|time| latest(&|[made, placed]| placed == time && self.knew.contains(made)));
         let found: Option<Vec<usize>> = made.chain(placed).collect();
         found.and_then(|found| found.into_iter().min()).unwrap_or(0)
     }
@@ -176,8 +183,7 @@ impl Record {
     /// A clock was ahead that has dated this. So something of an earlier time can
     /// have come later.
     fn is_ahead(&self, time: i64) -> bool {
-        let at = DateTime::from_timestamp(time, 0).map(|at| at.naive_utc());
-        time > self.at || at.is_some_and(is_future_dated)
+        time > self.at || has_not_come(time)
     }
 
     /// A move of the second in which a version was made is another thing.
@@ -204,6 +210,8 @@ impl Record {
                 ("version", Ok(time)) => record.version = time,
                 ("moved", Ok(time)) => record.moved = time,
                 ("knew", Ok(time)) => drop(record.knew.insert(time)),
+                // None is written for a version without one.
+                ("places", Ok(0)) => {}
                 ("places", Ok(time)) => drop(record.places.insert(time)),
                 ("both", Ok(time)) => drop(record.both.insert(time)),
                 ("answers", Ok(time)) => record.answers = Some(time),
@@ -268,6 +276,12 @@ fn named_by(key: &str) -> Option<(Uuid, i64)> {
     Some((Uuid::parse_str(id).ok()?, at))
 }
 
+/// Only a clock that is ahead has such a time already.
+fn has_not_come(time: i64) -> bool {
+    let at = DateTime::from_timestamp(time, 0).map(|at| at.naive_utc());
+    at.is_some_and(is_future_dated)
+}
+
 /// By what was deleted, the latest ones first.
 fn records(db: &Database) -> HashMap<Uuid, Vec<Record>> {
     let mut records: HashMap<Uuid, Vec<Record>> = HashMap::new();
@@ -308,11 +322,14 @@ pub(in crate::keepass) fn note(db: &mut Database, known: impl IntoIterator<Item 
 }
 
 /// Only the latest records stay. The merge puts those of two vaults together.
+/// Those of a clock that is ahead go first. Many of them would push out every new
+/// one until their time has come.
 pub(super) fn keep_the_latest(db: &mut Database) {
     let keys = db.meta.custom_data.keys();
-    let mut every: Vec<(Option<i64>, String)> = keys
+    let when = |key: &String| named_by(key).map(|(_, at)| (!has_not_come(at), at));
+    let mut every: Vec<(Option<(bool, i64)>, String)> = keys
         .filter(|key| key.starts_with(KEY))
-        .map(|key| (named_by(key).map(|(_, at)| at), key.clone()))
+        .map(|key| (when(key), key.clone()))
         .collect();
     every.sort_unstable_by(|one, other| other.cmp(one));
     for (_, key) in every.into_iter().skip(MOST) {
@@ -737,7 +754,7 @@ impl Search<'_> {
         }
         let here = self.holder.group(folder);
         let moved = here.map_or(0, |here| seconds(told(here.times.location_changed)));
-        let mut records = records.into_iter().flatten();
+        let mut records = records.into_iter().flatten().take(MOST);
         records.any(|record| record.at >= at && record.knew_folder(moved))
             || thrown_away(self.other, folder).is_some() && !self.can_be_taken_out(folder)
     }

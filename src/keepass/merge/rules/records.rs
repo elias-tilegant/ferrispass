@@ -207,3 +207,76 @@ fn no_more_records_are_read_than_this_app_writes() {
         assert_eq!(is_there, stays, "{made_up} from {from}");
     }
 }
+
+/// A record that is full by its places names the versions that were there too.
+/// One that does not is damaged, and by its order nothing counts as known.
+#[test]
+fn places_without_their_versions_cut_nothing_off() {
+    let times = |minutes: std::ops::RangeInclusive<i64>| {
+        let times: Vec<_> = minutes.map(|minute| second(minute).to_string()).collect();
+        times.join(" ")
+    };
+    let of_twenty = (2, Some(101));
+    let without_a_place = (3, None);
+    for (case, second_one, knew, places, stays) in [
+        (1, of_twenty, times(2..=21), times(101..=120), false),
+        (2, of_twenty, times(21..=21), times(101..=120), true),
+        (3, without_a_place, times(3..=21), times(102..=120), true),
+        (
+            4,
+            without_a_place,
+            times(3..=21),
+            format!("0 {}", times(102..=120)),
+            true,
+        ),
+    ] {
+        let (mut base, id) = vault();
+        base.meta.history_max_items = Some(-1);
+        let bin = trash(&base);
+        relocate(&mut base, id, 130, bin);
+        let mut entry = base.entry_mut(id).expect("the entry");
+        let versions = entry.history.take().expect("the versions");
+        let version = |(made, placed): (i64, Option<i64>)| {
+            let mut one = versions.get_entries()[0].clone();
+            one.times.last_modification = Some(at(made));
+            one.times.location_changed = placed.map(at);
+            one
+        };
+        let mut never_sent = version((1, Some(1)));
+        never_sent.set_protected(fields::PASSWORD, "never sent");
+        let rest = (3..=21).map(|minute| version((minute, Some(minute + 99))));
+        let every = [never_sent, version(second_one)].into_iter().chain(rest);
+        entry.history = Some(history::history_of(every.collect()));
+        let mut gone = base.clone();
+        delete_for_good(&mut gone, id, 180);
+        let top = second(130);
+        let text = format!("version {top} moved {top} knew {knew} places {places}");
+        let gone = with_record(&gone, id, 180, text);
+        let is_there = without_a_word(&base, &gone, id).entry(id).is_some();
+        assert_eq!(is_there, stays, "case {case}");
+    }
+}
+
+/// Somebody has deleted a lot while the clock of a Mac was ahead. What is deleted
+/// after that still leaves its record.
+#[test]
+fn a_clock_ahead_does_not_push_out_a_new_record() {
+    let (mut db, id) = vault();
+    delete_for_good(&mut db, id, 15);
+    let old = db
+        .meta
+        .custom_data
+        .remove(&key(id, 15))
+        .expect("the record");
+    for minute in 0..200 {
+        let ahead = key(id, FAR_AHEAD + minute);
+        db.meta.custom_data.insert(ahead, old.clone());
+    }
+    let (before, id) = vault();
+    let record = deleted::Record::of_entry(&before.entry(id).expect("the entry"), at(20));
+    deleted::note(&mut db, [(id.uuid(), record)]);
+    let records = db.meta.custom_data.keys();
+    let records = records.filter(|key| key.starts_with("FerrisPass.Deleted."));
+    assert_eq!(records.count(), 200);
+    assert!(db.meta.custom_data.contains_key(&key(id, 20)));
+}
