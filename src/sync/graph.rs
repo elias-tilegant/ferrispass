@@ -274,7 +274,12 @@ pub fn item_behind_link(
             .header("Prefer", "redeemSharingLink")
             .header(reqwest::header::ACCEPT, "application/json"),
     )?;
-    let item: SharedItemResponse = parse_json(&body)?;
+    file_in(&body)
+}
+
+/// The file that Microsoft describes in `body`. `None` for a folder.
+fn file_in(body: &str) -> Result<Option<DriveItemHit>, GraphError> {
+    let item: SharedItemResponse = parse_json(body)?;
     if item.file.is_none() {
         return Ok(None);
     }

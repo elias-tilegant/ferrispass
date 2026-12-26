@@ -12,11 +12,12 @@ const MANY: usize = 40;
 /// What has lines on a page, with the air above the first one and the height of
 /// a line, in points. The parts of a page come last, for those with nothing in
 /// them that is named here.
-const WITH_LINES: [(&str, f32, f32); 5] = [
+const WITH_LINES: [(&str, f32, f32); 6] = [
     ("fp-start-fact-", 0., 18.),
     ("fp-step-", 0., 18.),
     ("fp-choice-", 9., 17.),
     ("fp-vault-", 9., 17.),
+    ("fp-way-", 8., 17.),
     ("fp-start-part-", 0., 16.),
 ];
 

@@ -23,6 +23,10 @@ use std::{
 
 use thiserror::Error;
 
+mod there;
+
+pub use there::tie_to_a_file_there;
+
 use crate::sync::auth::{self, AccessToken, AuthError};
 use crate::sync::config::{self, ConfigError, LastExchange, SyncConfig, SyncProvider};
 use crate::sync::graph::new_file::{self, NotMade};
@@ -426,6 +430,9 @@ pub enum NotCopied {
         /// The settings.
         made: Box<SyncConfig>,
     },
+    /// Somebody has changed the file since the look at it. Nothing was done.
+    #[error("the file has changed since FerrisPass looked at it")]
+    IsAnotherNow,
 }
 
 impl NotCopied {
@@ -434,7 +441,7 @@ impl NotCopied {
         match self {
             Self::CopyStays { .. } | Self::WithoutSignIn { .. } => true,
             Self::NotMade(why) => matches!(why, NotMade::NobodyKnows),
-            Self::Before(_) => false,
+            Self::Before(_) | Self::IsAnotherNow => false,
         }
     }
 
@@ -445,10 +452,13 @@ impl NotCopied {
 }
 
 /// `token`, or a new one if it can run out before [`copy_to_onedrive`] is done.
-/// Somebody can have thought for an hour since the sign-in.
-pub fn good_for_a_copy(token: AccessToken) -> Result<AccessToken, ServiceError> {
+/// Somebody can have thought for an hour since the sign-in at `tenant`.
+pub fn good_for_a_copy(
+    token: AccessToken,
+    tenant: Option<&str>,
+) -> Result<AccessToken, ServiceError> {
     match token.is_near_expiry(Duration::from_secs(5 * 60)) {
-        true => Ok(auth::refresh(&token.refresh_token, None)?),
+        true => Ok(auth::refresh(&token.refresh_token, tenant)?),
         false => Ok(token),
     }
 }

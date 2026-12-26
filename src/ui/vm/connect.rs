@@ -1,9 +1,10 @@
 //! What the window says that connects a vault with its copy: setting that up,
 //! signing in again, and how another Mac gets to the vault.
 //!
-//! [`copy::page`], [`again::page`] and [`elsewhere::page`] turn the steps under
-//! `app::connect` into a [`Page`]: what stands on the stage, the words, and what
-//! each button does. The window draws it and carries out the [`Act`].
+//! [`copy::page`], [`there::page`], [`which::page`], [`again::page`] and
+//! [`elsewhere::page`] turn the steps under `app::connect` into a [`Page`]: what
+//! stands on the stage, the words, and what each button does. The window draws it
+//! and carries out the [`Act`].
 //!
 //! - A page says what has happened to the vault, also when nothing has.
 //! - The check on the way stands there only once both files are the same. That
@@ -16,6 +17,9 @@
 pub mod again;
 pub mod copy;
 pub mod elsewhere;
+mod late;
+pub mod there;
+pub mod which;
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -28,7 +32,7 @@ use crate::app::{AppState, VaultSync};
 use crate::sync::config::{CloudPlace, SyncConfig, SyncProvider};
 use crate::sync::link::FileLink;
 use crate::ui::ds::components::start::Leg;
-use crate::ui::vm::join::{self, WayOn, minutes_left, page_name};
+use crate::ui::vm::join::{self, LinkSays, WayOn, minutes_left, page_name};
 use crate::ui::vm::panel::{display_untrusted, web_url};
 use crate::{tp, tr};
 
@@ -127,6 +131,13 @@ pub enum Block {
     Waiting(SharedString, SharedString),
     /// A text for somebody else.
     Letter(join::Letter),
+    /// A field for the password of the file there, and what is wrong with the one
+    /// that stands in it.
+    Password(Option<SharedString>),
+    /// A field for a link, and what is known of the one that stands in it.
+    Link(LinkSays),
+    /// What somebody can choose from, below a field to search in it.
+    List(Vec<join::Row>),
     Small(SharedString),
     /// Something to look at twice.
     Attention(SharedString),
@@ -216,8 +227,10 @@ pub struct Main {
     pub act: Option<Act>,
     pub label: SharedString,
     /// Return presses it. Not where it leads into another program that then has
-    /// the keyboard.
+    /// the keyboard, and not before what it needs is there.
     pub has_return: bool,
+    /// What is missing before it does anything.
+    pub why_not: Option<SharedString>,
 }
 
 /// What a button does.
@@ -246,7 +259,20 @@ pub enum Act {
     TryAgain,
     /// The copy is there and lacks a sign-in.
     SignInForIt,
+    // A file that is there already.
+    ItIsThere,
+    /// Tries the password that stands in the field.
+    Check,
+    SyncWithIt,
+    AnotherFile,
+    // Which file it is.
+    TakeIt,
+    WithTheLink,
+    PasteLink,
+    WithoutLink,
     ShowTheCopy,
+    /// How another Mac gets to the vault.
+    OtherMac,
     CopyLink,
     Unlock,
     /// It asks what the sync cannot decide.
@@ -310,11 +336,37 @@ impl Page {
             act: Some(act),
             label,
             has_return: act != Act::SystemSettings,
+            why_not: None,
         };
         Self {
             main: Some(main),
             ..self
         }
+    }
+
+    /// The button is there from the beginning, and does nothing as long as there is a
+    /// `why_not`.
+    fn needs(mut self, why_not: Option<SharedString>) -> Self {
+        if let Some(main) = &mut self.main {
+            main.has_return &= why_not.is_none();
+            main.why_not = why_not;
+        }
+        self
+    }
+
+    /// Somebody has pressed the button all the same. The last line says what is
+    /// missing, unless the one about a link does.
+    pub fn pressed_too_soon(mut self) -> Self {
+        let about_a_link =
+            |block: &Block| matches!(block, Block::Link(says) if *says != LinkSays::Nothing);
+        if let Some(why_not) = self.main.as_ref().and_then(|main| main.why_not.clone())
+            && !self.blocks.iter().any(about_a_link)
+        {
+            let was_small = Block::Small(why_not.clone());
+            self.blocks.retain(|block| *block != was_small);
+            self.blocks.push(Block::Attention(why_not));
+        }
+        self
     }
 
     /// An answer is on its way, and the button says so.
@@ -323,6 +375,7 @@ impl Page {
             act: None,
             label: tr!("join.waits"),
             has_return: false,
+            why_not: None,
         };
         Self {
             main: Some(main),
@@ -528,6 +581,10 @@ fn blocked_page(refusal: Option<Refusal>, settings: Option<&SyncConfig>, asks: b
     let is_managed = refusal == Some(Refusal::ForTheAdministrator);
     let has_a_copy = settings.is_some();
     let blocked = join::blocked(kept_by.as_deref(), None, is_managed || asks, has_a_copy);
+    refused(blocked)
+}
+
+fn refused(blocked: join::BlockedPage) -> Page {
     let page = Page::new(Stage::Low, blocked.title).lead(blocked.text);
     let anew = tr!("join.blocked.sign_in_again");
     let page = match blocked.way {

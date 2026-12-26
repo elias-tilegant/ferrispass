@@ -11,6 +11,7 @@ use gpui_component::Root;
 use super::{About, ConnectView};
 use crate::app::services::lock;
 use crate::app::{AppState, VaultStatus, with_shared_state};
+use crate::platform::minimized;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::windows::in_turn::in_turn;
@@ -75,8 +76,8 @@ pub(crate) fn open(about: About, vault: PathBuf, cx: &mut App) {
         });
         let opened = cx.open_window(options, move |window, cx| {
             // The red button. ⌘W comes through `close_in_front`.
-            window.on_window_should_close(cx, |_, cx| {
-                let_go(cx);
+            window.on_window_should_close(cx, |window, cx| {
+                let_go(window, cx);
                 true
             });
             let view = cx.new(|cx| ConnectView::new(state, about, vault, window, cx));
@@ -97,7 +98,7 @@ pub(crate) fn open(about: About, vault: PathBuf, cx: &mut App) {
             let too_late = is_too_late(cx);
             let came = opened.update(cx, |_, window, cx| {
                 if too_late {
-                    let_go(cx);
+                    let_go(window, cx);
                     window.remove_window();
                 } else {
                     window.activate_window();
@@ -152,15 +153,22 @@ pub(crate) fn is_about(vault: &Path, cx: &App) -> bool {
 /// ⌘W: closes the window if it is the one in front, and returns whether it was.
 pub(crate) fn close_in_front(cx: &mut App) -> bool {
     in_front(cx, |window, cx| {
-        let_go(cx);
+        let_go(window, cx);
         window.remove_window();
     })
 }
 
-/// ⌘M. Nothing on the pages has to be covered: a code is good for minutes, and
-/// only together with an account.
+/// ⌘M. The window goes to the Dock with a picture without the password. A code can
+/// stay: it is good for minutes, and only together with an account.
 pub(crate) fn minimize_in_front(cx: &mut App) -> bool {
-    in_front(cx, |window, _| window.minimize_window())
+    let view = cx.try_global::<ConnectWindow>();
+    let view = view.map(|open| open.view.clone());
+    in_front(cx, |window, cx| {
+        if let Some(view) = view {
+            let _ = view.update(cx, |view, cx| view.goes_to_the_dock(window, cx));
+        }
+        minimized::minimize_after_the_next_picture(window);
+    })
 }
 
 /// Runs `f` with the window if it is the one in front. Not from inside it.
@@ -190,18 +198,20 @@ pub(super) fn close(begun: u64, window: &Window, cx: &mut App) {
         if view.is_none_or(|view| view.read(cx).begun != begun) {
             return;
         }
-        let_go(cx);
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
+        let _ = handle.update(cx, |_, window, cx| {
+            let_go(window, cx);
+            window.remove_window();
+        });
     });
 }
 
 /// The window is about to go, and what is on its way in it is cancelled.
-fn let_go(cx: &mut App) {
+fn let_go(window: &mut Window, cx: &mut App) {
     if !cx.has_global::<ConnectWindow>() {
         return;
     }
     let open = cx.remove_global::<ConnectWindow>();
-    let _ = open.view.update(cx, |view, cx| view.leaves(cx));
+    let _ = open.view.update(cx, |view, cx| view.leaves(window, cx));
     tell_the_others(cx);
 }
 

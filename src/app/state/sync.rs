@@ -744,6 +744,7 @@ impl AppState {
             // One that was settled by hand is in the vault already, and gets
             // its icons here.
             keep_if_unsaved: true,
+            brings: self.brought_from_there(target, session.vault, &merged),
         };
         let merged_for_document = merged.clone();
         let Some(document) = self.document_for_session(target, session.vault) else {
@@ -751,6 +752,8 @@ impl AppState {
         };
         let payload = document.save_payload_for_database(merged);
         let known_icons = document.known_icons();
+
+        self.both_are_put_together(target);
 
         // Hold the per-path save slot for the whole of phase 1 so ordinary
         // saves queue behind the merge write instead of racing it on disk.

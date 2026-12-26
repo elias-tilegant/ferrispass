@@ -70,6 +70,145 @@ fn three() -> Vec<DriveItemHit> {
     ]
 }
 
+/// Every page on the way to a file for a vault that is open here. Whoever has signed
+/// in is called `name`, and so are the files.
+pub(crate) fn every_page_to_choose(name: &str) -> Vec<Join> {
+    type Step<'a> = &'a dyn Fn(&mut Join);
+    let account = || Account {
+        address: name.into(),
+        ..account()
+    };
+    let mut all = Vec::new();
+    let mut at = |steps: &[Step]| {
+        let mut join = Join::with_account(account());
+        join.no_link();
+        steps.iter().for_each(|step| step(&mut join));
+        all.push(join);
+    };
+    let one = || file(name, name);
+    let listed: Step = &|join| join.listed((0..12).map(|_| one()).collect());
+    let nothing: Step = &|join| join.listed(Vec::new());
+    let paste: Step = &|join| join.other_link();
+    let link: Step = &|join| {
+        join.type_link(LINK);
+        join.link_done();
+    };
+    let anew: Step = &|join| join.sign_in_anew();
+    let sign_in: Step = &|join| {
+        join.sign_in();
+    };
+    let has_code: Step = &|join| join.code_came(code());
+    let gone: Step = &|join| {
+        join.take();
+        join.failed(Stop::NoVault);
+    };
+    at(&[]);
+    at(&[listed]);
+    at(&[listed, &|join| join.type_search("nowhere")]);
+    at(&[listed, gone]);
+    at(&[nothing]);
+    at(&[listed, paste]);
+    at(&[listed, paste, &|join| join.type_link(LINK)]);
+    at(&[listed, paste, &|join| {
+        join.type_link("example.invalid");
+        join.link_done();
+    }]);
+    at(&[listed, paste, link]);
+    at(&[listed, paste, link, &|join| join.failed(Stop::NoVault)]);
+    for stop in [Stop::NoAccess, Stop::Offline, Stop::Busy, Stop::Other] {
+        at(&[&|join| join.failed(stop)]);
+        at(&[listed, paste, link, &|join| join.failed(stop)]);
+    }
+    let to_the_sign_in: [&[Step]; 2] = [
+        &[listed, anew],
+        &[listed, paste, link, &|join| {
+            join.signed_out();
+        }],
+    ];
+    for before in to_the_sign_in {
+        at(before);
+        for ends in [
+            Stop::Declined,
+            Stop::CodeExpired,
+            Stop::Offline,
+            Stop::Blocked,
+        ] {
+            at(&[before, &[sign_in]].concat());
+            at(&[before, &[sign_in, has_code]].concat());
+            at(&[before, &[sign_in, has_code, &|join| join.failed(ends)]].concat());
+        }
+        at(&[before, &[sign_in, has_code, &|join| join.browser_says_no()]].concat());
+    }
+    all
+}
+
+/// Somebody who has signed in for the copy is not asked again, whatever the link.
+#[test]
+fn an_account_that_is_signed_in_is_tried_first() {
+    let mut join = Join::with_account(account());
+    assert_eq!(join.no_link(), Some(Ask::List));
+    join.listed(three());
+    for link in [LINK, OTHER] {
+        join.other_link();
+        join.type_link(link);
+        assert!(matches!(join.link_done(), Some(Ask::Look(_))));
+        join.failed(Stop::NoAccess);
+    }
+    // From then on it is the one for this link and for no other one.
+    join.sign_in_anew();
+    assert!(join.sign_in().is_some());
+    join.code_came(code());
+    join.signed_in(account());
+    join.back();
+    join.type_link(LINK);
+    assert_eq!(join.link_done(), None);
+    assert_eq!(join.page(), Page::SignIn);
+}
+
+/// Whoever wants to paste a link after all finds the list again.
+#[test]
+fn from_the_link_back_to_the_list() {
+    let mut join = Join::with_account(account());
+    join.no_link();
+    join.listed(three());
+    join.type_search("umzug");
+    join.other_link();
+    join.type_link(LINK);
+    assert!(join.back_to_the_list());
+    assert_eq!((join.page(), join.search()), (Page::Which, "umzug"));
+    assert_eq!(join.choices().len(), 1);
+    assert_eq!(join.take(), Some(Ask::Fetch(Box::new(three().remove(2)))));
+    join.fetch_is_over();
+    assert!(!join.back_to_the_list(), "there is nothing before it");
+
+    // The page for a link is before what the link leads to.
+    join.other_link();
+    join.type_link(LINK);
+    join.link_done();
+    join.failed(Stop::NoAccess);
+    assert!(join.back_to_the_list());
+    assert_eq!(join.page(), Page::Link);
+
+    // The list was that of another account.
+    join.link_done();
+    join.signed_out();
+    join.sign_in();
+    join.code_came(code());
+    join.signed_in(account());
+    join.back();
+    assert!(!join.back_to_the_list());
+}
+
+/// Every way back ends outside, from every page.
+#[test]
+fn whoever_goes_back_while_choosing_gets_out() {
+    for mut join in every_page_to_choose("Haus") {
+        let page = join.page();
+        let steps = (0..5).take_while(|_| join.back_to_the_list()).count();
+        assert!(steps < 5, "{page:?}");
+    }
+}
+
 #[test]
 fn with_a_link() {
     let mut join = Join::new();
@@ -264,6 +403,29 @@ fn a_search_that_failed_can_be_tried_again() {
             (Page::Looking, Some(Stop::Offline))
         );
     }
+}
+
+/// Whoever has no link after all does not wait until the one in the field was looked at.
+#[test]
+fn without_a_link_nobody_waits_for_the_look() {
+    // Signed in before, so any link is tried and the list can be asked for at once.
+    let mut join = Join::with_account(account());
+    join.type_link(LINK);
+    assert!(matches!(join.link_done(), Some(Ask::Look(_))));
+    let of_the_link = join.question();
+    assert_eq!(join.no_link(), Some(Ask::List));
+    assert_eq!(join.page(), Page::Looking);
+    assert_ne!(join.question(), of_the_link, "its answer is late");
+
+    // Signed in for the link, so the list takes one more sign-in.
+    let mut join = at_the_facts();
+    join.back();
+    assert!(matches!(join.link_done(), Some(Ask::Look(_))));
+    let of_the_link = join.question();
+    assert_eq!(join.no_link(), None);
+    assert_eq!((join.page(), join.is_waiting()), (Page::SignIn, false));
+    assert_ne!(join.question(), of_the_link, "its answer is late");
+    assert!(join.sign_in().is_some());
 }
 
 #[test]

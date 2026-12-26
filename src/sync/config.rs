@@ -215,6 +215,11 @@ pub enum CloudPlace {
 }
 
 impl CloudPlace {
+    /// Where Microsoft has the file with this address.
+    pub fn of_address(address: &str) -> Self {
+        FileLink::from_pasted(address).map_or(Self::SharePoint, |link| link.keeper().into())
+    }
+
     pub const fn name(self) -> &'static str {
         match self {
             Self::SharePoint => "SharePoint",
@@ -277,8 +282,7 @@ impl SyncConfig {
     pub fn place(&self) -> CloudPlace {
         match self.provider {
             SyncProvider::ICloudDrive => CloudPlace::ICloudDrive,
-            SyncProvider::SharePoint => FileLink::from_pasted(&self.remote_url)
-                .map_or(CloudPlace::SharePoint, |link| link.keeper().into()),
+            SyncProvider::SharePoint => CloudPlace::of_address(&self.remote_url),
         }
     }
 

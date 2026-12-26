@@ -48,13 +48,12 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, FocusHandle, Global,
     InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels,
     PlatformDisplay, Render, ScrollHandle, SharedString, Size, Styled as _, Subscription, Task,
-    WeakEntity, Window, WindowBounds, WindowOptions, WindowVisibility, div, point, px, size,
+    WeakEntity, Window, WindowBounds, WindowOptions, div, point, px, size,
 };
 use gpui_component::input::Enter;
 use gpui_component::{ActiveTheme as _, Root};
@@ -83,15 +82,6 @@ use steps::{Fields, Step, Wrong};
 /// How large the window is, and how wide its sidebar, in points.
 const SIZE: (f32, f32) = (800., 660.);
 const SIDEBAR: f32 = 208.;
-
-/// The pauses before each look whether a window that went from the screen has
-/// got to the Dock. It takes less than a second, and longer on a busy Mac.
-const TO_THE_DOCK: [Duration; 4] = [
-    Duration::from_secs(1),
-    Duration::from_secs(2),
-    Duration::from_secs(4),
-    Duration::from_secs(8),
-];
 
 /// A page of the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -382,22 +372,12 @@ impl SettingsView {
                 }
             }),
             // The yellow button. ⌘M comes through `minimize_in_front`.
-            cx.observe_window_visibility(window, |view, visibility, window, cx| {
-                view.to_the_dock = None;
-                if visibility == WindowVisibility::Hidden && !view.is_in_the_dock(window, cx) {
-                    // Only once it has got there may macOS say so.
-                    view.to_the_dock = Some(cx.spawn_in(window, async move |view, cx| {
-                        for pause in TO_THE_DOCK {
-                            cx.background_executor().timer(pause).await;
-                            let is_there = view
-                                .update_in(cx, |view, window, cx| view.is_in_the_dock(window, cx));
-                            if !matches!(is_there, Ok(false)) {
-                                return;
-                            }
-                        }
-                    }));
-                }
-            }),
+            minimized::watch(
+                window,
+                cx,
+                |view| &mut view.to_the_dock,
+                Self::is_in_the_dock,
+            ),
             // A button can go while it has the keyboard. The keys of the
             // window would have nobody then.
             cx.on_focus_lost(window, |view, window, cx| window.focus(&view.focus, cx)),

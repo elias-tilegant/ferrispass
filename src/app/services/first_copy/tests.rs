@@ -88,6 +88,12 @@ impl Microsoft {
             ("FerrisPass", _) => (200, r#"{"id": "folder", "folder": {}}"#.into()),
             ("createUploadSession", _) => (200, format!(r#"{{"uploadUrl": "{SESSION}"}}"#)),
             (_, address) if address.contains("/items/folder:/") && !is_taken => (404, "{}".into()),
+            // Behind a link.
+            ("driveItem", _) => {
+                let file = r#"{"id": "file", "name": "Haus.kdbx", "file": {}, "webUrl": "https://web/",
+                    "parentReference": {"driveId": "drive"}}"#;
+                (200, file.into())
+            }
             _ => (200, file.into()),
         }
     }
@@ -232,6 +238,11 @@ impl Bench {
         config::load(&self.vault()).unwrap()
     }
 
+    fn file_there(&self, cx: &mut TestAppContext) -> Option<FileAt> {
+        self.service()
+            .read_with(cx, |service, _| service.file_there())
+    }
+
     fn syncs(&self, cx: &mut TestAppContext) -> bool {
         self.state.read_with(cx, |state, _| {
             state.first_sync_of(&self.vault()) == FirstSync::Worked
@@ -371,11 +382,14 @@ fn a_file_with_the_name_stays_and_a_second_copy_gets_the_next_one(cx: &mut TestA
     );
     config::save(&gone).unwrap();
     app.to_icloud(cx);
+    assert!(app.file_there(cx).is_none());
     app.act(FirstCopy::create, cx);
     assert_eq!(app.page(cx), Page::Taken);
     app.service().read_with(cx, |service, _| {
         assert_eq!(service.copy().second(), Some("Haus 3.kdbx"));
     });
+    let there = app.file_there(cx);
+    assert!(matches!(there, Some(FileAt::ICloudDrive(file)) if file == app.in_drive("Haus.kdbx")));
     assert_eq!(app.settings(), None);
     app.act(
         |copy| {
@@ -674,14 +688,14 @@ fn a_known_account_needs_no_code(cx: &mut TestAppContext) {
     assert_eq!(app.microsoft.codes.get(), 0);
     // Its sign-in runs out while the page is open.
     app.service().update(cx, |service, _| {
-        service.token.as_mut().unwrap().expires_at = std::time::SystemTime::now();
+        service.signed_in.as_mut().unwrap().0.expires_at = std::time::SystemTime::now();
     });
     app.microsoft.has_run_out.set(true);
     app.act(FirstCopy::create, cx);
     assert_eq!(app.page(cx), Page::SignIn);
     assert!(
         app.service()
-            .read_with(cx, |service, _| service.token.is_none())
+            .read_with(cx, |service, _| service.signed_in.is_none())
     );
     assert_eq!(app.settings(), None);
     // From now on nobody is known.
@@ -721,10 +735,15 @@ fn onedrive_says_name_by_name_what_is_taken(cx: &mut TestAppContext) {
     let taken = ["Haus.kdbx", "Haus 2.kdbx"].map(str::to_owned);
     app.microsoft.files.replace(taken.into());
     app.to_onedrive(cx);
-    for _ in 0..2 {
+    for taken in ["Haus.kdbx", "Haus 2.kdbx"] {
         app.act(FirstCopy::create, cx);
         assert_eq!(app.page(cx), Page::Taken);
         assert_eq!(app.settings(), None);
+        let there = app.file_there(cx);
+        assert!(
+            matches!(there, Some(FileAt::OwnOneDrive { name, .. }) if name == taken),
+            "{taken}"
+        );
         app.act(
             |copy| {
                 copy.take_second();
@@ -735,6 +754,30 @@ fn onedrive_says_name_by_name_what_is_taken(cx: &mut TestAppContext) {
     }
     app.act(FirstCopy::create, cx);
     assert_eq!(app.page(cx), Page::Done);
+    app.end();
+}
+
+/// Whoever looks at that file needs another sign-in then, and the pages for it are
+/// those of the copy.
+#[gpui::test]
+fn a_sign_in_that_runs_out_at_a_taken_name_is_asked_for_again(cx: &mut TestAppContext) {
+    let app = bench("onedrive-taken-out", cx);
+    let taken = ["Haus.kdbx".to_owned()];
+    app.microsoft.files.replace(taken.into());
+    app.to_onedrive(cx);
+    app.act(FirstCopy::create, cx);
+    assert_eq!(app.page(cx), Page::Taken);
+    let is_signed_in = |cx: &mut TestAppContext| {
+        app.service()
+            .read_with(cx, |service, _| service.signed_in_as().is_some())
+    };
+    assert!(is_signed_in(cx));
+    app.service().update(cx, CopyService::sign_in_has_run_out);
+    assert_eq!(app.page(cx), Page::SignIn);
+    assert!(!is_signed_in(cx) && app.file_there(cx).is_none());
+    app.sign_in(cx);
+    app.act(FirstCopy::create, cx);
+    assert_eq!(app.page(cx), Page::Taken);
     app.end();
 }
 
@@ -778,7 +821,7 @@ fn a_lock_ends_the_sign_in(cx: &mut TestAppContext) {
     app.to_onedrive(cx);
     let has_token = |cx: &mut TestAppContext| {
         app.service()
-            .read_with(cx, |service, _| service.token.is_some())
+            .read_with(cx, |service, _| service.signed_in.is_some())
     };
     assert!(has_token(cx));
     app.lock(cx);

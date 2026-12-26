@@ -101,11 +101,18 @@ impl VaultDocument {
         self.refresh_snapshot();
     }
 
+    /// The vault is tied to a file that `key` has opened, and that gets the
+    /// key of this vault with the next sync. Until then both are good for it.
+    pub(crate) fn the_file_there_has(&mut self, key: DatabaseKey) {
+        self.key_there = (key != self.database_key).then_some(key);
+    }
+
     /// The keys the cloud copy may have, the likeliest first.
     pub(crate) fn keys_of_the_cloud_copy(&self) -> Vec<DatabaseKey> {
         let former = self.former_keys.iter().rev().map(|(_, key)| key);
         std::iter::once(&self.database_key)
             .chain(former)
+            .chain(&self.key_there)
             .cloned()
             .collect()
     }
@@ -126,6 +133,7 @@ impl VaultDocument {
         self.cloud_key = self.cloud_key.max(sent);
         self.copy_has_its_own_key = false;
         self.former_keys.retain(|(number, _)| *number >= sent);
+        self.key_there = None;
     }
 
     /// Whether one of the keys opened the cloud copy. If none did, the old
@@ -138,7 +146,8 @@ impl VaultDocument {
     /// Whether the copy in the cloud may still have a key from before the
     /// vault's own.
     pub(crate) fn the_cloud_may_have_an_old_key(&self) -> bool {
-        !self.former_keys.is_empty() && !self.copy_has_its_own_key
+        let has_another = !self.former_keys.is_empty() || self.key_there.is_some();
+        has_another && !self.copy_has_its_own_key
     }
 
     /// Whether `revision` is the vault's file as it is now. Not while a save
@@ -156,6 +165,7 @@ impl VaultDocument {
     /// next one.
     pub(crate) fn forget_former_keys(&mut self) {
         self.former_keys.clear();
+        self.key_there = None;
         self.cloud_key = KeyNumber::default();
         self.copy_has_its_own_key = false;
     }

@@ -9,9 +9,12 @@
 //! - It ends no other connection, and none ends it.
 //! - What was made for somebody who does not want it any more is cleaned up, and
 //!   whatever is connected after that waits for it.
+//!
+//! A file that was there before is one of these too, see [`super::there`].
 
 use std::sync::OnceLock;
 
+use super::there::WasThere;
 use super::*;
 use crate::sync::service::{self, NotCopied, ServiceError};
 
@@ -30,14 +33,16 @@ impl CopyNumber {
 /// vault is disconnected, or nothing is left of it that has to be cleaned up.
 #[derive(Debug)]
 pub(in crate::app::state) struct CopyOnItsWay {
-    number: CopyNumber,
-    vault: PathBuf,
+    pub(super) number: CopyNumber,
+    pub(super) vault: PathBuf,
     /// False after a lock, and once nobody wants it. One that has not begun by
     /// then is never made.
     may_begin: Arc<AtomicBool>,
     /// See [`Made::new_folder`].
     new_folder: Arc<OnceLock<PathBuf>>,
-    step: Step,
+    /// None for a new one.
+    pub(super) was_there: Option<WasThere>,
+    pub(super) step: Step,
 }
 
 /// A copy that is there, and the vault has the settings for it.
@@ -50,13 +55,14 @@ pub(crate) struct Made {
 }
 
 #[derive(Debug)]
-enum Step {
+pub(super) enum Step {
     /// It is being made, or waits for something else that is being written.
     Making,
     /// The vault syncs with it and these are its settings, but no sync has worked
     /// yet.
     Tied(Box<SyncConfig>),
-    /// The same, and another Mac has changed it by now. It stays.
+    /// The same, and another Mac has changed it by now, or it was there before and
+    /// what is in it comes into the vault. It stays.
     InUse,
     /// Nobody wants it any more. The place goes to its cleanup, which comes as
     /// soon as it is made.
@@ -64,13 +70,13 @@ enum Step {
 }
 
 impl CopyOnItsWay {
-    fn is_tied(&self) -> bool {
+    pub(super) fn is_tied(&self) -> bool {
         matches!(self.step, Step::Tied(_) | Step::InUse)
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Why {
+pub(super) enum Why {
     /// "Cancel". A copy in iCloud Drive goes again.
     Cancelled,
     /// The vault is not to sync any more. The copy stays, as after every
@@ -175,6 +181,7 @@ impl AppState {
             vault: vault.to_path_buf(),
             may_begin: may_begin.clone(),
             new_folder: Arc::default(),
+            was_there: None,
             step: Step::Making,
         });
         self.route_sync_status(vault, SyncStatus::Connecting);
@@ -195,17 +202,26 @@ impl AppState {
         made: Result<Option<(SyncBinding, KeyNumber)>, NotCopied>,
         cx: &mut Context<Self>,
     ) -> Copied {
-        let Some(copy) = self.copies.iter().find(|copy| copy.number == number) else {
+        let mut copies = self.copies.iter_mut();
+        let Some(copy) = copies.find(|copy| copy.number == number) else {
             return Copied::Nothing;
         };
         let vault = copy.vault.clone();
         let is_wanted = matches!(copy.step, Step::Making);
+        let was_there = copy.was_there.as_mut().map(WasThere::take_key);
         cx.notify();
         match made {
             Ok(Some((mut binding, key))) if is_wanted => {
-                self.note_the_first_exchange(&vault, session, &mut binding);
+                let is_new = was_there.is_none();
+                match was_there {
+                    // Nobody has compared the two yet, so there was no exchange.
+                    Some(opens_it) => self.is_ready_for(&vault, opens_it),
+                    None => self.note_the_first_exchange(&vault, session, &mut binding),
+                }
                 self.tie_to_the_copy(number, &vault, binding, cx);
-                self.the_cloud_has(&vault, session, key);
+                if is_new {
+                    self.the_cloud_has(&vault, session, key);
+                }
                 match self.is_tied_to_the_new(number) {
                     true => Copied::Tied,
                     false => Copied::Nothing,
@@ -228,7 +244,11 @@ impl AppState {
             }
             Err(why @ NotCopied::WithoutSignIn { .. }) => {
                 // The settings are there. A locked vault finds them later and
-                // says the same.
+                // says the same. An open one is as after any other tie, and syncs
+                // with the next sign-in.
+                if let Some(opens_it) = was_there {
+                    self.is_ready_for(&vault, opens_it);
+                }
                 self.copies.retain(|copy| copy.number != number);
                 self.route_sync_status(&vault, SyncStatus::Reconnect);
                 Copied::Not(why)
@@ -319,7 +339,7 @@ impl AppState {
         cx: &mut Context<Self>,
     ) {
         for copy in &mut self.copies {
-            if copy.vault == vault && copy.is_tied() {
+            if copy.vault == vault && copy.is_tied() && copy.was_there.is_none() {
                 copy.step = Step::InUse;
                 cx.notify();
             }
@@ -364,6 +384,12 @@ impl AppState {
 
     /// Nobody can cancel the copy of `vault` any more: a sync has worked.
     pub(in crate::app::state) fn the_first_sync_has_worked(&mut self, vault: &Path) {
+        let mut copies = self.copies.iter();
+        let tied = copies.find(|copy| copy.vault == vault && copy.is_tied());
+        if let Some((number, there)) = tied.and_then(|it| Some((it.number, it.was_there.as_ref()?)))
+        {
+            self.brought = Some((number, there.came()));
+        }
         self.copies
             .retain(|copy| copy.vault != vault || !copy.is_tied());
     }
@@ -373,8 +399,9 @@ impl AppState {
     /// more, and it is one like any other.
     pub(in crate::app::state) fn no_copy_begins_any_more(&mut self) {
         self.copies.retain(|copy| !copy.is_tied());
-        for copy in &self.copies {
+        for copy in &mut self.copies {
             copy.may_begin.store(false, Ordering::Release);
+            copy.was_there.as_mut().map(WasThere::take_key);
         }
     }
 
@@ -436,7 +463,9 @@ impl AppState {
         let Some(place) = place.take() else {
             return;
         };
-        let goes = *why == Why::Cancelled && made.provider == SyncProvider::ICloudDrive;
+        let was_there = copy.was_there.is_some();
+        let is_in_icloud = made.provider == SyncProvider::ICloudDrive;
+        let goes = *why == Why::Cancelled && is_in_icloud && !was_there;
         let vault = made.local_path.clone();
         let left = cx.background_spawn(async move {
             place.run(|| match goes {
@@ -447,7 +476,9 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let left = left.await;
             let _ = this.update(cx, |state, cx| {
-                if let Some(left) = left {
+                // Nobody has made that one, so nobody asks where it is.
+                let as_before = |left: &Left| was_there && matches!(left, Left::AsPlanned(_));
+                if let Some(left) = left.filter(|left| !as_before(left)) {
                     let left = match left {
                         // Somebody has disconnected it by now.
                         Left::Tied(place) if state.has_no_settings(&vault) => Left::Copy(place),

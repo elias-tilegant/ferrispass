@@ -203,13 +203,20 @@ impl Letter {
 }
 
 pub fn blocked_page(join: &Join) -> BlockedPage {
+    blocked_page_for(join, false)
+}
+
+/// `asks`: somebody wants the text for the IT although nobody knows of an
+/// organization.
+pub(super) fn blocked_page_for(join: &Join, asks: bool) -> BlockedPage {
     let of_the_link = join.link_in_use().and_then(|link| link.organization());
     let one_drive = join
         .account()
         .and_then(|account| account.one_drive.as_ref());
     let of_the_account = one_drive.map(|one_drive| one_drive.organization.as_str());
     let is_managed = join.refusal() == Some(Refusal::ForTheAdministrator);
-    blocked(of_the_link.as_deref(), of_the_account, is_managed, true)
+    let of_the_link = of_the_link.as_deref();
+    blocked(of_the_link, of_the_account, is_managed || asks, true)
 }
 
 /// `kept_by` and `belongs_to` are the organizations that can have refused:
@@ -390,16 +397,21 @@ pub fn rows(join: &Join, now: DateTime<Local>) -> Vec<Row> {
     (join.choices().into_iter().enumerate())
         .map(|(n, file)| Row {
             vault: name_of(file),
-            place: place_in_the_list(&place_of(file), account),
+            place: place_of_it(file, account),
             saved: saved(file, now),
             chosen: n == join.chosen(),
         })
         .collect()
 }
 
+/// Where `file` is, as a line of the list says it.
+pub fn place_of_it(file: &DriveItemHit, account: &Account) -> Option<SharedString> {
+    place_in_the_list(&place_of(file), account)
+}
+
 /// What a line of the list says about `file`, for the search.
 pub fn in_the_list(file: &DriveItemHit, account: &Account) -> String {
-    let place = place_in_the_list(&place_of(file), account);
+    let place = place_of_it(file, account);
     format!("{} {}", name_of(file), place.unwrap_or_default())
 }
 

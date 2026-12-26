@@ -12,15 +12,20 @@ mod any_order;
 mod buttons;
 mod gone;
 mod room;
+mod there;
 mod turning;
 
 use super::*;
 use crate::app::actions;
-use crate::app::connect::copy;
+use crate::app::connect::{copy, there as files};
 use crate::app::services::first_copy::tests as copies;
+use crate::app::services::join::Chosen;
 use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::services::sign_in_again::tests as sign_ins;
+use crate::app::start::join::tests as joins;
 use crate::platform::secure_input::fake::{self as secure_input, FakeApi};
+use crate::sync::auth::AccessToken;
+use crate::sync::graph::DriveItemHit;
 use crate::sync::icloud::fake_drive;
 use crate::ui::windows::panel::tests::run_in_own_home;
 
@@ -87,6 +92,16 @@ fn press(cx: &mut TestAppContext, keys: &str) {
     cx.run_until_parked();
 }
 
+/// A key goes down, and comes up a moment later.
+fn tap(cx: &mut TestAppContext, key: &str) {
+    press(cx, key);
+    if handle(cx).is_some() {
+        let keystroke = Keystroke::parse_with_os(key, gpui::OperatingSystem::Mac).unwrap();
+        see(cx).simulate_event(KeyUpEvent { keystroke });
+        cx.run_until_parked();
+    }
+}
+
 /// Until a page that has just come takes a press.
 fn read(cx: &mut TestAppContext) {
     cx.executor().advance_clock(QUESTION_RESTS);
@@ -126,15 +141,109 @@ fn to_the_browser(cx: &mut TestAppContext) {
 
 /// Puts the window on `page` of a copy.
 fn shows_a_copy(page: CopyPage, cx: &mut TestAppContext) {
-    let mut copies = copy::tests::every_page("Haus").into_iter();
-    let copy = copies.find(|copy| copy.page() == page).expect("the page");
     with(cx, |view, _, cx| {
+        let mut copies = copy::tests::every_page_of(&view.vault, "Haus").into_iter();
+        let copy = copies.find(|copy| copy.page() == page).expect("the page");
         let Steps::Copy(service) = &view.steps else {
             panic!("a copy");
         };
         service.update(cx, |service, cx| service.show_for_test(copy, cx));
     });
     assert_eq!(at(cx), At::Copy(page));
+}
+
+/// The plan for a copy in OneDrive, for somebody who has signed in.
+fn shows_the_plan(name: &str, cx: &mut TestAppContext) {
+    let is_it = |copy: &FirstCopy| {
+        copy.page() == CopyPage::Plan && copy.cloud() == Cloud::OneDrive && copy.second().is_none()
+    };
+    let mut copies = copy::tests::every_page(name).into_iter();
+    let copy = copies.find(is_it).expect("the plan");
+    with(cx, |view, _, cx| {
+        let Steps::Copy(service) = &view.steps else {
+            panic!("a copy");
+        };
+        service.update(cx, |service, cx| service.show_for_test(copy, cx));
+    });
+}
+
+/// Shows any page for choosing a file, whatever has led to it.
+fn shows_a_choice(join: Join, name: &str, cx: &mut TestAppContext) {
+    if !matches!(at(cx), At::Which(_)) {
+        shows_the_plan(name, cx);
+        with(cx, |view, window, cx| view.choose_a_file(window, cx));
+    }
+    with(cx, |view, _, cx| {
+        let Steps::Which(service, _) = &view.steps else {
+            panic!("a choice");
+        };
+        service.update(cx, |service, cx| service.show_for_test(join, cx));
+    });
+}
+
+/// Shows any page about a file that is there. Somebody has pointed to it, or it has the
+/// name of the copy.
+fn shows_a_file(there: There, name: &str, cx: &mut TestAppContext) {
+    let is_like_it = with(cx, |view, _, cx| match &view.steps {
+        Steps::There { there: now, .. } => {
+            let now = now.read(cx).there();
+            (now.is_chosen(), now.cloud()) == (there.is_chosen(), there.cloud())
+        }
+        _ => false,
+    });
+    if !is_like_it {
+        leads_to_a_file(&there, name, cx);
+    }
+    with(cx, |view, window, cx| {
+        let steps = std::mem::replace(&mut view.steps, Steps::Elsewhere);
+        let Steps::There { copy, pointed, .. } = steps else {
+            panic!("a file");
+        };
+        let (state, vault) = (view.state.clone(), view.vault.clone());
+        let there = cx.new(|cx| FileThereService::showing(there, state, vault, cx));
+        view.is_there(there, pointed, copy, window, cx);
+        view.follow(window, cx);
+    });
+}
+
+fn leads_to_a_file(there: &There, name: &str, cx: &mut TestAppContext) {
+    let vault = with(cx, |view, _, _| view.vault.clone());
+    if !matches!(at(cx), At::Copy(_)) {
+        with(cx, |view, window, cx| {
+            view.begin(About::Copy, false, window, cx)
+        });
+    }
+    if there.is_chosen() {
+        shows_a_choice(joins::every_page_to_choose(name).remove(1), name, cx);
+        with(cx, |view, window, cx| {
+            let chosen = Chosen {
+                file: DriveItemHit {
+                    item_id: "file".into(),
+                    site_id: String::new(),
+                    drive_id: "drive".into(),
+                    name: format!("{name}.kdbx"),
+                    web_url: format!("https://nordhafen.sharepoint.com/sites/{name}/{name}.kdbx"),
+                    path: String::new(),
+                    last_modified: String::new(),
+                },
+                token: AccessToken::provider_placeholder(),
+                tenant: None,
+            };
+            view.chosen(chosen, window, cx);
+        });
+    } else {
+        let mut copies = copy::tests::every_page_of(&vault, name).into_iter();
+        let is_it =
+            |copy: &FirstCopy| copy.page() == CopyPage::Taken && copy.cloud() == there.cloud();
+        let copy = copies.find(is_it).expect("the name is taken");
+        with(cx, |view, _, cx| {
+            let Steps::Copy(service) = &view.steps else {
+                panic!("a copy");
+            };
+            service.update(cx, |service, cx| service.show_for_test(copy, cx));
+        });
+    }
+    assert!(matches!(at(cx), At::There(_)));
 }
 
 /// Microsoft is asked every five seconds whether somebody was there.

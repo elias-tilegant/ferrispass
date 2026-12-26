@@ -1,6 +1,9 @@
 //! What becomes of a typed master password while somebody does something else.
 
-use gpui::{ClipboardItem, Focusable as _, KeyDownEvent, KeyUpEvent, Keystroke, Role, accesskit};
+use gpui::{
+    ClipboardItem, Focusable as _, KeyDownEvent, KeyUpEvent, Keystroke, Role, WindowVisibility,
+    accesskit,
+};
 use gpui_component::input::Undo;
 
 use super::*;
@@ -8,6 +11,7 @@ use crate::app::services::lock::{LockReason, lock_all};
 use crate::app::settings::AppSettings;
 use crate::i18n::{Language, shown_in};
 use crate::platform::key_repeat;
+use crate::platform::minimized::TO_THE_DOCK;
 
 /// Unfolds the field that turns Touch ID on for "Work" and types into it.
 fn type_for_touch_id(app: &Bench, cx: &mut TestAppContext) {

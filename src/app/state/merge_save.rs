@@ -22,6 +22,8 @@ pub(super) struct MergeSave {
     /// Whether the vault takes the merge also if the save fails. It has to
     /// where nothing brings the other side back with the next try.
     pub(super) keep_if_unsaved: bool,
+    /// What the vault gets with it, see [`AppState::brought_from_there`].
+    pub(super) brings: usize,
 }
 
 /// How the save of a merge ended. `installed`: the vault has the merge now.
@@ -78,6 +80,7 @@ impl AppState {
             base_generation,
             sync_after,
             keep_if_unsaved,
+            brings,
         } = merge;
         let receipt = match result {
             Ok(receipt) => receipt,
@@ -87,6 +90,7 @@ impl AppState {
                 });
                 if installed {
                     self.the_merge_is_in_the_vault(vault, with_the_cloud);
+                    self.came_from_there(&target, brings);
                 }
                 self.save_failed(&target, vault, &error, sync_after, cx);
                 return MergeSaved::NotSaved;
@@ -111,6 +115,7 @@ impl AppState {
         self.note_in_file(&target, vault, generation);
         if installed {
             self.the_merge_is_in_the_vault(vault, with_the_cloud);
+            self.came_from_there(&target, brings);
         }
         if !receipt.is_durable() {
             self.save_unconfirmed(&target, vault, generation, sync_after, cx);

@@ -408,6 +408,24 @@ fn the_ways_have_names_and_digits(cx: &mut TestAppContext) {
     assert_eq!(*taken.borrow(), [1, 2, 3]);
 }
 
+/// What a way leads to can take two lines, and none of it is cut.
+#[gpui::test]
+fn the_text_of_a_way_takes_a_second_line(cx: &mut TestAppContext) {
+    let nothing = |_: &gpui::ClickEvent, _: &mut Window, _: &mut App| {};
+    let cx = probe::window(cx, move |_, _| {
+        let long = "One word after the other, until a line is full. ".repeat(3);
+        let ways = [
+            Way::new(1, "Short", nothing).text("One line."),
+            Way::new(2, "Long", nothing).text(long),
+            Way::new(3, "Alone", nothing),
+        ];
+        div().w(px(700.)).child(Ways::new(ways)).into_any_element()
+    });
+    let mut high = |way: &'static str| cx.debug_bounds(way).expect("a way").size.height;
+    let (short, long, alone) = (high("fp-way-1"), high("fp-way-2"), high("fp-way-3"));
+    assert!(alone < short && short < long, "{alone} {short} {long}");
+}
+
 #[gpui::test]
 fn the_ways_show_the_keyboard_focus(cx: &mut TestAppContext) {
     let nothing = |_: &gpui::ClickEvent, _: &mut Window, _: &mut App| {};
