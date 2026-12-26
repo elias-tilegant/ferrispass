@@ -64,12 +64,20 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
 
-      # `--locked` keeps the exact gpui-pre pins in Cargo.toml and Cargo.lock
-      # together: GPUI Kit requires one gpui-pre snapshot (=0.3.8), and every
-      # other crate in the tree is held by the lock alone. A drifting lock must
-      # fail the build, not slip through.
+      # One build script asks cargo for crates that our Cargo.lock does not
+      # name, so they are fetched here, held by the checksums it ships.
+      - name: Fetch the crates
+        run: |
+          scripts/fetch-crates.sh
+          echo "CARGO_NET_OFFLINE=true" >> "$GITHUB_ENV"
+
+      # `--locked` keeps the exact pins of GPUI and GPUI Kit in Cargo.toml and
+      # Cargo.lock together, and every other crate in the tree is held by the
+      # lock alone. A drifting lock must fail the build, not slip through.
+      # Without a network, so that a build script that gets something from
+      # elsewhere fails here and not on a release.
       - name: Build
-        run: cargo build --locked --verbose
+        run: scripts/without-network.sh cargo build --locked --verbose
 
       - name: Build headless CLI
         run: cargo build --locked --bin ferrispass-cli --verbose

@@ -8,8 +8,9 @@
 # there's demand; for now the simpler path wins.
 #
 # Pipeline:
-#   1. cargo build --release --target aarch64-apple-darwin, and stop unless the
-#      copied binaries are the ones it left in the release folder
+#   1. fetch the crates, then cargo build --release --target
+#      aarch64-apple-darwin without a network, and stop unless the copied
+#      binaries are the ones it left in the release folder
 #   2. Compile bundle/icon/AppIcon.icon into Assets.car (actool)
 #   3. Assemble FerrisPass.app bundle, and check that Assets.car holds the
 #      icon in more than one appearance
@@ -281,7 +282,10 @@ echo "  libraries:   $(jq '.libraries | length' "${LIBRARIES}")"
 # ---------- 1. arm64 binary ----------
 echo "▸ [1/9] Building arm64 binary"
 rustup target add aarch64-apple-darwin >/dev/null
-cargo build --release --target aarch64-apple-darwin
+# The build itself gets no network: what a build script would get from elsewhere
+# is held by no lock.
+"${PROJECT_ROOT}/scripts/fetch-crates.sh"
+"${PROJECT_ROOT}/scripts/without-network.sh" cargo build --locked --release --target aarch64-apple-darwin
 
 BIN_PATH="${DIST_DIR}/${BINARY_NAME}"
 CLI_BIN_PATH="${DIST_DIR}/${CLI_BINARY_NAME}"
