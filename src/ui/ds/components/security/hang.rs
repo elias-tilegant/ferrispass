@@ -14,6 +14,7 @@ use super::super::main_window::axis::{Hairline, line};
 use super::super::main_window::nodes::spoken;
 use super::super::main_window::prose;
 use super::super::main_window::{EntryShape, QuietVerb};
+use crate::i18n::fmt;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
@@ -88,7 +89,7 @@ pub(super) fn number(number: usize, cx: &App) -> AnyElement {
         .line_height(u(TITLE))
         .font_features(tabular_figures())
         .text_color(cx.ds().colors.text_primary.hsla)
-        .child(SharedString::from(number.to_string()))
+        .child(SharedString::from(fmt::count(number)))
         .into_any_element()
 }
 

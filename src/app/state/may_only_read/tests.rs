@@ -31,6 +31,15 @@ mod only_mine;
 mod story;
 mod what_was_sent;
 
+impl AppState {
+    /// An upload of the vault at `path` was refused, because the account may only
+    /// read the file.
+    pub(crate) fn may_only_read_for_test(&mut self, path: &Path) {
+        let session = self.sync_session_for(path).expect("an open vault");
+        self.may_only_read.insert(path.to_path_buf(), session);
+    }
+}
+
 /// The accounts. Only the first one may not write.
 const READER: &str = "reader";
 const WRITER: &str = "writer";

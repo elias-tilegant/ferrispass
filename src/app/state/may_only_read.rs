@@ -25,6 +25,13 @@ impl AppState {
         self.may_only_read.get(target) == Some(&session)
     }
 
+    /// Whether what somebody saves in this vault gets to nobody else, as far as the
+    /// last upload has said.
+    pub fn stays_on_this_mac(&self, path: &Path) -> bool {
+        let session = self.sync_session_for(path);
+        session.is_some_and(|session| self.may_only_read(path, session))
+    }
+
     /// The upload was refused for the permission. Changes of others can be there
     /// all the same.
     pub(super) fn is_refused(

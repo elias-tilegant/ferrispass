@@ -46,7 +46,7 @@ fn and_another(question: Question) -> Vec<Question> {
 }
 
 impl App {
-    /// A press on the page, by the mouse.
+    /// A press on the page, by a key.
     pub(in crate::ui::windows::main) fn presses(&self, cx: &mut TestAppContext, press: Press) {
         self.with(cx, |view, window, cx| {
             view.press_in_question(press, &ClickEvent::default(), window, cx);
@@ -87,14 +87,14 @@ impl App {
         });
     }
 
-    fn in_a_small_window(&self, cx: &mut TestAppContext) {
+    pub(super) fn in_a_small_window(&self, cx: &mut TestAppContext) {
         let least = gpui::size(px(LEAST_SIZE.0), px(LEAST_SIZE.1));
         self.see(cx).simulate_resize(least);
         cx.run_until_parked();
     }
 
     /// Puts the keyboard on "3 more", as Tab does.
-    fn focus_the_verb_that_leads_on(&self, cx: &mut TestAppContext) {
+    pub(super) fn focus_the_verb_that_leads_on(&self, cx: &mut TestAppContext) {
         self.keys(cx, "tab");
         self.with(cx, |view, window, cx| {
             let more = view.page_pane.read(cx).decides.stops().more.clone();

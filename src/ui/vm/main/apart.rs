@@ -273,6 +273,12 @@ impl Care {
         }
     }
 
+    /// Whether "Differences" has a page before its first question.
+    pub(super) fn has_an_overview(&self) -> bool {
+        let built = self.differences.as_ref();
+        built.is_some_and(|built| built.page.overview.is_some())
+    }
+
     fn refresh_differences(&mut self, state: &AppState) -> bool {
         let Some(vault) = self.vault_in_question() else {
             self.at_once = None;
@@ -601,7 +607,8 @@ impl MainWindowVm {
     }
 
     /// Shows "Differences" of the vault that is shown, with the row of `at`, or
-    /// else the first one nobody has answered.
+    /// else the first one nobody has answered. With many of them a page about
+    /// all comes before that.
     pub fn go_to_differences(&mut self, vault: OpenVaultId, at: Option<&Thing>) {
         self.go_apart(Apart::Differences(vault));
         self.choice = at.map(|thing| Choice {
@@ -780,7 +787,7 @@ impl MainWindowVm {
         self.care.back_to = self.apart().map(|apart| (apart, None));
     }
 
-    /// The row the page "Differences" begins with.
+    /// The first row of "Differences" that has no answer.
     pub(super) fn first_to_decide(&self) -> Option<EntryKey> {
         let built = self.care.differences.as_ref()?;
         built.page.first(built.vault.session())

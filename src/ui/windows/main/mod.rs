@@ -60,6 +60,7 @@ mod entry;
 mod files;
 mod folders;
 mod list;
+mod many;
 mod menu;
 mod notices;
 mod on_screen;
@@ -104,6 +105,7 @@ use crate::ui::ds::components::main_window::{
 };
 use crate::ui::ds::components::{FirstStar, after_the_caret};
 use crate::ui::ds::typography::u;
+use crate::ui::vm::main::differences::DecidesAbout;
 use crate::ui::vm::main::{
     Apart, EntryKey, ListVm, MainWindowVm, Narrow, Page, Place, Refreshed, SapGui, Subject,
     Surroundings, ToDelete,
@@ -287,9 +289,8 @@ struct Settled {
     page: Option<EntryKey>,
     /// The earlier versions: which was open, and what the list was read from.
     versions: Option<(Option<usize>, HistorySeen)>,
-    /// The number of the difference that is asked about. The page about all of
-    /// them has none, and there one is always asked about before and after it.
-    question: Option<u64>,
+    /// Which difference is asked about, or that it is all of them.
+    question: Option<DecidesAbout>,
     selected: Option<EntryKey>,
     /// The vault whose differences somebody was deciding.
     decides_on: Option<OpenVaultId>,
@@ -716,7 +717,7 @@ impl MainView {
         let now = Settled {
             page: self.shown().cloned(),
             versions: self.vm.shown_versions(),
-            question: self.vm.difference_number(),
+            question: self.vm.decides_about(),
             selected: self.vm.selected().cloned(),
             decides_on: self.vm.decides_on(),
             list: Some((
@@ -752,7 +753,7 @@ impl MainView {
             self.versions_went(window, cx);
         }
         if before.question != self.settled.question {
-            self.another_question(by_hand, window, cx);
+            self.another_question(window, cx);
         }
         // The folder or the vault it was about is gone, or there is something else
         // to choose from by now.

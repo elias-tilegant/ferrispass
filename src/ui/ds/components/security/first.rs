@@ -101,25 +101,39 @@ impl RenderOnce for First {
             Hairline::None,
             cx,
         );
-        // As wide as the action of an entry, without the line that one keeps
-        // free under itself for a question.
+        let start = StartAction::new(shape, self.action);
+        let action = div().pt(u(dimension::SPACE_16)).child(start);
+        div().w_full().pt(u(ABOVE)).child(first).child(action)
+    }
+}
+
+/// The large button an overview begins with. It stands on the axis of the
+/// page and is as wide as the action of an entry, without the line that one
+/// keeps free under itself for a question.
+#[derive(IntoElement)]
+pub struct StartAction {
+    shape: EntryShape,
+    action: MainAction,
+}
+
+impl StartAction {
+    pub fn new(shape: EntryShape, action: MainAction) -> Self {
+        Self { shape, action }
+    }
+}
+
+impl RenderOnce for StartAction {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let shape = self.shape;
         let narrow = shape.narrow();
         let button = self.action.alone();
         let action = div()
-            .pt(u(dimension::SPACE_16))
             .pb(u(if narrow { BELOW.1 } else { BELOW.0 }))
             .child(if narrow {
                 button.into_any_element()
             } else {
                 in_its_width(shape, button, None).into_any_element()
             });
-        div().w_full().pt(u(ABOVE)).child(first).child(line(
-            shape,
-            None,
-            0.,
-            action,
-            Hairline::None,
-            cx,
-        ))
+        line(shape, None, 0., action, Hairline::None, cx)
     }
 }

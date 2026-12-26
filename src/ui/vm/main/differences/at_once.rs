@@ -6,22 +6,21 @@
 //! folder an entry is in. They stay open, and the page says so. An answer that
 //! was given before stays as it is.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::SharedString;
 
 use super::super::named::enumerated;
 use super::super::{Apart, Choice, MainWindowVm};
+use super::many::{has_two_passwords, left};
 use super::shown::{Answering, shared_as};
-use super::{AnswerVm, Mark, SIDES, are_two, asked_in, from, is_only_two, name_of, saved, values};
+use super::{AnswerVm, Mark, SIDES, asked_in, from, is_only_two, name_of, saved, values};
 use crate::app::AppState;
 use crate::app::differences::Differences;
 use crate::i18n::{Language, current_language, fmt};
 use crate::keepass::merge::question::{Kind, Question, Thing, What};
 use crate::{tp, tr};
-
-/// With fewer entries there is nothing to do at once.
-const AT_LEAST: usize = 2;
 
 /// So many things have their name in a sentence. Of more there is a number.
 pub(super) const NAMED: usize = 3;
@@ -29,7 +28,8 @@ pub(super) const NAMED: usize = 3;
 /// The page that asks for one answer.
 #[derive(PartialEq, Eq)]
 pub struct AllAtOnce {
-    /// How many entries it is about.
+    pub title: SharedString,
+    /// How many entries it is about, or what has an answer already.
     pub about: SharedString,
     pub kinds: Vec<Counted>,
     /// What it is not about, and why.
@@ -64,41 +64,46 @@ struct Built {
     page: Rc<AllAtOnce>,
 }
 
-fn open(all: Differences<'_>) -> impl Iterator<Item = &Question> {
-    let questions = all.questions().iter();
-    questions.filter(move |question| all.answer(&question.thing).is_none())
-}
-
-/// What one answer for all would be about. Nothing where it is not offered.
-pub(super) fn meant_at_once(all: Differences<'_>) -> Vec<&Question> {
-    let meant: Vec<&Question> = open(all).filter(|one| one.loses_nothing()).collect();
-    if meant.len() < AT_LEAST {
-        return Vec::new();
-    }
-    meant
-}
-
 fn page(all: Differences<'_>, shared: Option<SharedString>) -> Option<AllAtOnce> {
-    let meant = meant_at_once(all);
+    let left = left(all);
+    let (meant, others) = (left.at_once(), &left.others);
     if meant.is_empty() {
         return None;
     }
-    let count = || fmt::integer(meant.len() as u64, current_language());
-    let left: Vec<&Question> = open(all).filter(|one| !one.loses_nothing()).collect();
-    let mut saved = saved(!left.is_empty(), all.questions().len(), shared.as_ref());
-    if !left.is_empty() {
+    let count = || fmt::count(meant.len());
+    let before = left.before_the_rest();
+    let (title, about) = match before {
+        None => (
+            tr!("differences.at_once.title"),
+            tr!("differences.at_once.about", count = count()),
+        ),
+        Some(secrets) => (
+            tr!("differences.at_once.rest.title"),
+            if secrets.iter().all(|one| has_two_passwords(one)) {
+                tp!("differences.at_once.rest.passwords", secrets.len())
+            } else {
+                tp!("differences.at_once.rest.secrets", secrets.len())
+            },
+        ),
+    };
+    let mut saved = saved(!others.is_empty(), all.questions().len(), shared.as_ref());
+    if !others.is_empty() {
         saved = tr!("differences.at_once.until_then", saved = saved);
     }
     let is_password = |question: &&Question| is_only_two(question, &What::Password);
     Some(AllAtOnce {
+        title,
+        about,
         asks: if meant.iter().all(is_password) {
             tr!("differences.question.passwords")
         } else {
             tr!("differences.question.several")
         },
-        about: tr!("differences.at_once.about", count = count()),
-        kinds: kinds(&meant),
-        stays_open: stays_open(&left),
+        kinds: kinds(meant, before.is_some(), |sort, these| match sort {
+            Sort::Password => tp!("differences.at_once.which_works", these.len()),
+            Sort::Secret | Sort::Detail => what_differs(these),
+        }),
+        stays_open: answered_one_by_one(others),
         answers: SIDES.map(|side| {
             let from = from(all.other(), side);
             let label = tr!("differences.at_once.answer", count = count(), from = from);
@@ -113,16 +118,26 @@ fn page(all: Differences<'_>, shared: Option<SharedString>) -> Option<AllAtOnce>
     })
 }
 
-/// The entries by what an answer means for them: two passwords of which one
-/// works, another secret, or none. A password that only one side has is there
-/// to be named, and nobody has to find out which one works.
-fn kinds(meant: &[&Question]) -> Vec<Counted> {
-    let has_password = |question: &Question| {
-        let mut differences = question.differences.iter();
-        differences.any(|one| one.what == What::Password && are_two(one))
-    };
-    let (passwords, others): (Vec<&Question>, Vec<&Question>) =
-        meant.iter().partition(|question| has_password(question));
+/// What an answer means for an entry: two passwords of which one works,
+/// another secret, or neither. A password that only one side has is there to be
+/// named, and nobody has to find out which one works.
+#[derive(Clone, Copy)]
+pub(super) enum Sort {
+    Password,
+    Secret,
+    Detail,
+}
+
+/// The entries by their sort, with what `why` says about each. `goes_on`: the
+/// secrets that came before these have their answers.
+pub(super) fn kinds(
+    meant: &[&Question],
+    goes_on: bool,
+    why: impl Fn(Sort, &[&Question]) -> SharedString,
+) -> Vec<Counted> {
+    let (passwords, others): (Vec<&Question>, Vec<&Question>) = meant
+        .iter()
+        .partition(|question| has_two_passwords(question));
     let (secrets, details): (Vec<&Question>, Vec<&Question>) = others
         .into_iter()
         .partition(|question| question.kind() == Kind::Secret);
@@ -132,43 +147,46 @@ fn kinds(meant: &[&Question]) -> Vec<Counted> {
         kinds.push(Counted {
             number,
             name: tp!("differences.at_once.passwords", number),
-            why: tp!("differences.at_once.which_works", number),
+            why: why(Sort::Password, &passwords),
         });
     }
     if !secrets.is_empty() {
         let number = secrets.len();
         kinds.push(Counted {
             number,
-            name: if kinds.is_empty() {
+            name: if kinds.is_empty() && !goes_on {
                 tp!("differences.at_once.secrets", number)
             } else {
                 tp!("differences.at_once.other_secrets", number)
             },
-            why: what_differs(&secrets),
+            why: why(Sort::Secret, &secrets),
         });
     }
     if !details.is_empty() {
         let number = details.len();
         kinds.push(Counted {
             number,
-            name: if kinds.is_empty() {
+            name: if kinds.is_empty() && !goes_on {
                 tp!("differences.at_once.details", number)
             } else {
                 tp!("differences.at_once.other_details", number)
             },
-            why: what_differs(&details),
+            why: why(Sort::Detail, &details),
         });
     }
     kinds
 }
 
 /// What differs in these, by its names, the one most of them have first.
-fn what_differs(questions: &[&Question]) -> SharedString {
+pub(super) fn what_differs(questions: &[&Question]) -> SharedString {
     let mut names: Vec<(SharedString, usize)> = Vec::new();
+    // Where each stands in there: own fields can have thousands of names.
+    let mut places: HashMap<SharedString, usize> = HashMap::new();
     for question in questions {
         for difference in &question.differences {
             let name = values::name(&difference.what, &question.thing);
-            match names.iter_mut().find(|(known, _)| *known == name) {
+            let place = *places.entry(name.clone()).or_insert(names.len());
+            match names.get_mut(place) {
                 Some((_, count)) => *count += 1,
                 None => names.push((name, 1)),
             }
@@ -181,7 +199,8 @@ fn what_differs(questions: &[&Question]) -> SharedString {
     tr!("differences.at_once.what", names = names)
 }
 
-fn stays_open(left: &[&Question]) -> Option<SharedString> {
+/// What has an answer of its own, by name, and why.
+pub(super) fn answered_one_by_one(left: &[&Question]) -> Option<SharedString> {
     if let [one] = left
         && matches!(one.thing, Thing::Folder(_))
         && one.deleted.is_none()
@@ -229,8 +248,9 @@ impl MainWindowVm {
         Some(self.asked_at_once()?.mark)
     }
 
-    /// Back to the question that was selected before. Returns whether the page
-    /// was there.
+    /// Back to the question that was selected before, or to the page before the
+    /// first one. A sync can have taken either away, and then the next refresh
+    /// finds a question. Returns whether the page was there.
     pub(in super::super) fn leave_all_at_once(&mut self) -> bool {
         let Some(asked) = self.care.at_once.take() else {
             return false;
@@ -252,7 +272,8 @@ impl MainWindowVm {
         if asked.built.as_ref().is_some_and(is_built) {
             return false;
         }
-        let page = page(all, shared_as(state));
+        let shared = shared_as(state).filter(|_| !mark.stays_here);
+        let page = page(all, shared);
         let is_new = asked.built.as_ref().map(|built| &*built.page) != page.as_ref();
         asked.built = page.map(|page| Built {
             mark,
