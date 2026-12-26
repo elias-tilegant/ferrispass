@@ -115,6 +115,15 @@ impl Bench {
         })
     }
 
+    /// When the open vault says that this entry was changed last.
+    fn time_of(&self, entry: EntryId, cx: &mut TestAppContext) -> NaiveDateTime {
+        self.state.update(cx, |state, _| {
+            let database = state.document_for_test().database();
+            let entry = database.entry(entry).expect("the entry");
+            entry.times.last_modification.expect("a time")
+        })
+    }
+
     /// Two entries are changed here and in the other copy, each in the same
     /// second.
     fn change_two(&self, file: &File, other: &File, cx: &mut TestAppContext) {
@@ -570,11 +579,7 @@ fn a_wish_stays_when_another_mac_decides_the_same(cx: &mut TestAppContext) {
         .update(cx, |state, cx| state.decide_first(&entry, Then::Edit, cx));
     assert!(waits);
     app.decide(&mail, Side::Local, cx);
-    let at = app.state.update(cx, |state, _| {
-        let ours = state.document_for_test().database();
-        let mail = ours.entry(file.mail).expect("the entry");
-        mail.times.last_modification.expect("a time")
-    });
+    let at = app.time_of(file.mail, cx);
     file.change(|theirs| rename_user(theirs, file.mail, "ours", at));
     app.save(cx);
     assert_eq!(app.page(cx).expect("the other question").answers, [None]);
@@ -864,12 +869,7 @@ fn a_wish_stays_when_its_entry_is_decided(cx: &mut TestAppContext) {
     let vault = app.vault(cx);
     let mut other = file.saved();
     app.change_two(&file, &file, cx);
-    let at = app.state.update(cx, |state, _| {
-        let ours = state.document_for_test().database();
-        let bank = ours.entry(file.bank).expect("the entry");
-        bank.times.last_modification.expect("a time")
-    });
-    rename_user(&mut other, file.bank, "ours", at);
+    rename_user(&mut other, file.bank, "ours", app.time_of(file.bank, cx));
     app.save(cx);
     let [bank, mail] = [file.bank, file.mail].map(about);
     let entry = EntryInVault {
@@ -883,6 +883,13 @@ fn a_wish_stays_when_its_entry_is_decided(cx: &mut TestAppContext) {
     app.decide(&mail, Side::Local, cx);
     assert_eq!(app.decide(&bank, Side::Local, cx), Answered::Saves);
     file.write(&file.answered(&other, Side::Local));
+    // Both answers are from the same second, whatever the clock says by now.
+    // The later one would count without a question.
+    let at = app.time_of(file.bank, cx);
+    file.change(|theirs| {
+        let mut bank = theirs.entry_mut(file.bank).expect("the entry");
+        bank.times.last_modification = Some(at);
+    });
     cx.run_until_parked();
 
     assert_eq!(app.page(cx).expect("the question again").answers, [None]);
