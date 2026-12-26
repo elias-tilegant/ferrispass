@@ -314,7 +314,9 @@ async fn come(
         let ground = cx.ds().colors.ground_bg.hsla;
         cx.new(|cx| Root::new(view, window, cx).bg(ground))
     });
-    (opened.await).expect("failed to open the window of the first start");
+    if let Err(error) = opened.await {
+        crate::app::did_not_open(&error);
+    }
 }
 
 /// Whether nothing has to open: the window is there, or `file` did not come.

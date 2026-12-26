@@ -237,7 +237,7 @@ fn open_main_window(
             return;
         }
         let options = main_window_options(window_bounds, least, titlebar, on_screen);
-        cx.open_window(options, move |window, cx| {
+        let opened = cx.open_window(options, move |window, cx| {
             window.on_window_should_close(cx, actions::request_window_close);
             // The app-level handlers act on this window, not on whichever
             // window is key, which can be the quick access panel.
@@ -245,10 +245,17 @@ fn open_main_window(
 
             let shell = cx.new(|cx| AppShell::new(app_state, window, cx));
             cx.new(|cx: &mut Context<Root>| Root::new(shell, window, cx).bg(cx.theme().background))
-        })
-        .await
-        .expect("failed to open FerrisPass window");
+        });
+        if let Err(error) = opened.await {
+            did_not_open(&error);
+        }
     });
+}
+
+/// GPUI has no window for whoever asks while FerrisPass is quitting. If that is
+/// not why, the next click in the Dock asks again.
+pub(crate) fn did_not_open(why: &anyhow::Error) {
+    eprintln!("ferrispass: a window did not open: {why:#}");
 }
 
 fn main_window_options(
