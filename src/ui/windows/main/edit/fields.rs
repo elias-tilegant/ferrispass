@@ -318,8 +318,12 @@ impl Form<'_> {
                 if self.editor.is_secret(&key) {
                     text = text.uncopied();
                 }
-                if *field == EntryField::OneTimeCode.into() {
-                    text = text.holds(OneLine::CodeKey);
+                if let FormField::Entry(field) = field {
+                    text = match field {
+                        EntryField::OneTimeCode => text.holds(OneLine::CodeKey),
+                        EntryField::Url => text.holds(OneLine::Link),
+                        _ => text,
+                    };
                 }
                 if let Some(width) = width {
                     text = text.width(width);

@@ -120,6 +120,18 @@ fn words_of_two_lines_are_one_line(cx: &mut TestAppContext) {
     assert_eq!(says(&app, cx), [""; 0]);
 }
 
+/// A mail wraps a long address, which is one all the same.
+#[gpui::test]
+fn a_wrapped_address_is_one_again(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Savings");
+    app.go(cx, EntryField::Url);
+    app.keys(cx, "cmd-a");
+    paste(&app, cx, "https://bank.example/lo\r\ngin\r\n");
+    assert!(app.value(cx, EntryField::Url) == "https://bank.example/login");
+    assert_eq!(says(&app, cx), [""; 0]);
+}
+
 /// A password is taken as it is or not at all, and what was there stays.
 #[gpui::test]
 fn a_password_of_two_lines_is_not_taken(cx: &mut TestAppContext) {

@@ -28,6 +28,8 @@ use zeroize::Zeroizing;
 pub enum OneLine {
     /// Lines, and the cells of a table, are one space apart.
     Words,
+    /// The same, but a link that a mail or a terminal has wrapped is one again.
+    Link,
     /// It is taken as it is or not at all. Without the break it would be
     /// another secret, and nobody could see that.
     Secret,
@@ -99,11 +101,38 @@ fn ends_a_part(c: char) -> bool {
     ends_a_line(c) || c == '\t'
 }
 
+/// The link whose lines these are, if they are nothing else.
+///
+/// A name below a link looks much like the rest of it. So the first line has to
+/// have the whole host: `https://example.com` with `nora` below it must not
+/// lead to `example.comnora`. Behind the host nobody can tell, and there the
+/// lines come together.
+fn unwrapped(lines: &str) -> Option<Zeroizing<String>> {
+    let lines: Vec<_> = lines.lines().map(str::trim).collect();
+    let is_a_part = |line: &&str| !line.is_empty() && !line.contains(char::is_whitespace);
+    let (scheme, rest) = lines.first()?.split_once("://")?;
+    // Mails put a link in these brackets.
+    let scheme = scheme.strip_prefix('<').unwrap_or(scheme);
+    let is_scheme = scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c));
+    let has_the_host = rest.contains(['/', '?', '#']);
+    let link = Zeroizing::new(lines.concat());
+    let is_one = link.matches("://").count() == 1;
+    (is_scheme && has_the_host && is_one && lines.iter().all(is_a_part)).then_some(link)
+}
+
 impl OneLine {
     fn takes(self, text: &str) -> Result<Zeroizing<String>, MoreThanOne> {
         let line = text.trim_matches(ends_a_part);
+        if self == Self::Link
+            && let Some(link) = unwrapped(line)
+        {
+            return Ok(link);
+        }
         let joins = match self {
-            Self::Words => true,
+            Self::Words | Self::Link => true,
             Self::Secret => false,
             Self::CodeKey => !line.contains("://"),
         };
@@ -191,6 +220,57 @@ mod tests {
         ] {
             let line = OneLine::Words.takes(copied).expect("words are taken");
             assert_eq!(*line, stands, "{copied:?}");
+        }
+    }
+
+    #[test]
+    fn a_wrapped_link_is_one_again() {
+        for (copied, stands) in [
+            ("https://a.example/b", "https://a.example/b"),
+            ("https://a.example/b\r\n", "https://a.example/b"),
+            ("https://a.example/lo\ngin\n", "https://a.example/login"),
+            ("https://a.example/lo\r\ngi\r\nn", "https://a.example/login"),
+            // The rest is often set in a little.
+            ("  https://a.example/lo \n\t gin", "https://a.example/login"),
+            ("https://a.example?go=\nhome", "https://a.example?go=home"),
+            ("https://a.example#\nhome", "https://a.example#home"),
+            ("ssh+git://a.example/re\npo", "ssh+git://a.example/repo"),
+            ("<https://a.example/lo\ngin>", "<https://a.example/login>"),
+            // Nobody can tell this name from the rest of a link.
+            (
+                "https://a.example/login\nnora",
+                "https://a.example/loginnora",
+            ),
+            // Another host is worse than a link that is broken in sight.
+            ("https://a.example\nnora", "https://a.example nora"),
+            ("https://a.exam\nple/login", "https://a.exam ple/login"),
+            ("https:\n//a.example/b", "https: //a.example/b"),
+            // Nothing that is wrapped has these.
+            ("https://a.example/b\tnora", "https://a.example/b nora"),
+            ("https://a.example/b\n\nnora", "https://a.example/b nora"),
+            (
+                "https://a.example/b\nNora Weiss",
+                "https://a.example/b Nora Weiss",
+            ),
+            (
+                "https://a.example/b\nhttps://c.example/d",
+                "https://a.example/b https://c.example/d",
+            ),
+            (
+                "https://a.example/b\nhttps:\n//c.example/d",
+                "https://a.example/b https: //c.example/d",
+            ),
+            // No link, or something in front of it.
+            ("a.example/lo\ngin", "a.example/lo gin"),
+            ("Bank\nhttps://a.example/b", "Bank https://a.example/b"),
+            (
+                "Bank:https://a.example/lo\ngin",
+                "Bank:https://a.example/lo gin",
+            ),
+            ("\n \n", ""),
+        ] {
+            let link = OneLine::Link.takes(copied).expect("a link is taken");
+            assert_eq!(*link, stands, "{copied:?}");
         }
     }
 

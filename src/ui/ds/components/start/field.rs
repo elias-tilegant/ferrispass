@@ -42,7 +42,7 @@ impl LargeField {
         }
     }
 
-    /// With an input of its own, for something that is no secret: a link.
+    /// With an input of its own, for a link, which is no secret.
     pub fn plain(label: impl Into<SharedString>, state: &Entity<InputState>) -> Self {
         let label = label.into();
         let input = Input::new(state)
@@ -53,7 +53,7 @@ impl LargeField {
             .text_style(TextStyle::Identifier);
         Self::new(
             label,
-            div().keys_of_one_line(state, OneLine::Words).child(input),
+            div().keys_of_one_line(state, OneLine::Link).child(input),
         )
     }
 

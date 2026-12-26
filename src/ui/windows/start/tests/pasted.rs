@@ -2,6 +2,7 @@
 //! a field has nothing for them to do.
 
 use super::*;
+use crate::sync::link::FileLink;
 use crate::ui::ds::components::main_window::heard::{self, Heard};
 
 const EDITS: [&str; 4] = ["cmd-c", "cmd-x", "cmd-z", "cmd-shift-z"];
@@ -104,6 +105,22 @@ fn other_fields_take_the_words(cx: &mut TestAppContext) {
         join.link().is_some()
     });
     assert!(found);
+}
+
+/// The link to a shared vault comes in a mail, and mails wrap long lines.
+#[gpui::test]
+fn a_wrapped_link_is_one_again(cx: &mut TestAppContext) {
+    let app = start(cx);
+    app.keys(cx, "3");
+    assert_eq!(app.page(cx), Page::Join(JoinPage::Link));
+    let (front, rest) = LINK.split_at(LINK.len() - 6);
+    paste(&app, cx, &format!("{front}\r\n{rest}\r\n"));
+    let whole = FileLink::from_pasted(LINK);
+    let is_whole = app.with(cx, |view, _, cx| {
+        let join = view.joins(cx).expect("the way to a shared vault");
+        join.link().is_some() && join.link() == whole.as_ref()
+    });
+    assert!(is_whole);
 }
 
 /// Behind the first start there is nothing a key could reach, and it stays so.

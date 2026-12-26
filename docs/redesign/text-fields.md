@@ -6,10 +6,13 @@ GPUI Kit draws every text field and does the editing. What the edit keys mean at
 
 | The field holds | A line break or a tab inside | At the start and the end |
 |---|---|---|
-| words: a name, a user name, an address, a search, a link | one space | goes, with the spaces beside it |
+| words: a name, a user name, a host, a search | one space | goes, with the spaces beside it |
+| a link: the address of an entry, the link to a shared vault | nothing, if all of it is one link that was wrapped. Otherwise one space | goes, with the spaces beside it |
 | a password, a PIN, a security code, a hidden field | nothing is taken | goes, and spaces stay |
 | the key for one-time codes | one space. Pages show such a key in groups and over two lines, and whoever reads it leaves out every space | goes |
 | an `otpauth://` link in the same field | nothing is taken | goes |
+
+A mail or a terminal wraps a long link, and the parts belong together. It is one link if it begins with a scheme, the first line has the whole host, nothing in it is a second link, and no line is empty or has a space or a tab inside. With `https://example.com` and a name below it the host is not over yet, and `example.comnora` would be another website, so there is a space. Behind the host nobody can tell a name from the rest of a link: `https://example.com/login` and `nora` below it come together, as they always did. The field is readable, so whoever pasted it sees that. The form does not know whether a field of somebody's own holds a link, so there it is a space.
 
 A field for a secret that takes nothing keeps what it had and says so in the line where it says what is wrong with it: "That is more than one line. Copy only the password." It is a hint and no error, VoiceOver reads it out, and it goes with the next letter, a lock and the page. Joining the lines would make another password, and in a masked field nobody would see it. The sentence says nothing about what was on the clipboard, and nothing of it is kept.
 
