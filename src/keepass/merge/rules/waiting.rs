@@ -3,7 +3,7 @@
 //! on another Mac meanwhile does not go over them without a word, as it would
 //! not if the vault had them.
 
-use super::answers::{NEITHER, THERE, answered_at, two_passwords};
+use super::answers::{NEITHER, THERE, answered_at, rename_folder, two_passwords};
 use super::deletions::delete_folder_for_good;
 use super::*;
 
@@ -56,6 +56,15 @@ impl Waiting {
         let changed = question.changed_since(&self.before);
         Some((question, changed))
     }
+}
+
+fn new_folder(db: &mut Database, name: &str) -> GroupId {
+    let mut root = db.root_mut();
+    let mut folder = root.add_group();
+    folder.name = name.into();
+    folder.times.last_modification = Some(at(0));
+    folder.times.location_changed = Some(at(0));
+    folder.id()
 }
 
 /// What comes out if nobody is asked anything. It still goes by an answer, so
@@ -124,14 +133,7 @@ fn a_merge_nobody_was_asked_about_does_not_take_an_answer_away() {
 fn moved_to_two_places() -> ([Database; 2], EntryId, GroupId, [GroupId; 2]) {
     let (mut base, id) = vault();
     let work = folder(&base, "Work");
-    let [one, two] = ["Home", "Office"].map(|name| {
-        let folder = base.root_mut().add_group().id();
-        let mut it = base.group_mut(folder).expect("the folder");
-        it.name = name.into();
-        it.times.last_modification = Some(at(0));
-        it.times.location_changed = Some(at(0));
-        folder
-    });
+    let [one, two] = ["Home", "Office"].map(|name| new_folder(&mut base, name));
     let sides = [one, two].map(|to| {
         let mut db = base.clone();
         relocate(&mut db, id, 5, to);
@@ -564,6 +566,203 @@ fn what_somebody_wants_to_keep_does_not_go_with_its_folder() {
     }
 }
 
+/// Somebody wants to have a folder, and both have thrown away the one it is in.
+/// It stays there, also when a third Mac comes that has deleted it.
+#[test]
+fn a_folder_that_has_stayed_in_the_trash_is_not_deleted_by_a_third_mac() {
+    let (mut base, _) = vault();
+    let work = folder(&base, "Work");
+    let bin = trash(&base);
+    let home = new_folder(&mut base, "Home");
+    let (mut ours, mut gone) = (base.clone(), base);
+    relocate_folder(&mut ours, home, 5, work);
+    delete_folder_for_good(&mut gone, home, 8);
+    let waiting = Waiting::answer(&ours, &gone, &Thing::Folder(home.uuid()), Side::Local);
+    let mut there = gone.clone();
+    for db in [&mut ours, &mut there] {
+        relocate_folder(db, work, 30, bin);
+    }
+    let merged = merged_without_a_question(&ours, &there, &waiting.known);
+    assert!(merged.group(home).is_some());
+
+    let once_more = |there: &Database| {
+        let report = diff(&merged, there);
+        assert_eq!(report.questions(), []);
+        let _clock = At::minute(80);
+        let merged = apply(&merged, there, &Answers::default(), &report);
+        merged.expect("the merge").group(home).is_some()
+    };
+    assert!(once_more(&gone));
+    // Another deletion is not the one somebody has decided against.
+    let mut emptied = merged.clone();
+    delete_folder_for_good(&mut emptied, home, 70);
+    assert!(!once_more(&emptied));
+}
+
+/// Somebody lets a folder go that was deleted here, with the one in it. The
+/// outer one is back by now, and the inner one has got another name there. That
+/// alone would keep it.
+#[test]
+fn what_was_to_go_does_not_stay_for_its_new_name() {
+    let (mut base, _) = vault();
+    let [outer, inner, home] = ["Outer", "Inner", "Home"].map(|name| new_folder(&mut base, name));
+    relocate_folder(&mut base, inner, 1, outer);
+    let (mut ours, mut theirs) = (base.clone(), base);
+    delete_folder_for_good(&mut ours, inner, 8);
+    let mut back = ours.clone();
+    delete_folder_for_good(&mut ours, outer, 9);
+    relocate_folder(&mut theirs, outer, 5, home);
+    let waiting = Waiting::answer(&ours, &theirs, &Thing::Folder(outer.uuid()), Side::Local);
+
+    relocate_folder(&mut back, outer, 5, home);
+    rename_folder(&mut theirs, inner, 35, "Another");
+    let thing = Thing::Folder(inner.uuid());
+    assert!(!is_asked(&back, &theirs, &thing));
+    let report = compare(&back, &theirs, &waiting.known);
+    let question = about(&report, &thing).expect("the question");
+    assert!(question.deleted.is_some());
+}
+
+/// The copy that has deleted it does not say so any more. Then it would simply
+/// come back.
+#[test]
+fn what_was_to_go_does_not_come_back_when_nothing_says_it_was_deleted() {
+    let (base, id) = vault();
+    let thing = Thing::Entry(id.uuid());
+    let (mut ours, mut theirs) = (base.clone(), base);
+    delete_for_good(&mut ours, id, 8);
+    set(&mut theirs, id, 5, fields::PASSWORD, "theirs");
+    let mut silent = ours.clone();
+    silent.deleted_objects.remove(&id.uuid());
+    assert!(!is_asked(&silent, &theirs, &thing));
+
+    let mut waiting = Waiting::answer(&ours, &theirs, &thing, Side::Local);
+    for _ in 0..3 {
+        let (question, _) = waiting.again(&silent, &theirs).expect("the question");
+        assert!(question.deleted.is_some());
+        waiting.look(&silent, &theirs, None);
+    }
+    let _clock = At::minute(40);
+    let merged = answered(&silent, &theirs, &waiting.known, Side::Local);
+    let entry = merged.entry(id);
+    assert!(entry.is_none_or(|entry| entry.parent().id() == trash(&merged)));
+
+    // Nothing takes it away from whoever wants to have it.
+    let waiting = Waiting::answer(&ours, &theirs, &thing, Side::Remote);
+    let report = compare(&silent, &theirs, &waiting.known);
+    assert_eq!(report.questions(), []);
+    assert!(!report.needs_the_window());
+}
+
+/// Somebody lets an entry go, and it is in another folder there by now. That
+/// one was moved on both sides in one second, so it is asked about as well.
+#[test]
+fn what_was_to_go_is_asked_about_beside_the_folder_it_is_in() {
+    let (mut base, id) = vault();
+    let [home, one, two] = ["Home", "One", "Two"].map(|name| new_folder(&mut base, name));
+    let thing = Thing::Entry(id.uuid());
+    let (mut ours, mut gone) = (base.clone(), base);
+    set(&mut ours, id, 5, fields::PASSWORD, "ours");
+    delete_for_good(&mut gone, id, 8);
+    let waiting = Waiting::answer(&ours, &gone, &thing, Side::Remote);
+    let mut there = ours.clone();
+    relocate(&mut there, id, 35, home);
+    relocate_folder(&mut ours, home, 20, one);
+    relocate_folder(&mut there, home, 20, two);
+    let by_itself = diff(&ours, &there);
+    assert!(about(&by_itself, &thing).is_none());
+    assert!(about(&by_itself, &Thing::Folder(home.uuid())).is_some());
+    let (question, _) = waiting.again(&ours, &there).expect("the question");
+    assert_eq!(whats(&question), [What::Folder]);
+}
+
+/// Somebody keeps an entry. There it is in another folder by now, and that one
+/// was thrown away. Here that folder is empty, so a question about it would say
+/// nothing of the entry.
+#[test]
+fn what_somebody_wants_to_keep_does_not_go_with_a_folder_it_was_not_in() {
+    let (mut base, id) = vault();
+    let home = new_folder(&mut base, "Home");
+    let (work, bin) = (folder(&base, "Work"), trash(&base));
+    let thing = Thing::Entry(id.uuid());
+    let (mut ours, mut gone) = (base.clone(), base);
+    set(&mut ours, id, 5, fields::PASSWORD, "ours");
+    delete_for_good(&mut gone, id, 8);
+    let waiting = Waiting::answer(&ours, &gone, &thing, Side::Local);
+    let mut there = ours.clone();
+    relocate(&mut there, id, 30, home);
+    relocate_folder(&mut there, home, 31, bin);
+    assert!(!is_asked(&ours, &there, &thing));
+
+    let report = compare(&ours, &there, &waiting.known);
+    let question = about(&report, &thing).expect("the question");
+    assert_eq!(whats(&question), [What::Folder]);
+    assert!(about(&report, &Thing::Folder(home.uuid())).is_none());
+    let _clock = At::minute(40);
+    let merged = answered(&ours, &there, &waiting.known, Side::Local);
+    assert_eq!(merged.entry(id).expect("it").parent().id(), work);
+    assert!(thrown_away(&merged, home));
+}
+
+/// Somebody is asked whether a folder goes, and something was moved into it
+/// there. Here nobody can see that it goes with it, so that is asked about too:
+/// the folder of an entry that was to stay, or an entry that was to go and
+/// would stay with the folder.
+#[test]
+fn what_was_moved_into_a_folder_that_can_go_is_asked_about() {
+    let (mut base, id) = vault();
+    let [home, office] = ["Home", "Office"].map(|name| new_folder(&mut base, name));
+    let (work, bin) = (folder(&base, "Work"), trash(&base));
+    let thing = Thing::Entry(id.uuid());
+    let (mut ours, mut gone) = (base.clone(), base);
+    set(&mut ours, id, 5, fields::PASSWORD, "ours");
+    delete_for_good(&mut gone, id, 8);
+    let mut there = ours.clone();
+    relocate_folder(&mut there, office, 6, home);
+    let mut here = ours.clone();
+    delete_folder_for_good(&mut here, office, 8);
+    for side in [Side::Local, Side::Remote] {
+        let waiting = Waiting::answer(&ours, &gone, &thing, side);
+        let mut there = there.clone();
+        let mut asked = vec![thing.clone(), Thing::Folder(office.uuid())];
+        if side == Side::Local {
+            relocate_folder(&mut there, work, 20, office);
+            relocate(&mut there, id, 30, bin);
+            asked.push(Thing::Folder(work.uuid()));
+        } else {
+            relocate(&mut there, id, 30, office);
+        }
+        let report = compare(&here, &there, &waiting.known);
+        assert_eq!(report.questions().len(), asked.len());
+        assert!(asked.iter().all(|one| about(&report, one).is_some()));
+    }
+}
+
+/// As long as the question is the same, it is asked because it is open and not
+/// because of the answer. A file that cannot be put together with this one in
+/// between takes no answer away.
+#[test]
+fn a_question_that_is_still_open_goes_by_no_answer() {
+    let ([ours, theirs], id, work, _) = moved_to_two_places();
+    let (one, two, secret) = two_passwords(None);
+    let mut gone = two.clone();
+    delete_for_good(&mut gone, secret, 8);
+    for (ours, theirs, thing) in [
+        (&ours, &theirs, Thing::Entry(id.uuid())),
+        (&ours, &theirs, Thing::Folder(work.uuid())),
+        (&one, &two, Thing::Entry(secret.uuid())),
+        (&one, &gone, Thing::Entry(secret.uuid())),
+    ] {
+        for side in [Side::Local, Side::Remote] {
+            let mut waiting = Waiting::answer(ours, theirs, &thing, side);
+            assert!(!compare(ours, theirs, &waiting.known).plan.goes_by_answers);
+            waiting.look(ours, &Database::new(), None);
+            let report = compare(ours, theirs, &waiting.known);
+            assert!(report.plan.waiting.contains_key(&thing));
+        }
+    }
+}
+
 fn thrown_away(db: &Database, id: GroupId) -> bool {
     let folder = db.group(id).expect("the folder");
     let above = folder.parent().expect("a folder").id();
@@ -599,6 +798,23 @@ fn an_answer_somebody_has_taken_back_does_not_wait() {
     assert!(!report.needs_the_window());
     let merged = apply(&ours, &there, &Answers::default(), &report).expect("the merge");
     assert!(merged.entry(id).is_none());
+
+    // Only what the folder is called. The entry in it is in the trash by now,
+    // and nobody is asked about it.
+    let mut waiting = Waiting::answer(&ours, &theirs, &thing, Side::Remote);
+    let (mut back, mut there) = (theirs.clone(), theirs);
+    delete_for_good(&mut back, id, FAR_AHEAD);
+    let bin = trash(&there);
+    relocate(&mut there, id, 35, bin);
+    rename_folder(&mut back, work, 20, "One");
+    rename_folder(&mut there, work, 20, "Two");
+    let stays = |waiting: &Waiting| {
+        let merged = answered(&back, &there, &waiting.known, Side::Local);
+        merged.entry(id).is_some()
+    };
+    assert!(stays(&waiting));
+    waiting.take_back(&back, &there);
+    assert!(stays(&waiting));
 
     let ([ours, theirs], id, _, _) = moved_to_two_places();
     let thing = Thing::Entry(id.uuid());

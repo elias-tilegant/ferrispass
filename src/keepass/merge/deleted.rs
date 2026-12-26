@@ -365,7 +365,7 @@ struct Search<'a> {
 pub(super) fn gone(local: &Database, remote: &Database, known: &Known) -> Vec<Gone> {
     let mut found = Vec::new();
     for (holder, other, on) in [(local, remote, Side::Remote), (remote, local, Side::Local)] {
-        if other.deleted_objects.is_empty() {
+        if other.deleted_objects.is_empty() && known.against.is_empty() {
             continue;
         }
         let search = Search {
@@ -392,7 +392,7 @@ impl Search<'_> {
             let Some(folder) = self.holder.group(id) else {
                 continue;
             };
-            let at = self.deleted_at(id.uuid(), self.other.group(id).is_some());
+            let at = self.deleted_at(Item::Folder(id), self.other.group(id).is_some());
             let fate = at.and_then(|at| Some((at, self.folder(&folder, at)?)));
             if let Some((at, fate)) = fate {
                 let mut gone = Gone {
@@ -416,7 +416,8 @@ impl Search<'_> {
         }
         for entry in self.holder.iter_all_entries() {
             let id = entry.id().uuid();
-            let at = self.deleted_at(id, self.other.entry(entry.id()).is_some());
+            let is_there = self.other.entry(entry.id()).is_some();
+            let at = self.deleted_at(Item::Entry(entry.id()), is_there);
             let Some(at) = at.filter(|_| !covered.contains(&id)) else {
                 continue;
             };
@@ -431,14 +432,17 @@ impl Search<'_> {
         }
     }
 
-    fn deleted_at(&self, id: Uuid, is_there: bool) -> Option<NaiveDateTime> {
-        let at = self.other.deleted_objects.get(&id).copied().flatten();
-        at.filter(|_| !is_there)
+    fn deleted_at(&self, item: Item, is_there: bool) -> Option<NaiveDateTime> {
+        if is_there {
+            return None;
+        }
+        let at = self.other.deleted_objects.get(&item.uuid()).copied();
+        at.flatten().or_else(|| self.known.let_go_at(&item.thing()))
     }
 
     fn below(&self, folder: &GroupRef<'_>, along: &mut Vec<(Item, NaiveDateTime)>) {
         let deleted = |item: Item, is_there: bool| {
-            let at = self.deleted_at(item.uuid(), is_there);
+            let at = self.deleted_at(item, is_there);
             at.map(|at| (item, at))
         };
         for entry in folder.entries() {
@@ -489,7 +493,7 @@ impl Search<'_> {
             return Some(Fate::Kept);
         }
         if thrown_away(self.holder, above).is_some() {
-            return None;
+            return answered.has_stayed(deletion).then_some(Fate::Stays);
         }
         let moved = told(folder.times.location_changed);
         let records = self.records(id, &answered, deletion);

@@ -149,7 +149,7 @@ fn two_names() -> (Database, Database, GroupId) {
     (ours, theirs, folder)
 }
 
-fn rename_folder(db: &mut Database, id: GroupId, minute: i64, name: &str) {
+pub(super) fn rename_folder(db: &mut Database, id: GroupId, minute: i64, name: &str) {
     let mut folder = db.group_mut(id).expect("the folder");
     folder.name = name.into();
     folder.times.last_modification = Some(at(minute));

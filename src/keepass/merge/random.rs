@@ -825,7 +825,9 @@ impl World {
             .filter(|(_, id)| *id != db.root().id() && Some(*id) != bin)
             .filter(|(_, id)| is_in_trash(db, *id) == in_trash)
             .collect();
-        folders.sort_unstable_by(|one, other| one.0.cmp(&other.0));
+        // Two of them can have one name.
+        folders
+            .sort_unstable_by(|one, other| (&one.0, one.1.uuid()).cmp(&(&other.0, other.1.uuid())));
         folders.into_iter().map(|(_, id)| id).collect()
     }
 

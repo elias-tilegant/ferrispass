@@ -408,6 +408,17 @@ impl<'a> Weighed<'a> {
             picks.remove(part);
         }
         self.asked.extend(with);
+        // Nobody is asked about the cover of a value that is settled. It would
+        // look like a question about the value.
+        let covered = |part: &Part<&'a str>| {
+            let hidden = matches!(part, Part::Hidden(_)).then_some(*part)?;
+            Some((hidden, *picks.get(&hidden.belongs_to()?)?))
+        };
+        let settled: Vec<_> = self.asked.iter().filter_map(covered).collect();
+        for (part, side) in settled {
+            self.asked.remove(&part);
+            picks.insert(part, side);
+        }
         let key = picks.get(&Part::OneTimeKey).copied();
         if let (Some(key), Some(side)) = (key, picks.get_mut(&Part::Field(COUNTER))) {
             *side = key;

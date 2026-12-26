@@ -4,21 +4,21 @@
 //! One sentence holds all the same: such an answer is never overruled without a
 //! question, except where both copies hold the same.
 //!
-//! What decides in this module knows nothing of them. [`hold_the_answers`]
-//! looks at what has come out, and where that is not what somebody has said, it
-//! is decided once more, as a question.
+//! What decides in this module knows nothing of them. [`hold_the_answers`] puts
+//! the two copies together and looks at what has come out. Where that is not
+//! what somebody has said, it is decided once more, as a question.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use chrono::NaiveDateTime;
 use keepass::db::{Database, EntryId, EntryRef, GroupId, GroupRef};
 use uuid::Uuid;
 
-use super::common::told;
-use super::decide::{Content, EntryPlan, Place, claimed_later, other_side};
-use super::deleted::{Fate, is_in_trash};
+use super::decide::other_side;
+use super::deleted::{Fate, Gone, is_in_trash};
 use super::parts::{Part, differing, parts};
 use super::question::{Answers, Known, Question, Thing};
-use super::{ConflictReport, Contents, Side, SideBySide, side_by_side};
+use super::{ConflictReport, Contents, Side, apply, side_by_side};
 
 /// What somebody has said about one thing. A later question can be about
 /// something else of it, and what was said before still counts then.
@@ -30,6 +30,8 @@ pub(super) struct Waiting {
     place: Option<Side>,
     /// Whether what one side has deleted stays.
     stays: Option<bool>,
+    /// When that was.
+    deleted: Option<NaiveDateTime>,
     /// The folder somebody was asked about, if it goes or stays with that one.
     /// Only to take that answer back.
     with: Option<Thing>,
@@ -71,14 +73,24 @@ impl Known {
         let Some(deletion) = question.deleted else {
             return;
         };
-        let stays = Some(deletion.on != side);
-        (waiting.stays, waiting.with) = (stays, None);
         let mut gone = report.plan.gone.iter();
         let gone = gone.find(|gone| gone.is_asked() && gone.thing() == *thing);
-        for (item, _) in gone.into_iter().flat_map(|gone| &gone.along) {
-            let waiting = self.waiting.entry(item.thing()).or_default();
-            (waiting.stays, waiting.with) = (stays, Some(thing.clone()));
+        for (item, at) in gone.into_iter().flat_map(Gone::items) {
+            let about = item.thing();
+            let with = (about != *thing).then(|| thing.clone());
+            let waiting = self.waiting.entry(about).or_default();
+            waiting.stays = Some(deletion.on != side);
+            waiting.deleted = Some(at);
+            waiting.with = with;
         }
+    }
+
+    /// When something was deleted that somebody has let go, if the other copy
+    /// does not say so any more and it would stay.
+    pub(super) fn let_go_at(&self, thing: &Thing) -> Option<NaiveDateTime> {
+        self.against.get(thing).filter(|against| against.deletion)?;
+        let waiting = self.waiting.get(thing).filter(|waiting| waiting.goes())?;
+        waiting.deleted
     }
 
     pub(super) fn is_place_overruled(&self, thing: &Thing) -> bool {
@@ -118,7 +130,7 @@ impl ConflictReport {
                 if question.deleted.is_some() {
                     waiting.stays = None;
                 }
-            } else if waiting.with.as_ref() == Some(about) {
+            } else if question.deleted.is_some() && waiting.with.as_ref() == Some(about) {
                 waiting.stays = None;
             }
             waiting.says_something()
@@ -146,88 +158,106 @@ impl Waiting {
 pub(super) fn hold_the_answers(
     sides: [&Database; 2],
     known: &Known,
-    (mut report, mut entries): SideBySide,
+    mut report: ConflictReport,
 ) -> ConflictReport {
     let mut known = known.clone();
     loop {
-        let (found, left) = Outcome::new(sides, &known, &report, &entries).look();
+        // Two copies that cannot be put together are not, whatever is asked.
+        let Some(outcome) = Outcome::new(sides, &report) else {
+            report.plan.waiting = known.waiting;
+            return report;
+        };
+        let (found, left) = outcome.look(&known.waiting);
         if !known.hold_against(found) {
             report.plan.goes_by_answers = !known.against.is_empty();
             report.plan.waiting = left;
             return report;
         }
-        (report, entries) = side_by_side(sides[0], sides[1], &known);
+        report = side_by_side(sides[0], sides[1], &known);
     }
 }
 
-/// What comes out, as far as nobody is asked about it.
+const MERGED: usize = 2;
+
+/// The two copies, and what comes out of them if everything stays that somebody
+/// is asked about. All the rest does not depend on the answers.
 struct Outcome<'a> {
     sides: [&'a Database; 2],
-    known: &'a Known,
-    folders: [HashMap<Uuid, GroupId>; 2],
-    entries: &'a HashMap<EntryId, EntryPlan>,
-    /// Folders in two places that do not simply go by their time.
-    winners: HashMap<Uuid, Side>,
-    fates: HashMap<Uuid, Fate>,
-    /// Where somebody is asked which folder it is in, and whether it goes.
-    asked_places: HashSet<&'a Thing>,
+    merged: Database,
+    folders: [HashMap<Uuid, GroupId>; 3],
+    questions: HashMap<&'a Thing, &'a Question>,
+    /// Also what goes with a folder.
     asked_to_go: HashSet<Uuid>,
+    /// What was deleted and stays, with a word about it in the vault.
+    stays: HashSet<Uuid>,
+}
+
+/// Where something can be afterwards, whatever somebody answers.
+#[derive(Default)]
+struct Ends {
+    /// Outside of the trash.
+    is_live: bool,
+    /// What has to be asked about, so that it does not get into the trash
+    /// without a question. Whoever is asked about one of these sees that the
+    /// thing is in it, or it is the thing itself.
+    thrown_away_by: Vec<Thing>,
 }
 
 impl<'a> Outcome<'a> {
-    fn new(
-        sides: [&'a Database; 2],
-        known: &'a Known,
-        report: &'a ConflictReport,
-        entries: &'a HashMap<EntryId, EntryPlan>,
-    ) -> Self {
-        let folders = sides.map(|db| {
+    fn new(sides: [&'a Database; 2], report: &'a ConflictReport) -> Option<Self> {
+        let mut answers = Answers::default();
+        for question in report.questions() {
+            let deleted = question.deleted.as_ref();
+            let side = deleted.map_or(Side::Local, |deletion| other_side(deletion.on));
+            answers.give(question.thing.clone(), side);
+        }
+        let merged = apply(sides[0], sides[1], &answers, report).ok()?;
+        let folders = [sides[0], sides[1], &merged].map(|db| {
             let every = db.iter_all_groups().map(|folder| folder.id());
             every.map(|id| (id.uuid(), id)).collect()
         });
-        let winners = report.plan.folders.iter();
+        let questions = report.questions().iter();
         let gone = || report.plan.gone.iter();
         let asked = gone().filter(|gone| gone.is_asked());
-        let questions = report.questions().iter();
-        let places = questions.filter(|question| question.place.is_some());
-        Self {
+        let stays = gone().filter(|gone| matches!(gone.fate, Fate::Kept | Fate::Stays));
+        Some(Self {
             sides,
-            known,
+            merged,
             folders,
-            entries,
-            winners: winners
-                .map(|folder| (folder.id.uuid(), folder.winner))
-                .collect(),
-            fates: gone().map(|gone| (gone.item.uuid(), gone.fate)).collect(),
-            asked_places: places.map(|question| &question.thing).collect(),
+            questions: questions.map(|one| (&one.thing, one)).collect(),
             asked_to_go: asked
                 .flat_map(|gone| gone.items().map(|(item, _)| item.uuid()))
                 .collect(),
-        }
+            stays: stays.map(|gone| gone.item.uuid()).collect(),
+        })
     }
 
     /// What would come out against an answer, although nobody is asked about it
     /// once more. That can be about a folder above. And what is left of the
     /// answers: where both sides hold the same by now, they have nothing to say
     /// any more.
-    fn look(&self) -> (Vec<(Thing, Against)>, HashMap<Thing, Waiting>) {
-        let mut contents = <[Contents; 2]>::default();
+    fn look(
+        &self,
+        every: &HashMap<Thing, Waiting>,
+    ) -> (Vec<(Thing, Against)>, HashMap<Thing, Waiting>) {
+        let mut contents = <[Contents; 3]>::default();
         let (mut found, mut left) = (Vec::new(), HashMap::new());
-        for (thing, waiting) in &self.known.waiting {
+        for (thing, waiting) in every {
             let waiting = self.left_of(thing, waiting, &mut contents);
             let itself = Against {
-                parts: self.parts_against(thing, &waiting),
+                parts: self.parts_against(thing, &waiting, &mut contents),
                 place: false,
                 deletion: self.is_deletion_against(thing, &waiting),
             };
             found.push((thing.clone(), itself));
-            if let Some(about) = self.place_against(thing, &waiting) {
+            let places = self.places_against(thing, &waiting).into_iter();
+            found.extend(places.map(|about| {
                 let against = Against {
                     place: true,
                     ..Against::default()
                 };
-                found.push((about, against));
-            }
+                (about, against)
+            }));
             if waiting.says_something() {
                 left.insert(thing.clone(), waiting);
             }
@@ -236,9 +266,9 @@ impl<'a> Outcome<'a> {
         (found, left)
     }
 
-    fn left_of(&self, thing: &Thing, waiting: &Waiting, contents: &mut [Contents; 2]) -> Waiting {
+    fn left_of(&self, thing: &Thing, waiting: &Waiting, contents: &mut [Contents; 3]) -> Waiting {
         let mut left = waiting.clone();
-        let [here, there] = self.parents(thing);
+        let [here, there, _] = self.parents(thing);
         let (Some(here), Some(there)) = (here, there) else {
             return left;
         };
@@ -256,7 +286,7 @@ impl<'a> Outcome<'a> {
                 self.entry(1, *id),
             )
         {
-            let [here, there] = contents;
+            let [here, there, _] = contents;
             let differing = differing(&parts(&ours, here), &parts(&theirs, there));
             let differing: Vec<_> = differing.into_iter().map(|part| part.owned()).collect();
             left.parts.retain(|part, _| differing.contains(part));
@@ -264,46 +294,32 @@ impl<'a> Outcome<'a> {
         left
     }
 
-    fn entry(&self, side: usize, id: Uuid) -> Option<EntryRef<'a>> {
-        self.sides[side].entry(EntryId::from_uuid(id))
+    /// Here, there, or in what comes out.
+    fn db(&self, copy: usize) -> &Database {
+        self.sides.get(copy).copied().unwrap_or(&self.merged)
     }
 
-    fn folder(&self, side: usize, id: Uuid) -> Option<GroupRef<'a>> {
-        self.sides[side].group(*self.folders[side].get(&id)?)
+    fn entry(&self, copy: usize, id: Uuid) -> Option<EntryRef<'_>> {
+        self.db(copy).entry(EntryId::from_uuid(id))
     }
 
-    /// The folder it is in, on each side that has it.
-    fn parents(&self, thing: &Thing) -> [Option<GroupId>; 2] {
-        [0, 1].map(|side| match thing {
-            Thing::Entry(id) => Some(self.entry(side, *id)?.parent().id()),
-            Thing::Folder(id) => Some(self.folder(side, *id)?.parent()?.id()),
+    fn folder(&self, copy: usize, id: Uuid) -> Option<GroupRef<'_>> {
+        self.db(copy).group(*self.folders[copy].get(&id)?)
+    }
+
+    /// The folder it is in, in each copy that has it.
+    fn parents(&self, thing: &Thing) -> [Option<GroupId>; 3] {
+        [0, 1, MERGED].map(|copy| match thing {
+            Thing::Entry(id) => Some(self.entry(copy, *id)?.parent().id()),
+            Thing::Folder(id) => Some(self.folder(copy, *id)?.parent()?.id()),
             Thing::Setting(_) => None,
         })
     }
 
-    /// The side that has it where it is going to be, if it is in two folders.
-    /// Nothing, if somebody is asked about that.
-    fn winner(&self, thing: &Thing) -> Option<Side> {
-        if self.asked_places.contains(thing) {
-            return None;
-        }
-        let (settled, times) = match thing {
-            Thing::Entry(id) => {
-                let plan = self.entries.get(&EntryId::from_uuid(*id));
-                let settled = plan.and_then(|plan| match plan.place {
-                    Some(Place::Settled { winner, .. }) => Some(winner),
-                    _ => None,
-                });
-                let moved = |side| self.entry(side, *id)?.times.location_changed;
-                (settled, [0, 1].map(moved))
-            }
-            Thing::Folder(id) => {
-                let moved = |side| self.folder(side, *id)?.times.location_changed;
-                (self.winners.get(id).copied(), [0, 1].map(moved))
-            }
-            Thing::Setting(_) => return None,
-        };
-        settled.or_else(|| claimed_later(times.map(told)))
+    fn is_asked_where(&self, thing: &Thing) -> bool {
+        self.questions
+            .get(thing)
+            .is_some_and(|one| one.place.is_some())
     }
 
     fn is_trash(&self, folder: GroupId) -> bool {
@@ -311,96 +327,142 @@ impl<'a> Outcome<'a> {
         bins.any(|bin| bin.id() == folder)
     }
 
-    /// Whether it is in the trash afterwards, and what has decided that: the
-    /// last one on the way up that is in two folders. Nothing, if somebody is
-    /// asked about one of them.
-    fn is_thrown_away(&self, thing: &Thing) -> Option<(bool, Option<Thing>)> {
-        let (mut at, mut by) = (thing.clone(), None);
-        let mut seen = HashSet::new();
-        loop {
-            let above = match self.parents(&at) {
-                [Some(here), Some(there)] if here != there => {
-                    let winner = self.winner(&at)?;
-                    by = Some(at);
-                    match winner {
-                        Side::Local => here,
-                        Side::Remote => there,
-                    }
+    fn ends(&self, thing: &Thing) -> Ends {
+        let mut ends = Ends::default();
+        self.go_up(thing, None, &mut HashSet::new(), &mut ends);
+        ends
+    }
+
+    /// `moved` is the first one on the way up that is in two folders, and that
+    /// nobody is asked about.
+    fn go_up(
+        &self,
+        thing: &Thing,
+        moved: Option<&Thing>,
+        seen: &mut HashSet<GroupId>,
+        ends: &mut Ends,
+    ) {
+        let [here, there, merged] = self.parents(thing);
+        let is_in_two = matches!((here, there), (Some(here), Some(there)) if here != there);
+        if self.is_asked_where(thing) {
+            // Whoever answers sees whether it is in the trash there.
+            for (above, db) in [here, there].into_iter().zip(self.sides) {
+                if let Some(above) = above.filter(|above| !is_in_trash(db, *above)) {
+                    self.go_into(above, None, seen, ends);
                 }
-                [Some(above), _] | [None, Some(above)] => above,
-                [None, None] => return Some((false, by)),
-            };
-            if self.is_trash(above) {
-                return Some((true, by));
             }
-            // Two folders, each of them put into the other one.
-            if !seen.insert(above) {
-                return None;
-            }
-            at = Thing::Folder(above.uuid());
+        } else if let Some(above) = merged {
+            let moved = moved.or(is_in_two.then_some(thing));
+            self.go_into(above, moved, seen, ends);
+        } else {
+            // The top one, or it is gone.
+            ends.is_live |= here.or(there).is_none();
+        }
+    }
+
+    fn go_into(
+        &self,
+        above: GroupId,
+        moved: Option<&Thing>,
+        seen: &mut HashSet<GroupId>,
+        ends: &mut Ends,
+    ) {
+        if self.is_trash(above) {
+            ends.thrown_away_by.extend(moved.cloned());
+            return;
+        }
+        if self.asked_to_go.contains(&above.uuid()) {
+            // It can get there with that one.
+            ends.thrown_away_by.extend(moved.cloned());
+        }
+        // Once is enough, also if two folders were put into each other.
+        if seen.insert(above) {
+            self.go_up(&Thing::Folder(above.uuid()), moved, seen, ends);
         }
     }
 
     /// Whether it goes for good although somebody wants to have it, or stays
     /// although it was to go.
     fn is_deletion_against(&self, thing: &Thing, waiting: &Waiting) -> bool {
-        let side = match self.parents(thing) {
-            [Some(_), None] => Side::Local,
-            [None, Some(_)] => Side::Remote,
-            _ => return false,
-        };
         let (Thing::Entry(id) | Thing::Folder(id)) = thing else {
             return false;
+        };
+        let (side, other) = match self.parents(thing) {
+            [Some(_), None, _] => (Side::Local, self.sides[1]),
+            [None, Some(_), _] => (Side::Remote, self.sides[0]),
+            _ => return false,
         };
         if self.asked_to_go.contains(id) {
             return false;
         }
-        let stays = matches!(self.fates.get(id), Some(Fate::Kept | Fate::Stays));
-        if stays {
+        if waiting.goes() {
             // Also if somebody is asked about the folder it is in.
-            let can_be_live = || self.is_thrown_away(thing).is_none_or(|(is_it, _)| !is_it);
-            waiting.goes() && can_be_live()
-        } else {
-            waiting.wants(side)
+            return self.ends(thing).is_live;
         }
+        // In the trash that has to be written down, or the next copy with this
+        // deletion takes it away.
+        let was_deleted = other.deleted_objects.contains_key(id);
+        was_deleted && !self.stays.contains(id) && waiting.wants(side)
     }
 
     /// What has to be asked about, if somebody has said that it is somewhere
     /// else than it is going to be. That can be a folder above it.
-    fn place_against(&self, thing: &Thing, waiting: &Waiting) -> Option<Thing> {
-        let parents = self.parents(thing);
-        let is_in_two = matches!(parents, [Some(here), Some(there)] if here != there);
-        if let Some(taken) = waiting.place
-            && self.winner(thing) == Some(other_side(taken))
-        {
-            return Some(thing.clone());
+    fn places_against(&self, thing: &Thing, waiting: &Waiting) -> Vec<Thing> {
+        let [here, there, merged] = self.parents(thing);
+        let is_settled =
+            here.is_some() && there.is_some() && here != there && !self.is_asked_where(thing);
+        let taken = waiting.place.map(|side| match side {
+            Side::Local => here,
+            Side::Remote => there,
+        });
+        if is_settled && taken.is_some_and(|taken| taken != merged) {
+            return vec![thing.clone()];
         }
-        if !waiting.stays? {
-            let is_kept = is_in_two && !self.is_thrown_away(thing)?.0;
-            return is_kept.then(|| thing.clone());
+        match waiting.stays {
+            Some(true) => {
+                let mut both = [here, there].into_iter().zip(self.sides);
+                let is_live =
+                    both.any(|(above, db)| above.is_some_and(|above| !is_in_trash(db, above)));
+                let by = is_live.then(|| self.ends(thing).thrown_away_by);
+                by.unwrap_or_default()
+            }
+            Some(false) => {
+                let is_against = is_settled && self.ends(thing).is_live;
+                is_against.then(|| thing.clone()).into_iter().collect()
+            }
+            None => Vec::new(),
         }
-        let mut both = parents.iter().zip(self.sides);
-        let is_live = both.any(|(above, db)| above.is_some_and(|above| !is_in_trash(db, above)));
-        let (is_thrown_away, by) = self.is_thrown_away(thing).filter(|_| is_live)?;
-        by.filter(|_| is_thrown_away)
     }
 
     /// What comes from the side somebody has not taken.
-    fn parts_against(&self, thing: &Thing, waiting: &Waiting) -> BTreeMap<Part<String>, Side> {
+    fn parts_against(
+        &self,
+        thing: &Thing,
+        waiting: &Waiting,
+        contents: &mut [Contents; 3],
+    ) -> BTreeMap<Part<String>, Side> {
         let Thing::Entry(id) = thing else {
             return BTreeMap::new();
         };
-        let plan = self.entries.get(&EntryId::from_uuid(*id));
-        let content = plan.and_then(|plan| plan.content.as_ref());
+        let copies = [0, 1, MERGED].map(|copy| self.entry(copy, *id));
+        let (false, [Some(here), Some(there), Some(merged)]) = (waiting.parts.is_empty(), &copies)
+        else {
+            return BTreeMap::new();
+        };
+        let [ours, theirs, both] = contents;
+        let merged = parts(merged, both);
+        let other = [(here, ours), (there, theirs)].map(|(entry, contents)| {
+            let differs = differing(&parts(entry, contents), &merged).into_iter();
+            differs.map(|part| part.owned()).collect::<HashSet<_>>()
+        });
+        let asked = self.questions.get(thing).map(|question| &question.parts);
         let is_other = |(part, taken): &(&Part<String>, &Side)| {
-            let from = match content {
-                Some(Content::ByTime(winner)) => Some(*winner),
-                Some(Content::Settled { mix, .. } | Content::Asked { mix, .. }) => {
-                    mix.picks.get(*part).copied()
-                }
-                Some(Content::Align { .. }) | None => None,
+            let [ours, theirs] = &other;
+            let refused = match taken {
+                Side::Local => theirs,
+                Side::Remote => ours,
             };
-            from == Some(other_side(**taken))
+            !refused.contains(*part) && !asked.is_some_and(|asked| asked.contains(*part))
         };
         let against = waiting.parts.iter().filter(is_other);
         against.map(|(part, side)| (part.clone(), *side)).collect()
