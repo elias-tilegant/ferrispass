@@ -42,6 +42,7 @@ use crate::keepass::document::{EntryDraft, apply_draft_to_entry, group_is_within
 use crate::keepass::history;
 
 mod elsewhere;
+mod trash;
 mod waiting;
 
 /// Numbers that look random and are the same in every run.
@@ -128,8 +129,8 @@ enum Rare {
     /// A secret has gone with its entry, and nobody was asked. The entry was
     /// changed on two devices in one second, and one of them has deleted it. A
     /// deletion names what it knew by the time, so it seems to know both. A
-    /// second later somebody would have been asked. A move in that second is
-    /// told apart.
+    /// second later somebody would have been asked, or the entry would have
+    /// stayed in the trash. A move in that second is told apart.
     GoneInOneSecond,
     /// The same, because somebody has answered in 0.9.5, which does not write
     /// that down. What they took has a new time, and looks like a change after
@@ -215,9 +216,13 @@ const RARE_ONES: [(Rare, u64, u64); 24] = [
     (Rare::AskedByWrongClock, 4, 167),
     (Rare::LostByAThird, 1, 2),
     (Rare::LostInOneSecond, 1, 14),
-    // With two Macs whose clocks agree and ten versions it is 4 of 14,000.
+    // With two Macs whose clocks agree and ten versions it is 8 of 14,000, the
+    // trash counted as well.
     (Rare::GoneInOneSecond, 0, 0),
-    (Rare::LostWith095, 1, 28),
+    // 28 as long as nobody looked at what lay in the trash when it went. In 7588
+    // 0.9.5 has replaced a PIN there by its time, in a vault that keeps one
+    // version, and the entry was deleted after that.
+    (Rare::LostWith095, 1, 29),
     (Rare::LostBy095, 1, 13),
     // 68 as long as all copies stayed in memory. Every third story reads them
     // from files, which leave empty fields out, and next to its own file 0.9.5
@@ -236,7 +241,8 @@ const RARE_ONES: [(Rare, u64, u64); 24] = [
     (Rare::NeverAtRest, 1, 35),
     (Rare::NotTheSame, 1, 11),
     (Rare::NoteByTime, 26, 1535),
-    (Rare::InTheTrash, 22, 1038),
+    // One of the 23 is in 9757, which came to the usual stories for something else.
+    (Rare::InTheTrash, 23, 1038),
     (Rare::PushedOut, 1, 14),
     (Rare::Invented, 1, 24),
     (Rare::LostByInvented, 1, 9),
@@ -252,8 +258,10 @@ const NOT_UNDERSTOOD: [u64; 2] = [7733, 13218];
 /// rule about a deletion that knows of another folder 3056 fails. 3092 shows
 /// that an answer about a version with something else in it is none about this
 /// one, and 4852 what stays when the earlier versions stand in another order.
-const ALSO: [u64; 13] = [
-    415, 427, 659, 765, 1265, 1277, 1600, 3056, 3092, 3341, 4852, 8125, 10308,
+/// 9757 fails if a deletion takes a password out of the trash that it has never
+/// heard of.
+const ALSO: [u64; 14] = [
+    415, 427, 659, 765, 1265, 1277, 1600, 3056, 3092, 3341, 4852, 8125, 9757, 10308,
 ];
 
 const PIN: &str = "PIN";
@@ -420,9 +428,9 @@ struct World {
     /// The changes a deletion did not know, although it names their second: the
     /// entry was changed in it there as well.
     seem_known: HashSet<usize>,
-    /// The entries that went without a question in a merge, and would not have
-    /// if such a change had been made a second later.
-    gone_by_a_second: HashSet<EntryId>,
+    /// Those that went without a question in a merge, and would not have if they
+    /// had been made a second later.
+    gone_by_a_second: HashSet<usize>,
     /// What was invented, by its key, and what stood there before.
     invented: HashMap<(EntryId, String), Option<CustomDataItem>>,
     /// The secrets that are gone without a word for a reason that was proven.
@@ -458,8 +466,11 @@ struct World {
     /// put together now is one.
     is_exchange_wrong: bool,
     /// Entries that lay in the trash of one Mac when another one had deleted
-    /// them for good. They go without a question.
+    /// them for good. They go without a question, if the deletion knew all they
+    /// held.
     gone_from_the_trash: HashSet<EntryId>,
+    /// Who has thrown an entry away, by what the copy knew then.
+    thrown_away: Vec<(EntryId, BTreeSet<usize>)>,
     /// The moves of entries, with their time and what the copy knew then. Each
     /// has made a version.
     moved: Vec<(EntryId, NaiveDateTime, BTreeSet<usize>)>,
@@ -599,6 +610,7 @@ impl World {
             have_a_wrong_time: BTreeSet::new(),
             is_exchange_wrong: false,
             gone_from_the_trash: HashSet::new(),
+            thrown_away: Vec::new(),
             moved: Vec::new(),
             is_resting: false,
             waits: None,
@@ -820,6 +832,9 @@ impl World {
         let times = [entry.times.last_modification, entry.times.location_changed];
         let now = self.stamp(mac, times);
         let knew = self.copies[mac].knows.clone();
+        if is_in_trash(&self.copies[mac].db, to) {
+            self.thrown_away.push((id, knew.clone()));
+        }
         self.moved.push((id, now, knew));
         let mut entry = self.copies[mac].db.entry_mut(id).expect("the entry");
         history::archive(&mut entry);
@@ -836,6 +851,12 @@ impl World {
             folder.times.location_changed,
         ];
         let now = self.stamp(mac, times);
+        if is_in_trash(&self.copies[mac].db, to) {
+            let knew = &self.copies[mac].knows;
+            let below = self.below(mac, id).into_iter();
+            let below: Vec<_> = below.map(|id| (id, knew.clone())).collect();
+            self.thrown_away.extend(below);
+        }
         let mut folder = self.copies[mac].db.group_mut(id).expect("the folder");
         folder.move_to(to).expect("not into itself");
         folder.previous_parent_group = previous;
@@ -2400,33 +2421,6 @@ impl World {
         }
     }
 
-    /// The second is taken out: with that change a second later somebody is
-    /// asked about the deletion, or the entry stays.
-    fn note_what_goes_by_a_second(&mut self, before: &Before<'_>, merged: &Database) {
-        let seem_known = self.seem_known.iter().map(|it| self.events[*it].entry);
-        let gone: HashSet<EntryId> = seem_known
-            .filter(|id| merged.entry(*id).is_none())
-            .collect();
-        let is_by_it = |id: &EntryId| {
-            [0, 1].into_iter().any(|side| {
-                let Some(sides) = self.a_second_later(before.sides, side, *id) else {
-                    return false;
-                };
-                let report = compare(&sides[0], &sides[1], before.known);
-                let mut answers = Answers::default();
-                for question in report.questions() {
-                    answers.give(question.thing.clone(), Side::Local);
-                }
-                let mut questions = report.questions().iter();
-                questions.any(|question| question.thing == Thing::Entry(id.uuid()))
-                    || apply(&sides[0], &sides[1], &answers, &report)
-                        .is_ok_and(|merged| merged.entry(*id).is_some())
-            })
-        };
-        let gone: Vec<EntryId> = gone.into_iter().filter(is_by_it).collect();
-        self.gone_by_a_second.extend(gone);
-    }
-
     /// The versions of every entry that is not the same in both copies.
     fn tell_versions(&mut self, local: &Database, remote: &Database) {
         let folders = |db: &Database| -> BTreeMap<String, String> {
@@ -2718,12 +2712,10 @@ impl World {
                     && later.what == Happened::Gone
                     && (later.knew.contains(&at) || self.goes_by_time(later, at))
             });
-            if was_deleted
-                || self.asked_whether_it_goes.contains(&id)
-                || self.gone_from_the_trash.contains(&id)
-            {
+            if was_deleted || self.asked_whether_it_goes.contains(&id) {
                 continue;
             }
+            let was_thrown_away = self.gone_from_the_trash.contains(&id);
             match &event.what {
                 Happened::Set { field, value } if SECRETS.contains(field) => {
                     let is_held = held.get(&id).is_some_and(|held| held.contains(value));
@@ -2742,7 +2734,10 @@ impl World {
                         }
                         is_it
                     };
+                    let is_known =
+                        || value.is_empty() || self.is_a_value_the_deletion_knew(id, field, value);
                     let is_fine = is_held
+                        || (was_thrown_away && is_known())
                         || (!is_unlimited && self.asked.contains(&(id, *field)))
                         || (!is_unlimited && replaced)
                         || explained.contains(&(id, value.clone()))
@@ -2750,8 +2745,8 @@ impl World {
                             Rare::LostBy095,
                             self.lost_by_0_9_5.contains(&(id, value.clone())),
                         )
-                        || is_pushed_out()
                         || self.is_rare(Rare::GoneInOneSecond, self.goes_with_its_second(at))
+                        || is_pushed_out()
                         || self.is_rare(
                             Rare::LostWith095,
                             !is_unlimited && by_0_9_5.contains(&(id, *field, value.clone())),
@@ -2760,6 +2755,7 @@ impl World {
                 }
                 Happened::Restored => {
                     let is_fine = held.contains_key(&id)
+                        || (was_thrown_away && self.is_thrown_away_again(at))
                         || self.is_rare(Rare::SettledBy095, self.settled_by_0_9_5.contains(&id));
                     assert!(is_fine, "{id:?} was taken back\n{}", story());
                 }
@@ -2828,17 +2824,6 @@ impl World {
             events.any(|event| event.against.contains(change))
         };
         heads.iter().any(is_against)
-    }
-
-    /// Whether the entry went only because of a second, and the deletion seems to
-    /// have known this change by it, or a later one that was made on top.
-    fn goes_with_its_second(&self, change: usize) -> bool {
-        let id = self.events[change].entry;
-        let mut seem_known = self.seem_known.iter().map(|it| (*it, &self.events[*it]));
-        self.gone_by_a_second.contains(&id)
-            && seem_known.any(|(known, event)| {
-                known == change || event.entry == id && event.knew.contains(&change)
-            })
     }
 
     /// Whether somebody who knew this value has set another one.
@@ -3191,6 +3176,7 @@ fn tell(seed: u64, setup: Setup, mut dice: Dice, is_told: bool) {
     stories.fetch_add(1, Relaxed);
     asking.fetch_add(u64::from(world.has_asked), Relaxed);
     world.check();
+    world.goes_with_the_next_deletion();
     let is_by_0_9_5 = world.excused.borrow().contains(&Rare::SettledBy095);
     assert!(
         !is_by_0_9_5 || world.holds_without_0_9_5(),
