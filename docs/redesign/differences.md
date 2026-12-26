@@ -94,7 +94,7 @@ What becomes of a question about the cloud if something happens to the copy it i
 | A damaged copy comes | the question goes | says that the vault does not sync | does nothing. It is asked again when a good copy is there |
 | An older copy comes that has nothing against the change here | the question goes | as after every sync | does nothing. The change here counts |
 
-An answer that still waits for another question is not lost in any of these cases. If that other question settles itself, the answer goes into the vault. After a damaged copy it is asked again, and after an older one if nobody has the version any more that was taken. If a question is still open when the file is back, the row leads to it again. With an account that may only read, an answer stays on this Mac as every other change does, and the row says so. The tests are in `may_only_read/tests/in_the_window.rs`.
+An answer that still waits for another question stays with that question. If the other one settles itself, the answer goes into the vault. After a damaged copy it is asked for again, and so it is after an older one if nobody has the version any more that was taken. If a question is still open when the file is back, the row leads to it again. With an account that may only read, an answer stays on this Mac as every other change does, and the row says so. The tests are in `may_only_read/tests/in_the_window.rs`.
 
 No type prints a value or its length. Texts out of the vault are wiped when they are dropped, and hidden ones say that they are.
 
