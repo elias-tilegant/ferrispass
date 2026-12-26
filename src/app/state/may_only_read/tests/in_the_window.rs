@@ -187,6 +187,73 @@ fn an_answer_nobody_takes_stays_on_this_mac(cx: &mut TestAppContext) {
     }
 }
 
+/// One answer for two of them, and it stays on this Mac as well. Another question that
+/// is still open holds both back, and they go with its answer.
+#[gpui::test]
+fn one_answer_for_all_stays_on_this_mac(cx: &mut TestAppContext) {
+    at_home!("one_answer_for_all_stays_on_this_mac");
+    let titles = ["Entry 00", "Entry 01", "Entry 02"];
+    for (side, taken) in SIDES {
+        for count in [2, 3] {
+            let case = format!("{side:?} {count}");
+            let asked = Asked::about(&titles[..count], false, cx);
+            let (reader, onedrive) = (&asked.all.reader, &asked.all.onedrive);
+            let stays_here = |cx: &TestAppContext| {
+                (reader.state).read_with(cx, |state, _| state.stays_on_this_mac(&reader.vault))
+            };
+            assert_eq!(open_questions(reader, cx), Some(count), "{case}");
+            assert!(stays_here(cx), "{case}");
+            let mut answered = 0;
+            reader.act(cx, |state, cx| {
+                let vault = vault_of(state);
+                let all = state.differences(vault).expect("questions");
+                let (questions, stamp) = (all.questions().iter(), all.stamp());
+                let both = questions.filter(|it| titles[..2].contains(&&*it.name));
+                let both: Vec<Thing> = both.map(|it| it.thing.clone()).collect();
+                answered = state.answer_differences(vault, &both, side, stamp, cx);
+            });
+            assert_eq!(answered, 2, "{case}");
+            if count == 3 {
+                for _ in 0..2 {
+                    reader.interval(cx);
+                    assert_eq!(open_questions(reader, cx), Some(1), "{case}");
+                    assert_eq!(asked.stage(cx), SyncStage::Conflict, "{case}");
+                }
+                assert_eq!(asked.here(cx), ["mine"; 2], "{case}");
+                let last = reader.state.read_with(cx, |state, _| {
+                    let all = state.differences(vault_of(state)).expect("a question");
+                    let mut open = all.questions().iter();
+                    let last = open.find(|it| all.answer(&it.thing).is_none());
+                    (last.expect("the last one").thing.clone(), all.stamp())
+                });
+                let answered = asked.answer(&last, side, cx);
+                assert_eq!(answered, Answered::Saves, "{case}");
+            }
+            let file = || Database::parse(&fs::read(&reader.vault).unwrap(), key()).unwrap();
+            for _ in 0..3 {
+                assert_eq!(open_questions(reader, cx), None, "{case}");
+                assert!(reader.keeps_something(cx), "{case}");
+                assert!(reader.page(cx).ahead, "{case}");
+                for title in &titles[..count] {
+                    assert_eq!(reader.username(title, cx), taken, "{case}");
+                    assert_eq!(username(&file(), title), taken, "{case}");
+                    let there = asked.all.there(|db| username(db, title));
+                    assert_eq!(there, "theirs", "{case}");
+                }
+                reader.interval(cx);
+            }
+
+            onedrive.may_write.set(true);
+            reader.sync_now(cx);
+            assert!(reader.is_up_to_date(cx) && !stays_here(cx), "{case}");
+            for title in &titles[..count] {
+                assert_eq!(asked.all.there(|db| username(db, title)), taken, "{case}");
+            }
+            end(reader);
+        }
+    }
+}
+
 /// The copy that comes next cannot be opened. There is nothing to compare any more,
 /// so the page goes, and the row says what is wrong. An answer to what stood there
 /// does nothing. With a good copy it is asked again.

@@ -1816,7 +1816,7 @@ const STANDARD_MESSAGES: [&str; 24] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 47] = [
+const MEANT_ALIKE: [&[&str]; 48] = [
     // Quick access and the main window name the same step, each with what its
     // keys can do: the panel's bar has room for the user and offers ⌘1, the
     // window's button and its line do not. After a question it is "anyway".
@@ -1937,6 +1937,11 @@ const MEANT_ALIKE: [&[&str]; 47] = [
     &["differences.fate", "refused.no_trash"],
     // What becomes of one entry, and that each of many keeps its own.
     &["differences.at_once.stays", "differences.fate"],
+    // The verb over the list and the page it leads to.
+    &[
+        "differences.at_once.rest.title",
+        "differences.at_once.rest.verb",
+    ],
     // How many entries, and which vault.
     &[
         "differences.at_once.about",

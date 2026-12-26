@@ -33,7 +33,7 @@ mod tests;
 pub use advice::{Advice, AdviceStep, AdviceTone};
 pub use bar::ThinBar;
 pub use day_field::{DayField, DayPicked, DayRow, DayShown, bind_keys};
-pub use first::First;
+pub use first::{First, StartAction};
 pub use list_end::{LIST_END, ListEnd};
 pub use page::{PageHead, SideNote};
 pub use row::{MarkedRow, RowMark};

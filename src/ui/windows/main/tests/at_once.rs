@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 use super::*;
+use crate::app::differences::Phase;
+use crate::app::differences::made_up::MadeUp;
 use crate::app::settings::{TextSize, ThemeChoice};
 use crate::i18n::{Language, shown_in};
 use crate::keepass::merge::Side;
@@ -16,7 +18,7 @@ use crate::ui::vm::main::tests::differences::{one_of_each, settings, two_passwor
 use crate::ui::vm::main::{Apart, ListItem};
 
 /// Longer than an answer has to stand there.
-const A_MOMENT: Duration = Duration::from_millis(400);
+pub(super) const A_MOMENT: Duration = Duration::from_millis(400);
 
 fn asks(cx: &mut TestAppContext, questions: Vec<Question>) -> App {
     let (vault, _) = one_of_each();
@@ -38,12 +40,12 @@ impl App {
         self.click(cx, at);
     }
 
-    fn asks_about_all(&self, cx: &mut TestAppContext) -> bool {
+    pub(super) fn asks_about_all(&self, cx: &mut TestAppContext) -> bool {
         self.view.read_with(cx, |view, _| view.asks_about_all())
     }
 
     /// What is selected, by the names VoiceOver reads for the rows.
-    fn marked(&self, cx: &mut TestAppContext) -> Vec<String> {
+    pub(super) fn marked(&self, cx: &mut TestAppContext) -> Vec<String> {
         let rows = heard::again(&mut self.see(cx)).into_iter();
         let rows = rows.filter(|node| node.role == gpui::Role::ListBoxOption);
         let marked = rows.filter(|node| node.selected == Some(true));
@@ -54,7 +56,7 @@ impl App {
     }
 
     /// Who has an answer, by the rows.
-    fn answered(&self, cx: &mut TestAppContext) -> Vec<String> {
+    pub(super) fn answered(&self, cx: &mut TestAppContext) -> Vec<String> {
         self.view.read_with(cx, |view, _| {
             let items = view.vm.list().expect("the list").items.clone();
             let rows = items.iter().filter_map(|item| match item {
@@ -67,7 +69,7 @@ impl App {
         })
     }
 
-    fn selected_name(&self, cx: &mut TestAppContext) -> Option<String> {
+    pub(super) fn selected_name(&self, cx: &mut TestAppContext) -> Option<String> {
         self.view.read_with(cx, |view, _| {
             let page = view.vm.difference()?;
             Some(page.name.to_string())
@@ -280,6 +282,52 @@ fn an_answer_is_not_for_what_came_since(cx: &mut TestAppContext) {
     assert!(!app.asks_about_all(cx));
     assert_eq!(app.selected_name(cx).as_deref(), Some("Buchladen"));
     assert!(app.list_has_the_keys(cx), "not on an answer that is gone");
+}
+
+/// A click on an answer can be for nothing, because something else is on the
+/// page by now or because the app takes no answer. The keyboard goes to the
+/// list then, as after one that came too early.
+#[gpui::test]
+fn an_answer_for_nothing_leaves_the_keyboard_in_the_list(cx: &mut TestAppContext) {
+    let app = asks(cx, one_of_each().1);
+    let clicks = |cx: &mut TestAppContext| {
+        app.keys(cx, "tab tab");
+        assert!(!app.list_has_the_keys(cx));
+        app.with(cx, |view, window, cx| {
+            let click = ClickEvent::Mouse(Default::default());
+            view.answer_all(Side::Local, &click, window, cx);
+        });
+        assert_eq!(app.answered(cx), Vec::<String>::new());
+        assert!(app.list_has_the_keys(cx));
+    };
+    // There is a question.
+    clicks(cx);
+    assert_eq!(app.selected_name(cx).as_deref(), Some("Buchladen"));
+
+    // The app takes no answer while others are on their way to the file.
+    app.has_to_decide(
+        cx,
+        MadeUp {
+            phase: Phase::Saving,
+            ..MadeUp::new(one_of_each().1)
+        },
+    );
+    app.with(cx, |view, window, cx| {
+        view.ask_about_all(window, cx);
+        view.say("from an earlier press", cx);
+    });
+    app.wait(cx, A_MOMENT);
+    clicks(cx);
+    assert!(app.asks_about_all(cx), "nothing is answered");
+    assert!(app.view.read_with(cx, |view, _| view.news.is_none()));
+
+    // Whoever came with Tab stays on the answer.
+    app.keys(cx, "tab tab");
+    let keyboard = |cx: &mut TestAppContext| app.with(cx, |_, window, cx| window.focused(cx));
+    let answer = keyboard(cx);
+    app.tap(cx, "space");
+    assert!(app.asks_about_all(cx) && app.answered(cx).is_empty());
+    assert!(keyboard(cx) == answer && !app.list_has_the_keys(cx));
 }
 
 /// A sync takes the last question away while the keyboard is on the page. It

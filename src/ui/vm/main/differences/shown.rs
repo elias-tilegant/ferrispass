@@ -57,12 +57,23 @@ pub(in super::super) struct ShownSide {
     pub(in super::super) until: Instant,
 }
 
+/// What the page is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecidesAbout {
+    /// One question, by [`MainWindowVm::difference_number`].
+    One(u64),
+    AllAtOnce,
+    /// All of them, before the first question.
+    Overview,
+    /// All of them are decided.
+    Nothing,
+}
+
 /// The question on the page, for a press that was on its way: it means what was
 /// on the screen, and nothing once an answer or a side is another one.
 #[derive(Clone, PartialEq, Eq)]
 pub struct TheQuestion {
-    /// `None` while all are asked about at once, and once all are decided.
-    key: Option<EntryKey>,
+    about: DecidesAbout,
     mark: Mark,
 }
 
@@ -170,18 +181,24 @@ impl MainWindowVm {
     }
 
     pub fn the_question(&self) -> Option<TheQuestion> {
-        if let Some(mark) = self.mark_of_all() {
-            return Some(TheQuestion { key: None, mark });
-        }
-        if self.all_decided().is_some() {
-            let mark = self.care.differences.as_ref()?.mark;
-            return Some(TheQuestion { key: None, mark });
-        }
-        let asked = self.care.asked.as_ref()?;
-        Some(TheQuestion {
-            key: Some(asked.key.clone()),
-            mark: asked.mark,
-        })
+        let (about, mark) = if let Some(mark) = self.mark_of_all() {
+            (DecidesAbout::AllAtOnce, mark)
+        } else if let Some(asked) = &self.care.asked {
+            (DecidesAbout::One(asked.number), asked.mark)
+        } else {
+            let about = if self.all_decided().is_some() {
+                DecidesAbout::Nothing
+            } else {
+                self.overview()?;
+                DecidesAbout::Overview
+            };
+            (about, self.care.differences.as_ref()?.mark)
+        };
+        Some(TheQuestion { about, mark })
+    }
+
+    pub fn decides_about(&self) -> Option<DecidesAbout> {
+        Some(self.the_question()?.about)
     }
 
     /// Builds the page about the question that is selected. Returns whether it
@@ -217,6 +234,7 @@ impl MainWindowVm {
         let around = Around {
             next: self.next_question(&thing),
             outcome: Outcome::of(mark),
+            stays_here: mark.stays_here,
             ..what_is_around(all, state, around, &thing)
         };
         let page = Rc::new(page(question, &around));
@@ -393,6 +411,7 @@ fn what_is_around(
         open: all.open(),
         all: all.questions().len(),
         shared: shared_as(state),
+        stays_here: false,
         next: None,
         outcome: None,
     }
