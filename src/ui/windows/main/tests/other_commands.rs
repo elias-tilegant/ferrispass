@@ -129,6 +129,28 @@ fn a_menu_with_another_number_stays(cx: &mut TestAppContext) {
     assert!(app.menu_is_open(cx) && app.menu_is_painted(cx));
 }
 
+/// Words of the sync that have no room at the foot of the sidebar are not cut
+/// off there. It says the same in fewer words.
+#[gpui::test]
+fn the_foot_says_less_without_room(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.lock_screen_is_gone(cx);
+    let up_to_date = SyncStatus::Synced {
+        at: chrono::Local::now(),
+        auto_merged: 0,
+    };
+    for (sync, says_less) in [(up_to_date, false), (SyncStatus::Waiting, true)] {
+        app.state.update(cx, |state, cx| {
+            state.set_status_for_test(SaveStatus::Idle, sync);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let foot = app.at(cx, "fp-sync-line").expect("the foot");
+        let less = (app.at(cx, "fp-wording-last")).is_some_and(|it| foot.contains(&it.center()));
+        assert_eq!(less, says_less);
+    }
+}
+
 // The accounts over the foot of the sidebar.
 
 /// "Home" is shown. It and "Work" have an account of their own.
