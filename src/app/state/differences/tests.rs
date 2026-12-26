@@ -182,6 +182,22 @@ fn what_is_held_goes_with_its_vault(cx: &mut TestAppContext) {
     });
 }
 
+/// Everything about the cloud is answered, and a question about the file has
+/// come before the save. A save that began before the answers does not close
+/// them, and the next one does.
+#[gpui::test]
+fn a_save_from_before_the_answers_does_not_have_them(cx: &mut TestAppContext) {
+    let state = cx.new(|_| AppState::default());
+    state.update(cx, |state, cx| {
+        let vault = asked_about(state, questions(1), cx).0;
+        let decisions = &mut state.decisions;
+        decisions.cloud_is_answered.insert(vault, 5);
+        assert!(!decisions.has_the_cloud(vault, 4));
+        assert!(decisions.has_the_cloud(vault, 6));
+        assert!(!decisions.has_the_cloud(vault, 6), "it is closed once");
+    });
+}
+
 /// The page calls the place what people call it, and it does not have to read
 /// how the vault syncs for that.
 #[gpui::test]

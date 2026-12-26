@@ -243,9 +243,9 @@ pub(super) struct Decisions {
     /// may settle it and be given up again, or somebody is asked about the
     /// other of the two first. The next comparison goes on from there.
     still_known: HashMap<(VaultSessionId, bool), Asked>,
-    /// The vaults that have all answers about the cloud, where a question about
-    /// the file has come before the save. The next one that works has them.
-    cloud_is_answered: HashSet<VaultSessionId>,
+    /// The state of a vault that has all answers about the cloud, if a question
+    /// about the file has come before that state was saved.
+    cloud_is_answered: HashMap<VaultSessionId, u64>,
     settled: HashMap<VaultSessionId, Vec<Thing>>,
     /// The wishes whose time has come.
     ready: HashMap<VaultSessionId, (Thing, Then)>,
@@ -322,6 +322,17 @@ impl Decisions {
         self.settled.entry(vault).or_default().extend(things);
         self.ready.extend(held.wish.map(|wish| (vault, wish)));
         Some(held.theirs)
+    }
+
+    /// The same for answers about the cloud that a question about the file has
+    /// taken the place of. A save that began before them does not have them.
+    fn has_the_cloud(&mut self, vault: VaultSessionId, state: u64) -> bool {
+        let answered = self.cloud_is_answered.get(&vault);
+        let is_in_it = answered.is_some_and(|answered| *answered <= state);
+        if is_in_it {
+            self.cloud_is_answered.remove(&vault);
+        }
+        is_in_it
     }
 }
 
@@ -894,8 +905,8 @@ impl AppState {
                     self.decisions.still_known.insert(place, other.asked);
                 }
                 Way::InTheVault(_) if is_cloud => {}
-                Way::InTheVault(_) => {
-                    self.decisions.cloud_is_answered.insert(vault);
+                Way::InTheVault(state) => {
+                    self.decisions.cloud_is_answered.insert(vault, state);
                 }
             }
         }
@@ -999,7 +1010,7 @@ impl AppState {
         let theirs = state.and_then(|state| self.decisions.is_in_the_file(vault, state));
         // Only answers close what the settings name. After a start those can be
         // questions that nobody has looked at yet.
-        let was_answered = self.decisions.cloud_is_answered.remove(&vault);
+        let was_answered = state.is_some_and(|state| self.decisions.has_the_cloud(vault, state));
         let session = match theirs.as_deref() {
             Some(Theirs::Cloud { session, .. }) => Some(*session),
             _ if was_answered => self.sync_session_for(&target),
