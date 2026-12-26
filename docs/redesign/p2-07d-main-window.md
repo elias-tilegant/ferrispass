@@ -100,7 +100,7 @@ A right click on an entry selects it, so the page shows what the menu is about. 
 
 ### Taking an entry to a folder
 
-An entry can be dragged to a folder, to the open vault, which means no folder, and to the trash. Production systems as well, since nothing is signed in to. A place takes the color of a target only if the entry can go there, so its own folder stays as it is. A folded folder unfolds after a moment under the pointer and folds again, and the sidebar scrolls near its edges. ⌘Z takes the move back. The list marks one entry, so one is dragged. When the entry on the page leaves the list by that, the page goes on with the next one, as after the trash. An entry that a sync moves stays on the page: somebody is reading it.
+An entry can be dragged to a folder, to the open vault, which means no folder, and to the trash. Production systems as well, since nothing is signed in to. A place takes the color of a target only if the entry can go there, so its own folder stays as it is. A folded folder unfolds after a moment under the pointer and folds again, and the sidebar scrolls near its edges. The head of the list says where the entry is now, "Now in Work: Mailbox" or "Now in no folder: Wiki", and ⌘Z takes the move back. The list marks one entry, so one is dragged. When the entry on the page leaves the list by that, the page goes on with the next one, as after the trash. An entry that a sync moves stays on the page: somebody is reading it.
 
 GPUI begins to drag after two points. A press that slips by up to six is still a click.
 

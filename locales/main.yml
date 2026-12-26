@@ -653,6 +653,10 @@ main:
     moved:
       en: "Now in %{folder}: %{entry}"
       de: "Jetzt in %{folder}: %{entry}"
+    # It went to the vault itself, out of every folder.
+    loose:
+      en: "Now in no folder: %{entry}"
+      de: "Jetzt in keinem Ordner: %{entry}"
     verb:
       en: Undo
       de: Widerrufen

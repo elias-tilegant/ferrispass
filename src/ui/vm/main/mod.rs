@@ -971,16 +971,12 @@ impl MainWindowVm {
             }
             Step::Moved { key, to, .. } => {
                 let folder = index.folder(to)?;
-                let name = if folder.depth == 0 {
-                    tr!("main.group.loose")
+                let entry = index.get(key)?.title();
+                if folder.depth == 0 {
+                    tr!("main.undo.loose", entry = entry)
                 } else {
-                    folder.name()
-                };
-                tr!(
-                    "main.undo.moved",
-                    folder = name,
-                    entry = index.get(key)?.title()
-                )
+                    tr!("main.undo.moved", folder = folder.name(), entry = entry)
+                }
             }
         })
     }
