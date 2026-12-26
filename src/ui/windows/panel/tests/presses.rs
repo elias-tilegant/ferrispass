@@ -12,8 +12,8 @@ use gpui::{
 use super::apps::{OTP, SENTINEL, bounds, click, click_at_once, drawn, sales};
 use super::question::two_systems;
 use super::*;
-use crate::app::Overlay;
 use crate::ui::vm::panel::Value;
+use crate::ui::windows::main::tests::unsaved;
 
 /// A system that signs in without a question.
 fn system() -> Fixture {
@@ -716,40 +716,24 @@ fn the_keyboard_comes_back_after_a_drag_off_a_card(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_rows_for_the_app_hand_over_to_the_main_window(cx: &mut TestAppContext) {
     let app = open_app(cx, &[sales().field("otp", OTP)]);
-    let password = |cx: &mut TestAppContext| {
-        cx.update(|cx| {
-            crate::app::with_shared_shell(cx, |shell, cx| {
-                shell
-                    .new_entry_password_input()
-                    .read(cx)
-                    .value()
-                    .to_string()
-            })
-        })
-        .expect("the main window")
-    };
-    let overlay =
-        |cx: &mut TestAppContext| app.state.read_with(cx, |state, _| state.overlay().clone());
-
     let panel = app.open_panel(cx);
     super::apps::run_command(cx, panel, CommandId::APP_OPEN);
     assert!(!panel_is_open(cx), "Open FerrisPass");
-    assert_eq!(overlay(cx), Overlay::None);
+    assert!(!app.is_editing(cx));
 
     // Where nothing is selected.
     let panel = app.open_panel(cx);
     type_into(cx, panel, "zzz");
     super::apps::run_command(cx, panel, CommandId::APP_NEW_ENTRY);
     assert!(!panel_is_open(cx), "New entry");
-    assert_eq!(overlay(cx), Overlay::AddEntry);
-    assert_eq!(password(cx), "", "an empty form");
+    assert_eq!(unsaved::password(cx).as_deref(), Some(""), "an empty form");
 
     // By its row, and by the keys that stand on it.
     let mut made = Vec::new();
     for by_key in [false, true] {
         let app = &app;
-        app.state.update(cx, |state, cx| state.close_overlay(cx));
-        cx.run_until_parked();
+        unsaved::leave(cx, app.main);
+        assert!(!app.is_editing(cx));
         let panel = app.open_panel(cx);
         if by_key {
             keys(cx, panel, "alt-cmd-g");
@@ -757,8 +741,7 @@ fn the_rows_for_the_app_hand_over_to_the_main_window(cx: &mut TestAppContext) {
             super::apps::run_command(cx, panel, CommandId::APP_GENERATE_PASSWORD);
         }
         assert!(!panel_is_open(cx), "Roll a new password");
-        assert_eq!(overlay(cx), Overlay::AddEntry);
-        made.push(password(cx));
+        made.push(unsaved::password(cx).expect("a form"));
     }
     assert!(made.iter().all(|password| password.len() >= 8));
     assert_ne!(made[0], made[1], "a new one each time");
@@ -767,5 +750,7 @@ fn the_rows_for_the_app_hand_over_to_the_main_window(cx: &mut TestAppContext) {
     // What is in the form by now is a draft, and it stays.
     let panel = app.open_panel(cx);
     keys(cx, panel, "alt-cmd-g");
-    assert_eq!(password(cx), made[1], "the draft was replaced");
+    assert!(unsaved::is_asked_about(cx));
+    unsaved::keep(cx, app.main);
+    assert_eq!(unsaved::password(cx).as_ref(), Some(&made[1]));
 }

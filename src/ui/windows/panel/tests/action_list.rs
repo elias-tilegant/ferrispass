@@ -279,10 +279,7 @@ fn without_a_result_the_list_starts_on_a_new_entry(
         keys(cx, panel, "enter");
         assert!(app.vault_is_open(cx), "Return locked");
         assert!(!panel_is_open(cx));
-        assert_eq!(
-            app.state.read_with(cx, |state, _| state.overlay().clone()),
-            crate::app::Overlay::AddEntry
-        );
+        assert!(app.is_editing(cx));
     }
 }
 

@@ -39,7 +39,6 @@ use gpui::{
 use gpui_component::Root;
 
 use crate::app::actions;
-use crate::app::services::menubar;
 use crate::autotype::CancellationToken;
 use crate::platform::floating;
 use crate::tr;
@@ -331,10 +330,7 @@ fn carry_out(run: Run, press: Press, cx: &mut App) {
         // One that is open already stays open.
         Press::Help(Help::QuickAccess) => panel::open(cx),
         Press::Help(Help::Settings) => {
-            let place = Place::App(Page::Quick);
-            if !settings::open_beside_the_new_window(Some(place), cx) {
-                menubar::open_settings(cx);
-            }
+            settings::open(Some(Place::App(Page::Quick)), cx);
         }
     }
 }

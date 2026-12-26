@@ -2,7 +2,7 @@
 
 FerrisPass can say which entries of the open vaults need care: expired, expires within 14 days, one password for several logins, easy to guess. For a vault other people read as well it can say which passwords somebody still knows who has left.
 
-Both are pages of the [new main window](p2-07d-main-window.md), which is still behind its switch: a list in the middle, and on the right what to begin with, or the entry with what to do about it.
+Both are pages of the [main window](p2-07d-main-window.md): a list in the middle, and on the right what to begin with, or the entry with what to do about it.
 
 | Where | What |
 |---|---|
@@ -155,7 +155,7 @@ Every rule was taken out once, and each time a test failed. Among them:
 
 ## How to check this on a Mac
 
-These need a debug build with `FERRISPASS_NEW_WINDOW=1` and copies of vaults.
+These need copies of vaults.
 
 1. Hide a notice in a vault of your own, save, and open the file in KeePassXC: the entry is excluded from its reports. Exclude another one there: FerrisPass counts it as hidden.
 2. With 2,000 entries, open the page and scroll the list while it still says "Still checking…". Nothing stalls. Lock during it: the lock is as quick as always.

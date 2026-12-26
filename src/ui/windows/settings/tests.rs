@@ -31,6 +31,7 @@ use crate::ui::ds::tokens::TEXT_SIZE_LARGE;
 use crate::ui::vm::settings::new_password::{self, Field};
 use crate::ui::vm::settings::quick::OrderChoice;
 use crate::ui::windows::connect;
+use crate::ui::windows::main::tests::unsaved;
 
 const PASSWORD: &str = "SENTINEL-MASTER";
 
@@ -60,7 +61,6 @@ fn bench(cx: &mut TestAppContext) -> Bench {
         gpui_component::init(cx);
         keep_in_memory(cx);
         actions::init(cx);
-        actions::bind_settings_keys(cx);
         ClipboardService::install_for_test(cx, Box::new(pasteboard));
         secure_input::install(cx, FakeApi::new())
     });
@@ -327,6 +327,7 @@ fn it_locks_like_the_main_window(cx: &mut TestAppContext) {
 #[gpui::test]
 fn it_is_as_large_as_its_text(cx: &mut TestAppContext) {
     let app = bench(cx);
+    on_display::fake::take_looked_at();
     app.open(cx, None);
     let bounds = |cx: &mut TestAppContext| see(cx).update(|window, _| window.bounds().size);
     assert_eq!(bounds(cx), size(px(800.), px(660.)));
@@ -914,6 +915,8 @@ fn the_buttons_of_a_vault_do_something(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_first_copy_is_of_the_vault_it_was_chosen_for(cx: &mut TestAppContext) {
     use vault_vm::Act;
+    // The dialog of the old window asks where the copy goes.
+    crate::ui::app_shell::OLD_SHAPE.set(true);
     let app = bench(cx);
     app.unlock(cx, "Home");
     app.unlock(cx, "Work");
@@ -991,10 +994,7 @@ fn a_warning_of_the_main_window_comes_to_the_front(cx: &mut TestAppContext) {
     };
     let ways: [&dyn Fn(&mut TestAppContext); 2] = [&close, &quit];
     for go in ways {
-        cx.dispatch_action(app.main, actions::NewEntry);
-        cx.run_until_parked();
-        cx.simulate_input(app.main, "Bank");
-        cx.run_until_parked();
+        unsaved::begin(cx, app.main);
         app.open(cx, None);
         assert!(!app.main_is_in_front(cx));
         activation::fake::came_forward();
@@ -1002,35 +1002,29 @@ fn a_warning_of_the_main_window_comes_to_the_front(cx: &mut TestAppContext) {
         assert!(app.main_is_in_front(cx));
         assert!(activation::fake::came_forward(), "also of another app");
         assert!(app.is_unlocked(cx, "Work"));
-        // Escape twice gives the entry up.
-        for _ in 0..2 {
-            cx.simulate_keystrokes(app.main, "escape");
-            cx.run_until_parked();
-        }
+        unsaved::keep(cx, app.main);
+        unsaved::leave(cx, app.main);
     }
 }
 
-/// Rule 6: an entry that is not saved holds it up once, as it does with every
-/// other way out of the vault on screen.
+/// Rule 6: an entry that is not saved holds it up, as it does with every other
+/// way out of the vault on screen.
 #[gpui::test]
 fn an_unsaved_entry_holds_it_up(cx: &mut TestAppContext) {
     let app = bench(cx);
     app.unlock(cx, "Work");
     app.state
         .update(cx, |state, _| state.remember_for_test(path("Old")));
-    cx.dispatch_action(app.main, actions::NewEntry);
-    cx.run_until_parked();
-    cx.simulate_input(app.main, "Bank");
-    cx.run_until_parked();
+    unsaved::begin(cx, app.main);
     let asks = |cx: &mut TestAppContext| {
         app.state.read_with(cx, |state, _| {
             matches!(state.vault_status(), VaultStatus::AwaitingPassword { .. })
         })
     };
-    for goes_through in [false, true] {
-        app.open(cx, vault("Old"));
-        press_on(cx, &Stop::Act(vault_vm::Act::Unlock));
-        assert!(app.main_is_in_front(cx));
-        assert_eq!(asks(cx), goes_through);
-    }
+    app.open(cx, vault("Old"));
+    press_on(cx, &Stop::Act(vault_vm::Act::Unlock));
+    assert!(app.main_is_in_front(cx));
+    assert!(!asks(cx));
+    unsaved::give_up(cx, app.main);
+    assert!(asks(cx));
 }

@@ -22,7 +22,6 @@ use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::i18n::shown_in;
 use crate::keepass::VaultDocument;
 use crate::platform::secure_input::fake::{self as secure_input, FakeApi};
-use crate::ui::AppShell;
 use crate::ui::ds::components::main_window::heard::{self, Heard};
 use crate::ui::windows::settings;
 
@@ -32,7 +31,7 @@ struct Bench {
     _keys: secure_input::Fake,
 }
 
-/// The app with a main window in the new shape and an unlocked vault. Nothing of
+/// The app with a main window and an unlocked vault. Nothing of
 /// it reaches the clipboard, the settings or macOS.
 fn bench(cx: &mut TestAppContext) -> Bench {
     crate::platform::activation::fake::reset();
@@ -42,7 +41,6 @@ fn bench(cx: &mut TestAppContext) -> Bench {
         gpui_component::init(cx);
         keep_in_memory(cx);
         actions::init(cx);
-        actions::bind_main_window_keys(cx);
         let pasteboard = FakePasteboard::new(AccessBehavior::Default);
         ClipboardService::install_for_test(cx, Box::new(pasteboard));
         secure_input::install(cx, FakeApi::new())
@@ -52,20 +50,15 @@ fn bench(cx: &mut TestAppContext) -> Bench {
     cx.run_until_parked();
     let main = cx.update(|cx| actions::main_window(cx));
     let main = main.expect("the main window");
-    let shaped = main.update(cx, |_, window, cx| {
-        window.activate_window();
-        let shape = |shell: &mut AppShell, cx: &mut Context<AppShell>| {
-            shell.use_new_main_view(window, cx);
-        };
-        crate::app::with_shared_shell(cx, shape)
-    });
-    shaped.expect("the main window").expect("its shell");
+    let front = main.update(cx, |_, window, _| window.activate_window());
+    front.expect("the main window");
     let app = Bench {
         state,
         main,
         _keys: keys,
     };
     app.unlock(cx);
+    on_display::fake::take_looked_at();
     app
 }
 

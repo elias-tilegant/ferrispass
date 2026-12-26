@@ -201,3 +201,69 @@ down	VaultSwitcher	ferrispass::SwitcherDown
 up	VaultSwitcher > Input	ferrispass::SwitcherUp
 down	VaultSwitcher > Input	ferrispass::SwitcherDown
 enter	VaultSwitcher	ferrispass::SwitcherChoose
+up	MainWindow	ferrispass::MainMoveUp
+down	MainWindow	ferrispass::MainMoveDown
+home	MainWindow	ferrispass::MainFirst
+end	MainWindow	ferrispass::MainLast
+home	MainWindow > Input	ferrispass::MainFirst
+end	MainWindow > Input	ferrispass::MainLast
+up	MainWindow > Input	ferrispass::MainMoveUp
+down	MainWindow > Input	ferrispass::MainMoveDown
+enter	MainWindow	ferrispass::MainPrimary
+escape	MainWindow	ferrispass::MainEscape
+cmd-y	MainWindow	ferrispass::MainShowPassword
+cmd-z	MainWindow	ferrispass::MainUndo
+cmd-backspace	MainQuestion	ferrispass::MainDiscard
+cmd-d	MainWindow	ferrispass::MainToggleStar
+cmd-d	FerrisPass	zed::Unbind
+cmd-shift-n	MainWindow	ferrispass::MainNewFolder
+ctrl-enter	MainWindow	ferrispass::MainRowMenu
+cmd-r	MainWindow	ferrispass::SyncNow
+ctrl-cmd-s	MainWindow	ferrispass::MainToggleSidebar
+cmd-c	MainWindow > Input	ferrispass::MainCopyInField
+enter	DayField	day_calendar::KeyOnField
+space	DayField	day_calendar::KeyOnField
+escape	DayField	day_calendar::KeyOnField
+left	DaysOfCalendar	day_calendar::DayBefore
+right	DaysOfCalendar	day_calendar::DayAfter
+up	DaysOfCalendar	day_calendar::SameDayBefore
+down	DaysOfCalendar	day_calendar::SameDayAfter
+home	DaysOfCalendar	day_calendar::WeekStart
+end	DaysOfCalendar	day_calendar::WeekEnd
+enter	DaysOfCalendar	day_calendar::PickDay
+space	DaysOfCalendar	day_calendar::PickDay
+pageup	DayCalendar	day_calendar::MonthBefore
+pagedown	DayCalendar	day_calendar::MonthAfter
+escape	DayCalendar	day_calendar::CloseCalendar
+tab	DayCalendar	day_calendar::NextPart
+shift-tab	DayCalendar	day_calendar::PartBefore
+up	News	news::Up
+down	News	news::Down
+right	News	news::Unfold
+left	News	news::Fold
+pageup	News	news::PageUp
+pagedown	News	news::PageDown
+home	News	news::Home
+end	News	news::End
+up	About	about::Up
+down	About	about::Down
+pageup	About	about::PageUp
+pagedown	About	about::PageDown
+home	About	about::Home
+end	About	about::End
+cmd-c	About	input::Copy
+cmd-l	About	ferrispass::LockVault
+cmd-,	About	ferrispass::OpenSettings
+cmd-,	Settings	ferrispass::OpenSettings
+cmd-l	Settings	ferrispass::LockVault
+cmd-,	FirstStart	ferrispass::OpenSettings
+cmd-l	FirstStart	ferrispass::LockVault
+cmd-1	Settings	ferrispass::SettingsSelect
+cmd-2	Settings	ferrispass::SettingsSelect
+cmd-3	Settings	ferrispass::SettingsSelect
+cmd-4	Settings	ferrispass::SettingsSelect
+cmd-5	Settings	ferrispass::SettingsSelect
+cmd-6	Settings	ferrispass::SettingsSelect
+cmd-7	Settings	ferrispass::SettingsSelect
+cmd-8	Settings	ferrispass::SettingsSelect
+cmd-9	Settings	ferrispass::SettingsSelect

@@ -10,7 +10,6 @@ use std::time::Duration;
 use gpui::{IntoElement as _, ParentElement as _, Styled as _, TestAppContext, VisualTestContext};
 
 use super::*;
-use crate::app::Overlay;
 use crate::app::settings::{TextSize, ThemeChoice};
 use crate::platform::activation::fake as shown;
 use crate::ui::ds::components::fitted_text::tests::drawn_texts;
@@ -1430,11 +1429,7 @@ fn no_match_names_the_vault_and_offers_unlock_only_with_a_parked_vault(cx: &mut 
 
     keys(cx, panel, "cmd-n");
     assert!(!panel_is_open(cx), "Cmd+N closes the panel");
-    assert_eq!(
-        app.state.read_with(cx, |state, _| state.overlay().clone()),
-        Overlay::AddEntry,
-        "the main window starts a new entry"
-    );
+    assert!(app.is_editing(cx), "the main window starts a new entry");
 }
 
 /// A website that does not open says so in the bar: an alert, in the words
@@ -1836,10 +1831,7 @@ fn the_keys_in_the_action_list_work_in_the_panel(cx: &mut TestAppContext) {
     activate(cx, panel);
     keys(cx, panel, "cmd-,");
     assert!(!panel_is_open(cx), "Cmd+, hands over");
-    assert_eq!(
-        app.state.read_with(cx, |state, _| state.overlay().clone()),
-        Overlay::Settings
-    );
+    assert!(crate::ui::windows::settings::tests::is_open(cx));
 
     let panel = app.open_panel(cx);
     activate(cx, panel);
@@ -1909,8 +1901,5 @@ fn the_locked_panel_answers_only_the_keys_it_has(cx: &mut TestAppContext) {
     }
     keys(cx, panel, "cmd-,");
     assert!(!panel_is_open(cx), "Cmd+, hands over");
-    assert_eq!(
-        app.state.read_with(cx, |state, _| state.overlay().clone()),
-        Overlay::Settings
-    );
+    assert!(crate::ui::windows::settings::tests::is_open(cx));
 }

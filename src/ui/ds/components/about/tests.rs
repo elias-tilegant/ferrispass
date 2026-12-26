@@ -5,8 +5,10 @@ use gpui::{
     SharedString, Styled as _, TestAppContext, UniformListScrollHandle, VisualTestContext, div, px,
 };
 
+#[cfg(debug_assertions)]
+use super::super::copper;
 use super::super::main_window::nodes::heard;
-use super::super::{copper, probe};
+use super::super::probe;
 use super::*;
 use crate::app::settings::TextSize;
 use crate::ui::ds::text_size_points;
@@ -226,6 +228,7 @@ fn a_library_is_one_of_many(cx: &mut TestAppContext) {
 }
 
 /// There is nothing the window wants from anybody.
+#[cfg(debug_assertions)]
 #[gpui::test]
 fn nothing_is_copper(cx: &mut TestAppContext) {
     for page in [first_page as Page, report] {

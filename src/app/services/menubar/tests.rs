@@ -4,7 +4,9 @@ use crate::app::services::clipboard::ClipboardService;
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::platform::status_item::fake::{self, Step};
 use crate::tr;
+use crate::ui::windows::main::tests::unsaved;
 use crate::ui::windows::panel::tests::{Harness, entry, open_app};
+use crate::ui::windows::settings::tests::is_open as settings_are_open;
 use gpui::{AnyWindowHandle, AppContext, TestAppContext};
 use std::time::{Duration, SystemTime};
 
@@ -195,13 +197,8 @@ fn each_menu_row_runs_its_command(cx: &mut TestAppContext) {
     assert!(!opened(cx));
     assert_eq!(SHOWS.get(), 1);
     choose(cx, CommandId::APP_SETTINGS);
-    assert_eq!(SHOWS.get(), 2);
-    assert!(app.state.read_with(cx, |state, _| matches!(
-        state.overlay(),
-        crate::app::Overlay::Settings
-    )));
-    app.state.update(cx, |state, cx| state.close_overlay(cx));
-    cx.run_until_parked();
+    assert!(settings_are_open(cx));
+    assert_eq!(SHOWS.get(), 1, "they have a window of their own");
     app.open_panel(cx);
     choose(cx, CommandId::APP_LOCK_ALL);
     assert!(!opened(cx));
@@ -226,10 +223,7 @@ fn a_choice_runs_the_row_that_was_shown(cx: &mut TestAppContext) {
     fake::choose(3);
     cx.run_until_parked();
     assert!(actions::stored_geometry::take().is_empty());
-    assert!(app.state.read_with(cx, |state, _| matches!(
-        state.overlay(),
-        crate::app::Overlay::Settings
-    )));
+    assert!(settings_are_open(cx));
 }
 
 #[gpui::test]
@@ -351,16 +345,12 @@ fn the_menu_bar_item_writes_no_log_line() {
     }
 }
 
+/// The window gives it back to the list with the next frame, so the command
+/// comes at once.
 fn remove_focus(cx: &mut TestAppContext, app: &Harness) {
     app.main
         .update(cx, |_, window, cx| window.blur(cx))
         .unwrap();
-    cx.run_until_parked();
-    assert!(
-        app.main
-            .update(cx, |_, window, cx| window.focused(cx).is_none())
-            .unwrap()
-    );
 }
 
 #[gpui::test]
@@ -378,18 +368,12 @@ fn menu_settings_reaches_a_window_without_focus(cx: &mut TestAppContext) {
     let app = setup(cx);
     remove_focus(cx, &app);
     choose(cx, CommandId::APP_SETTINGS);
-    assert!(app.state.read_with(cx, |state, _| matches!(
-        state.overlay(),
-        crate::app::Overlay::Settings
-    )));
+    assert!(settings_are_open(cx));
 }
 
 fn dirty_editor(cx: &mut TestAppContext) -> Harness {
     let app = setup(cx);
-    cx.dispatch_action(app.main, actions::NewEntry);
-    cx.run_until_parked();
-    cx.simulate_input(app.main, "Bank");
-    cx.run_until_parked();
+    unsaved::begin(cx, app.main);
     SHOWS.set(0);
     let panel = app.open_panel(cx);
     activate(cx, panel);
@@ -404,7 +388,7 @@ fn menu_lock_shows_the_editor_if_a_draft_blocks_it(cx: &mut TestAppContext) {
     assert!(!opened(cx));
     assert!(!app.state.read_with(cx, |state, _| is_locked(state)));
     assert_eq!(SHOWS.get(), 1);
-    choose(cx, CommandId::APP_LOCK_ALL);
+    unsaved::give_up(cx, app.main);
     assert!(app.state.read_with(cx, |state, _| is_locked(state)));
 }
 
@@ -421,15 +405,13 @@ fn menu_quit_shows_the_editor_if_a_draft_blocks_it(cx: &mut TestAppContext) {
 #[gpui::test]
 fn menu_handoff_closes_the_panel_and_shows_the_main_window(cx: &mut TestAppContext) {
     let app = setup(cx);
-    for command in [CommandId::APP_OPEN, CommandId::APP_SETTINGS] {
-        let panel = app.open_panel(cx);
-        activate(cx, panel);
-        SHOWS.set(0);
-        choose(cx, command);
-        assert!(!opened(cx));
-        assert_eq!(SHOWS.get(), 1);
-        assert!(is_active(cx, app.main));
-    }
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    SHOWS.set(0);
+    choose(cx, CommandId::APP_OPEN);
+    assert!(!opened(cx));
+    assert_eq!(SHOWS.get(), 1);
+    assert!(is_active(cx, app.main));
 }
 
 #[gpui::test]
@@ -494,7 +476,7 @@ fn menu_quick_access_keeps_a_focused_panel(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn menu_choice_after_panel_focus_loss_still_reaches_main(cx: &mut TestAppContext) {
+fn a_menu_choice_after_the_panel_lost_the_focus_still_counts(cx: &mut TestAppContext) {
     let app = setup(cx);
     let panel = app.open_panel(cx);
     activate(cx, panel);
@@ -506,11 +488,7 @@ fn menu_choice_after_panel_focus_loss_still_reaches_main(cx: &mut TestAppContext
     assert!(fake::shown_menu().is_some());
     fake::choose(3);
     cx.run_until_parked();
-    assert!(is_active(cx, app.main));
-    assert!(app.state.read_with(cx, |state, _| matches!(
-        state.overlay(),
-        crate::app::Overlay::Settings
-    )));
+    assert!(settings_are_open(cx));
 }
 
 fn panel_loses_focus_to_the_menu(app: &Harness, cx: &mut TestAppContext) {
@@ -580,11 +558,8 @@ fn menu_locks_before_opening_quick_access_when_the_tick_is_delayed(cx: &mut Test
 
 #[gpui::test]
 fn menu_locks_before_settings_when_the_tick_is_delayed(cx: &mut TestAppContext) {
-    let app = overdue_choice(cx, CommandId::APP_SETTINGS);
-    assert!(app.state.read_with(cx, |state, _| matches!(
-        state.overlay(),
-        crate::app::Overlay::Settings
-    )));
+    overdue_choice(cx, CommandId::APP_SETTINGS);
+    assert!(settings_are_open(cx));
 }
 
 /// The lock took the unsaved entry with it, so nothing is left that could
@@ -601,10 +576,7 @@ fn menu_quits_after_an_overdue_lock_took_the_draft(cx: &mut TestAppContext) {
 fn menu_opens_settings_after_an_overdue_lock_took_the_draft(cx: &mut TestAppContext) {
     let app = dirty_editor(cx);
     choose_when_overdue(&app, CommandId::APP_SETTINGS, cx);
-    assert!(app.state.read_with(cx, |state, _| matches!(
-        state.overlay(),
-        crate::app::Overlay::Settings
-    )));
+    assert!(settings_are_open(cx));
 }
 
 #[gpui::test]

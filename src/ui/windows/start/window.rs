@@ -28,7 +28,6 @@ use crate::platform::on_display;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::start::WINDOW;
 use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
-use crate::ui::windows::main;
 
 const TITLE: &str = "FerrisPass";
 
@@ -50,19 +49,20 @@ pub(crate) fn is_wanted(state: &Entity<AppState>, cx: &App) -> bool {
 
 #[cfg(not(test))]
 fn comes_with_the_app(_: &App) -> bool {
-    main::new_main_window()
+    true
 }
 
-/// A test puts this there by hand, like the new main window.
+/// Most tests open the main window first and a vault after that. This window
+/// would take its place. A test that is about it puts this there.
 #[cfg(test)]
-pub(super) struct ComesWithTheApp;
+pub(crate) struct ComesWithTheApp;
 
 #[cfg(test)]
 impl Global for ComesWithTheApp {}
 
 #[cfg(test)]
 fn comes_with_the_app(cx: &App) -> bool {
-    main::new_main_window() || cx.has_global::<ComesWithTheApp>()
+    cx.has_global::<ComesWithTheApp>()
 }
 
 pub(crate) fn handle(cx: &App) -> Option<AnyWindowHandle> {

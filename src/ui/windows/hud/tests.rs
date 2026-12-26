@@ -7,7 +7,6 @@ use std::time::SystemTime;
 use gpui::{Entity, Modifiers, MouseButton, MouseUpEvent, TestAppContext, VisualTestContext};
 
 use super::*;
-use crate::app::Overlay;
 use crate::app::services::activity;
 use crate::app::services::lock::{self, LockReason};
 use crate::app::settings::{TextSize, ThemeChoice};
@@ -342,17 +341,16 @@ fn open_quick_access_opens_it_or_leaves_it_open(cx: &mut TestAppContext) {
 /// The way to the permission leads to the settings, which open in front.
 #[gpui::test]
 fn the_settings_come_to_the_front(cx: &mut TestAppContext) {
-    let app = open_app(cx, &[entry("Zq entry")]);
+    open_app(cx, &[entry("Zq entry")]);
     activation::fake::came_forward();
     told(cx, Said::Not(Why::NotAllowed));
     cx.executor().advance_clock(REST);
     click(cx, "help", Duration::ZERO);
     assert_eq!(said(cx), None);
     assert!(!cx.update(|cx| panel::is_open(cx)));
-    assert_eq!(cx.update(|cx| cx.active_window()), Some(app.main));
-    app.state.read_with(cx, |state, _| {
-        assert_eq!(*state.overlay(), Overlay::Settings);
-    });
+    assert!(settings::tests::is_open(cx));
+    let settings = settings::tests::handle(cx);
+    assert_eq!(cx.update(|cx| cx.active_window()), Some(settings));
 }
 
 fn put_in_front(cx: &mut TestAppContext, window: Option<AnyWindowHandle>) {

@@ -90,9 +90,8 @@ impl AppShell {
             }
             return;
         }
-        // With the vault in its new shape on the screen there is nothing to
-        // unlock. Return came past the view because a button has the focus,
-        // and goes on to it.
+        // With a vault on the screen there is nothing to unlock. Return came
+        // past the view because a button has the focus, and goes on to it.
         if self.shown_main_view(window, cx).is_some() {
             cx.propagate();
             return;

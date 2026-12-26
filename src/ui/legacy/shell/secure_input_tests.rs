@@ -9,6 +9,7 @@ use crate::domain::{VaultGroup, VaultSnapshot};
 use crate::keepass::VaultDocument;
 use crate::platform::secure_input::OsStatus;
 use crate::platform::secure_input::fake::{Fake, FakeApi};
+use crate::ui::vm::lock::Stage;
 use gpui::{TestAppContext, VisualTestContext, WindowHandle};
 use gpui_component::Root;
 use std::cell::RefCell;
@@ -266,16 +267,20 @@ fn unlock_leaves_nothing_held(cx: &mut TestAppContext) {
 #[gpui::test]
 fn failed_hold_is_reported_not_swallowed(cx: &mut TestAppContext) {
     let harness = unlock_screen(cx, FakeApi::refusing(HoldError::Os(OsStatus(-50))));
-    let before = notices(cx, &harness);
-
     focus_password(cx, &harness);
     assert!(!shell_holds(cx, &harness));
     assert!(!harness.fake.held());
-    assert_eq!(
-        notices(cx, &harness),
-        before + 1,
-        "a refused hold has to be shown to the user"
-    );
+    let shell = harness.shell.clone();
+    let is_said = AnyWindowHandle::from(harness.window)
+        .update(cx, |_, window, cx| {
+            let screen = shell.read(cx).lock_screen(window, cx);
+            let Some(Stage::Ask(ask)) = screen.map(|screen| screen.stage) else {
+                panic!("the lock screen waits");
+            };
+            ask.password.is_some_and(|field| field.others_can_read)
+        })
+        .unwrap();
+    assert!(is_said, "a refused hold has to be shown to the user");
     assert!(
         harness
             .fake

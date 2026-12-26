@@ -2365,11 +2365,7 @@ fn check_main_window_from_menu(cx: &mut TestAppContext, index: usize) {
     // App activation alone does not give a GPUI test window key status.
     activate(cx, main);
     assert_eq!(app.retrieves(), 0, "activation asked for Touch ID");
-    if index == 2 {
-        app.state
-            .update(cx, |state, cx| assert!(state.close_overlay(cx)));
-        cx.run_until_parked();
-    }
+    assert_eq!(crate::ui::windows::settings::tests::is_open(cx), index == 2);
     activate(cx, app.other);
     activate(cx, main);
     assert_eq!(app.retrieves(), 0, "returning to the main window");
@@ -2580,11 +2576,12 @@ fn a_session_lock_takes_what_was_typed_after_an_earlier_lock(cx: &mut TestAppCon
     assert!(app.vault_is_open(cx), "the test needs a recent vault");
     session.lock();
     cx.run_until_parked();
+    // The main window would bring its vault back by itself.
     let main = cx.update(|cx| actions::main_window(cx)).expect("a window");
-    main.update(cx, |_, window, cx| {
-        crate::app::with_shared_shell(cx, |shell, cx| shell.cancel_unlock(window, cx));
-    })
-    .expect("the main window");
+    main.update(cx, |_, window, _| window.remove_window())
+        .expect("the main window");
+    app.state
+        .update(cx, |state, cx| state.leave_lock_screen(cx));
     cx.run_until_parked();
     app.state.read_with(cx, |state, _| {
         assert!(matches!(state.vault_status(), VaultStatus::Empty));
@@ -2607,10 +2604,10 @@ fn a_session_lock_takes_what_was_typed_after_an_earlier_lock(cx: &mut TestAppCon
     typed.read_with(cx, |view, _| {
         assert!(!view.locked.has_buffer(), "the text outlived the lock");
     });
-    // The lock leads to the lock screen of the vault, which waits for its
-    // password, so the same watch goes on.
+    // There is no window that would ask for the vault again, so nothing is
+    // left to watch over.
     app.state.read_with(cx, |state, _| {
-        assert!(state.pending_unlock_path().is_some());
+        assert!(matches!(state.vault_status(), VaultStatus::Empty));
     });
-    assert_eq!(session.watches(), (started + 1, 1));
+    assert_eq!(session.watches(), (started + 1, 0));
 }
