@@ -8,6 +8,7 @@ use chrono::TimeZone as _;
 use super::*;
 use crate::app::connect::again::{Again, Page as AgainPage, tests as again_steps};
 use crate::app::connect::copy::{Cloud, FirstCopy, Page as CopyPage, tests as copy_steps};
+use crate::app::connect::there::tests as there_steps;
 use crate::app::{SyncFailure, SyncQuestion, SyncStage};
 use crate::i18n::shown_in::with;
 use crate::i18n::{Language, fmt};
@@ -31,6 +32,7 @@ fn facts() -> Facts {
         is_listed: true,
         in_icloud: false,
         is_open: true,
+        has_the_last_save: true,
         has_password: true,
         key_file: None,
         sync: None,
@@ -468,6 +470,116 @@ fn a_pause_after_signing_in_says_who_goes_on() {
     }
 }
 
+/// Where the changes are is said only if the last save is in the file. One behind the
+/// lock can have failed too, and a locked vault does not say what the copy lacks.
+#[test]
+fn changes_are_called_safe_only_once_they_are_saved() {
+    let steps = again_steps::every_page("n.weiss@nordhafen.example");
+    let cases = [
+        (Some((false, true)), "Was du bis zur Anmeldung änderst"),
+        (Some((true, true)), "Was du seitdem geändert hast"),
+        (Some((true, false)), "Deine letzten Änderungen"),
+        (None, "Was du bis zur Anmeldung änderst"),
+    ];
+    for (n, (sync, says)) in cases.into_iter().enumerate() {
+        for is_saved in [true, false] {
+            let mut facts = Facts {
+                has_the_last_save: is_saved,
+                is_open: sync.is_some(),
+                ..syncs(SyncProvider::SharePoint, LIBRARY, SyncStage::SignInNeeded)
+            };
+            facts.sync = facts
+                .sync
+                .zip(sync)
+                .map(|(now, (ahead, has_synced))| VaultSync {
+                    ahead,
+                    last: now.last.filter(|_| has_synced),
+                    ..now
+                });
+            let mut said = Vec::new();
+            for again in &steps {
+                let page = || of_again(again, &facts);
+                whole(&[], || texts(&page()));
+                let all = german(|| texts(&page()));
+                let is_safe = all.has("Deine Daten sind sicher.");
+                assert_eq!(all.has(says), is_safe, "case {n} on {:?}", again.page());
+                assert_eq!(all.has("nur auf diesem Mac"), is_safe, "case {n}");
+                if is_safe {
+                    said.push(again.page());
+                }
+            }
+            let expected: &[_] = match is_saved {
+                true => &[AgainPage::Wait, AgainPage::Code, AgainPage::Offline],
+                false => &[],
+            };
+            said.dedup();
+            assert_eq!(said, expected, "case {n}");
+        }
+    }
+}
+
+/// Nobody hears that the vault works as always while its changes do not get into the
+/// file. What was not changed stands there all the same.
+#[test]
+fn a_vault_works_as_always_only_if_it_can_be_saved() {
+    let steps = again_steps::every_page("n.weiss@nordhafen.example");
+    let copies = copy_steps::every_page("Haus");
+    let files = there_steps::every_page(Cloud::OneDrive, true, "Haus");
+    let shown = super::there::Shown::default();
+    let every_page = |facts: &Facts| -> [Vec<Page>; 3] {
+        let of_a_file = |it| super::there::page(it, facts, &shown, None);
+        [
+            steps.iter().map(|it| of_again(it, facts)).collect(),
+            copies.iter().map(|it| of_a_copy(it, facts)).collect(),
+            files.iter().map(of_a_file).collect(),
+        ]
+    };
+    let count = |is_saved: bool, says: &str| {
+        let facts = Facts {
+            has_the_last_save: is_saved,
+            ..facts()
+        };
+        let pages = german(|| every_page(&facts).map(|all| all.iter().map(texts).collect()));
+        pages.map(|all: Vec<_>| all.iter().filter(|page| page.has(says)).count())
+    };
+    let works = "Dein Tresor funktioniert wie immer.";
+    let not_signed_in = "Die Anmeldung wurde nicht übernommen.";
+    let nothing_changed = "Geändert wurde nichts.";
+    for (n, says) in [not_signed_in, nothing_changed, nothing_changed]
+        .into_iter()
+        .enumerate()
+    {
+        assert!(count(true, &format!("{says} {works}"))[n] > 0, "{n}");
+        assert_eq!(count(true, says)[n], count(false, says)[n], "{n}");
+        assert_eq!(count(false, works)[n], 0, "{n}");
+    }
+}
+
+/// The sync takes what is in the file. A change that is not in it yet has not gone
+/// along.
+#[test]
+fn changes_have_arrived_only_if_they_were_saved() {
+    let steps = again_steps::every_page("n.weiss@nordhafen.example");
+    let done = steps.iter().find(|it| it.page() == AgainPage::Done);
+    let done = done.expect("the last page");
+    let shown = again::Shown {
+        was_ahead: true,
+        ..Default::default()
+    };
+    for is_saved in [true, false] {
+        let facts = Facts {
+            has_the_last_save: is_saved,
+            ..syncs(SyncProvider::SharePoint, LIBRARY, SyncStage::UpToDate)
+        };
+        let page = || again::page(done, &facts, shown, SystemTime::now());
+        whole(&[], || texts(&page()));
+        let lead = german(|| page().lead).expect("a sentence");
+        assert!(lead.starts_with("Abgeglichen um "), "{lead}");
+        let have_arrived = lead.contains("Deine letzten Änderungen liegen jetzt auch in");
+        assert_eq!(have_arrived, is_saved, "{lead}");
+    }
+}
+
 /// Nobody can read the settings any more, or not yet. Then the pages have what
 /// somebody has signed in for, and leave out what nobody knows.
 #[test]
@@ -538,7 +650,8 @@ fn the_facts_wait_for_nobody() {
     assert!(read(there.as_ref()).is_none(), "there are none any more");
 }
 
-/// "In iCloud Drive itself" is said of a file that is there.
+/// "In iCloud Drive itself" is said of a file that is there, and so is that somebody's
+/// changes are in it.
 #[test]
 fn a_vault_without_a_copy_is_not_in_icloud_drive_by_itself() {
     let folder = tempfile::tempdir().unwrap();
@@ -547,8 +660,10 @@ fn a_vault_without_a_copy_is_not_in_icloud_drive_by_itself() {
     let vault = folder.path().join("Haus.kdbx");
     let read = || Facts::read(&vault, &[], None, &state);
     assert_eq!((read().in_icloud, read().tie()), (false, Tie::Nothing));
+    assert!(!read().has_the_last_save);
     std::fs::write(&vault, "").unwrap();
     assert_eq!((read().in_icloud, read().tie()), (true, Tie::ItsOwnFile));
+    assert!(read().has_the_last_save);
 
     let page = || elsewhere::page(&facts());
     holds(&page(), true);

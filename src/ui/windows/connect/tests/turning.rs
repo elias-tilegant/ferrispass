@@ -7,8 +7,9 @@ use gpui::MouseButton;
 
 use super::*;
 use crate::app::connect::again;
-use crate::app::differences::made_up::MadeUp;
+use crate::app::differences::{Other, Phase, made_up::MadeUp};
 use crate::app::{OpenVaultId, SyncFailure, SyncQuestion, SyncStatus, VaultStatus};
+use crate::keepass::SaveTrouble;
 use crate::keepass::limits::{Argon2Variant, KdfCost};
 use crate::ui::vm::main::tests::differences::two_passwords;
 use crate::ui::windows::main::tests::unsaved;
@@ -297,6 +298,87 @@ fn it_follows_a_change_in_the_settings(cx: &mut TestAppContext) {
     app.end();
 }
 
+/// Where the changes are can change while a page about it is there: a save fails or
+/// waits for an answer, and it works later.
+#[gpui::test]
+fn it_follows_the_saves_of_the_vault(cx: &mut TestAppContext) {
+    let app = haus("turning-saves", cx);
+    let (_, view) = cx.update(|cx| window::view(cx)).expect("the window");
+    let drawn_again = Rc::new(Cell::new(false));
+    let seen = drawn_again.clone();
+    let _follows = cx.update(|cx| cx.observe(&view, move |_, _| seen.set(true)));
+    let vault = app.state.read_with(cx, |state, _| {
+        let shown = state.open_vault().expect("a vault").id();
+        OpenVaultId::of(shown.session()).expect("a vault")
+    });
+    type Change = Box<dyn Fn(&mut AppState, &mut Context<AppState>)>;
+    let made_up = |phase| -> Change {
+        let question = MadeUp {
+            other: Other::File,
+            phase,
+            ..MadeUp::new(vec![two_passwords()])
+        };
+        Box::new(move |state, cx| {
+            state.make_up(vault, question.clone());
+            cx.notify();
+        })
+    };
+    let is_full: Change = Box::new(|state, cx| {
+        state.fail_save_for_test(SaveTrouble::NoRoom);
+        cx.notify();
+    });
+    let is_answered: Change = Box::new(move |state, cx| {
+        state.made_up_is_saved(vault);
+        cx.notify();
+    });
+    // Each with whether the file has everything then.
+    let saves: [(Change, bool); 5] = [
+        (is_full, false),
+        (Box::new(|state, cx| state.save_async_local_only(cx)), true),
+        (made_up(Phase::Asking), false),
+        (made_up(Phase::Saving), false),
+        (is_answered, true),
+    ];
+    type Shows = fn(&copies::Bench, &mut TestAppContext);
+    let pages: [(Shows, &str); 2] = [
+        (
+            |app, cx| {
+                shows_a_copy(CopyPage::Late, cx);
+                ends_with(SyncStatus::Failed(SyncFailure::Offline.into()), app, cx);
+            },
+            "What you change is in the file on this Mac.",
+        ),
+        (
+            |app, cx| {
+                ask_for(About::SignInAgain, app.vault(), cx);
+                ends_with(SyncStatus::Reconnect, app, cx);
+                shows_again(AgainPage::Code, cx);
+            },
+            "Your data is safe.",
+        ),
+    ];
+    for (n, (shows, says)) in pages.into_iter().enumerate() {
+        shows(&app, cx);
+        let shown = at(cx);
+        let says_it = |cx: &mut TestAppContext| {
+            page(cx).blocks.into_iter().any(|block| match block {
+                vm::Block::Facts(facts) => facts.iter().any(|fact| fact.says.contains(says)),
+                _ => false,
+            })
+        };
+        assert!(says_it(cx), "page {n}");
+        for (step, (change, is_saved)) in saves.iter().enumerate() {
+            drawn_again.set(false);
+            app.state.update(cx, |state, cx| change(state, cx));
+            cx.run_until_parked();
+            assert_eq!(at(cx), shown);
+            assert_eq!(says_it(cx), *is_saved, "page {n}, step {step}");
+            assert!(drawn_again.get(), "page {n}, step {step}");
+        }
+    }
+    app.end();
+}
+
 /// A first sync that has not worked. Who goes on is a setting, and what no other try
 /// can help with leads to the settings of the vault.
 fn a_late_sync_says_what_helps(
@@ -346,6 +428,44 @@ fn a_late_sync_with_a_file_says_what_helps(cx: &mut TestAppContext) {
         shows_a_file(late.expect("the page"), "Haus", cx);
     };
     a_late_sync_says_what_helps("turning-late-file", shows, cx);
+}
+
+/// Microsoft takes the vault and refuses the sign-in right after that. No try helps
+/// before somebody has signed in, and the way there ends with a vault that syncs.
+#[gpui::test]
+fn a_first_sync_without_a_sign_in_leads_to_one(cx: &mut TestAppContext) {
+    let app = haus("turning-late-sign-in", cx);
+    app.microsoft.runs_out_with_the_file.set(true);
+    app.microsoft.has_signed_in.set(true);
+    to_the_browser(cx);
+    wait(cx);
+    assert_eq!(at(cx), At::Copy(CopyPage::Plan));
+    read(cx);
+    press(cx, "enter");
+    let asks = |cx: &mut TestAppContext| {
+        assert_eq!(at(cx), At::Copy(CopyPage::Late));
+        assert_eq!(page(cx).acts(), [Act::SignInForIt, Act::Done]);
+    };
+    asks(cx);
+    app.state.update(cx, |state, cx| {
+        state.auto_sync_all(cx);
+        state.sync_now_for_path(&app.vault(), cx);
+    });
+    cx.run_until_parked();
+    asks(cx);
+
+    app.microsoft.has_run_out.set(false);
+    read(cx);
+    click(cx, "fp-main-action");
+    assert_eq!(at(cx), At::Again(AgainPage::Code));
+    assert!(app.settings().is_some(), "the vault stays tied");
+    read(cx);
+    press(cx, "enter");
+    wait(cx);
+    assert_eq!(at(cx), At::Again(AgainPage::Done));
+    assert_eq!(page(cx).title, "Up to date again");
+    assert_eq!(page(cx).acts(), [Act::Done]);
+    app.end();
 }
 
 /// Two versions wait for an answer. The main window shows its page for them.

@@ -19,7 +19,7 @@ pub struct UnlockedVault {
     /// `None` when FerrisPass does not sync it.
     pub sync: Option<VaultSync>,
     pub icons: VaultIcons,
-    /// The last save did not get into its file.
+    /// See [`AppState::last_save_is_in_the_file`].
     pub save_failed: bool,
 }
 
@@ -130,7 +130,7 @@ impl AppState {
             key_file: document.keyfile_path().map(Path::to_path_buf),
             sync: self.vault_sync(target, document),
             icons: self.vault_icons(session, document),
-            save_failed: self.save_has_failed_before(session),
+            save_failed: !self.last_save_is_in_the_file(target),
         })
     }
 

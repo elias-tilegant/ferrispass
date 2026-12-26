@@ -60,6 +60,7 @@ impl FileAt {
 pub struct Version {
     /// Without what lies in the trash.
     pub entries: usize,
+    /// None as well if some of it is not in its file yet.
     pub saved: Option<DateTime<Local>>,
 }
 
@@ -317,7 +318,7 @@ impl AppState {
         Look::IsTheSame(Box::new(SameVault {
             here: Version {
                 entries: document.snapshot().live_entries().len(),
-                saved: saved_at(vault),
+                saved: saved_at(vault).filter(|_| self.last_save_is_in_the_file(vault)),
             },
             there: Version {
                 entries,

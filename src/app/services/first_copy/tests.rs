@@ -29,7 +29,9 @@ pub(crate) struct Microsoft {
     /// The account was invited to the organization.
     is_guest: Cell<bool>,
     /// It refuses the sign-in from the keychain.
-    has_run_out: Cell<bool>,
+    pub(crate) has_run_out: Cell<bool>,
+    /// It will do so as soon as it has the vault, and no token lasts until then.
+    pub(crate) runs_out_with_the_file: Cell<bool>,
     /// The answer to the vault itself.
     receives: Cell<u16>,
     has_received: Cell<bool>,
@@ -45,6 +47,8 @@ impl Microsoft {
         let file = r#"{"id": "file", "eTag": "v1", "name": "Haus.kdbx", "webUrl": "https://web/"}"#;
         if asked.method == "PUT" {
             self.has_received.set(true);
+            let runs_out = self.runs_out_with_the_file.take();
+            self.has_run_out.set(runs_out || self.has_run_out.get());
             if self.receives.get() < 300 {
                 self.holds.replace(asked.body.clone());
             }
@@ -72,8 +76,15 @@ impl Microsoft {
                 if !is_refresh && !self.has_signed_in.get() {
                     return (400, r#"{"error": "authorization_pending"}"#.into());
                 }
-                let token = r#"{"access_token": "a", "refresh_token": "new", "expires_in": 3600}"#;
-                (200, token.into())
+                let lasts = if self.runs_out_with_the_file.get() {
+                    0
+                } else {
+                    3600
+                };
+                let token = format!(
+                    r#"{{"access_token": "a", "refresh_token": "new", "expires_in": {lasts}}}"#
+                );
+                (200, token)
             }
             ("me", _) => {
                 let me = &self.me;
@@ -123,6 +134,7 @@ pub(crate) fn without_a_window(test: &str, cx: &mut TestAppContext) -> Bench {
         files: RefCell::default(),
         is_guest: Cell::new(false),
         has_run_out: Cell::new(false),
+        runs_out_with_the_file: Cell::new(false),
         receives: Cell::new(201),
         has_received: Cell::new(false),
         holds: RefCell::default(),

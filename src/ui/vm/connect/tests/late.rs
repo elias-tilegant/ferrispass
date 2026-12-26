@@ -98,6 +98,16 @@ fn expected(stage: SyncStage) -> ([&'static str; 2], Act) {
             ["Für den Abgleich braucht FerrisPass deine Entscheidung."; 2],
             Act::MainWindow,
         ),
+        SyncStage::SignInNeeded => (
+            ["Die Kopie ist da und der Abgleich eingerichtet. Für den ersten Abgleich fragt Microsoft";
+                2],
+            Act::SignInForIt,
+        ),
+        // It goes on with the next save, and not with another try.
+        SyncStage::Waiting => (
+            ["Der Abgleich geht beim nächsten Sichern weiter."; 2],
+            Act::Done,
+        ),
         // Another try would come too early.
         SyncStage::Failed(Paused) => (
             ["Die Kopie ist da und der Abgleich eingerichtet. OneDrive bittet um eine Pause. "; 2],
@@ -107,24 +117,28 @@ fn expected(stage: SyncStage) -> ([&'static str; 2], Act) {
         | SyncStage::Connecting
         | SyncStage::Running
         | SyncStage::Ready
-        | SyncStage::UpToDate
-        | SyncStage::SignInNeeded
-        | SyncStage::Waiting => ([TIED; 2], Act::TryAgain),
+        | SyncStage::UpToDate => ([TIED; 2], Act::TryAgain),
     }
 }
 
 /// The tie stays, whatever has stopped the first sync. Another try is offered where
-/// nobody has to do anything first.
+/// nobody has to do anything first. What somebody changes is in the file on this Mac
+/// only if the last save is.
 #[test]
 fn each_reason_says_what_helps() {
     let both = Both::new();
-    for stage in every_stage() {
-        let facts = stopped_at(stage);
+    let every_case = every_stage().into_iter();
+    for (stage, is_saved) in every_case.flat_map(|stage| [(stage, true), (stage, false)]) {
+        let facts = Facts {
+            has_the_last_save: is_saved,
+            ..stopped_at(stage)
+        };
         let (says, helps) = expected(stage);
         let acts = match helps {
             Act::Done => vec![Act::Done],
             helps => vec![helps, Act::Done],
         };
+        let is_in_the_file = is_saved && stage != SyncStage::SignInNeeded;
         for (n, says) in says.into_iter().enumerate() {
             let page = || both.pages(&facts, true)[n].clone();
             whole(&[], || texts(&page()));
@@ -132,6 +146,8 @@ fn each_reason_says_what_helps() {
             assert_eq!(page().acts(), acts, "{stage:?} on {n}");
             let lead = german(|| page().lead).expect("a sentence");
             assert!(lead.starts_with(says), "{stage:?} on {n}: {lead}");
+            let is_said = german(|| texts(&page())).has("steht in der Datei auf diesem Mac");
+            assert_eq!(is_said, is_in_the_file, "{stage:?} {is_saved} on {n}");
         }
     }
 }
@@ -143,7 +159,8 @@ fn only_what_goes_on_by_itself_says_so() {
     let both = Both::new();
     for stage in every_stage() {
         let facts = stopped_at(stage);
-        let can_go_on = matches!(expected(stage).1, Act::TryAgain | Act::Done);
+        let paused = SyncStage::Failed(SyncFailure::Paused);
+        let can_go_on = stage == paused || expected(stage).1 == Act::TryAgain;
         for (language, goes_on, is_asked) in [
             (Language::English, "by itself", "Sync again later."),
             (
@@ -164,7 +181,7 @@ fn only_what_goes_on_by_itself_says_so() {
     }
 }
 
-/// A locked vault does not sync.
+/// A locked vault does not sync. Somebody can sign in for it all the same.
 #[test]
 fn a_locked_vault_is_only_closed() {
     let both = Both::new();
@@ -173,8 +190,12 @@ fn a_locked_vault_is_only_closed() {
             is_open: false,
             ..stopped_at(stage)
         };
+        let acts = match stage {
+            SyncStage::SignInNeeded => vec![Act::SignInForIt, Act::Done],
+            _ => vec![Act::Done],
+        };
         for page in both.pages(&facts, true) {
-            assert_eq!(page.acts(), [Act::Done], "{stage:?}");
+            assert_eq!(page.acts(), acts, "{stage:?}");
         }
     }
 }

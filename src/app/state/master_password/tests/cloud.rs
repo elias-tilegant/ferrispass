@@ -496,6 +496,9 @@ fn the_change_fails_alone(app: &Bench, file: &File, cx: &mut TestAppContext) {
     let failed = PasswordChange::Failed(SaveTrouble::SecondName);
     assert_eq!(app.result(file, cx), Some(failed));
     assert!(app.is_settled(cx));
+    app.state.read_with(cx, |state, _| {
+        assert!(state.last_save_is_in_the_file(&file.path));
+    });
 }
 
 /// The save before the change left its push to the change. When that fails,

@@ -22,6 +22,16 @@ fn opened(file: &File) -> (&'static str, Database) {
 }
 
 impl Bench {
+    /// Also for the page of the vault in the settings.
+    fn last_save_is_in(&self, file: &File, cx: &TestAppContext) -> bool {
+        self.state.read_with(cx, |state, _| {
+            let is_in_it = state.last_save_is_in_the_file(&file.path);
+            let vault = state.unlocked_vault(&file.path).expect("it is open");
+            assert_eq!(vault.save_failed, !is_in_it);
+            is_in_it
+        })
+    }
+
     fn start_change(&self, file: &File, cx: &mut TestAppContext) {
         let new = zeroize::Zeroizing::new(NEW.to_string());
         let judge = |_: &str, _: &[&str]| Ok::<_, ()>(());
@@ -224,6 +234,7 @@ fn a_file_nobody_can_merge_with_keeps_its_password(cx: &mut TestAppContext) {
         cx.run_until_parked();
         app.has_the_old_password(&file, trouble, false, cx);
         assert_eq!(file.read(), theirs);
+        assert!(!app.last_save_is_in(&file, cx), "it is another file now");
     }
 
     let file = app.open("busy.kdbx", cx);
@@ -423,6 +434,7 @@ fn a_change_that_fails_leaves_a_vault_in_sync_alone(cx: &mut TestAppContext) {
     app.has_the_old_password(&file, SaveTrouble::BothChanged, false, cx);
     let status = app.sync_status(cx);
     assert!(matches!(status, SyncStatus::Synced { .. }), "{status:?}");
+    assert!(!app.last_save_is_in(&file, cx), "the other program's is");
 
     cloud.change(|theirs| {
         add_entry(theirs, "Another Mac");
@@ -437,6 +449,7 @@ fn a_change_that_fails_leaves_a_vault_in_sync_alone(cx: &mut TestAppContext) {
     assert!(matches!(status, SyncStatus::Waiting), "{status:?}");
     app.answer(Side::Remote, cx);
     app.is_saved(&file, cx);
+    assert!(app.last_save_is_in(&file, cx));
     let status = app.sync_status(cx);
     assert!(matches!(status, SyncStatus::Synced { .. }), "{status:?}");
     for copy in [&file, &cloud] {

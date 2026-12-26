@@ -319,6 +319,21 @@ impl AppState {
         self.failed_saves.contains_key(&session_id)
     }
 
+    /// Whether the last save of the vault at `target` is in its file, also if the
+    /// vault is behind the lock. Not if it failed or waits for an answer. And not if
+    /// it left its push to the next one because the file is another program's by now:
+    /// nobody has looked at what that has kept.
+    pub fn last_save_is_in_the_file(&self, target: &Path) -> bool {
+        let vault = self.vault_session_id_for(target);
+        let waits = vault.is_some_and(|vault| self.decides_before_the_cloud(vault));
+        let is_its = |vault: &VaultSessionId| {
+            let path = self.path_for_vault_session(*vault);
+            path.is_some_and(|path| path == target)
+        };
+        let mut late = self.failed_saves.keys().chain(&self.owed_pushes);
+        !waits && !late.any(is_its)
+    }
+
     /// Whether writers are running and each of them only repeats a save that
     /// failed. Such a writer closes no way out that the failure had opened: a
     /// try that hangs on a dead disk must not hold anybody up.
