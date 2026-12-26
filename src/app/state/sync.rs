@@ -341,7 +341,10 @@ impl AppState {
         // be jarring.
         let activity = self.sync_activity_for(target);
         let busy = activity == Some(SyncActivity::Busy);
+        // While somebody is asked about the file, what the cloud has would be
+        // fetched and decrypted only to wait for the answer.
         if busy
+            || self.decides_before_the_cloud(session.vault)
             || matches!(
                 self.overlay,
                 Overlay::Conflict | Overlay::FileConflict | Overlay::Connect

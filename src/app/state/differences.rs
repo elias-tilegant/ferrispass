@@ -579,9 +579,12 @@ impl AppState {
         }
     }
 
-    /// One more try for answers that did not get into the file.
+    /// One more try for answers that did not get into the file. If they are
+    /// there by now, another save would only take its time and be sent.
     pub fn retry_differences(&mut self, vault: OpenVaultId, cx: &mut Context<Self>) {
-        if let Some(target) = self.path_for_vault_session(vault.0) {
+        let held = self.decisions.held.get(&vault.0);
+        let waits = held.is_some_and(|held| matches!(held.way, Way::InTheVault(_)));
+        if let Some(target) = self.path_for_vault_session(vault.0).filter(|_| waits) {
             self.request_save_for_session(target, vault.0, true, cx);
         }
     }

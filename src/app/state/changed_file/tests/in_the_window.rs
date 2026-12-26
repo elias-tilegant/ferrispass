@@ -19,7 +19,7 @@ const NOBODY: Both<bool> = Both {
     here: false,
     there: false,
 };
-const THERE: Both<bool> = Both {
+pub(super) const THERE: Both<bool> = Both {
     here: false,
     there: true,
 };
@@ -77,7 +77,7 @@ impl Bench {
         })
     }
 
-    fn again(&self, thing: &Thing, cx: &mut TestAppContext) -> Both<bool> {
+    pub(super) fn again(&self, thing: &Thing, cx: &mut TestAppContext) -> Both<bool> {
         let vault = self.vault(cx);
         self.state.read_with(cx, |state, _| {
             state.differences(vault).expect("questions").again(thing)
@@ -99,7 +99,7 @@ impl Bench {
 
     /// Changes a user name in the vault, in this very second and without a
     /// save, and comes back with the time that gives it.
-    fn change_here(
+    pub(super) fn change_here(
         &self,
         entry: EntryId,
         username: &str,
@@ -145,7 +145,7 @@ impl Bench {
 impl File {
     /// What somebody makes of this file who has `other` as well, and takes one
     /// side of everything that is asked. `Local` is this file.
-    fn answered(&self, other: &Database, side: Side) -> Vec<u8> {
+    pub(super) fn answered(&self, other: &Database, side: Side) -> Vec<u8> {
         let this = self.saved();
         let report = compare(&this, other, &Known::default());
         let mut answers = Answers::default();
@@ -440,6 +440,12 @@ fn answers_that_are_not_saved_say_so(cx: &mut TestAppContext) {
     app.is_saved(&file, cx);
     assert_eq!(app.page(cx), None);
     assert_eq!(app.settled(cx), [bank]);
+
+    // Pressed once more on a page that has just ended: nothing is written.
+    app.state.update(cx, |state, cx| {
+        state.retry_differences(vault, cx);
+        assert!(state.saves_in_flight.is_empty(), "the file has them");
+    });
     assert_eq!(
         username(&file.saved(), file.bank).as_deref(),
         Some("theirs")
@@ -1415,6 +1421,79 @@ fn the_timer_waits_for_an_answer_about_the_file(cx: &mut TestAppContext) {
     app.is_saved(&file, cx);
     assert!(fs::read(&cloud.path).expect("the copy") != there);
     assert!(matches!(app.sync_status(cx), SyncStatus::Synced { .. }));
+}
+
+/// The cloud has moved as well, and nobody asks it for anything before that. It
+/// would be fetched and decrypted, and wait all the same. While the file is
+/// away, or is again what was sent last, only the question itself says so.
+#[gpui::test]
+fn the_cloud_is_asked_for_nothing_before_the_file_is_decided(cx: &mut TestAppContext) {
+    use crate::sync::config::{SyncConfig, local_revision};
+    use crate::sync::test_cloud::TestCloud;
+
+    if !run_in_own_home(
+        module_path!(),
+        "the_cloud_is_asked_for_nothing_before_the_file_is_decided",
+    ) {
+        return;
+    }
+    for look in ["as they left it", "away", "as it was sent"] {
+        let app = window(cx);
+        let file = app.open("work.kdbx", cx);
+        let sent = file.read();
+        let cloud = TestCloud::with(sent.clone());
+        let mut config = SyncConfig::new_icloud(
+            file.path.clone(),
+            "/nowhere/personal.kdbx".into(),
+            "not a bookmark".into(),
+            local_revision(&sent),
+        );
+        config.uploaded_local_revision = Some(local_revision(&sent));
+        app.state.update(cx, |state, _| {
+            state.sync = Some(SyncBinding {
+                config,
+                access_token: AccessToken::provider_placeholder(),
+            });
+            state.sync_status = SyncStatus::Idle;
+        });
+        let mut there = file.saved();
+        rename_user(&mut there, file.mail, "another Mac", Times::now());
+        app.change_the_same_thing(&file, cx);
+        app.save(cx);
+        assert_eq!(app.page(cx).expect("the question").other, Other::File);
+        cloud.put(bytes_of(&there, PASSWORD));
+
+        let theirs = file.read();
+        match look {
+            "away" => fs::remove_file(&file.path).expect("the file goes"),
+            "as it was sent" => fs::write(&file.path, &sent).expect("the file"),
+            _ => {}
+        }
+        let tick = |cx: &mut TestAppContext| {
+            app.state.update(cx, |state, cx| state.auto_sync_all(cx));
+            cx.run_until_parked();
+        };
+        let before = cloud.asked();
+        for _ in 0..3 {
+            tick(cx);
+        }
+        assert_eq!(cloud.asked(), before, "{look}");
+        assert_eq!(app.page(cx).expect("the question").open, 1, "{look}");
+
+        fs::write(&file.path, &theirs).expect("the file");
+        app.decide(&about(file.bank), Side::Local, cx);
+        cx.run_until_parked();
+        app.is_saved(&file, cx);
+        let users = |copy: &Database| [file.bank, file.mail].map(|entry| username(copy, entry));
+        let both = ["ours", "another Mac"].map(|user| Some(user.to_string()));
+        assert_eq!(users(&file.saved()), both, "{look}");
+        let sent = Database::parse(&cloud.copy(), key(PASSWORD)).expect("the copy");
+        assert_eq!(users(&sent), both, "{look}");
+        let before = cloud.asked();
+        tick(cx);
+        assert!(cloud.asked() > before, "the timer asks again");
+        app.lock(cx);
+    }
 }
 
 /// Without the connection nobody has a question about the cloud any more, and
