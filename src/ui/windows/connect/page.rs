@@ -109,6 +109,7 @@ impl ConnectView {
                 .child(hint);
             div().pb(u(below)).child(hint)
         };
+        let why_not = page.main.as_ref().and_then(|main| main.why_not.clone());
         for (n, block) in page.blocks.into_iter().enumerate() {
             let then = match block {
                 Block::Facts(_) => BELOW_FACTS,
@@ -141,8 +142,14 @@ impl ConnectView {
                     sheet.below(above, line(Hint::plain(("connect-small", n), words)))
                 }
                 Block::Attention(words) => {
+                    // See `Page::pressed_too_soon`.
+                    let answers = why_not.clone().filter(|why_not| *why_not == words);
                     let hint = Hint::attention(("connect-attention", n), words);
-                    sheet.below(above, line(hint))
+                    let sheet = sheet.below(above, line(hint));
+                    match answers {
+                        Some(why_not) => sheet.went_wrong(Some(why_not)),
+                        None => sheet,
+                    }
                 }
             };
             above = then;

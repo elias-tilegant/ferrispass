@@ -233,6 +233,65 @@ fn every_page_for_choosing_a_file_has_room(cx: &mut TestAppContext) {
     app.end();
 }
 
+/// Whoever presses the button too soon sees what is missing, wherever that is.
+#[gpui::test]
+fn what_is_missing_comes_into_view(cx: &mut TestAppContext) {
+    prepare(cx);
+    let app = copies::without_a_window("window-room-missing", cx);
+    ask_for(About::Copy, app.vault(), cx);
+    type Shows = fn(&mut TestAppContext);
+    let pages: [(At, Shows); 3] = [
+        (At::There(TherePage::DoesNotOpen), |cx| {
+            let mut pages = files::tests::every_page(Cloud::OneDrive, true, LONG).into_iter();
+            let page = pages.find(|there| there.page() == TherePage::DoesNotOpen);
+            shows_a_file(page.expect("the page"), ACCOUNT, cx);
+        }),
+        (At::Which(JoinPage::Which), |cx| {
+            let mut pages = joins::every_page_to_choose(LONG).into_iter();
+            let page = pages.find(|join| join.page() == JoinPage::Which);
+            shows_a_choice(page.expect("the page"), ACCOUNT, cx);
+            see(cx).simulate_input("nowhere");
+        }),
+        (At::Which(JoinPage::Link), |cx| {
+            let mut pages = joins::every_page_to_choose(LONG).into_iter();
+            let page = pages.find(|join| join.page() == JoinPage::Link);
+            shows_a_choice(page.expect("the page"), ACCOUNT, cx);
+        }),
+    ];
+    let mut had_to_scroll = 0;
+    for (page_at, shows) in pages {
+        for (text, width, height) in WINDOWS {
+            cx.update(|cx| ds::apply_choice(ThemeChoice::Light, text, None, cx));
+            see(cx).simulate_resize(size(px(width), px(height)));
+            with(cx, |view, window, cx| {
+                view.begin(About::Copy, false, window, cx)
+            });
+            shows(cx);
+            read(cx);
+            comes_to_rest(&mut see(cx));
+            let about = format!("{page_at:?} in a window of {width} by {height}");
+            assert_eq!(at(cx), page_at, "{about}");
+            let begins = |cx: &mut TestAppContext| {
+                let lead = see(cx).debug_bounds("fp-start-lead");
+                lead.expect("the first sentence").top()
+            };
+            let before = begins(cx);
+            click(cx, "fp-main-action");
+            for _ in 0..3 {
+                comes_to_rest(&mut see(cx));
+            }
+            let mut window = see(cx);
+            let [middle, line] = ["fp-start-middle", "fp-connect-line"]
+                .map(|part| window.debug_bounds(part).expect(part));
+            assert!(line.bottom() <= middle.bottom() + px(1.), "{about}");
+            assert!(line.top() >= middle.top(), "{about}");
+            had_to_scroll += usize::from(begins(cx) < before - px(1.));
+        }
+    }
+    assert!(had_to_scroll > 0, "every page has room for it");
+    app.end();
+}
+
 #[gpui::test]
 fn every_page_of_signing_in_again_has_room(cx: &mut TestAppContext) {
     let app = haus("room-again", cx);
