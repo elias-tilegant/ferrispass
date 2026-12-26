@@ -37,11 +37,10 @@ fn one_place_knows_what_lies_over_the_window() {
     assert_eq!(asks, ["lock_screen.rs"]);
 }
 
-/// Somebody has seen it type, and the colors change.
+/// Somebody has seen it type.
 #[gpui::test]
 fn what_everybody_sees_is_not_said(cx: &mut TestAppContext) {
     use crate::autotype::{ForegroundInfo, Outcome};
-    cx.update(crate::app::services::settings::keep_in_memory);
     let app = open(cx, consultant());
     let foreground = ForegroundInfo {
         pid: 0,
@@ -49,23 +48,36 @@ fn what_everybody_sees_is_not_said(cx: &mut TestAppContext) {
         window_title: "Mail".into(),
         browser: true,
     };
-    let says_after = |outcome: Option<Outcome>, cx: &mut TestAppContext| {
-        shell(app.window, cx, |shell, window, cx| match outcome {
-            Some(outcome) => {
-                assert!(window.is_window_active(), "or the display says it");
-                let run = hud::begin(cx);
-                shell.notify_auto_type_outcome(run, outcome, &foreground, window, cx)
-            }
-            None => shell.on_action_toggle_theme(&ToggleTheme, window, cx),
+    let says_after = |outcome: Outcome, cx: &mut TestAppContext| {
+        shell(app.window, cx, |shell, window, cx| {
+            assert!(window.is_window_active(), "or the display says it");
+            let run = hud::begin(cx);
+            shell.notify_auto_type_outcome(run, outcome, &foreground, window, cx)
         });
         cx.run_until_parked();
         let [answer, slip] = window_says(cx);
         answer.or(slip)
     };
     let entry_title = "Mailbox".to_owned();
-    assert_eq!(says_after(None, cx), None);
-    assert_eq!(says_after(Some(Outcome::Typed { entry_title }), cx), None);
-    assert!(says_after(Some(Outcome::NoPassword), cx).is_some());
+    assert_eq!(says_after(Outcome::Typed { entry_title }, cx), None);
+    assert!(says_after(Outcome::NoPassword, cx).is_some());
+}
+
+/// Two of the three choices look the same, so nobody sees every change.
+#[gpui::test]
+fn a_change_of_the_look_says_which_one_it_is(cx: &mut TestAppContext) {
+    cx.update(crate::app::services::settings::keep_in_memory);
+    let app = open(cx, consultant());
+    for on_the_lock_screen in [false, true] {
+        if on_the_lock_screen {
+            app.lock(cx);
+        }
+        for look in ["Light", "Dark", "System"] {
+            app.keys(cx, "cmd-shift-d");
+            let words = format!("Appearance: {look}");
+            assert_eq!(window_says(cx), [Some(words.into()), None]);
+        }
+    }
 }
 
 /// While the form that is open asks what is to become of it, no other opens.

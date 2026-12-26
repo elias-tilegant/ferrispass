@@ -7,6 +7,7 @@ use crate::app::{SyncStatus, VaultStatus};
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::vm::lock::Stage;
+use crate::ui::vm::settings::general::look_name;
 use crate::ui::windows::connect;
 use crate::ui::windows::{about, settings};
 
@@ -358,11 +359,13 @@ impl AppShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Rotates System, Light, Dark and remembers the choice.
+        // Rotates System, Light, Dark and remembers the choice. Two of the three
+        // look the same, so the window says which one it is now.
         let settings = self.settings(cx);
         let (next, text_size) = (settings.theme.next(), settings.text_size);
         crate::ui::ds::apply_choice(next, text_size, Some(window), cx);
         self.update_settings(|settings| settings.theme = next, cx);
+        self.tell(tr!("app_settings.look.now", look = look_name(next)), cx);
     }
 
     pub(super) fn on_action_save_vault(
