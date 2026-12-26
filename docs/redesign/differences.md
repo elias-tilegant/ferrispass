@@ -126,7 +126,7 @@ Below an answer that was given a button leads on to the next question without on
 
 A sentence warns of the other side only where it would be gone. A setting can be set again at any time, so nothing is said about its other value. If fewer earlier versions per entry would delete some, that is said, and so it is for data of another program, which nobody can type in again.
 
-**Leaving.** "Later" and Escape go back to where somebody came from, with the search and the entry they had. A click on "Later" counts after 300 ms too, since "Back" of the page for all of them stands in the same place. Another question begins at the top of its page. If the question on the page goes away by itself, by a sync for instance, the keyboard goes to the list and not to the next question's buttons.
+**Leaving.** "Later" and Escape go back to where somebody came from, with the search and the entry they had. A click on "Later" counts after 300 ms too, since "Back" of the page for all of them stands in the same place. Another question begins at the top of its page. If the question on the page goes away by itself, by a sync for instance, the keyboard goes to the list and not to the next question's buttons. Most of them are the same ones for every question, so nothing else would take the keyboard away from them.
 
 | Key | Does |
 |---|---|

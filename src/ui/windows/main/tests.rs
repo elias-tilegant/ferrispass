@@ -10,6 +10,7 @@ pub(super) mod blank_names;
 mod commands;
 mod damaged;
 mod decide;
+mod decide_keys;
 mod decided;
 mod differences;
 mod differences_elsewhere;
