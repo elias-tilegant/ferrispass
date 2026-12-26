@@ -123,7 +123,7 @@ fn a_digit_waits_only_for_what_came_by_itself(cx: &mut TestAppContext) {
 fn another_main_button_is_another_page(cx: &mut TestAppContext) {
     let app = haus("turning-button", cx);
     ask_for(About::SignInAgain, app.vault(), cx);
-    ends_with(SyncStatus::Failed(SyncFailure::Offline), &app, cx);
+    ends_with(SyncStatus::Failed(SyncFailure::Offline.into()), &app, cx);
     shows_again(AgainPage::Done, cx);
     let does = |cx: &mut TestAppContext| page(cx).main.and_then(|main| main.act);
     assert_eq!(does(cx), Some(Act::TryAgain));

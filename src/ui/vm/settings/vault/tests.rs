@@ -22,6 +22,7 @@ fn open() -> UnlockedVault {
             missing: 4,
             ..Default::default()
         },
+        save_failed: false,
     }
 }
 
@@ -33,6 +34,7 @@ fn sync(place: SyncProvider, stage: SyncStage) -> VaultSync {
     VaultSync {
         place: Some((place, account.into())),
         stage,
+        exactly: None,
         last: Some(at(23, 10, 42)),
         ahead: false,
         old_password: false,
@@ -134,6 +136,9 @@ fn stages() -> Vec<SyncStage> {
         SyncStage::Failed(SyncFailure::NoAccess),
         SyncStage::Failed(SyncFailure::MayNotChange),
         SyncStage::Failed(SyncFailure::NoRoom),
+        SyncStage::Failed(SyncFailure::Paused),
+        SyncStage::Failed(SyncFailure::CopyUnreadable),
+        SyncStage::Failed(SyncFailure::CannotMerge),
         SyncStage::Failed(SyncFailure::Other),
     ]
 }
@@ -511,7 +516,10 @@ fn each_state_of_the_sync_has_the_button_that_helps() {
     use SyncProvider::SharePoint;
     let helps = |stage| match stage {
         SyncStage::Connecting | SyncStage::Running => None,
-        SyncStage::Failed(SyncFailure::FileGone) | SyncStage::Waiting => None,
+        SyncStage::Failed(
+            SyncFailure::FileGone | SyncFailure::CannotMerge | SyncFailure::Paused,
+        ) => None,
+        SyncStage::Waiting => None,
         SyncStage::SignInNeeded => Some(Act::SignIn),
         SyncStage::Conflict => Some(Act::LookAtVersions),
         SyncStage::Question(SyncQuestion::Cost { .. }) => Some(Act::LookAtCost),
@@ -527,7 +535,9 @@ fn each_state_of_the_sync_has_the_button_that_helps() {
             SyncStage::SignInNeeded | SyncStage::Question(SyncQuestion::OtherPassword) => {
                 Sign::Attention
             }
-            SyncStage::Failed(why) if why != SyncFailure::Offline => Sign::Attention,
+            // Nobody has to do anything about them.
+            SyncStage::Failed(SyncFailure::Offline | SyncFailure::Paused) => Sign::None,
+            SyncStage::Failed(_) => Sign::Attention,
             _ => Sign::None,
         };
         assert_eq!(row.sign, sign, "{stage:?}");
@@ -615,6 +625,37 @@ fn the_state_of_the_sync_reads_like_the_design() {
             "SharePoint ist voll. Schaff dort Platz, leer zum Beispiel den Papierkorb, \
              und gleiche dann noch einmal ab.",
         ),
+        (
+            SharePoint,
+            SyncStage::Failed(SyncFailure::Paused),
+            "Nicht abgeglichen",
+            "SharePoint bittet um eine Pause. Dein Tresor ist auf diesem Mac gesichert. \
+             FerrisPass versucht es von selbst wieder.",
+        ),
+        (
+            SharePoint,
+            SyncStage::Failed(SyncFailure::CopyUnreadable),
+            "Nicht abgeglichen",
+            "FerrisPass kann die Kopie in SharePoint nicht lesen. Dein Tresor auf diesem Mac \
+             ist davon nicht betroffen. SharePoint hebt meist frühere Versionen einer Datei \
+             auf. Stell dort eine wieder her, die noch ging, und gleiche dann noch einmal ab.",
+        ),
+        (
+            ICloudDrive,
+            SyncStage::Failed(SyncFailure::CopyUnreadable),
+            "Nicht abgeglichen",
+            "FerrisPass kann die Kopie in iCloud Drive nicht lesen. Dein Tresor auf diesem Mac \
+             ist davon nicht betroffen. Trenne den Abgleich und richte ihn mit einer zweiten \
+             Kopie neu ein. Diese hier bleibt, wie sie ist.",
+        ),
+        (
+            SharePoint,
+            SyncStage::Failed(SyncFailure::CannotMerge),
+            "Nicht abgeglichen",
+            "Dein Tresor und die Kopie in SharePoint lassen sich nicht zusammenführen. \
+             Vielleicht liegt dort jetzt ein anderer. Weißt du nichts davon, frag die Person, \
+             mit der du den Tresor teilst. Gibt es keine, trenne den Abgleich.",
+        ),
     ];
     for (place, stage, name, about) in cases {
         assert_eq!(shown(place, stage), (name.into(), about.into()));
@@ -657,9 +698,100 @@ fn nothing_arrives_by_hand_while_the_sync_is_refused() {
         SyncFailure::FileGone,
         SyncFailure::NoAccess,
         SyncFailure::NoRoom,
+        SyncFailure::CopyUnreadable,
+        SyncFailure::CannotMerge,
     ] {
         assert!(!promised(SyncStage::Failed(why)), "{why:?}");
     }
+}
+
+/// Nobody has to do anything for a sync that goes on by itself. If it does not,
+/// the row says so and has the button for it. It never says that the vault is
+/// saved while that is not so.
+#[test]
+fn a_pause_says_who_goes_on_and_what_is_saved() {
+    let paused = SyncStage::Failed(SyncFailure::Paused);
+    for (often, then, acts) in [
+        (
+            Some(900),
+            "FerrisPass tries again by itself.",
+            &[Act::Disconnect][..],
+        ),
+        (None, "Sync again later.", &[Act::Disconnect, Act::SyncNow]),
+    ] {
+        for (save_failed, file_is_there) in [(false, true), (true, true), (false, false)] {
+            let mut facts = synced(SyncProvider::SharePoint, paused);
+            facts.often = often;
+            facts.file_is_there = file_is_there;
+            facts.open.as_mut().expect("unlocked").save_failed = save_failed;
+            let row = sync_row(&facts);
+            let saved = match !save_failed && file_is_there {
+                true => "Your vault is saved on this Mac. ",
+                false => "",
+            };
+            let said = format!("SharePoint is asking for a pause. {saved}{then}");
+            assert_eq!(about(&row), said);
+            assert_eq!((row.sign, &*row.acts), (Sign::None, acts));
+        }
+    }
+}
+
+/// OneDrive and SharePoint have earlier versions of a file. iCloud Drive has none
+/// to promise, and a second copy needs the file on this Mac.
+#[test]
+fn what_helps_an_unreadable_copy_depends_on_the_place() {
+    let unreadable = SyncStage::Failed(SyncFailure::CopyUnreadable);
+    let said = |place, change: fn(&mut Facts)| {
+        let mut facts = synced(place, unreadable);
+        change(&mut facts);
+        about(&sync_row(&facts)).to_owned()
+    };
+    let onedrive = said(SyncProvider::SharePoint, |facts| facts.in_onedrive = true);
+    assert!(onedrive.contains("OneDrive usually keeps earlier versions"));
+    let icloud = said(SyncProvider::ICloudDrive, |_| ());
+    assert!(!icloud.contains("versions") && icloud.contains("a second copy"));
+    let nothing_here = said(SyncProvider::ICloudDrive, |facts| {
+        facts.file_is_there = false
+    });
+    assert!(!nothing_here.contains("Disconnect"), "{nothing_here}");
+}
+
+/// Nobody is sent to a copy that does not open or is another vault, and the next
+/// sync brings no new password there.
+#[test]
+fn nobody_is_sent_to_a_copy_that_is_none() {
+    for (why, is_one) in [
+        (SyncFailure::Paused, true),
+        (SyncFailure::Other, true),
+        (SyncFailure::CopyUnreadable, false),
+        (SyncFailure::CannotMerge, false),
+    ] {
+        let facts = synced(SyncProvider::SharePoint, SyncStage::Failed(why));
+        assert_eq!(facts.page().elsewhere.is_some(), is_one, "{why:?}");
+        assert_eq!(facts.new_password_elsewhere().is_some(), is_one, "{why:?}");
+    }
+}
+
+/// The error comes last, in quotation marks, after what is said in plain words.
+#[test]
+fn an_error_without_a_name_is_quoted() {
+    let mut facts = synced(
+        SyncProvider::SharePoint,
+        SyncStage::Failed(SyncFailure::Other),
+    );
+    let sync = sync_of(&mut facts);
+    sync.exactly = Some("graph returned HTTP 500".into());
+    sync.ahead = true;
+    let row = sync_row(&facts);
+    let (plain, quoted) = about(&row)
+        .split_once("The exact error: ")
+        .expect("a quote");
+    assert!(plain.starts_with("The last attempt did not work."));
+    assert!(
+        plain.trim_end().ends_with("are on this Mac only."),
+        "{plain}"
+    );
+    assert_eq!(quoted, "“graph returned HTTP 500”");
 }
 
 /// The question about two versions has one name everywhere. The one about the
@@ -1165,6 +1297,7 @@ fn every_vault(mut look: impl FnMut(&Facts)) {
                                     sync: sync.map(|(place, stage)| VaultSync {
                                         place: place.map(|place| (place, "anna".into())),
                                         stage,
+                                        exactly: None,
                                         last: pick(
                                             number,
                                             &[None, Some(at(23, 10, 42)), Some(at(22, 11, 5))],
@@ -1177,6 +1310,7 @@ fn every_vault(mut look: impl FnMut(&Facts)) {
                                         download,
                                         others_run,
                                     },
+                                    save_failed: pick(number, &BOTH),
                                 });
                                 let is_synced = place.is_some() || matches!(sync, Some(Some(_)));
                                 let sign_ins = [
@@ -1420,11 +1554,18 @@ fn check(facts: &Facts) {
     );
     let is_done = matches!(facts.password_change, Some(PasswordChange::Done { .. }));
     let old_password = sync.is_some_and(|sync| sync.old_password);
-    let has_its_own = stage == Some(SyncStage::Question(SyncQuestion::OtherPassword));
+    // It has a password of its own, does not open at all, or is another vault.
+    let goes_its_way = matches!(
+        stage,
+        Some(
+            SyncStage::Question(SyncQuestion::OtherPassword)
+                | SyncStage::Failed(SyncFailure::CopyUnreadable | SyncFailure::CannotMerge)
+        )
+    );
     let shows_result = open.is_none() || has_password;
     same(
         has("still has the old one."),
-        is_done && old_password && copy && !has_its_own && shows_result,
+        is_done && old_password && copy && !goes_its_way && shows_result,
         "the copy has the old password until it is synced",
     );
     same(
@@ -1434,7 +1575,7 @@ fn check(facts: &Facts) {
     );
     same(
         has("With the next sync the copy"),
-        copy && !has_its_own,
+        copy && !goes_its_way,
         "the copy gets it",
     );
 

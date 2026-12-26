@@ -209,7 +209,7 @@ impl MainWindowVm {
                         Some(
                             SyncState::UpToDate(_)
                                 | SyncState::Offline
-                                | SyncState::Failed
+                                | SyncState::Failed(_)
                                 | SyncState::Asks(SyncQuestion::OtherPassword)
                         )
                     )

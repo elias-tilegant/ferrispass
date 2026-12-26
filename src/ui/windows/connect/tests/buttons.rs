@@ -103,7 +103,7 @@ fn every_button_of_signing_in_again_does_something(cx: &mut TestAppContext) {
     let how = [
         SyncStatus::Idle,
         SyncStatus::Waiting,
-        SyncStatus::Failed(SyncFailure::Offline),
+        SyncStatus::Failed(SyncFailure::Offline.into()),
     ];
     for number in 0..again::tests::every_page("nora").len() {
         let again = || again::tests::every_page("nora").remove(number);

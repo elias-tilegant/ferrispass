@@ -25,6 +25,7 @@ pub mod icloud;
 pub mod link;
 pub mod lock;
 pub mod other;
+pub(crate) mod quote;
 pub mod service;
 pub mod shared_vault;
 pub mod sign_in;

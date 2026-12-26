@@ -355,7 +355,7 @@ mod tests {
             for (status, trouble) in [
                 (SyncStatus::Syncing, None),
                 (
-                    SyncStatus::Failed(SyncFailure::Offline),
+                    SyncStatus::Failed(SyncFailure::Offline.into()),
                     Some(SyncTrouble::Failed),
                 ),
                 (SyncStatus::Reconnect, Some(SyncTrouble::Waits)),
@@ -375,7 +375,11 @@ mod tests {
             // Next to a vault that waits, one that failed is not the news.
             state.park_active();
             open(state, "two");
-            state.sync_for_test(&path("two"), SyncStatus::Failed(SyncFailure::Offline), cx);
+            state.sync_for_test(
+                &path("two"),
+                SyncStatus::Failed(SyncFailure::Offline.into()),
+                cx,
+            );
             assert_eq!(state.sync_overview().trouble, Some(SyncTrouble::Waits));
         });
     }
@@ -400,7 +404,7 @@ mod tests {
 
             // A sign-in that could not be restored is one of a vault that
             // syncs, also while another vault is being connected.
-            state.sync_status = SyncStatus::Failed(SyncFailure::Offline);
+            state.sync_status = SyncStatus::Failed(SyncFailure::Offline.into());
             assert!(state.sync_overview().syncs);
             state.connect_flow = Some(ConnectFlow::Failed);
             assert!(state.sync_overview().syncs);
@@ -429,7 +433,7 @@ mod tests {
         heard.set(0);
         for status in [
             synced(0).0,
-            SyncStatus::Failed(SyncFailure::Offline),
+            SyncStatus::Failed(SyncFailure::Offline.into()),
             SyncStatus::Reconnect,
         ] {
             heard.set(0);
@@ -566,7 +570,7 @@ mod tests {
                 open(state, "one");
                 state.sync_for_test(&path("one"), SyncStatus::Idle, cx);
                 asks_about_a_password(state, &path("one"), cx);
-                let failed = SyncStatus::Failed(SyncFailure::Offline);
+                let failed = SyncStatus::Failed(SyncFailure::Offline.into());
                 state.apply_sync_status(&path("one"), failed, cx);
                 if !is_in_view {
                     state.park_active();
@@ -642,7 +646,7 @@ mod tests {
         crate::sync::config::save(&config).unwrap();
         state.update(cx, |state, cx| {
             open(state, "not-restored");
-            state.sync_status = SyncStatus::Failed(SyncFailure::Offline);
+            state.sync_status = SyncStatus::Failed(SyncFailure::Offline.into());
             state.park_active();
             open(state, "two");
             assert!(state.sync_overview().syncs);
@@ -657,7 +661,7 @@ mod tests {
         crate::sync::config::delete(&path).unwrap();
         state.update(cx, |state, _| {
             let status = status_of(state, "not-restored");
-            let failed = matches!(status, SyncStatus::Failed(SyncFailure::Other));
+            let failed = matches!(status, SyncStatus::Failed(it) if it.why == SyncFailure::Other);
             assert!(failed, "{status:?}");
             // The sync itself waits for the sign-in.
             let push = state.take_push_awaiting_restore(&path);
@@ -679,7 +683,7 @@ mod tests {
         });
         state.update(cx, |state, cx| {
             open(state, "one");
-            state.sync_status = SyncStatus::Failed(SyncFailure::Offline);
+            state.sync_status = SyncStatus::Failed(SyncFailure::Offline.into());
             state.park_active();
             assert_eq!(state.sync_every_vault_now(cx), SyncNeeds::Nothing);
             assert_eq!(state.sync_overview(), SyncOverview::default());
