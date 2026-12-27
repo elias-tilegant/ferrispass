@@ -749,7 +749,10 @@ fn ferris_is_not_beside_changes_that_can_be_lost(cx: &mut TestAppContext) {
         shell.show_password_field(window, cx);
     });
     cx.simulate_input(main, "pw");
-    cx.simulate_keystrokes(main, "enter");
+    // A press on the button is what wakes him over any other vault.
+    let button = at(cx, "unlock-submit").expect("the field");
+    let button = gpui::point(button.right() - px(30.), button.center().y);
+    gpui::VisualTestContext::from_window(main, cx).simulate_click(button, gpui::Modifiers::none());
     cx.run_until_parked();
     assert!(app.state.read_with(cx, |state, _| state.has_any_unlocked()));
     assert!(shell(main, cx, |shell, _, _| shell.leaving.is_none()));

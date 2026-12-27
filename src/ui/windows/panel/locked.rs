@@ -561,9 +561,10 @@ impl PanelView {
     pub(super) fn look(&self, cx: &App) -> Look {
         let status = self.state.read(cx).vault_status();
         let waits_for_a_save = matches!(status, VaultStatus::LockedPendingSave);
+        let kind = self.locked.kind();
         Look {
-            figure: figure(&self.locked.kind(), waits_for_a_save),
-            kind: self.locked.kind(),
+            figure: figure(&kind, waits_for_a_save),
+            kind,
             dots: self.locked.dots,
             asks: self.locked.prompt_up,
             reads: self.waits_for_the_header(cx),

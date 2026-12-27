@@ -1344,8 +1344,12 @@ fn ferris_stands_beside_a_harmless_reason(cx: &mut TestAppContext) {
         assert_eq!(him.is_some(), moment.is_some(), "{trouble:?}");
         assert!(moment.is_none_or(|moment| moment().rests_there()));
         if let Some(him) = him.filter(|_| trouble == Trouble::NotReached) {
-            let zone = app.at(cx, "fp-news-zone").expect("the first line");
-            assert!(him.top() >= zone.bottom(), "{him:?} {zone:?}");
+            // The letters of the tests are wide, and the title takes two lines.
+            // In the app it has one, and he has to fit beside that.
+            let [head, title] = ["fp-news-head", "fp-news-title"]
+                .map(|part| app.at(cx, part).expect("the head").size.height);
+            let least = px(8.) + head - title / 2.;
+            assert!(him.size.height <= least, "{him:?} in {least:?}");
         }
     }
 }
