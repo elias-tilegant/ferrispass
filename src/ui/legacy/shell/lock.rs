@@ -55,10 +55,18 @@ impl AppShell {
         self.show_what_was_locked(cx);
         self.ride_the_lid_down(event.reason, cx);
         // An idle or screen lock doesn't wait for an answer, so the user is
-        // told, rather than finding an empty editor and guessing.
+        // told, rather than finding an empty editor and guessing. The idle
+        // time is a setting, so there is something to do about that one.
         if event.lost_draft {
+            let says = match event.reason {
+                LockReason::Idle => {
+                    let page = crate::tr!("app_settings.page.locking");
+                    crate::tr!("notice.lost_draft_idle", page = page)
+                }
+                _ => crate::tr!("notice.lost_draft"),
+            };
             self.state.update(cx, |state, cx| {
-                state.leave_pending_notice(crate::tr!("notice.lost_draft"));
+                state.leave_pending_notice(says);
                 cx.notify();
             });
         }
