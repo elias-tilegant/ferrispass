@@ -38,6 +38,20 @@ pub struct Overview {
     pub unchecked: Unchecked,
 }
 
+impl Overview {
+    /// Whether every check is done and none of them has found something. Ferris
+    /// is on the page then. He is not beside a hidden notice, a vault that is
+    /// locked or changes that are only in memory.
+    pub fn all_is_well(&self) -> bool {
+        self.first.is_none()
+            && self.unsaved.is_empty()
+            && self.locked.is_empty()
+            && self.counts.is_empty()
+            && !self.checks.is_empty()
+            && (self.checks.iter()).all(|check| matches!(check, Check::Fine { .. }))
+    }
+}
+
 /// The entry to start with.
 #[derive(Clone, PartialEq, Eq)]
 pub struct First {

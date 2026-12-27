@@ -166,6 +166,13 @@ fn list(page: &SecurityPage) -> Vec<String> {
     lines
 }
 
+fn is_well(page: &SecurityPage) -> bool {
+    match &vm(page).beside {
+        Beside::Overview(overview) => overview.all_is_well(),
+        Beside::Entry { .. } => panic!("an entry is selected"),
+    }
+}
+
 fn overview(page: &SecurityPage) -> Vec<String> {
     let Beside::Overview(overview) = &vm(page).beside else {
         panic!("an entry is selected");
@@ -600,6 +607,7 @@ fn with_nothing_left_every_check_is_named() {
     let state = opened(&vault("calm"), &[held("One", STRONG[0])]);
     let calm = page(&state);
     assert_eq!(list(&calm), ["Security / No notices"]);
+    assert!(is_well(&calm));
     assert_eq!(
         overview(&calm),
         [
@@ -635,6 +643,7 @@ fn a_hidden_notice_takes_the_place_of_its_check() {
     let state = opened(&vault("calm-hidden"), &[entry, held("One", STRONG[0])]);
     let mut page = page(&state);
     assert_eq!(list(&page), ["Security / 1 hidden"]);
+    assert!(!is_well(&page), "somebody knows of two things");
     assert_eq!(
         overview(&page),
         [
@@ -663,6 +672,7 @@ fn a_hidden_notice_takes_the_place_of_its_check() {
 fn with_a_locked_vault_it_is_nothing_else() {
     let mut state = opened(&vault("calm-locked"), &[held("One", STRONG[0])]);
     state.remember_for_test(vault("Attic"));
+    assert!(!is_well(&page(&state)), "not all of it is checked");
     let lines = overview(&page(&state));
     assert_eq!(lines[0], "Nothing else to do");
     assert!(lines[2].starts_with("“Attic” is locked."), "{lines:?}");
@@ -683,6 +693,7 @@ fn while_it_is_checking_nothing_is_called_done() {
     let nothing_yet = page(&state);
     assert_eq!(list(&nothing_yet), ["Security / Still checking…"]);
     assert_eq!(overview(&nothing_yet), ["Still checking…"]);
+    assert!(!is_well(&nothing_yet));
 
     state.open_in_front_for_test(&vault("checking-too"), database(&entries[2..]));
     state.estimate_for_test(1);
@@ -1084,6 +1095,7 @@ fn nothing_is_called_done_while_a_vault_is_not_in_its_file() {
     let lines = overview(&page);
     assert_eq!(lines[0], "Nothing else to do");
     assert!(!lines.iter().any(|line| line.starts_with('+')), "{lines:?}");
+    assert!(!is_well(&page));
 }
 
 /// With several open vaults "Not saved" alone does not say where.

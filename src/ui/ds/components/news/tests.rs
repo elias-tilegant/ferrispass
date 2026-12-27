@@ -12,7 +12,7 @@ use super::super::copper;
 use super::super::main_window::nodes::heard::{self, Heard};
 use super::super::main_window::{EntryShape, EntryStep, MainAction, QuietVerb};
 use super::super::probe;
-use super::super::{FerrisMoment, Holds};
+use super::super::{FerrisMoment, Holds, Snag};
 use super::*;
 use crate::app::settings::TextSize;
 use crate::ui::ds::text_size_points;
@@ -220,11 +220,12 @@ fn everything_hangs_on_one_axis(cx: &mut TestAppContext) {
 #[gpui::test]
 fn he_stands_on_the_line_and_nothing_moves_for_him(cx: &mut TestAppContext) {
     type Figure = Option<fn() -> FerrisMoment>;
-    const FIGURES: [Figure; 4] = [
+    const FIGURES: [Figure; 5] = [
         None,
         Some(|| FerrisMoment::back_to_where_you_were("him", Holds::Key)),
         Some(|| FerrisMoment::moved_house("him")),
         Some(|| FerrisMoment::swept("him")),
+        Some(|| FerrisMoment::beside("him", Snag::NoConnection)),
     ];
     for step in SHAPES {
         for size in [TextSize::Standard, TextSize::Large].map(text_size_points) {
@@ -248,7 +249,7 @@ fn he_stands_on_the_line_and_nothing_moves_for_him(cx: &mut TestAppContext) {
                     assert!(him.is_none(), "{step:?} {size}");
                     continue;
                 }
-                let (him, floor) = (him.expect("he is there"), at(cx, "fp-news-floor"));
+                let (him, floor) = (him.expect("he is there"), at(cx, "fp-figure-floor"));
                 assert!(near(him.bottom(), floor.bottom()), "{step:?} {size}");
                 assert!(near(floor.right(), words[0].left()), "{step:?} {size}");
                 // Not one foot beside the line, however wide he is.

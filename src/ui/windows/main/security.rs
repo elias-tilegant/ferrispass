@@ -34,6 +34,7 @@ use crate::ui::ds::components::security::{
     Advice, AdviceStep, AdviceTone, DayField, DayPicked, DayRow, DayShown, First, MarkedRow,
     PageHead, RowMark, SideNote, Tallies, Tally, ThinBar,
 };
+use crate::ui::ds::components::{FerrisMoment, Holds};
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::vm::after_leave::{AfterLeaveVm, StepAction as LeavingAction};
 use crate::ui::vm::main::{Apart, EndDoes, EntryKey, ListKind, MainWindowVm, Page, PressedBy};
@@ -610,6 +611,10 @@ fn overview(
     if let Some(line) = &page.line {
         head = head.text(line.clone());
     }
+    let covered = main.covered || main.menu.is_some();
+    head = head.figure(page.all_is_well().then(|| {
+        FerrisMoment::back_to_where_you_were("main-security-ferris", Holds::Key).covered(covered)
+    }));
     let mut parts = vec![head.into_any_element()];
     if let Some(first) = &page.first {
         let key = EntryKey::from(first.key.clone());
