@@ -61,6 +61,7 @@ impl App {
     fn left_alone(&self, cx: &mut TestAppContext, entry: &EntryKey, why: &str) {
         assert_eq!(self.in_trash(cx, entry), Some(false), "{why}");
         assert_eq!(self.overlay(cx), Overlay::None, "{why}");
+        assert!(!self.is_editing(cx), "{why}");
         let entries = self.state.read_with(cx, |state, _| {
             let vault = state.open_vault().expect("a vault");
             let entries = vault.snapshot().entries_recursive().into_iter();

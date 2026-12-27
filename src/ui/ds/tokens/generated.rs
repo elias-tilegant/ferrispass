@@ -1336,6 +1336,8 @@ pub struct ColorSet {
     pub kit_scrollbar_thumb_hover: Color,
     /// GPUI Kit scrollbar track
     pub kit_scrollbar_track: Color,
+    /// Behind selected text, which keeps its color
+    pub kit_selection: Color,
     /// Text on GPUI Kit status surfaces, 5.78:1 to 9.99:1
     pub kit_status_on: Color,
     /// "(missing)" in the matrix
@@ -1585,6 +1587,15 @@ pub static LIGHT: ColorSet = ColorSet {
             s: 0.0,
             l: 0.0,
             a: 0.0,
+        },
+    },
+    kit_selection: Color {
+        rgb: 0xB9470F,
+        hsla: Hsla {
+            h: 0.05490196,
+            s: 0.85,
+            l: 0.39215687,
+            a: 0.3019608,
         },
     },
     kit_status_on: primitive::SAND_1000,
@@ -1899,6 +1910,15 @@ pub static DARK: ColorSet = ColorSet {
             a: 0.0,
         },
     },
+    kit_selection: Color {
+        rgb: 0xF0753A,
+        hsla: Hsla {
+            h: 0.0540293,
+            s: 0.85849065,
+            l: 0.58431375,
+            a: 0.3019608,
+        },
+    },
     kit_status_on: primitive::COPPER_178,
     matrix_missing_text: primitive::SAND_664,
     panel_footer_bg: primitive::SAND_201,
@@ -2195,6 +2215,15 @@ pub static LIGHT_HC: ColorSet = ColorSet {
             a: 0.0,
         },
     },
+    kit_selection: Color {
+        rgb: 0x9D3801,
+        hsla: Hsla {
+            h: 0.058760684,
+            s: 0.98734176,
+            l: 0.30980393,
+            a: 0.3019608,
+        },
+    },
     kit_status_on: primitive::SAND_1000,
     matrix_missing_text: primitive::SAND_414,
     panel_footer_bg: primitive::SAND_974,
@@ -2459,6 +2488,15 @@ pub static DARK_HC: ColorSet = ColorSet {
             a: 0.0,
         },
     },
+    kit_selection: Color {
+        rgb: 0xF67A40,
+        hsla: Hsla {
+            h: 0.053113554,
+            s: 0.91,
+            l: 0.60784316,
+            a: 0.3019608,
+        },
+    },
     kit_status_on: primitive::COPPER_178,
     matrix_missing_text: primitive::SAND_780,
     panel_footer_bg: primitive::SAND_201,
@@ -2678,6 +2716,7 @@ impl ColorSet {
             "kit.scrollbar.thumb" => self.kit_scrollbar_thumb,
             "kit.scrollbar.thumb.hover" => self.kit_scrollbar_thumb_hover,
             "kit.scrollbar.track" => self.kit_scrollbar_track,
+            "kit.selection" => self.kit_selection,
             "kit.status.on" => self.kit_status_on,
             "matrix.missing.text" => self.matrix_missing_text,
             "panel.footer.bg" => self.panel_footer_bg,

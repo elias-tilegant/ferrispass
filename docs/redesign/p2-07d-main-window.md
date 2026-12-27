@@ -199,7 +199,7 @@ The keys that copy, show, change or type an entry do nothing to one in the trash
 
 While no entry is shown, the menu bar offers none of this, and the keys do nothing but let the head of the list say to select one first. ⌘⌫ says nothing, because after the last entry the head of the list offers the way back. The keys stay silent where the page is about something else: a form, an earlier version, a folder, a difference between two copies, the page about a version and "When someone leaves". In a vault without an entry there is none to select.
 
-⌘D is the star here. Up to 0.9.6 it duplicated, which is in the menu of the entry now.
+⌘D is the star here. Up to 0.9.6 it duplicated, which is in the menu of the entry now and opens the copy in [the editor](entry-editor.md).
 
 ## Secrets
 

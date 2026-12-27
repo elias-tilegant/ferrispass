@@ -653,6 +653,34 @@ impl MainView {
         }
     }
 
+    /// Opens a copy of the entry that is shown in the editor, as a new entry
+    /// that the vault does not have before somebody saves it. Its name is
+    /// selected, to type another one over it.
+    pub(super) fn duplicate_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.live_or_say(window, cx) else {
+            return;
+        };
+        let state = self.state.read(cx);
+        let session = match state.open_copy(key.as_str()) {
+            Ok(session) => session,
+            Err(error) => {
+                self.failed(&error, cx);
+                return;
+            }
+        };
+        let vault = state.open_vault();
+        let entry = vault.and_then(|vault| vault.snapshot().find_entry(key.as_str()));
+        let icon = entry.and_then(|entry| entry.favicon.image.clone());
+        // Whoever cancels sees this entry again, also when the list goes on to
+        // another one by itself.
+        self.vm.pick(&key);
+        self.begin(session, window, cx);
+        if let Some(editor) = &mut self.editor {
+            editor.icon = icon;
+        }
+        self.go_over_the_text_in(&Editor::name(), window, cx);
+    }
+
     /// A new entry, once the one that is edited is closed. It begins with what
     /// was searched for as its name, in the folder that is shown.
     /// `with_a_password` has one made for it at once.
@@ -863,6 +891,19 @@ impl MainView {
             main.undone_in_a_secret(window, cx);
         });
         false
+    }
+
+    /// Goes to a field and selects what is in it, to type something else over
+    /// it.
+    fn go_over_the_text_in(&mut self, key: &Key, window: &mut Window, cx: &mut Context<Self>) {
+        self.go_to_field(key, window, cx);
+        let field = self.editor.as_ref().and_then(|editor| editor.at(key));
+        if let Some(state) = field.and_then(|field| field.line()) {
+            state.update(cx, |state, cx| {
+                let end = state.value().len();
+                state.set_selected_range(0..end, cx);
+            });
+        }
     }
 
     /// Puts the cursor into a field, at its end.

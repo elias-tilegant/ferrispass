@@ -138,8 +138,8 @@ actions!(
         SaveVault,
         EditEntry,
         DeleteEntry,
-        /// Copy the selected entry next to itself (title gains " - Copy")
-        /// and select the copy. Bound to ⌘D, the macOS "Duplicate" gesture.
+        /// Open a copy of the entry that is shown in the editor (its title
+        /// gains " - Copy"). It is in the vault once it is saved.
         DuplicateEntry,
         /// Open the selected entry's editor with the group picker expanded
         /// and its search field focused, so the entry can be filed into a

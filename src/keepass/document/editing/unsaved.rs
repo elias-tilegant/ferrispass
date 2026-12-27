@@ -29,6 +29,7 @@ use crate::keepass::document::files::{FileWrites, are_exactly, by_name};
 use crate::keepass::document::{
     EntryDraft, EntryFile, OpenSince, VaultDocument, is_star, next_change_time,
 };
+use crate::keepass::merge::GENERATED_CUSTOM_DATA;
 use crate::keepass::merge::answered::drop_answers;
 use crate::keepass::repository::STANDARD_FIELDS;
 
@@ -196,6 +197,11 @@ impl Written {
         }
     }
 
+    /// The fields, without what else an editor shows: the files and the icon.
+    pub(super) fn draft(&self) -> EntryDraft {
+        draft_of(&self.fields, &self.tags, self.expires())
+    }
+
     /// Whether the entry says exactly this.
     fn is_in(&self, entry: &Entry) -> bool {
         entry.fields == self.fields
@@ -260,6 +266,17 @@ impl Rest {
             quality_check: entry.quality_check,
             custom_data: entry.custom_data.clone(),
         }
+    }
+
+    /// What a copy of the entry has of it.
+    pub(super) fn for_a_copy(mut self) -> Self {
+        // KeePassXC writes these anew with every save. They describe the other
+        // entry and are nothing somebody put there.
+        self.custom_data
+            .retain(|key, _| !GENERATED_CUSTOM_DATA.contains(&key.as_str()));
+        // Nobody was asked about the copy, and its times are its own.
+        drop_answers(&mut self.custom_data);
+        self
     }
 
     /// All but the icon, which only an entry in the vault can be given.
@@ -437,11 +454,10 @@ impl Held {
     }
 
     pub(super) fn opened(&self, entry_id: &str, standard_icon: Option<usize>) -> OpenedEntry {
-        let Written { fields, tags, .. } = &self.written;
         let draft = EntryDraft {
             files: self.files.clone(),
             standard_icon,
-            ..draft_of(fields, tags, self.written.expires())
+            ..self.written.draft()
         };
         OpenedEntry::new(entry_id, self.group, self.was_in_trash, draft)
     }

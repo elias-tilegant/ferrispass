@@ -94,7 +94,10 @@ impl Editor {
         }
         // The vault says what is wrong with a field that is left out.
         let session = &self.session;
-        let nothing = !session.has_changes() && session.left_out() == 0 && !session.is_unsaved();
+        let nothing = !session.has_changes()
+            && session.left_out() == 0
+            && !session.is_unsaved()
+            && !session.is_new_copy();
         (nothing && self.deleted.is_none()).then_some(Calm::NothingChanged)
     }
 

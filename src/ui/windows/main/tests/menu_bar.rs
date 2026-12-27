@@ -10,6 +10,7 @@ use crate::app::actions::{
     MainToggleStar, MoveEntryToGroup, OpenWhatsNew, PerformAutoTypeForSelected,
 };
 use crate::app::registry::CommandId;
+use crate::keepass::EntryField;
 use crate::ui::vm::main::{Place, Zone};
 
 /// What can be done with an entry wherever the keyboard is.
@@ -171,13 +172,13 @@ fn a_countdown_can_be_ended_without_the_entry(cx: &mut TestAppContext) {
 fn a_menu_does_what_a_folder_has_no_key_for(cx: &mut TestAppContext) {
     let app = open(cx, with_folders());
     app.lock_screen_is_gone(cx);
-    let key = app.pick(cx, "Mailbox");
+    app.pick(cx, "Mailbox");
     app.keys_to_folder(cx, "Work");
     app.open_menu(cx, MenuKind::Entry);
     app.wait(cx, Duration::from_secs(1));
     app.choose(cx, CommandId::ENTRY_DUPLICATE);
-    let copy = app.shown(cx).expect("an entry");
-    assert!(copy != key, "the second one is shown");
+    let title = app.stands_in(cx, EntryField::Title);
+    assert_eq!(title, "Mailbox - Copy");
 }
 
 /// The shell has the same commands on the same element. It does not take up
@@ -207,5 +208,6 @@ fn what_is_not_offered_does_nothing(cx: &mut TestAppContext) {
         assert!(app.copied().is_none(), "{name}");
         assert_eq!(app.overlay(cx), Overlay::None, "{name}");
         assert_eq!(app.in_trash(cx, &key), Some(false), "{name}");
+        assert!(!app.is_editing(cx), "{name}");
     }
 }

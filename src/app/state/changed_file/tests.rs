@@ -423,7 +423,7 @@ fn what_only_one_side_has_stays(cx: &mut TestAppContext) {
         let root = document.database().root().id().to_string();
         // A copy with the attachment, and only the copy stays.
         let papers = file.papers.to_string();
-        document.duplicate_entry(&papers, " here").expect("a copy");
+        document.save_a_copy(&papers, " here").expect("a copy");
         document.delete_entry_permanent(&papers).expect("deleted");
         document
             .create_group(&root, "Folder here")

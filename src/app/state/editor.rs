@@ -111,6 +111,22 @@ impl AppState {
         Some(EditSession::open_new(session, kind, folder))
     }
 
+    /// An editor for a copy of an entry, filled with all that it shows of that
+    /// one. The copy is not in the vault before it is saved, and then it has
+    /// what the editor does not show as well. The error says why there can be
+    /// none.
+    pub fn open_copy(&self, entry_id: &str) -> Result<EditSession, MutationError> {
+        let vault = match (&self.vault, self.active_vault_session_id) {
+            (VaultStatus::Open { document, .. }, Some(session)) => Some((document, session)),
+            _ => None,
+        };
+        let (document, session) = vault.ok_or(MutationError::EntryNotFound)?;
+        // Told apart from the other one in the list.
+        let ending = format!(" {}", crate::tr!("main.entry.copy"));
+        let copy = document.copy_of(entry_id, &ending)?;
+        Ok(EditSession::open_copy(session, copy))
+    }
+
     /// Whether the vault on screen keeps what a save replaces. For
     /// [`EditSession::after_roll`].
     pub fn keeps_earlier_versions(&self) -> bool {

@@ -385,6 +385,46 @@ mod tests {
         }
     }
 
+    /// `top` as it looks over an opaque color.
+    fn over(top: Color, under: u32) -> u32 {
+        let share = f64::from(top.alpha()) / 255.0;
+        [16, 8, 0].into_iter().fold(0, |rgb, shift| {
+            let [top, under] = [top.rgb, under].map(|rgb| f64::from(rgb >> shift & 0xFF));
+            let mixed = top * share + under * (1.0 - share);
+            rgb | (mixed.round() as u32) << shift
+        })
+    }
+
+    /// Text keeps its color when somebody selects it, so what is painted behind
+    /// it must leave it readable.
+    #[test]
+    fn selected_text_can_be_read() {
+        let tokens = Tokens::load();
+        let key = &tokens.json()["kit"]["colors"]["selection.background"];
+        let selection = key.as_str().expect("a token");
+        for mode in Mode::ALL {
+            let least = if mode.increased_contrast() { 7.0 } else { 4.5 };
+            let text = color("text.primary", mode).rgb;
+            for surface in ["bg.window", "bg.surface", "bg.elevated", "bg.hover"] {
+                let surface_rgb = color(surface, mode).rgb;
+                let selected = over(color(selection, mode), surface_rgb);
+                let of_the_text = ratio(text, selected);
+                assert!(
+                    of_the_text >= least,
+                    "{selection} over {surface} in {}: {of_the_text:.2} < {least}",
+                    mode.name()
+                );
+                // And somebody has to see what is selected.
+                let of_the_edge = ratio(selected, surface_rgb);
+                assert!(
+                    of_the_edge >= 1.3,
+                    "{selection} over {surface} in {}: {of_the_edge:.2} is no mark",
+                    mode.name()
+                );
+            }
+        }
+    }
+
     #[test]
     fn luminance_and_ratio_know_the_ends() {
         assert_eq!(luminance(0x000000), 0.0);

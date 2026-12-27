@@ -7,6 +7,7 @@ use crate::app::actions::{
     NewEntry, OpenWhatsNew, PerformAutoTypeForSelected,
 };
 use crate::autotype::typer::fake::take_typed;
+use crate::keepass::EntryField;
 use crate::tp;
 use crate::ui::vm::hud::Said;
 use crate::ui::windows::hud;
@@ -74,16 +75,6 @@ fn starred(app: &App, cx: &mut TestAppContext, key: &EntryKey) -> bool {
         let vault = state.open_vault().expect("an open vault");
         let entry = vault.snapshot().find_entry(key.as_str());
         entry.is_some_and(|entry| entry.starred)
-    })
-}
-
-fn copies_of_the_test_system(app: &App, cx: &mut TestAppContext) -> usize {
-    app.state.read_with(cx, |state, _| {
-        let vault = state.open_vault().expect("an open vault");
-        let live = vault.snapshot().live_entries();
-        live.iter()
-            .filter(|entry| entry.username == "NWEISS_TEST")
-            .count()
     })
 }
 
@@ -186,17 +177,12 @@ const CASES: [Case; 12] = [
     Case {
         name: "a second one like it",
         run: |app, cx| app.dispatch(cx, &DuplicateEntry),
-        meant: |app, cx, _| copies_of_the_test_system(app, cx) == 2,
-        back: |app, cx, key| {
-            let copy = app.shown(cx).expect("the copy is shown");
-            assert_ne!(copy, *key, "the copy is another entry");
-            app.state.update(cx, |state, cx| {
-                state
-                    .delete_entry_permanent(copy.as_str(), cx)
-                    .expect("remove the copy");
-            });
-            cx.run_until_parked();
+        meant: |app, cx, _| {
+            app.is_editing(cx)
+                && app.edited(cx).is_none()
+                && app.stands_in(cx, EntryField::Title) == "NHQ 100 - Copy"
         },
+        back: close,
     },
     Case {
         name: TRASH,
@@ -621,9 +607,8 @@ fn the_keys_leave_an_entry_in_the_trash_alone(cx: &mut TestAppContext) {
     assert_eq!(app.overlay(cx), Overlay::None, "it is not edited");
     app.dispatch(cx, &MoveEntryToGroup);
     assert_eq!(app.overlay(cx), Overlay::None, "or moved");
-    let before = copies_of_the_test_system(&app, cx);
     app.dispatch(cx, &DuplicateEntry);
-    assert_eq!(copies_of_the_test_system(&app, cx), before, "or doubled");
+    assert!(!app.is_editing(cx), "or copied");
     app.keys(cx, "cmd-d");
     assert!(!starred(&app, cx, &key), "or starred");
 }
