@@ -793,6 +793,7 @@ impl MainView {
         }
         let Refreshed {
             sidebar,
+            mark: _,
             list,
             page,
             came_back: _,

@@ -20,6 +20,7 @@ Started from `rebuild` at `898cbf6` on 2026-12-23.
 | `index.rs` | One pass over the vault: kinds, order, folders, the way into the network |
 | `landscape.rs` | Which SAP systems belong together, as a pure function |
 | `rows.rs`, `sidebar.rs`, `detail.rs`, `pages.rs` | The list, the places, the page of an entry, the pages without one |
+| `the_match.rs` | Which place a match is in, and where the window is when the search is over |
 | `apart.rs` | ["Security" and "When someone leaves"](security-page.md): two lists that are no place of the vault |
 | `rules.rs`, `clock.rs` | When a key has to wait, the order of Esc, what ends by itself |
 | `names.rs`, `words.rs` | Cleaning other people's text; words for kinds and roles |
@@ -41,6 +42,22 @@ The groups of a folder go by kind and line, not by the words of their heads. Som
 With nothing selected the page offers the last six entries used since the vault was unlocked. While there are none, it offers up to three favorites.
 
 A kind that was chosen never makes a place or a search look empty. While there is nothing of that kind the list shows all of them, and the choice in the head says so.
+
+### The place of a match
+
+A search goes through the whole vault, except the trash, whatever place was shown. Until it is over no row of the sidebar is the shown place. `mark_of` says which one has the selected match: its folder, or the nearest folder around it that has a row, or "All entries" for an entry in no folder. Nothing unfolds for that. Without a match no place is marked. "Security" and "Differences" are no places of the vault and keep the mark they have.
+
+When the search is cleared, a match somebody picked stays selected. If the place from before does not list it, the window goes to the row that was marked. If it does, the place stays. A match that was only the first one is dropped, and everything is as it was before the search.
+
+| The search began in | With a picked match it ends |
+|---|---|
+| "All entries" | there, since it lists every match |
+| a folder | there, if the match is in it or in a folder inside it |
+| "Favorites", "Recently used", a tag, "With a code" | there, if the match is one of them |
+| the trash | in the folder of the match, which is never in the trash |
+| "Security", "Differences" | there |
+
+A kind or a tag chosen for the place ends when the search begins, and one chosen for the matches ends with it. Whether the place lists the match does not depend on them. The next search begins at the place where the last one ended.
 
 ### Kinds
 
@@ -143,7 +160,7 @@ The model does hold names, users, addresses and notes in memory. `refresh` drops
 
 ## Built once per change
 
-The vault is read once for each of its states, and the sidebar, the list and the page once for each change of what they show. `refresh` compares and says which of the three are new. `a_call_without_a_change_builds_nothing_with_5000_entries` and `a_change_builds_what_it_touches_once_and_nothing_else` count it.
+The vault is read once for each of its states, and the sidebar, the list and the page once for each change of what they show. `refresh` compares and says which of the three are new. `a_call_without_a_change_builds_nothing_with_5000_entries` and `a_change_builds_what_it_touches_once_and_nothing_else` count it. Which row has the match is kept beside the rows, so another match builds none of the sidebar.
 
 Measured on 2026-12-23 in a release build (`measure_building_for_1000_and_5000_entries`, the middle of 51 runs in milliseconds; the longest run of all was 14.1 ms). The Mac was busy with other work.
 
@@ -225,5 +242,8 @@ Each rule was taken out once on 2026-12-23, and at least one test failed each ti
 | An address is parsed although its login has no certain end | `an_address_without_a_certain_host_is_not_shown_at_all`, `no_text_of_the_model_is_a_secret` |
 | Another vault with the same ids counts as the same | `another_copy_of_the_same_vault_starts_anew`, `a_key_of_another_vault_matches_nothing` |
 | An entry deleted during a search is selected after it | `an_entry_deleted_during_a_search_does_not_come_back_with_its_end` |
+| The sidebar marks the place from before the search | `the_sidebar_marks_the_place_of_the_selected_match` |
+| A match in a folded folder has no mark | `a_match_in_a_folded_folder_is_marked_at_the_one_around_it` |
+| A picked match ends beside a list without it | `a_cleared_search_ends_where_the_picked_match_is` |
 | An entry with nothing but a user is a password | `an_entry_says_no_kind_it_does_not_have` |
 | Earlier versions are listed the oldest first | `earlier_versions_are_listed_newest_first_and_without_their_values` |

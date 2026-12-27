@@ -22,6 +22,7 @@ mod much;
 mod page;
 mod secrets;
 mod sidebar;
+mod the_match;
 mod versions;
 mod way_back;
 

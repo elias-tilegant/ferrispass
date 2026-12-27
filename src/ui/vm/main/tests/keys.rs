@@ -387,7 +387,7 @@ fn a_search_starts_on_its_first_match_and_ends_where_it_began() {
     window.refresh();
     assert_eq!(window.selected_title().as_deref(), Some("Ticketportal"));
 
-    // It stays in a place without it, and an arrow key goes into the list.
+    // The list has it as well, and an arrow key goes on from there.
     window.go_to(Place::Favorites);
     assert_eq!(window.vm.selected(), None);
     window.search("ticket");
@@ -396,10 +396,10 @@ fn a_search_starts_on_its_first_match_and_ends_where_it_began() {
     window.refresh();
     assert_eq!(window.selected_title().as_deref(), Some("Ticketportal"));
     let ticket = window.vm.selected().expect("an entry");
-    assert!(window.list().row(ticket).is_none());
+    assert!(window.list().row(ticket).is_some());
     window.vm.step(1);
     window.refresh();
-    assert_eq!(window.selected_title().as_deref(), Some("NHP 100"));
+    assert_eq!(window.selected_title().as_deref(), Some("mw-db02"));
 }
 
 /// "nhp" and Return: the first match behaves like any other entry. The
