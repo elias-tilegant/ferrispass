@@ -42,6 +42,7 @@ use super::name::{CutValue, tip};
 use super::nodes::spoken;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, u};
@@ -174,7 +175,7 @@ impl Press {
             .when_some(self.handler, |this, handler| {
                 keep_press(this, focus)
                     .cursor_pointer()
-                    .on_a11y_action(accesskit::Action::Click, voiceover_press(handler.clone()))
+                    .on_aid_action(accesskit::Action::Click, voiceover_press(handler.clone()))
                     .on_click(move |event, window, cx| {
                         // A control inside a row or a line that takes a click
                         // of its own keeps its click to itself.

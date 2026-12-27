@@ -144,6 +144,13 @@ pub fn resolve_bookmark(bookmark: &str) -> Result<(PathBuf, bool), ICloudError> 
     platform::resolve_bookmark(bookmark)
 }
 
+/// Whether `path` lies in a Trash. The one of iCloud Drive is a folder beside its
+/// files. macOS calls what lies there a file in iCloud Drive, and a bookmark
+/// follows a file into it.
+fn is_in_the_trash(path: &Path) -> bool {
+    path.components().any(|part| part.as_os_str() == ".Trash")
+}
+
 pub fn is_icloud_item(path: &Path) -> bool {
     #[cfg(test)]
     if fake_drive::has(path) {
@@ -331,7 +338,7 @@ pub fn remove_if_empty(folder: &Path) {
 }
 
 fn create_in(folder: &Path, path: &Path, bytes: &[u8]) -> Result<ICloudRead, ICloudError> {
-    if !is_icloud_item(folder) {
+    if is_in_the_trash(folder) || !is_icloud_item(folder) {
         return Err(ICloudError::NotICloud);
     }
     let mut options = fs::OpenOptions::new();
@@ -456,10 +463,20 @@ mod platform {
         NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()))
     }
 
+    /// Where a file is that macOS names, for a bookmark and for a coordinated read
+    /// or write. In the Trash it is gone: somebody has deleted it, and nothing is
+    /// read, written or deleted there.
     fn path(url: &NSURL) -> Result<PathBuf, ICloudError> {
-        url.path()
+        let path = url
+            .path()
             .map(|value| PathBuf::from(value.to_string()))
-            .ok_or_else(|| ICloudError::Bookmark("bookmark did not resolve to a file path".into()))
+            .ok_or_else(|| {
+                ICloudError::Bookmark("bookmark did not resolve to a file path".into())
+            })?;
+        match super::is_in_the_trash(&path) {
+            true => Err(ICloudError::Missing),
+            false => Ok(path),
+        }
     }
 
     pub(super) fn create_bookmark(path: &Path) -> Result<String, ICloudError> {
@@ -875,6 +892,95 @@ mod tests {
         assert!(matches!(gone, Err(ICloudError::Missing)));
         let damaged = resolve_bookmark("AAAA");
         assert!(matches!(damaged, Err(ICloudError::Bookmark(_))));
+    }
+
+    /// iCloud Drive as it lies on a Mac: the folder of the files, and the Trash
+    /// beside it, which belongs to iCloud for macOS as well.
+    #[cfg(target_os = "macos")]
+    fn drive_and_trash(folder: &Path) -> [PathBuf; 2] {
+        let both = ["com~apple~CloudDocs", ".Trash"];
+        let both = both.map(|name| folder.join("Mobile Documents").join(name));
+        for folder in &both {
+            fs::create_dir_all(folder).expect("a folder");
+        }
+        fake_drive::add(folder);
+        both
+    }
+
+    /// Taken out of the Trash it is the same file, and icloud.com makes a new one
+    /// at the same place. A sync finds it either way.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_file_that_is_back_is_found_again() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let [drive, trash] = drive_and_trash(folder.path());
+        let [there, thrown_away] = [&drive, &trash].map(|folder| folder.join("vault.kdbx"));
+        fs::write(&there, "the file").expect("a file");
+        let bookmark = create_bookmark(&there).expect("a bookmark");
+        let finds = |what: &[u8]| {
+            let found = read(&bookmark).expect("it is back");
+            assert_eq!(found.bytes, what);
+            assert_eq!(found.path, there.canonicalize().expect("it is there"));
+        };
+
+        fs::rename(&there, &thrown_away).expect("it goes");
+        assert!(matches!(read(&bookmark), Err(ICloudError::Missing)));
+        fs::rename(&thrown_away, &there).expect("it comes back");
+        finds(b"the file");
+
+        fs::remove_file(&there).expect("it goes");
+        assert!(matches!(read(&bookmark), Err(ICloudError::Missing)));
+        fs::write(&there, "a new file").expect("it comes back");
+        finds(b"a new file");
+        publish(&bookmark, &revision(b"a new file"), b"a newer one").expect("it goes up");
+        finds(b"a newer one");
+
+        // One more at the old place counts, and not the one in the Trash.
+        fs::rename(&there, &thrown_away).expect("it goes");
+        fs::write(&there, "the next one").expect("a file");
+        finds(b"the next one");
+    }
+
+    /// Up to 0.9.6 a sync went on in the Trash, and the settings then have a
+    /// bookmark to the file there.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn nothing_in_the_trash_is_read_or_changed() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let [drive, trash] = drive_and_trash(folder.path());
+        let [there, thrown_away] = [&drive, &trash].map(|folder| folder.join("Haus.kdbx"));
+        fs::write(&there, "ours").expect("a file");
+        let from_before = create_bookmark(&there).expect("a bookmark");
+        fs::rename(&there, &thrown_away).expect("it goes");
+        let from_the_trash = create_bookmark(&thrown_away).expect("a bookmark");
+        let ours = revision(b"ours");
+        for bookmark in [&from_before, &from_the_trash] {
+            let is_gone = |answer: Result<ICloudRead, ICloudError>| {
+                matches!(answer.map(drop), Err(ICloudError::Missing))
+            };
+            assert!(is_gone(read(bookmark)));
+            assert!(is_gone(publish(bookmark, &ours, b"newer")));
+            // The copy is to go, and it has gone already.
+            take_back(bookmark, &there, &ours).expect("nothing to do");
+            assert_eq!(fs::read(&thrown_away).expect("it stays"), b"ours");
+        }
+        for removed in [
+            platform::coordinated_replace(&thrown_away, &ours, b"newer"),
+            platform::coordinated_remove(&thrown_away, &ours),
+            platform::coordinated_read(&thrown_away).map(drop),
+        ] {
+            assert!(matches!(removed, Err(ICloudError::Missing)));
+        }
+        assert_eq!(fs::read(&thrown_away).expect("it stays"), b"ours");
+
+        let new = create_remote(&trash.join("Neu.kdbx"), b"new");
+        assert!(matches!(new, Err(ICloudError::NotICloud)));
+        assert!(!trash.join("Neu.kdbx").exists());
+
+        fs::rename(&thrown_away, &there).expect("it comes back");
+        for bookmark in [&from_before, &from_the_trash] {
+            assert_eq!(read(bookmark).expect("it is back").bytes, b"ours");
+        }
     }
 
     /// The sentence of macOS can have the name of the file in it.

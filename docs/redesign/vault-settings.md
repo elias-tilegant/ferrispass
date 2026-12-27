@@ -49,6 +49,7 @@ A sentence that is not true is not there. `Facts` has only what is so: whether t
 - **A pause.** Microsoft can ask for fewer requests (429 or 503). The row says so without a warning sign. The first interval after the pause tries again, for the vault in front and for every other unlocked one. If FerrisPass never syncs by itself, the row says "Sync again later." and has the button. That the vault is saved on this Mac stands there only if the file is there and the last save worked.
 - **A copy that cannot be read** is damaged or larger than FerrisPass reads. It is never replaced: an upload names the version it is meant for, and FerrisPass does not take note of a version it could not read. OneDrive and SharePoint usually have earlier versions of a file, so the row says to restore one. iCloud Drive offers none. If nobody can put the file right there, the way is a second copy, and the first one stays.
 - **A copy that cannot be combined with the vault** opens with the password and is another vault, or changes something the merge refuses. Neither side is changed. For somebody who shares the vault, the way is to ask, otherwise to disconnect. Once the right file is there again, "Sync now" goes on, and the row says so.
+- **A copy that is gone** can come back out of the trash. The binding finds it again: iCloud Drive by its bookmark, also when icloud.com puts a new file at the same place, and OneDrive and SharePoint by the id of the file. That a file from the recycle bin has the id it had is what the interface of Microsoft suggests, not what its documentation says. So the row has "Sync now", and names the other way in case the file stays gone. A new file with the same name in OneDrive has another id and needs that other way. One that lies in the Trash counts as gone. For macOS it is still a file in iCloud Drive, and the bookmark follows it there, so up to 0.9.6 a sync went on in the Trash until somebody emptied it. Now nothing there is read, written or deleted. If the file on this Mac is gone as well, there is nothing to sync, and the row only says that the copy is not there.
 - **Everything else** has the error itself at the end, in quotation marks. It is in English and there for whoever helps. `ServiceError::to_quote` leaves out whatever names a person, an organization, a file or a folder. `NotSynced` takes it along only while the reason has no name, so it is gone with the next status and with a lock. No other window shows it.
 
 In the sidebar, a press on the line of the sync opens these settings if the reason has a name, and they say what helps. If there is no network, or the reason has no name, it tries again.
@@ -68,7 +69,7 @@ Somebody can share a vault for reading only. After an upload that was refused fo
 
 ## What the design has and this has not
 
-- "Choose again" for a copy that is gone: there is no single step for it. The row says to disconnect and set up again, and has the button for the first.
+- "Choose again" for a copy that is gone: there is no single step for it. The row says to disconnect and set up again if the file does not come back, and has the button for the first.
 - "One change since then is on this Mac only": FerrisPass knows that the file is ahead and not by how many changes. The sentence has no number.
 - "Up to date" counts from the start of the app. Before the first sync the row says "Not synced since you unlocked it". If the last one was not today, the row says when it was and has no green sign.
 - `start_favicon_download` works on the vault in front, so its button brings it there first.
@@ -82,7 +83,7 @@ Somebody can share a vault for reading only. After an upload that was refused fo
 5. Remove a vault with SharePoint while a second one uses the same account: the sign-in stays. Remove the second one: it is gone.
 6. Change the password on one Mac and sync a second one: it asks, and goes on after the same change there.
 7. Raise the unlock time in KeePassXC on a synced copy: the question shows both settings, and after "Accept" both sides have the higher ones.
-8. Delete a synced file in iCloud Drive: the row says that it is no longer there. Then again after moving it to the Trash, where macOS may still find it.
+8. Delete a synced file in iCloud Drive: the row says that it is no longer there. While it lies in the Trash, change an entry here: the date of the file in the Trash stays. Put it back and choose "Sync now": the vault is up to date again, and the change is in the file. The same with a file that is deleted for good and copied to its place again, and with OneDrive and its recycle bin.
 9. The folder of the file is named as in Finder, for `Documents` on a German Mac and for a folder in iCloud Drive.
 10. Sync a vault with an account that may only read its file: the row says that the account isn’t allowed to change it. Microsoft documents the codes of its errors, but not which one an upload gets.
 11. The same with a full OneDrive, and with a full site in SharePoint: the row says that it is full.

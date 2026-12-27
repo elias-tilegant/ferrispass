@@ -22,6 +22,7 @@ use super::super::main_window::nodes::spoken;
 use super::super::main_window::{FOLD, GONE_ROWS, fold, fold_above, gone_above, more_below};
 use super::BLEED;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -147,7 +148,7 @@ impl RenderOnce for Choices {
                         .aria_size_of_set(count)
                         // An arrow moves the choice, and VoiceOver goes along.
                         .when(chosen && has_keyboard, |row| row.aria_active_descendant())
-                        .on_a11y_action(accesskit::Action::Click, move |_, window, cx| {
+                        .on_aid_action(accesskit::Action::Click, move |window, cx| {
                             choose(n, window, cx);
                         }),
                 )
@@ -295,7 +296,7 @@ impl RenderOnce for VaultRows {
                         .when(chosen && self.has_keyboard, |row| {
                             row.aria_active_descendant()
                         })
-                        .on_a11y_action(accesskit::Action::Click, move |_, window, cx| {
+                        .on_aid_action(accesskit::Action::Click, move |window, cx| {
                             choose(n, window, cx);
                         }),
                 )

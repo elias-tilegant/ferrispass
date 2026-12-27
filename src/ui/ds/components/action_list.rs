@@ -43,6 +43,7 @@ use super::{ListSelection, Shortcut, move_selection};
 use crate::app::registry::{self, CommandCtx, CommandId, CommandSpec, Surface, TargetKind};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::tokens::{ColorSet, Shadow, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 
@@ -278,7 +279,7 @@ impl ActionList {
             })
             .cursor_pointer()
             .when(!selected, |this| this.hover(move |style| style.bg(hover)))
-            .on_a11y_action(accesskit::Action::Click, voiceover_press(handler.clone()))
+            .on_aid_action(accesskit::Action::Click, voiceover_press(handler.clone()))
             .on_click(move |event, window, cx| handler(event, window, cx))
     }
 

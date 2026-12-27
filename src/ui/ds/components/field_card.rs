@@ -51,6 +51,7 @@ use crate::domain::shows_nothing;
 use crate::domain::web_address::{as_browsers_read_it, leads_to_a_host, read, with_two_slashes};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
 
@@ -499,7 +500,7 @@ impl FieldCard {
                 this.hover(move |style| style.bg(hover).border_color(edge))
                     .active(|style| style.opacity(PRESSED_OPACITY))
             })
-            .on_a11y_action(accesskit::Action::Click, voiceover_press(handler.clone()))
+            .on_aid_action(accesskit::Action::Click, voiceover_press(handler.clone()))
             .on_click(move |event, window, cx| handler(event, window, cx));
         let button = match &self.accessibility_id {
             Some(id) => id.apply(button),

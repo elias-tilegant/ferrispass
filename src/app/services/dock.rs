@@ -50,7 +50,7 @@ pub fn install(state: &Entity<AppState>, cx: &mut App) {
 fn runs<A: Action>(command: CommandId, cx: &mut App) {
     // Deferred, since the window in front is busy while it hands a command on.
     cx.on_action(move |_: &A, cx: &mut App| {
-        cx.defer(move |cx| menubar::run_from_the_dock(command, cx));
+        cx.defer(move |cx| menubar::run_from_a_menu(command, cx));
     });
 }
 

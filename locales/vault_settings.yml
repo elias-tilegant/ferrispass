@@ -208,14 +208,14 @@ vault_settings:
     did_not_work:
       en: The last attempt did not work.
       de: Der letzte Versuch hat nicht geklappt.
-    # It goes on with a new sync, which starts by disconnecting.
     file_gone:
       en: The file is no longer in %{place}.
       de: Die Datei liegt nicht mehr in %{place}.
-    # Goes on after it while the file on this Mac is there.
-    start_over:
-      en: Your vault is still on this Mac. Disconnect, then set sync up again.
-      de: Dein Tresor ist noch auf diesem Mac. Trenne den Abgleich und richte ihn dann neu ein.
+    # Goes on after it while the file on this Mac is there. Somebody can have taken
+    # the other one out of the trash.
+    back_or_start_over:
+      en: Your vault is still on this Mac. If the file is back, sync again. Otherwise disconnect, then set sync up again.
+      de: Dein Tresor ist noch auf diesem Mac. Ist die Datei wieder da, gleiche noch einmal ab. Sonst trenne den Abgleich und richte ihn neu ein.
     # Microsoft refuses it to this account. Trying again does not help before
     # somebody has changed that.
     no_access:

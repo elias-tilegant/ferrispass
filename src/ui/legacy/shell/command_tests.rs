@@ -12,7 +12,7 @@ use crate::ui::windows::main::tests::{App as Opened, consultant, open};
 
 /// The commands the test does not run, and why it need not: none of them
 /// knows an entry. A new command is not in here, so it is run.
-const LEFT_OUT: [(&str, &str); 17] = [
+const LEFT_OUT: [(&str, &str); 18] = [
     ("OpenVault", "a dialog of macOS"),
     ("OpenReconnect", "the network"),
     ("AddSharePointVault", "the network"),
@@ -24,6 +24,7 @@ const LEFT_OUT: [(&str, &str); 17] = [
     ("ForgetBiometric", "the keychain"),
     ("SubmitBiometricUnlock", "the keychain"),
     ("LockVault", "closes the vault"),
+    ("LockFromTheMenu", "closes the vault"),
     ("Quit", "ends the app"),
     ("CloseWindow", "hides the window"),
     ("MinimizeWindow", "hides the window"),

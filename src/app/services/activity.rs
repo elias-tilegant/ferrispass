@@ -3,8 +3,8 @@
 //!
 //! Activity is input the user gives FerrisPass, and each kind has a name in
 //! [`ActivitySource`]: input in a FerrisPass window, keys and clicks in the
-//! quick access panel, a global shortcut, a click on the menu bar item. The
-//! rules:
+//! quick access panel, a global shortcut, a click on the menu bar item, and
+//! what an accessibility aid does with an element. The rules:
 //!
 //! - Only those sources move the clock, and the auto-lock task when it
 //!   starts (the last rule). Calls to [`touch`] and [`touch_at`] name their source, and
@@ -19,6 +19,9 @@
 //!   from another app into a [`touch`], and a global shortcut counts when it
 //!   is pressed, not while it is registered. The pointer passing over a
 //!   FerrisPass window while another app is in front is not input either.
+//!   VoiceOver or Voice Control is another program, but a press of it is meant
+//!   for FerrisPass, as a click is. macOS lets only programs do that which the
+//!   user has allowed to control the Mac, and those can click as well.
 //! - The clock runs on wall-clock time ([`SystemTime`]), not [`Instant`],
 //!   because `Instant` stops while the Mac sleeps and hours asleep would
 //!   count as no idle time at all. A clock that jumps backwards makes the
@@ -45,6 +48,10 @@ pub enum ActivitySource {
     Hotkey,
     /// A click on the menu bar item.
     StatusItem,
+    /// VoiceOver, Voice Control or another accessibility aid presses, opens or
+    /// steps something in a window or in quick access. GPUI makes neither a
+    /// click nor a key press of it.
+    Aid,
 }
 
 /// Note input from `source` now.
@@ -162,11 +169,12 @@ mod tests {
     /// stops `only_listed_sources_exist` from compiling until it gets an arm
     /// in its `match`, but that arm does not add it here. Add it here too, or
     /// `touch_resets_idle` never tries it; nothing checks that second step.
-    const ALL_SOURCES: [ActivitySource; 4] = [
+    const ALL_SOURCES: [ActivitySource; 5] = [
         ActivitySource::WindowInput,
         ActivitySource::Panel,
         ActivitySource::Hotkey,
         ActivitySource::StatusItem,
+        ActivitySource::Aid,
     ];
 
     fn minutes_ago(minutes: u64) -> SystemTime {
@@ -228,6 +236,7 @@ mod tests {
                 ActivitySource::Panel => 1,
                 ActivitySource::Hotkey => 2,
                 ActivitySource::StatusItem => 3,
+                ActivitySource::Aid => 4,
             };
             assert!(!seen[slot], "{source:?} is listed twice");
             seen[slot] = true;

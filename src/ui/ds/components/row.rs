@@ -52,6 +52,7 @@ use super::fitted_text::{FittedText, GivesWay};
 use super::keycap::{keys_text, parse_keys};
 use super::{AccessibilityId, Button, Chip, Tile, VaultBadge};
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
 
@@ -605,7 +606,7 @@ impl RenderOnce for Row {
                 this.aria_active_descendant()
             })
             .when_some(self.on_click.clone(), |this, handler| {
-                this.on_a11y_action(accesskit::Action::Click, voiceover_press(handler.clone()))
+                this.on_aid_action(accesskit::Action::Click, voiceover_press(handler.clone()))
                     .on_click(move |event, window, cx| handler(event, window, cx))
             })
             .on_hover(move |over, _, cx| {

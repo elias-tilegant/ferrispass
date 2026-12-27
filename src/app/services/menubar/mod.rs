@@ -123,9 +123,9 @@ pub(crate) fn lock_all(cx: &mut App) {
     run(CommandId::APP_LOCK_ALL, false, cx);
 }
 
-/// The menu of the Dock stays open for as long as somebody likes, and the timer
-/// of the lock waits for it, as it does for the menu of the item.
-pub(crate) fn run_from_the_dock(command: CommandId, cx: &mut App) {
+/// The menus of the Dock and of the app stay open for as long as somebody likes,
+/// and the timer of the lock waits for them, as it does for the menu of the item.
+pub(crate) fn run_from_a_menu(command: CommandId, cx: &mut App) {
     let just_locked = lock::lock_if_overdue(cx);
     run(command, just_locked, cx);
 }

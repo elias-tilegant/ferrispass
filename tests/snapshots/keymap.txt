@@ -185,6 +185,8 @@ cmd-o	FerrisPass	ferrispass::OpenVaultSwitcher
 enter	FerrisPass	ferrispass::SubmitPassword
 escape	FerrisPass	ferrispass::CancelUnlock
 cmd-l	FerrisPass	ferrispass::LockVault
+cmd-l	OnlyInTheMenus	ferrispass::LockFromTheMenu
+cmd-l	OnlyInTheMenus	ferrispass::NothingToLock
 cmd-f	FerrisPass	ferrispass::FocusSearch
 cmd-c	FerrisPass	ferrispass::CopyUsername
 cmd-shift-c	FerrisPass	ferrispass::CopyPassword
