@@ -158,7 +158,8 @@ pub struct LookingPage {
     /// Why there is no answer. Then the button is "Try once more", and before
     /// that there is nothing to press.
     pub trouble: Option<SharedString>,
-    /// What Ferris shows beside it.
+    /// What Ferris shows beside it. He stays while the same is tried once more,
+    /// or the page would go up and down with every try.
     pub snag: Option<Snag>,
 }
 
@@ -171,7 +172,7 @@ pub fn looking_page(join: &Join) -> LookingPage {
             (None, false) => tr!("join.looking.for_the_list"),
         },
         trouble: join.trouble().map(trouble),
-        snag: join.trouble().and_then(nobody_answers),
+        snag: join.trouble_so_far().and_then(nobody_answers),
     }
 }
 

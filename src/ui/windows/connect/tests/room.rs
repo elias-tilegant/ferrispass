@@ -20,6 +20,7 @@ use crate::app::start::join::tests as joins;
 use crate::i18n::Language;
 use crate::i18n::shown_in::with as speaking;
 use crate::sync::config::{SyncConfig, SyncProvider};
+use crate::sync::shared_vault::Stop;
 use crate::ui::ds;
 use crate::ui::ds::components::start::goes_on;
 
@@ -248,6 +249,38 @@ fn every_page_for_choosing_a_file_has_room(cx: &mut TestAppContext) {
         }
     });
     all_tell_that_they_go_on_but(&[]);
+    app.end();
+}
+
+/// Ferris comes with his plug once nobody answers, and the page makes room for
+/// him. It does so once: it stays there while somebody tries it again and again.
+#[gpui::test]
+fn the_page_moves_once_while_nobody_answers(cx: &mut TestAppContext) {
+    let app = haus("room-offline", cx);
+    for (text, width, height) in WINDOWS {
+        cx.update(|cx| ds::apply_choice(ThemeChoice::Light, text, None, cx));
+        let mut looks = |fails: usize, is_waiting: bool| {
+            let mut join = Join::with_account(joins::account());
+            join.no_link();
+            for n in 0..fails {
+                join.failed(Stop::Offline);
+                if is_waiting || n + 1 < fails {
+                    join.try_again();
+                }
+            }
+            shows_a_choice(join, LONG, cx);
+            let mut cx = see(cx);
+            cx.simulate_resize(size(px(width), px(height)));
+            comes_to_rest(&mut cx);
+            let sheet = cx.debug_bounds("fp-start-sheet").expect("the sheet");
+            (sheet, cx.debug_bounds("fp-start-beside"))
+        };
+        let stopped = looks(1, false);
+        for (fails, is_waiting) in [(1, true), (2, false), (2, true)] {
+            let about = format!("{fails} times, waits: {is_waiting}, {width} by {height}");
+            assert_eq!(looks(fails, is_waiting), stopped, "{about}");
+        }
+    }
     app.end();
 }
 

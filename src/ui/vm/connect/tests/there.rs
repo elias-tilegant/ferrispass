@@ -315,7 +315,7 @@ fn ferris_stands_where_the_search_ends() {
     use crate::sync::shared_vault::Stop;
     let mut seen = BTreeSet::new();
     for join in join_steps::every_page_to_choose("Haus") {
-        let snag = match (join.page(), join.trouble()) {
+        let snag = match (join.page(), join.trouble_so_far()) {
             (JoinPage::Nothing, _) => Some(Snag::Nothing),
             (JoinPage::NoAccess, _) => Some(Snag::NoAccess),
             (JoinPage::Looking, Some(Stop::Offline | Stop::Busy)) => Some(Snag::NoConnection),
@@ -328,7 +328,8 @@ fn ferris_stands_where_the_search_ends() {
         };
         assert_eq!(shows, snag, "{:?}", page.title);
         if let Some(snag) = snag {
-            assert!(!page.acts().is_empty(), "the way on is beside him");
+            let has_a_way_on = !page.acts().is_empty();
+            assert!(has_a_way_on || join.is_waiting(), "it is beside him");
             seen.insert(format!("{snag:?}"));
         }
     }
