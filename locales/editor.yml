@@ -215,6 +215,11 @@ editor:
   # A new password was made for an entry that had one. It is new only in
   # FerrisPass: the website or the system still has the old one.
   step:
+    # Under the first password of a new entry with a website. Whether there is
+    # an account there already, nobody here can know.
+    new:
+      en: Do you already have an account there? Then change the password on the website too.
+      de: Hast du dort schon ein Konto? Dann ändere das Passwort auch auf der Website.
     # Under the password, before saving.
     before:
       en: After saving, change it %{place} too%{reason}.

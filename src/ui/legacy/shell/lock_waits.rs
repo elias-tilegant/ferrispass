@@ -50,6 +50,7 @@ impl AppShell {
             may_discard: state.deferred_discard_is_offered(),
             discards: state.discard_deferred_armed(),
             publishing: state.deferred_save_is_publishing(),
+            written: state.changes_behind_the_lock_are_written(),
             vaults: vaults.len(),
         };
         let vaults = vaults

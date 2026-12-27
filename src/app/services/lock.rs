@@ -23,6 +23,7 @@
 //! 5. The idle check runs while a vault is unlocked, or a master password is
 //!    on the pages of the first start or typed on the unlock screen, and one of
 //!    the two idle times is set.
+//!    When it is due says `activity::lock_is_due_with`, and nobody else.
 //!    The watch on the session runs while there is anything a lock takes away,
 //!    which includes a password typed on the unlock screen and an unlock under
 //!    way: a vault must not open behind a locked screen. Both end with the lock
@@ -74,8 +75,9 @@ pub enum LockReason {
 }
 
 impl LockReason {
-    /// Nobody was asked. Such a lock doesn't wait for an unsaved entry,
-    /// which would turn it off for anyone who left the editor open.
+    /// Nobody was asked. Such a lock doesn't wait for an answer about an
+    /// unsaved entry, which would turn it off for anyone who left the editor
+    /// open. The idle time can end later for one, and has its own end then.
     fn is_automatic(self) -> bool {
         matches!(self, Self::Idle | Self::Session)
     }
@@ -229,15 +231,15 @@ pub(crate) fn idle_check_runs(cx: &App) -> bool {
 
 /// The clocks against the settings. With the Mac idle time set, the Mac's
 /// clock counts against that, or the app's own clock when macOS cannot say.
+/// Without it the Mac's clock counts only beside the app's, for an entry with
+/// changes that this lock would throw away.
 fn is_overdue(cx: &mut App) -> bool {
     let (app_threshold, mac_threshold) = idle_times(cx);
-    let mac_idle = match mac_threshold {
-        Some(_) => system_idle::idle_for(cx),
-        None => Err(system_idle::IdleError::Unsupported),
-    };
+    let cx: &App = cx;
     activity::lock_is_due_with(
         activity::idle_for(SystemTime::now()),
-        mac_idle,
+        || system_idle::idle_for(cx),
+        || crate::app::read_shared_shell(cx, |shell| shell.loses_at_a_lock(cx)) == Some(true),
         app_threshold,
         mac_threshold,
     )

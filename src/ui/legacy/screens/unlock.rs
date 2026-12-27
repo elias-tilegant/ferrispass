@@ -65,8 +65,10 @@ const FOOTER_HEIGHT: f32 = 64.0;
 const RESTING_HEIGHT: f32 = 294.0;
 /// The height of the largest state: the third wrong password with Caps Lock
 /// on, or with the key file field, and the space below it. Measured with the
-/// fonts of the app: 430, and 431 with large text, where lines are rounded.
-const TALLEST: f32 = 432.0;
+/// fonts of the app, in both languages and at both text sizes. Each note takes
+/// as few lines as it can: two points more, and the figure no longer stands in
+/// the middle of the window as it first opens.
+const TALLEST: f32 = 462.0;
 /// The least space between the figure and the edge of the window.
 const LEAST_ABOVE: f32 = dimension::SPACE_16;
 /// The space above the title and above what a state adds, and the least of
@@ -328,7 +330,7 @@ fn title(words: SharedString, cx: &Context<AppShell>) -> Div {
 
 fn name(vault: &SharedString, several: bool, cx: &Context<AppShell>) -> Div {
     div()
-        .max_w_full()
+        .max_w(u(CONTENT_WIDTH))
         .when(several, |this| this.text_center())
         .when(!several, |this| this.truncate())
         .text_style(TextStyle::Body)
@@ -336,8 +338,16 @@ fn name(vault: &SharedString, several: bool, cx: &Context<AppShell>) -> Div {
         .child(vault.clone())
 }
 
+/// A title can be wider than what stands below it: in a second line it would
+/// push the button down.
 fn heading(title: impl IntoElement, name: Option<impl IntoElement>) -> Div {
-    column(CONTENT_WIDTH)
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .items_center()
+        .text_center()
+        .w_full()
         .gap(u(dimension::SPACE_8))
         .child(title)
         .children(name)
@@ -531,6 +541,10 @@ fn notes(
     let written_down = field.written_down.then(|| {
         field_note("lock-hint", NoteTone::Hint, tr!("lock.written_down"), cx).into_any_element()
     });
+    let maybe_damaged = field.maybe_damaged.then(|| {
+        let says = tr!("lock.maybe_damaged");
+        field_note("lock-damaged", NoteTone::Hint, says, cx).into_any_element()
+    });
     let caps_lock = field.caps_lock.then(|| {
         field_note("lock-caps", NoteTone::Attention, tr!("lock.caps_lock"), cx).into_any_element()
     });
@@ -538,10 +552,15 @@ fn notes(
         let says = tr!("lock.secure_input_refused");
         field_note("lock-shield", NoteTone::Attention, says, cx).into_any_element()
     });
-    let notes: Vec<AnyElement> = [others_can_read, caps_lock, error, pasted, written_down]
-        .into_iter()
-        .flatten()
-        .collect();
+    let notes = [
+        others_can_read,
+        caps_lock,
+        error,
+        pasted,
+        written_down,
+        maybe_damaged,
+    ];
+    let notes: Vec<AnyElement> = notes.into_iter().flatten().collect();
     (!notes.is_empty()).then(|| {
         div()
             .flex()

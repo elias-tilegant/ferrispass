@@ -16,10 +16,11 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, Bounds, Div, ElementId, Entity, FontWeight, HighlightStyle,
+    AnyElement, App, AvailableSpace, Bounds, Div, ElementId, Entity, FontWeight, HighlightStyle,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, RenderOnce, Role,
     ScrollHandle, SharedString, Size, StatefulInteractiveElement as _, Styled as _, StyledText,
     WeakFocusHandle, Window, accesskit::Live, canvas, div, point, prelude::FluentBuilder as _, px,
+    size,
 };
 use gpui_component::{Icon, IconName};
 
@@ -29,7 +30,7 @@ use super::super::main_window::{
     Announcement, FOLD, GONE_ROWS, MainAction, QuietVerb, fold, fold_above, gone_above, more_below,
 };
 use super::BLEED;
-use super::air::{air, least};
+use super::air::{air_in, least};
 use super::facts::StartFacts;
 use super::frame::{VERY_LOW, size_of};
 use super::steps::Steps;
@@ -125,6 +126,8 @@ pub struct StartPage {
     has_a_list: bool,
     ends_with_its_words: bool,
     keeps_its_title: bool,
+    /// It is not drawn, and only its height with the least air is of interest.
+    is_tight: bool,
     wrong: Option<SharedString>,
     action: Option<MainAction>,
     others: Vec<QuietVerb>,
@@ -275,6 +278,7 @@ impl StartPage {
             has_a_list: false,
             ends_with_its_words: false,
             keeps_its_title: false,
+            is_tight: false,
             wrong: None,
             action: None,
             others: Vec::new(),
@@ -345,6 +349,21 @@ impl StartPage {
     pub fn keeps_its_title(mut self) -> Self {
         self.keeps_its_title = true;
         self
+    }
+
+    /// How high the page has to be so that nothing in it scrolls, on a sheet that
+    /// is `width` wide.
+    pub(super) fn least_height(
+        mut self,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Pixels {
+        self.is_tight = true;
+        let room = size(AvailableSpace::Definite(width), AvailableSpace::MaxContent);
+        self.into_any_element()
+            .layout_as_root(room, window, cx)
+            .height
     }
 
     /// The content has a list that scrolls on its own, and gets the room there
@@ -444,8 +463,8 @@ enum Fills {
 impl Fills {
     /// The `parts` in the column that scrolls, the first one `above` points
     /// below the words.
-    fn with(self, parts: Vec<Part>, above: f32) -> Vec<AnyElement> {
-        let first = air(above, least(above)).into_any_element();
+    fn with(self, parts: Vec<Part>, above: f32, is_tight: bool) -> Vec<AnyElement> {
+        let first = air_in(is_tight, above, least(above)).into_any_element();
         if self == Self::FromAbove {
             let first = (!parts.is_empty()).then_some(first);
             let parts = parts.into_iter().enumerate().map(|(n, part)| match part {
@@ -460,7 +479,7 @@ impl Fills {
                     let rest = div().flex_1().flex().flex_col().child(part);
                     rest.into_any_element()
                 }
-                Part::Air(above) => air(above, least(above)).into_any_element(),
+                Part::Air(above) => air_in(is_tight, above, least(above)).into_any_element(),
             });
             let end = div()
                 .debug_selector(|| "fp-start-end".into())
@@ -500,9 +519,14 @@ impl Fills {
 impl RenderOnce for StartPage {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
-        // Another page begins at its top.
+        // Another page begins at its top. One that is measured only has nothing
+        // to do with where the one on the screen is.
+        let of_what = match self.is_tight {
+            true => "start-measured",
+            false => "start-middle",
+        };
         let middle = window.use_keyed_state(
-            (ElementId::from("start-middle"), self.title.clone()),
+            (ElementId::from(of_what), self.title.clone()),
             cx,
             |_, _| Middle::default(),
         );
@@ -567,10 +591,11 @@ impl RenderOnce for StartPage {
         });
         let has_foot = self.action.is_some() || !self.others.is_empty();
         let foot = has_foot.then(|| {
-            div()
-                .debug_selector(|| "fp-start-foot".into())
-                .flex_none()
-                .h(u(FOOT))
+            let foot = div().flex_none().h(u(FOOT));
+            if self.is_tight {
+                return foot;
+            }
+            foot.debug_selector(|| "fp-start-foot".into())
                 .px(u(SIDE))
                 .flex()
                 .flex_col()
@@ -591,10 +616,11 @@ impl RenderOnce for StartPage {
             (_, true) => Fills::WithAList,
             _ => Fills::FromAbove,
         };
-        let parts = fills.with(self.parts, self.above);
+        let parts = fills.with(self.parts, self.above, self.is_tight);
         let above_title = if centered { ABOVE_LARGE } else { ABOVE };
         let stays = self.keeps_its_title && size.height < VERY_LOW;
-        let above_title = air(above_title, if stays { above_title } else { ABOVE_LEAST });
+        let least_above = if stays { above_title } else { ABOVE_LEAST };
+        let above_title = air_in(self.is_tight, above_title, least_above);
         div()
             .debug_selector(|| "fp-start-page".into())
             .w_full()
@@ -604,7 +630,7 @@ impl RenderOnce for StartPage {
             })
             .flex()
             .flex_col()
-            .child(has_come)
+            .children((!self.is_tight).then_some(has_come))
             .child(above_title)
             .child(
                 div()

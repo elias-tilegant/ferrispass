@@ -287,6 +287,11 @@ app_settings:
     in_ferrispass_about:
       en: What you do in other apps does not keep your vaults open.
       de: Was du in anderen Programmen tust, hält deine Tresore nicht offen.
+    # The exception, right after the one above. The hour is
+    # `activity::LONGEST_FOR_CHANGES`.
+    in_ferrispass_changes:
+      en: It does while an entry has changes you haven’t saved, for up to an hour.
+      de: Nur solange ein Eintrag ungesicherte Änderungen hat, zählt es mit, höchstens eine Stunde lang.
     on_the_mac_about:
       en: As long as you work on the Mac, your vaults stay open.
       de: Solange du am Mac arbeitest, bleiben deine Tresore offen.

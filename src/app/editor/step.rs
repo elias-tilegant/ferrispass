@@ -4,6 +4,10 @@
 //! It is said twice, in the editor before saving and next to the entry
 //! afterwards. Only for a password FerrisPass made in place of another one:
 //! one that somebody typed or pasted may already be the one that counts there.
+//!
+//! A new entry has no other password, but there may be an account on its
+//! website that has one. So the editor asks, and nothing is left to be done
+//! after saving.
 
 use super::layout::{host_as_typed, server_name, system_name};
 use super::{EditKind, EditSession};
@@ -15,7 +19,7 @@ use crate::tr;
 #[cfg(test)]
 mod tests;
 
-/// What to say under a new password that takes the place of another one.
+/// What to say under a new password about the place it is for.
 #[derive(Clone, PartialEq, Eq)]
 pub enum AfterRoll {
     /// The old one stays in the vault.
@@ -29,6 +33,8 @@ pub enum AfterRoll {
     /// The vault keeps no earlier versions. This has a consequence, so it is
     /// said instead of everything else.
     Lost(String),
+    /// The entry is new, and there may be an account on its website already.
+    New(String),
 }
 
 /// A new password that was saved and is not marked as changed elsewhere.
@@ -49,6 +55,7 @@ impl std::fmt::Debug for AfterRoll {
         formatter.write_str(match self {
             Self::Kept { .. } => "Kept",
             Self::Lost(_) => "Lost",
+            Self::New(_) => "New",
         })
     }
 }
@@ -77,11 +84,16 @@ impl EditSession {
     /// `keeps_versions` is [`crate::app::AppState::keeps_earlier_versions`].
     /// `None` if there is nothing to change anywhere else.
     pub fn after_roll(&self, keeps_versions: bool) -> Option<AfterRoll> {
-        if !self.replaces_password() {
+        let is_first = self.is_new() && self.rolled().is_some();
+        if !is_first && !self.replaces_password() {
             return None;
         }
         // As it is told once this is saved, see [`open_step`].
         let elsewhere = Elsewhere::of(&self.to_save());
+        if is_first {
+            let on_a_website = matches!(elsewhere, Elsewhere::Website);
+            return on_a_website.then(|| AfterRoll::New(tr!("editor.step.new").to_string()));
+        }
         if !keeps_versions {
             let text = tr!("editor.step.lost", place = elsewhere.place());
             return Some(AfterRoll::Lost(text.to_string()));

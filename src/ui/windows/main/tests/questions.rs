@@ -178,6 +178,19 @@ fn taking_an_entry_back_ends_the_question_about_another(cx: &mut TestAppContext)
     assert_eq!(app.in_trash(cx, &first), Some(true), "the first is there");
 }
 
+/// The answer that cannot be taken back is a button with an edge, as the two
+/// answers in "Differences" are.
+#[gpui::test]
+fn the_answer_that_deletes_for_good_has_an_edge(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let key = app.to_the_trash(cx, "NHD 200");
+    assert_eq!(app.at(cx, "fp-action-edge"), None);
+    app.ask_to_delete(cx, &key);
+    let [button, edge] = ["fp-main-action", "fp-action-edge"].map(|it| app.at(cx, it));
+    assert!(edge.is_some());
+    assert_eq!(edge, button);
+}
+
 /// The answer deletes the entry it was about, once somebody clicks it.
 /// Return is not that answer.
 #[gpui::test]

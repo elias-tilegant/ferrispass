@@ -1,7 +1,9 @@
 //! How long the Mac has been idle: the seconds since the last input of any
-//! kind in the login session. The auto-lock can go by this instead of
-//! FerrisPass's own idle clock, for people who keep FerrisPass open while they
-//! work in other apps (`lock_is_due_with` in `src/app/services/activity.rs`).
+//! kind in the login session. The auto-lock goes by this instead of
+//! FerrisPass's own idle clock for people who chose that, because they keep
+//! FerrisPass open while they work in other apps. For everybody else it counts
+//! beside that clock while an entry has changes that nobody has saved, and for
+//! an hour at the most (`lock_is_due_with` in `src/app/services/activity.rs`).
 //!
 //! The number comes from CoreGraphics,
 //! `CGEventSourceSecondsSinceLastEventType`, asked for the combined session
@@ -20,7 +22,8 @@
 //! FerrisPass's own Auto-Type, a presentation remote, remote-control software
 //! and a "mouse jiggler" that keeps the Mac awake: while one of those runs,
 //! the Mac never looks idle. That is the limit of this clock, and the reason
-//! it is an alternative the user picks and not the default. What does not
+//! why nobody's lock goes by it alone who has not chosen that, and why it
+//! holds off the lock for an unsaved entry only for that hour. What does not
 //! count: anything outside this login session, such as input in another
 //! user's session after a fast user switch.
 //!

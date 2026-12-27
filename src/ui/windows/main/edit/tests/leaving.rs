@@ -454,7 +454,9 @@ fn a_lock_by_itself_does_not_ask(cx: &mut TestAppContext) {
         assert!(!app.is_open(cx) && !app.is_editing(cx));
         app.state.update(cx, |state, cx| {
             let (notice, _) = state.notice().expect("it says so");
-            assert_eq!(notice.text, tr!("notice.lost_draft"), "{is_moved}");
+            let page = tr!("app_settings.page.locking");
+            let says = tr!("notice.lost_draft_idle", page = page);
+            assert_eq!(notice.text, says, "{is_moved}");
             let number = notice.number;
             state.close_notice(number, cx);
         });

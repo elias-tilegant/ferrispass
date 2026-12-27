@@ -937,6 +937,7 @@ fn every_locked_case_renders_its_sentence(cx: &mut TestAppContext) {
         let expected = match &kind {
             Kind::NotSetUp => tr!("quick.locked.not_set_up"),
             Kind::Unlocking => tr!("quick.locked.unlocking"),
+            Kind::FileMissing(_) => tr!("quick.locked.file_missing_title"),
             _ => tr!("quick.locked.title"),
         };
         assert_eq!(value("title"), Some(expected.to_string()), "{kind:?}");
@@ -1278,6 +1279,33 @@ fn there_is_said_below_the_main_window_only() {
     }
 }
 
+/// Nobody looks for a password field that could not help: the page does not say
+/// that anything is locked, also while another vault is open. It names no vault.
+#[test]
+fn a_missing_file_is_the_title() {
+    for language in Language::ALL {
+        shown_in::with(language, || {
+            for another_is_open in [false, true] {
+                let look = Look {
+                    kind: Kind::FileMissing(PathBuf::from("/Volumes/x/team-beratung.kdbx")),
+                    figure: Figure::Beside(Snag::Nothing),
+                    dots: 0,
+                    asks: false,
+                    reads: false,
+                    notice: None,
+                    hint: None,
+                    another_is_open,
+                };
+                assert_eq!(title(&look), tr!("quick.locked.file_missing_title"));
+                let says = described(&look).to_lowercase();
+                for word in ["locked", "gesperrt", "beratung"] {
+                    assert!(!says.contains(word), "{language:?} {word}");
+                }
+            }
+        });
+    }
+}
+
 /// Whether there is one vault or several, the page counts none. While all are
 /// locked it has the words of the lock screen.
 #[test]
@@ -1308,6 +1336,7 @@ fn the_locked_panel_does_not_count_the_vaults() {
                 tr!("quick.locked.touch_id_reason"),
                 tr!("quick.locked.needs_main_window"),
                 tr!("quick.locked.unlock_there"),
+                tr!("quick.locked.file_missing_title"),
                 tr!("quick.locked.file_missing"),
             ];
             for words in words {

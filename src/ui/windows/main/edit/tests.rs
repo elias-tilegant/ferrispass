@@ -11,6 +11,7 @@ mod every_field;
 mod failed;
 mod fields;
 mod focus;
+mod idle;
 mod kept;
 mod kinds;
 mod leaving;

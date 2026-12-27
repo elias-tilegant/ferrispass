@@ -38,7 +38,7 @@ const BELOW_THE_SEARCH: f32 = 8.;
 const ASLEEP: f32 = 200.;
 
 impl ConnectView {
-    pub(super) fn frame(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
+    pub(super) fn frame(&mut self, window: &mut Window, cx: &mut Context<Self>) -> StartFrame {
         let page = match (&self.quiet, &self.drawn) {
             (Some(_), Some(before)) => before.clone(),
             _ => self.page(self.pointed_at(window), cx),
@@ -49,9 +49,16 @@ impl ConnectView {
         let way_out = page.way_out;
         let name = self.facts.as_ref().map(|facts| facts.name.clone());
         let has_foot = page.main.is_some();
+        // The picture of the way goes before a step is out of view.
+        let needs_the_room = matches!(about, vm::Stage::Route(_)) && has_foot && page.has_steps();
+        let needs_the_room = needs_the_room && {
+            let sheet = self.sheet(page.clone(), window, cx);
+            !Stage::Way.has_room_over(sheet, window, cx)
+        };
         let sheet = self.sheet(page, window, cx);
         let frame = match about {
             vm::Stage::Low => StartFrame::new(Stage::Low, sheet),
+            vm::Stage::Route(_) if needs_the_room => StartFrame::new(Stage::Low, sheet),
             vm::Stage::Route(route) => {
                 let stage = if has_foot { Stage::Way } else { Stage::Rest };
                 StartFrame::new(stage, sheet).scene(way(route))
@@ -88,6 +95,7 @@ impl ConnectView {
     }
 
     fn sheet(&self, page: Page, window: &Window, cx: &mut Context<Self>) -> StartPage {
+        let has_steps = page.has_steps();
         let mut sheet = StartPage::new(page.title);
         if let Some(lead) = page.lead {
             sheet = sheet.lead(lead);
@@ -97,7 +105,7 @@ impl ConnectView {
         }
         sheet = match page.blocks.as_slice() {
             [Block::Waiting(..)] => sheet.in_the_middle(),
-            blocks if blocks.iter().any(|it| matches!(it, Block::Steps(_))) => sheet.with_steps(),
+            _ if has_steps => sheet.with_steps(),
             [Block::List(_), ..] => sheet.with_a_list(),
             [Block::Facts(_), ..] => sheet.with_facts(),
             _ => sheet,

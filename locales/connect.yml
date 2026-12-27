@@ -502,8 +502,8 @@ connect:
         en: It is in iCloud Drive
         de: Liegt in iCloud Drive
       text:
-        en: macOS uploads the copy as soon as your Mac is online. From now on FerrisPass keeps both files the same, also when you delete something. So this is not a backup.
-        de: macOS lädt die Kopie hoch, sobald dein Mac online ist. Ab jetzt hält FerrisPass beide Dateien gleich, auch wenn du etwas löschst. Ein Backup ist das also nicht.
+        en: macOS uploads the copy as soon as your Mac is online. From now on FerrisPass keeps both files in sync. That includes deletions, so this is not a backup.
+        de: macOS lädt die Kopie hoch, sobald dein Mac online ist. Ab jetzt hält FerrisPass beide Dateien auf demselben Stand, auch wenn du etwas löschst. Ein Backup ist das also nicht.
     # OneDrive or SharePoint.
     microsoft:
       en: Synced at %{time}. From now on, what you save here goes to %{place} right away.
@@ -798,26 +798,27 @@ connect:
       de: So kommt der Tresor auf einen anderen Mac
     apple_account:
       en: Sign in there with the same Apple Account.
-      de: Melde dich dort mit demselben Apple-Account an.
+      de: Melde dich dort mit demselben Apple Account an.
     key_file:
       en: Take your key file “%{file}” there.
       de: Bring deine Schlüsseldatei „%{file}“ dorthin.
     airdrop:
       en: AirDrop works well. Do not keep it next to the copy.
       de: Am besten mit AirDrop. Neben die Kopie gehört sie nicht.
+    # It may not be on that Mac yet.
     open:
-      en: Open FerrisPass and choose “%{title}”.
-      de: Öffne FerrisPass und wähl „%{title}“.
+      en: Get FerrisPass there (%{address}), open it and choose “%{title}”.
+      de: Hol dir dort FerrisPass (%{address}), öffne es und wähl „%{title}“.
     open_beside:
       en: Or “%{title}” if there already is a vault.
       de: Oder „%{title}“, wenn dort schon einer ist.
     take:
       in_a_folder:
         en: Choose the file “%{file}” in the folder “%{folder}” in iCloud Drive.
-        de: Nimm in iCloud Drive aus dem Ordner „%{folder}“ die Datei „%{file}“.
+        de: Wähl in iCloud Drive im Ordner „%{folder}“ die Datei „%{file}“.
       at_the_top:
         en: Choose the file “%{file}” in iCloud Drive.
-        de: Nimm in iCloud Drive die Datei „%{file}“.
+        de: Wähl in iCloud Drive die Datei „%{file}“.
     password:
       en: Type the same master password as here.
       de: Tipp dasselbe Master-Passwort ein wie hier.
@@ -844,9 +845,6 @@ connect:
     copy_link:
       en: Copy link
       de: Link kopieren
-    join:
-      en: Open FerrisPass there and choose “%{title}”.
-      de: Öffne dort FerrisPass und wähl „%{title}“.
     join_own:
       en: This is also right for a vault that is only yours.
       de: Das passt auch, wenn er nur dir gehört.

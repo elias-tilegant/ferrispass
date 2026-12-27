@@ -290,12 +290,14 @@ pub(super) enum Sentence {
 }
 
 /// The title for `look`: that FerrisPass is locked, or only the vault in the
-/// main window, that a vault is being unlocked, or that there is none yet.
+/// main window, that a vault is being unlocked, or that there is none yet. Where
+/// its file is missing, that is the title: nobody can unlock it.
 pub(super) fn title(look: &Look) -> SharedString {
     match &look.kind {
         Kind::NotSetUp => tr!("quick.locked.not_set_up"),
         Kind::Unlocking => tr!("quick.locked.unlocking"),
-        Kind::TouchId { .. } | Kind::NeedsMainWindow | Kind::FileMissing(_) => {
+        Kind::FileMissing(_) => tr!("quick.locked.file_missing_title"),
+        Kind::TouchId { .. } | Kind::NeedsMainWindow => {
             if look.another_is_open {
                 tr!("quick.locked.title_of_one")
             } else {

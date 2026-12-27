@@ -291,6 +291,9 @@ impl RenderOnce for CapsuleField {
 pub enum NoteTone {
     /// What went wrong.
     Error,
+    /// Why something went wrong that a title has named already, and what helps.
+    /// It has the glyph of an error and is read like any other text.
+    Reason,
     /// What to look out for while typing, such as Caps Lock.
     Attention,
     /// What may help. It has no glyph, so it stays behind the other two.
@@ -300,7 +303,7 @@ pub enum NoteTone {
 impl NoteTone {
     fn glyph(self) -> Option<Icon> {
         match self {
-            Self::Error => Some(Icon::new(IconName::CircleX)),
+            Self::Error | Self::Reason => Some(Icon::new(IconName::CircleX)),
             Self::Attention => Some(Icon::new(FpIcon::StatusAttention)),
             Self::Hint => None,
         }
@@ -308,9 +311,17 @@ impl NoteTone {
 
     fn color(self, colors: &ColorSet) -> Hsla {
         match self {
+            Self::Reason => colors.text_primary.hsla,
             Self::Error => colors.status_danger_text.hsla,
             Self::Attention => colors.status_attention_text.hsla,
             Self::Hint => colors.text_secondary.hsla,
+        }
+    }
+
+    fn glyph_color(self, colors: &ColorSet) -> Hsla {
+        match self {
+            Self::Reason => Self::Error.color(colors),
+            _ => self.color(colors),
         }
     }
 }
@@ -346,7 +357,8 @@ fn error_line(field: ElementId, sentence: SharedString, cx: &App) -> Stateful<Di
 }
 
 fn note_line(id: ElementId, tone: NoteTone, sentence: SharedString, cx: &App) -> Stateful<Div> {
-    let color = tone.color(cx.ds().colors);
+    let colors = cx.ds().colors;
+    let [color, glyph_color] = [tone.color(colors), tone.glyph_color(colors)];
     div()
         .id(id)
         .debug_selector(|| "fp-text-field-error".into())
@@ -369,7 +381,7 @@ fn note_line(id: ElementId, tone: NoteTone, sentence: SharedString, cx: &App) ->
                 .children(tone.glyph().map(|glyph| {
                     div()
                         .debug_selector(|| "fp-text-field-error-glyph".into())
-                        .child(glyph.size(u(ERROR_GLYPH)).text_color(color))
+                        .child(glyph.size(u(ERROR_GLYPH)).text_color(glyph_color))
                 })),
         )
         // Without a minimum of zero, a flex item is as wide as its longest
@@ -899,6 +911,7 @@ mod tests {
     fn a_note_below_a_field_is_read_as_text(cx: &mut TestAppContext) {
         for (tone, glyph) in [
             (NoteTone::Error, true),
+            (NoteTone::Reason, true),
             (NoteTone::Attention, true),
             (NoteTone::Hint, false),
         ] {
@@ -911,5 +924,9 @@ mod tests {
             // out for have a shape as well.
             assert_eq!(tone.glyph().is_some(), glyph, "{tone:?}");
         }
+        // Under a title that has the news, only the sign is red.
+        let [error, reason] = [NoteTone::Error, NoteTone::Reason];
+        assert_eq!(reason.color(&LIGHT), LIGHT.text_primary.hsla);
+        assert_eq!(reason.glyph_color(&LIGHT), error.color(&LIGHT));
     }
 }

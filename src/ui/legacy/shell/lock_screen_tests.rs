@@ -2327,9 +2327,10 @@ mod places {
     use crate::app::settings::{TextSize, ThemeChoice};
     use crate::ui::ds::tokens::ActiveTokens as _;
     use crate::ui::ds::{self, A11yPrefs, Appearance};
+    use crate::ui::windows::main::LEAST_SIZE;
 
     /// The window as it first opens, one of the pictures, and the smallest.
-    const SIZES: [(f32, f32); 3] = [(1120., 760.), (960., 700.), (860., 560.)];
+    const SIZES: [(f32, f32); 3] = [(1120., 760.), (960., 700.), LEAST_SIZE];
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum State {

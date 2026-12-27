@@ -41,6 +41,13 @@ impl NotSaved {
         let sentences: Vec<&str> = sentences.into_iter().flatten().map(|it| &**it).collect();
         sentences.join(" ").into()
     }
+
+    /// The same under a title that says already that it is not saved.
+    pub fn under_the_news(&self) -> SharedString {
+        let sentences = [Some(&self.why), self.still_here.as_ref(), Some(&self.next)];
+        let sentences: Vec<&str> = sentences.into_iter().flatten().map(|it| &**it).collect();
+        sentences.join(" ").into()
+    }
 }
 
 /// `locked` says that the vault waits behind the lock.
@@ -325,8 +332,8 @@ pub(crate) mod tests {
     fn every_failure_says_what_happened_and_where_the_changes_are() {
         assert_eq!(
             not_saved(SaveTrouble::NoRoom, false).in_full(),
-            "Not saved. The disk is full. Your changes are still in FerrisPass, but not in the \
-             file. Make some room, and FerrisPass saves by itself."
+            "Not saved. The disk is full. FerrisPass still has your changes. Free up some space, \
+             and FerrisPass will save automatically."
         );
         assert_eq!(
             not_saved(SaveTrouble::TooLarge, false).said,
@@ -334,9 +341,8 @@ pub(crate) mod tests {
         );
         assert_eq!(
             not_saved(SaveTrouble::FileTooLarge, false).in_full(),
-            "Not saved. The file is now larger than 250 MB. Your changes are still in \
-             FerrisPass, but not in the file. Make it smaller in the app that changed it, \
-             then save again."
+            "Not saved. The file is now larger than 250 MB. FerrisPass still has your changes. \
+             Make it smaller in the app that changed it, then save again."
         );
         assert_eq!(crate::keepass::limits::MAX_KDBX_BYTES, 250_000_000);
         let mut said: Vec<SharedString> =

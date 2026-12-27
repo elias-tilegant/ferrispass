@@ -21,7 +21,6 @@ use crate::ui::app_shell::{AppShell, WaitingLock};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::{Button, ButtonSize, NoteTone};
 use crate::ui::ds::typography::u;
-use crate::ui::vm::lock::title;
 use crate::ui::vm::lock_waits::{Stage, Way};
 
 pub fn render(
@@ -35,7 +34,7 @@ pub fn render(
     shell.ride().end();
     let names = screen.names();
     let names = names.as_ref().map(|(names, paths)| (names, paths));
-    let heading = spoken_heading(title(false), names, screen.waits_for_several(), cx);
+    let heading = spoken_heading(screen.facts.title(), names, screen.waits_for_several(), cx);
     let (action, back) = match screen.facts.stage() {
         Stage::Saving { slow } => {
             let line = pending(tr!("lock.waiting.saving"), cx);
@@ -47,7 +46,7 @@ pub fn render(
             can_press,
             why,
         } => {
-            let reason = ("locked-reason", NoteTone::Error, screen.whose(why));
+            let reason = ("locked-reason", NoteTone::Reason, screen.whose(why));
             let action = action()
                 .child(help(way, can_press, cx))
                 .child(said_below([reason], cx));

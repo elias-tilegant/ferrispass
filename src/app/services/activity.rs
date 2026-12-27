@@ -28,6 +28,9 @@
 //!   lock due at once rather than postponing it.
 //! - The auto-lock task sets the baseline when it starts ([`reset`]), so a
 //!   vault opened after a long pause is not locked on the first check.
+//! - While an entry has changes that nobody has saved, the Mac's idle time
+//!   can hold off the lock as well ([`lock_is_due_with`]). It does not move
+//!   this clock, so the clipboard and all the rest go by it as before.
 //!
 //! [`Instant`]: std::time::Instant
 
@@ -94,15 +97,25 @@ pub fn lock_is_due(idle: Duration, threshold: Option<Duration>) -> bool {
     threshold.is_some_and(|threshold| idle >= threshold)
 }
 
+/// For how long after the last input in FerrisPass what somebody does in
+/// other apps can keep the vaults open for an entry that is not saved.
+pub const LONGEST_FOR_CHANGES: Duration = Duration::from_secs(60 * 60);
+
 /// Whether the auto-lock is due when the user may also have chosen to lock
-/// after the Mac has been idle. `app_idle` is this clock, `mac_idle` what
-/// `platform::system_idle::idle_for` reported, and the thresholds are the two
-/// settings, `None` meaning off.
+/// after the Mac has been idle. `app_idle` is this clock, `mac_idle` asks
+/// `platform::system_idle::idle_for`, `has_changes` whether the lock would
+/// throw away what somebody typed into an entry, and the thresholds are the
+/// two settings, `None` meaning off. Both questions are asked only if the
+/// answer counts.
 ///
-/// - Without a Mac threshold nothing changes: this is [`lock_is_due`] with the
-///   app's clock and the app's threshold.
+/// - Without a Mac threshold and without such changes this is [`lock_is_due`]
+///   with the app's clock and the app's threshold.
+/// - Without a Mac threshold and with such changes, the Mac has to be idle for
+///   the app's threshold as well: somebody looks something up for the entry.
+///   That ends [`LONGEST_FOR_CHANGES`] after the last input in FerrisPass. If
+///   macOS cannot say, the app's clock counts alone.
 /// - With a Mac threshold, only the Mac's idle time counts, against that
-///   threshold. The app's clock and threshold play no part.
+///   threshold. The app's clock and threshold play no part, nor do changes.
 /// - With a Mac threshold and no reading from macOS (an error of any kind),
 ///   the app's clock counts, against the Mac threshold. An error never
 ///   postpones the lock, so with the Mac threshold set there is no reading on
@@ -112,14 +125,21 @@ pub fn lock_is_due(idle: Duration, threshold: Option<Duration>) -> bool {
 /// makes the lock due wherever the app's clock counts.
 pub fn lock_is_due_with(
     app_idle: Duration,
-    mac_idle: Result<Duration, IdleError>,
+    mac_idle: impl FnOnce() -> Result<Duration, IdleError>,
+    has_changes: impl FnOnce() -> bool,
     app_threshold: Option<Duration>,
     mac_threshold: Option<Duration>,
 ) -> bool {
-    let Some(mac_threshold) = mac_threshold else {
-        return lock_is_due(app_idle, app_threshold);
-    };
-    mac_idle.unwrap_or(app_idle) >= mac_threshold
+    if let Some(mac_threshold) = mac_threshold {
+        return mac_idle().unwrap_or(app_idle) >= mac_threshold;
+    }
+    if !lock_is_due(app_idle, app_threshold) {
+        return false;
+    }
+    if app_idle >= LONGEST_FOR_CHANGES || !has_changes() {
+        return true;
+    }
+    lock_is_due(mac_idle().unwrap_or(app_idle), app_threshold)
 }
 
 /// The time of the last input. It starts at the epoch, so a clock that was
@@ -282,13 +302,15 @@ mod tests {
         assert!(lock_is_due(minutes(10), Some(FOUR_MINUTES)));
         assert!(!lock_is_due_with(
             minutes(10),
-            Ok(minutes(2)),
+            || Ok(minutes(2)),
+            || false,
             Some(FOUR_MINUTES),
             Some(FIFTEEN_MINUTES)
         ));
         assert!(!lock_is_due_with(
             Duration::MAX,
-            Ok(Duration::ZERO),
+            || Ok(Duration::ZERO),
+            || false,
             Some(FOUR_MINUTES),
             Some(FIFTEEN_MINUTES)
         ));
@@ -297,13 +319,15 @@ mod tests {
         for app_idle in [Duration::ZERO, minutes(2), minutes(10)] {
             assert!(lock_is_due_with(
                 app_idle,
-                Ok(FIFTEEN_MINUTES),
+                || Ok(FIFTEEN_MINUTES),
+                || false,
                 Some(FOUR_MINUTES),
                 Some(FIFTEEN_MINUTES)
             ));
             assert!(!lock_is_due_with(
                 app_idle,
-                Ok(FIFTEEN_MINUTES - Duration::from_secs(1)),
+                || Ok(FIFTEEN_MINUTES - Duration::from_secs(1)),
+                || false,
                 Some(FOUR_MINUTES),
                 Some(FIFTEEN_MINUTES)
             ));
@@ -311,7 +335,8 @@ mod tests {
         // The app's threshold may be off; the Mac's still applies.
         assert!(lock_is_due_with(
             Duration::ZERO,
-            Ok(FIFTEEN_MINUTES),
+            || Ok(FIFTEEN_MINUTES),
+            || false,
             None,
             Some(FIFTEEN_MINUTES)
         ));
@@ -324,7 +349,8 @@ mod tests {
                 assert!(
                     !lock_is_due_with(
                         minutes(14),
-                        Err(error),
+                        || Err(error),
+                        || false,
                         app_threshold,
                         Some(FIFTEEN_MINUTES)
                     ),
@@ -333,7 +359,8 @@ mod tests {
                 assert!(
                     lock_is_due_with(
                         FIFTEEN_MINUTES,
-                        Err(error),
+                        || Err(error),
+                        || false,
                         app_threshold,
                         Some(FIFTEEN_MINUTES)
                     ),
@@ -363,13 +390,136 @@ mod tests {
             for app_threshold in [Some(FOUR_MINUTES), Some(FIFTEEN_MINUTES), None] {
                 for mac_idle in readings {
                     assert_eq!(
-                        lock_is_due_with(app_idle, mac_idle, app_threshold, None),
+                        lock_is_due_with(app_idle, || mac_idle, || false, app_threshold, None),
                         lock_is_due(app_idle, app_threshold),
                         "{app_idle:?} against {app_threshold:?}, Mac {mac_idle:?}"
                     );
                 }
             }
         }
+    }
+
+    const SECOND: Duration = Duration::from_secs(1);
+
+    /// The lock of somebody who goes by FerrisPass, with an entry that is not
+    /// saved.
+    fn is_due_with_changes(
+        app_idle: Duration,
+        mac_idle: Result<Duration, IdleError>,
+        threshold: Option<Duration>,
+    ) -> bool {
+        lock_is_due_with(app_idle, || mac_idle, || true, threshold, None)
+    }
+
+    #[test]
+    fn with_changes_both_have_to_be_idle() {
+        let four = Some(FOUR_MINUTES);
+        let [before, after] = [FOUR_MINUTES - SECOND, FOUR_MINUTES + SECOND];
+        for (app_idle, mac_idle, is_due) in [
+            (before, before, false),
+            (before, FOUR_MINUTES, false),
+            (before, Duration::MAX, false),
+            (FOUR_MINUTES, Duration::ZERO, false),
+            (FOUR_MINUTES, before, false),
+            (FOUR_MINUTES, FOUR_MINUTES, true),
+            (FOUR_MINUTES, after, true),
+            (after, before, false),
+            (after, FOUR_MINUTES, true),
+            (minutes(30), before, false),
+            (minutes(30), FOUR_MINUTES, true),
+        ] {
+            assert_eq!(
+                is_due_with_changes(app_idle, Ok(mac_idle), four),
+                is_due,
+                "FerrisPass {app_idle:?}, the Mac {mac_idle:?}"
+            );
+            // Without changes FerrisPass's own clock is all there is.
+            assert_eq!(
+                lock_is_due_with(app_idle, || Ok(mac_idle), || false, four, None),
+                app_idle >= FOUR_MINUTES,
+                "FerrisPass {app_idle:?}, the Mac {mac_idle:?}, no changes"
+            );
+        }
+    }
+
+    #[test]
+    fn changes_hold_off_the_lock_for_an_hour() {
+        // The settings say so in words.
+        assert_eq!(LONGEST_FOR_CHANGES, minutes(60));
+        for threshold in [minutes(1), FOUR_MINUTES, FIFTEEN_MINUTES] {
+            let is_due = |app_idle| is_due_with_changes(app_idle, Ok(SECOND), Some(threshold));
+            assert!(!is_due(minutes(60) - SECOND), "{threshold:?}");
+            assert!(is_due(minutes(60)), "{threshold:?}");
+            assert!(is_due(minutes(60) + SECOND), "{threshold:?}");
+        }
+        // From an hour on the threshold is the end of it, as without changes.
+        for threshold in [minutes(60), minutes(120)] {
+            for busy in [Duration::ZERO, minutes(59)] {
+                let is_due = |app_idle| is_due_with_changes(app_idle, Ok(busy), Some(threshold));
+                assert!(!is_due(threshold - SECOND), "{threshold:?}");
+                assert!(is_due(threshold), "{threshold:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn changes_never_wait_for_a_clock_that_is_wrong() {
+        let four = Some(FOUR_MINUTES);
+        for error in [IdleError::Unsupported, IdleError::Invalid] {
+            assert!(!is_due_with_changes(
+                FOUR_MINUTES - SECOND,
+                Err(error),
+                four
+            ));
+            assert!(is_due_with_changes(FOUR_MINUTES, Err(error), four));
+        }
+        let now = SystemTime::now();
+        reset(now);
+        let set_back = idle_for(now - SECOND);
+        assert!(is_due_with_changes(set_back, Ok(Duration::ZERO), four));
+    }
+
+    #[test]
+    fn changes_move_nothing_for_never_and_for_the_mac() {
+        let idles = [Duration::ZERO, FOUR_MINUTES, FIFTEEN_MINUTES, Duration::MAX];
+        for app_idle in idles {
+            for mac_idle in idles.map(Ok).into_iter().chain([Err(IdleError::Invalid)]) {
+                assert!(!is_due_with_changes(app_idle, mac_idle, None));
+                for app_threshold in [None, Some(FOUR_MINUTES)] {
+                    let is_due = |changes| {
+                        let mac = Some(FIFTEEN_MINUTES);
+                        lock_is_due_with(app_idle, || mac_idle, || changes, app_threshold, mac)
+                    };
+                    assert_eq!(is_due(true), is_due(false), "{app_idle:?}, {mac_idle:?}");
+                }
+            }
+        }
+    }
+
+    /// The entry form is looked through only when it can hold off a lock.
+    #[test]
+    fn nobody_asks_for_what_does_not_count() {
+        let never = || -> bool { panic!("asked for changes") };
+        let four = Some(FOUR_MINUTES);
+        let no_reading = || -> Result<Duration, IdleError> { panic!("asked the Mac") };
+        assert!(!lock_is_due_with(minutes(3), no_reading, never, four, None));
+        assert!(lock_is_due_with(minutes(60), no_reading, never, four, None));
+        assert!(!lock_is_due_with(minutes(9), no_reading, never, None, None));
+        assert!(lock_is_due_with(
+            minutes(4),
+            no_reading,
+            || false,
+            four,
+            None
+        ));
+        let mac = Some(FIFTEEN_MINUTES);
+        assert!(lock_is_due_with(
+            minutes(1),
+            || Ok(minutes(15)),
+            never,
+            four,
+            mac
+        ));
     }
 
     #[test]
@@ -380,20 +530,23 @@ mod tests {
         assert_eq!(backwards, Duration::MAX);
         assert!(lock_is_due_with(
             backwards,
-            Ok(Duration::ZERO),
+            || Ok(Duration::ZERO),
+            || false,
             Some(FOUR_MINUTES),
             None
         ));
         for error in [IdleError::Unsupported, IdleError::Invalid] {
             assert!(lock_is_due_with(
                 backwards,
-                Err(error),
+                || Err(error),
+                || false,
                 Some(FOUR_MINUTES),
                 Some(FIFTEEN_MINUTES)
             ));
             assert!(lock_is_due_with(
                 backwards,
-                Err(error),
+                || Err(error),
+                || false,
                 None,
                 Some(Duration::from_secs(u64::MAX))
             ));
