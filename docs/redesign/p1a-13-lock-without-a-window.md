@@ -91,6 +91,12 @@ Deriving the key can take seconds and cannot be stopped in the middle, so whatev
 
 What stays is under Limits.
 
+### Windows nobody can see
+
+GPUI draws a window when the display asks for a frame. The display asks for none while other windows cover all of it, or it is in the Dock or on another Space. macOS goes on showing the picture from before that, in Mission Control, in the Dock, to a program that records the screen, and for a moment when the window comes back. On a Mac a vault had locked by itself after a minute in the Dock, and a capture of the window still showed its entries.
+
+So FerrisPass asks for that frame itself (`src/platform/last_picture.rs`): when something locks, when another vault comes to the front, when a shown password has had its time, and when a window goes out of sight or is no longer the active one, because a shown password goes then too. It asks at once, after a tenth of a second and after another second, for a frame that GPUI put off. A window that can be seen is left alone.
+
 ### A save that fails after the lock
 
 With a main window nothing has changed: its screen says that the vault is locked and the save failed, and offers to try again or to give the changes up. Without a window nobody would see that. The service then leaves a notice, which the next window shows once: "The last changes to Work.kdbx are not in its file yet. FerrisPass still has them, so don't quit it yet." If a later save works or the changes are given up first, the notice goes. FerrisPass tries such a save again by itself; see [safe-saves.md](safe-saves.md).
@@ -140,6 +146,7 @@ The view hears `Locked` and clears the password and key file fields, the editor,
 | `a_change_made_right_before_quitting_is_on_disk`, `a_change_made_right_before_a_restart_is_on_disk`, `quitting_tries_a_failed_write_once_more`, `a_write_with_nothing_left_waits_for_the_one_under_way` | nor at the end of the app |
 | `a_file_that_cannot_be_read_is_not_replaced`, `a_file_that_can_be_read_again_keeps_the_users_settings`, `quitting_leaves_a_settings_file_nobody_could_read` | the defaults never replace a file nobody could read |
 | `the_panel_goes_by_the_settings_without_a_main_window` | the panel's clear time and the Mac password choice |
+| `a_window_out_of_sight_gets_a_new_picture`, `a_window_out_of_sight_keeps_no_picture_of_what_went`, `a_password_that_went_with_another_app_leaves_no_picture`, `a_secret_that_had_its_time_leaves_no_picture` | a window nobody can see is asked for a new picture, by every lock, by another vault, and by the end of a shown password in the main window and in its editor, and one that can be seen is not |
 | `a_lock_and_its_wipe_have_one_place` in `tests/architecture.rs` | every call that locks, closes the vaults, clears the clipboard or deletes the launch files is on a list, and every line on it has its call |
 
 Each was seen to fail with the rule it names taken out.
@@ -155,6 +162,7 @@ Each was seen to fail with the rule it names taken out.
 - If the app missed a lock and the panel is open with no vault unlocked, the report after the sleep also leaves alone what waits in the main window: a master password typed there and not sent, and a sign-in to SharePoint. The next real lock takes both.
 - If writing the settings fails at the end of the app, nobody is told, and that change is lost. A disk that does not answer holds up the end of the app. The note that the menu bar reminder was shown is written on its own and can be lost at a quit; the reminder then comes once more.
 - After a crash or a forced quit the files for SAP GUI stay until the next start, whose sweep deletes those older than 60 seconds.
+- In a test GPUI draws every window by itself. The tests over windows nobody can see hold that a window is asked for a new picture, and only a Mac shows that macOS takes it.
 - The notifications from macOS are replaced by a stand-in here. The real ones are covered in `src/session_lock.rs`.
 - An idle lock with a draft open and the window gone says nothing about the draft: the draft went with the window.
 
@@ -166,3 +174,4 @@ Each was seen to fail with the rule it names taken out.
 4. Sign in to SAP GUI and quit FerrisPass at once from the Dock. The folder `ferrispass-launch-` with your user id in `$TMPDIR` is gone.
 5. Change two settings one right after the other, press Command-Q at once and start again. Both are there, and the window is where it was. The same with Quit in the Dock: both settings are there.
 6. Open the quick access panel over a locked vault, type a few letters and put the Mac to sleep. Wake it up: the panel is gone or its field is empty.
+7. Set the auto-lock to one minute, unlock, and put the window in the Dock with the yellow button. After a minute its picture in the Dock and the window as it comes back show the lock screen. The same with the window covered by another one and a look at Mission Control.

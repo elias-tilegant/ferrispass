@@ -53,6 +53,53 @@ fn a_shown_password_does_not_go_to_the_dock(cx: &mut TestAppContext) {
     assert_eq!(minimized::fake::take(), (1, 0), "with a new picture");
 }
 
+/// macOS keeps the last picture of a window that nobody can see, and GPUI draws
+/// no other one by itself.
+#[gpui::test]
+fn a_window_out_of_sight_keeps_no_picture_of_what_went(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let key = app.pick(cx, "NHQ 100");
+    app.show_password(cx, &key);
+    app.wait(cx, Duration::from_secs(60));
+    app.lock(cx);
+    assert!(
+        !app.has_a_new_picture(cx),
+        "it can be seen and draws itself"
+    );
+
+    app.unlock(cx, "Work", consultant());
+    let key = app.pick(cx, "NHQ 100");
+    app.show_password(cx, &key);
+    app.goes_out_of_sight(cx);
+    assert!(!app.has_a_new_picture(cx), "nothing went");
+    app.wait(cx, Duration::from_secs(60));
+    assert!(!app.password_on_screen(cx, &key));
+    assert!(app.has_a_new_picture(cx), "the password had its time");
+    app.lock(cx);
+    assert!(app.has_a_new_picture(cx), "the vault is locked");
+}
+
+/// A shown password goes as another app comes to the front. The window can be
+/// covered by then or a moment later, and either way nothing draws it any more.
+#[gpui::test]
+fn a_password_that_went_with_another_app_leaves_no_picture(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let key = app.pick(cx, "NHQ 100");
+    app.show_password(cx, &key);
+    app.goes_out_of_sight(cx);
+    app.see(cx).deactivate_window();
+    cx.run_until_parked();
+    assert!(!app.password_on_screen(cx, &key));
+    assert!(app.has_a_new_picture(cx), "covered before");
+
+    app.see(cx)
+        .simulate_visibility_change(WindowVisibility::Visible);
+    assert!(!app.has_a_new_picture(cx));
+    app.see(cx)
+        .simulate_visibility_change(WindowVisibility::Hidden);
+    assert!(app.has_a_new_picture(cx), "covered a moment later");
+}
+
 #[gpui::test]
 fn a_shown_password_goes_with_its_entry_the_window_and_the_vault(cx: &mut TestAppContext) {
     let app = open(cx, consultant());

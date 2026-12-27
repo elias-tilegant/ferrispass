@@ -1836,6 +1836,7 @@ dependencies = [
  "objc2-core-text",
  "objc2-foundation 0.3.2",
  "objc2-local-authentication",
+ "objc2-quartz-core 0.3.2",
  "proptest",
  "rand 0.9.5",
  "raw-window-handle",
