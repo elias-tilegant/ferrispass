@@ -13,6 +13,7 @@ use gpui::{
 };
 
 use super::*;
+use crate::app::services::lock;
 use crate::app::settings::{TextSize, ThemeChoice};
 use crate::platform::activation::fake as shown;
 use crate::ui::ds::components::fitted_text::tests::drawn_texts;
@@ -1859,39 +1860,59 @@ fn the_keys_in_the_action_list_work_in_the_panel(cx: &mut TestAppContext) {
     assert_eq!(app.copied().0, 1);
 }
 
-/// macOS shows a command in the menus in gray when the window in front does
-/// not listen for it. Everything in the menu of the app can be chosen over the
-/// panel, and "Lock Everything" only while something is unlocked.
+/// The items in the menu of the app that macOS shows in gray. Like GPUI on a
+/// Mac this asks the app and not a window.
+fn gray(cx: &mut TestAppContext) -> Vec<String> {
+    let menus = cx.update(|cx| cx.get_menus()).expect("the menus");
+    let menu = menus.into_iter().next().expect("the menu of the app");
+    let commands = menu.items.into_iter().filter_map(|item| match item {
+        OwnedMenuItem::Action { name, action, .. } => Some((name, action)),
+        _ => None,
+    });
+    let commands: Vec<_> = commands.collect();
+    assert!(commands.len() > 2, "the menu has its commands");
+    cx.update(|cx| {
+        let gray = commands
+            .into_iter()
+            .filter(|(_, action)| !cx.is_action_available(action.as_ref()));
+        gray.map(|(name, _)| name).collect()
+    })
+}
+
+/// Somebody chooses "Lock Everything" there.
+fn lock_from_the_menu(cx: &mut TestAppContext) {
+    let lock = actions::in_the_app_menu(cx, &tr!("menu.app.lock_all"));
+    cx.update(|cx| cx.dispatch_action(lock.as_ref()));
+    cx.run_until_parked();
+}
+
+/// The panel is in front. GPUI on a Mac finds no window then, since it looks
+/// for one that is no panel, and the test platform would name this one.
+fn open_the_panel_in_front(app: &Harness, cx: &mut TestAppContext) {
+    let panel = app.open_panel(cx);
+    if let Some(window) = cx.update(|cx| cx.active_window()) {
+        VisualTestContext::from_window(window, cx).deactivate_window();
+    }
+    assert!(panel_window(cx) == Some(panel), "it is still there");
+    assert_eq!(cx.update(|cx| cx.active_window()), None);
+}
+
+fn is_anything_unlocked(app: &Harness, cx: &mut TestAppContext) -> bool {
+    app.state.read_with(cx, |state, _| state.has_any_unlocked())
+}
+
+/// Everything in the menu of the app can be chosen over the panel, and "Lock
+/// Everything" only while something is unlocked. That can be a vault behind
+/// the one the panel waits for.
 #[gpui::test]
 fn the_menu_of_the_app_works_over_the_panel(cx: &mut TestAppContext) {
     let app = open_app(cx, &[sales()]);
-    let gray = |cx: &mut TestAppContext, panel: AnyWindowHandle| -> Vec<String> {
-        let menus = cx.update(|cx| cx.get_menus()).expect("the menus");
-        let menu = menus.into_iter().next().expect("the menu of the app");
-        let commands = menu.items.into_iter().filter_map(|item| match item {
-            OwnedMenuItem::Action { name, action, .. } => Some((name, action)),
-            _ => None,
-        });
-        let commands: Vec<_> = commands.collect();
-        assert!(commands.len() > 2, "the menu has its commands");
-        panel
-            .update(cx, |_, window, cx| {
-                let gray = commands
-                    .into_iter()
-                    .filter(|(_, action)| !window.is_action_available(action.as_ref(), cx));
-                gray.map(|(name, _)| name).collect()
-            })
-            .expect("the panel")
-    };
-    let panel = app.open_panel(cx);
-    activate(cx, panel);
-    assert_eq!(gray(cx, panel), [""; 0]);
-    cx.dispatch_action(panel, actions::LockVault);
-    cx.run_until_parked();
-    assert!(!app.vault_is_open(cx), "it locks");
+    open_the_panel_in_front(&app, cx);
+    assert_eq!(gray(cx), [""; 0]);
+    lock_from_the_menu(cx);
+    assert!(!is_anything_unlocked(&app, cx), "it locks");
     assert!(!panel_is_open(cx), "and the panel is gone, as with Cmd+L");
 
-    // The panel is locked, and another vault is open behind it.
     app.state.update(cx, |state, cx| {
         let other = Path::new("/nonexistent/ferrispass-panel-tests/Other.kdbx");
         state.open_in_front_for_test(other, Database::new());
@@ -1899,23 +1920,61 @@ fn the_menu_of_the_app_works_over_the_panel(cx: &mut TestAppContext) {
         cx.notify();
     });
     cx.run_until_parked();
-    let is_unlocked = |cx: &mut TestAppContext| {
-        let state = app.state.read_with(cx, |state, _| state.has_any_unlocked());
-        (app.vault_is_open(cx), state)
-    };
-    let panel = app.open_panel(cx);
-    activate(cx, panel);
-    assert_eq!(is_unlocked(cx), (false, true));
-    assert_eq!(gray(cx, panel), [""; 0], "the other one can be locked");
-    cx.dispatch_action(panel, actions::LockVault);
-    cx.run_until_parked();
-    assert_eq!(is_unlocked(cx), (false, false), "and is");
+    open_the_panel_in_front(&app, cx);
+    assert!(!app.vault_is_open(cx), "the panel is locked");
+    assert_eq!(gray(cx), [""; 0], "the other one can be locked");
+    lock_from_the_menu(cx);
+    assert!(!is_anything_unlocked(&app, cx), "and is");
     assert!(!panel_is_open(cx));
 
-    let panel = app.open_panel(cx);
-    activate(cx, panel);
     let lock = tr!("menu.app.lock_all").to_string();
-    assert_eq!(gray(cx, panel), [lock], "there is nothing left to lock");
+    open_the_panel_in_front(&app, cx);
+    assert_eq!(gray(cx), [lock], "there is nothing left to lock");
+    lock_from_the_menu(cx);
+    assert!(panel_is_open(cx), "and nothing happens");
+}
+
+/// The same over the windows, some of which listen for Cmd+L themselves. One
+/// press locks once.
+#[gpui::test]
+fn the_menu_of_the_app_locks_once_over_every_window(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales()]);
+    cx.update(|cx| {
+        crate::ui::windows::settings::open(None, cx);
+        crate::ui::windows::about::open(cx);
+    });
+    cx.run_until_parked();
+    let windows = cx.windows();
+    assert_eq!(windows.len(), 3);
+    let locks = |cx: &mut TestAppContext| cx.update(|cx| lock::locks(cx));
+    for (at, window) in windows.into_iter().enumerate() {
+        app.put(cx, VAULT, &[sales()]);
+        activate(cx, window);
+        assert_eq!(cx.update(|cx| cx.active_window()), Some(window));
+        assert_eq!(gray(cx), [""; 0], "{at}");
+        let before = locks(cx);
+        lock_from_the_menu(cx);
+        assert!(!is_anything_unlocked(&app, cx), "{at}");
+        assert_eq!(locks(cx), before + 1, "{at}");
+        activate(cx, window);
+        assert_eq!(gray(cx), [tr!("menu.app.lock_all").to_string()], "{at}");
+    }
+}
+
+/// An unsaved entry holds that lock back too, and the main window asks.
+#[gpui::test]
+fn a_draft_holds_back_the_lock_from_the_menu(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[sales()]);
+    unsaved::begin(cx, app.main);
+    open_the_panel_in_front(&app, cx);
+    lock_from_the_menu(cx);
+    assert!(is_anything_unlocked(&app, cx) && unsaved::is_there(cx));
+    assert!(!panel_is_open(cx));
+    assert!(unsaved::is_asked_about(cx));
+    let front = cx.update(|cx| cx.active_window());
+    assert_eq!(front, Some(app.main), "the question is seen");
+    unsaved::give_up(cx, app.main);
+    assert!(!is_anything_unlocked(&app, cx), "that was the answer");
 }
 
 /// A lock that an unsaved entry holds back is seen: Cmd+L brings the main

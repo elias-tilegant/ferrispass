@@ -3,7 +3,7 @@
 
 use super::together::*;
 use super::*;
-use crate::app::actions::LockVault;
+use crate::app::actions::in_the_app_menu;
 use crate::app::services::menubar;
 use crate::app::settings::TextSize;
 use crate::app::start::purpose::Way;
@@ -98,7 +98,8 @@ fn a_lock_that_asks_first_leaves_nothing_typed(cx: &mut TestAppContext) {
             By::Chest => cx.update(menubar::lock_all),
             By::Menu => {
                 to_the_front(cx, settings);
-                cx.update(|cx| cx.dispatch_action(&LockVault));
+                let lock = in_the_app_menu(cx, &tr!("menu.app.lock_all"));
+                cx.update(|cx| cx.dispatch_action(lock.as_ref()));
             }
             By::Button => {
                 to_the_front(cx, main);

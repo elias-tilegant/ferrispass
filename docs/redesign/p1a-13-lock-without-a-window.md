@@ -46,6 +46,8 @@ Steps 5 and 6 are `wipe`. The Quit command and the restart into an update use th
 
 `Locked` says why: `Click`, `Key`, `Menu`, `WindowClosed`, `UnlockCancelled`, `Idle` or `Session`. It also says whether the lock threw away an entry that was not saved. Only `Idle` and `Session` can, since nobody was asked; they ask the editor before the vault closes, because a move to another group can only be told while the vault is open. The main window then shows the notice it always showed. A lock by hand still waits for an unsaved entry once: the main window's own button and Command-L ask there, "Lock everything" asks the main window if there is one. Command-L in the quick access panel is "Lock everything". It works as long as any vault is unlocked, also one behind the unlock screen of another, where the panel itself is locked. If the menu bar item has just locked because the idle time was over, "Lock everything" does not lock a second time. A vault that still waits for its save brings the main window forward either way.
 
+"Lock Everything" in the menu of the app does the same, whatever is in front. macOS shows an item in gray when nobody listens for its action. GPUI asks the window in front, and on a Mac it finds none while that is a panel, so over quick access only what the app itself listens for can be chosen. The item therefore has an action for the menu alone, `LockFromTheMenu`, which the app listens for. Such a listener cannot be taken back, so while every vault is locked the item has another one, `NothingToLock`, for which nobody listens. The menus are put up again when the first vault opens and when the last one closes. Both actions have Command-L in a context that no window has, only so that the item shows it. The key itself still goes to the window or the panel in front.
+
 ### What runs when
 
 | | Runs | How |
@@ -119,6 +121,9 @@ The view hears `Locked` and clears the password and key file fields, the editor,
 | `whoever_leaves_is_asked_and_gets_there` | Command-L and the lock button ask about an entry that is not saved, and lock after the answer |
 | `menu_quits_after_an_overdue_lock_took_the_draft`, `menu_opens_settings_after_an_overdue_lock_took_the_draft` | an entry the lock threw away holds nothing back |
 | `cmd_l_locks_a_vault_behind_another_ones_unlock_screen` | Command-L in the panel, locked over the unlock screen of a second vault |
+| `the_menu_of_the_app_works_over_the_panel` | "Lock Everything" in the menu while the panel is in front, open or locked, and gray once nothing is left. Asked the way GPUI asks on a Mac |
+| `the_menu_of_the_app_locks_once_over_every_window` | the same over the main window, the settings and "About FerrisPass", which listen for Command-L themselves |
+| `a_draft_holds_back_the_lock_from_the_menu` | an entry that is not saved, asked about in the main window |
 | `a_change_of_the_open_vault_wipes_without_a_window` | another vault in front, or a lock that did not come through `lock_all` |
 | `a_launch_file_is_kept_for_the_time_the_settings_give` | the user's cleanup time, for each file its own |
 | `only_finished_launch_tasks_leave_the_list` | the list does not grow with every sign-in, and no file goes early |
