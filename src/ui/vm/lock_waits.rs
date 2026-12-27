@@ -7,7 +7,8 @@
 //! - While the save runs, one line says so. There is nothing to press.
 //! - Once it has failed, one button does the one thing that can help: save
 //!   again, or unlock the vault where somebody has to look at it. The reason
-//!   stands below the button.
+//!   stands below the button, and the title says that the changes are not
+//!   saved. That FerrisPass is locked is the title of every other day.
 //! - FerrisPass tries again by itself while somebody looks at this. A try
 //!   changes no button and moves none, it only dims what cannot be pressed
 //!   for the moment.
@@ -17,7 +18,7 @@
 use gpui::SharedString;
 
 use crate::keepass::SaveTrouble;
-use crate::ui::vm::save;
+use crate::ui::vm::{lock, save};
 use crate::{tp, tr};
 
 /// Everything the screen depends on.
@@ -37,6 +38,9 @@ pub struct Facts {
     pub discards: bool,
     /// A save has begun to replace the file and cannot be stopped any more.
     pub publishing: bool,
+    /// Every change that waits is in its file already, and only macOS has not
+    /// confirmed that yet.
+    pub written: bool,
     /// How many vaults wait with changes.
     pub vaults: usize,
 }
@@ -83,6 +87,16 @@ impl Way {
 }
 
 impl Facts {
+    /// What stands over the name of the vault.
+    pub fn title(&self) -> SharedString {
+        match self.stage() {
+            Stage::Failed { .. } | Stage::Question { .. } if !self.written => {
+                tr!("lock.waiting.not_saved_title")
+            }
+            _ => lock::title(false),
+        }
+    }
+
     pub fn stage(&self) -> Stage {
         if self.discards && self.may_discard {
             return Stage::Question {
@@ -104,7 +118,7 @@ impl Facts {
         Stage::Failed {
             way,
             can_press: way == Way::Unlock || !self.saving,
-            why: save::not_saved(trouble, true).in_full(),
+            why: save::not_saved(trouble, true).under_the_news(),
         }
     }
 
@@ -117,6 +131,7 @@ impl Facts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::{Language, shown_in};
 
     fn failed(trouble: SaveTrouble) -> Facts {
         Facts {
@@ -168,7 +183,51 @@ mod tests {
                 panic!("{trouble:?}");
             };
             assert_eq!(way, helps, "{trouble:?}");
-            assert_eq!(why, save::not_saved(trouble, true).in_full());
+            assert_eq!(why, save::not_saved(trouble, true).under_the_news());
+        }
+    }
+
+    /// That work can be lost is the news. A save that runs is none, and what is
+    /// in its file already is not called unsaved, unless another vault waits
+    /// beside it. The reason below does not say it a second time.
+    #[test]
+    fn the_title_says_what_is_not_saved_yet() {
+        let saves = Facts {
+            saving: true,
+            vaults: 1,
+            ..Facts::default()
+        };
+        for language in Language::ALL {
+            shown_in::with(language, || {
+                let [locked, not_saved] = [tr!("lock.title"), tr!("lock.waiting.not_saved_title")];
+                assert_eq!(saves.title(), locked);
+                for trouble in save::tests::ALL {
+                    let written = trouble == SaveTrouble::Unconfirmed;
+                    let failed = Facts {
+                        written,
+                        ..failed(trouble)
+                    };
+                    let asks = Facts {
+                        discards: true,
+                        ..failed.clone()
+                    };
+                    let tries = Facts {
+                        saving: true,
+                        ..failed.clone()
+                    };
+                    let title = if written { &locked } else { &not_saved };
+                    for facts in [&failed, &asks, &tries] {
+                        assert_eq!(facts.title(), *title, "{language:?} {trouble:?}");
+                    }
+                    let Stage::Failed { why, .. } = failed.stage() else {
+                        panic!("{trouble:?}");
+                    };
+                    let again = tr!("save.not_saved", why = "");
+                    assert!(!why.contains(again.trim()), "{language:?} {trouble:?}");
+                }
+                // The one that is written is spoken of, and another one waits.
+                assert_eq!(failed(SaveTrouble::Unconfirmed).title(), not_saved);
+            });
         }
     }
 

@@ -132,6 +132,11 @@ lock:
   # While a change is not in its file yet: the lock waits for the save, and
   # nobody can see the vault. Why a save failed is in save.yml.
   waiting:
+    # In the place of `title` once a save has failed: that is the news then,
+    # and not that FerrisPass is locked.
+    not_saved_title:
+      en: Your changes are not saved yet
+      de: Deine Änderungen sind noch nicht gesichert
     saving:
       en: Saving your last changes…
       de: Deine letzten Änderungen werden gesichert …

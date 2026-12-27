@@ -295,7 +295,7 @@ fn title(words: SharedString, cx: &Context<AppShell>) -> Div {
 
 fn name(vault: &SharedString, several: bool, cx: &Context<AppShell>) -> Div {
     div()
-        .max_w_full()
+        .max_w(u(CONTENT_WIDTH))
         .when(several, |this| this.text_center())
         .when(!several, |this| this.truncate())
         .text_style(TextStyle::Body)
@@ -303,8 +303,16 @@ fn name(vault: &SharedString, several: bool, cx: &Context<AppShell>) -> Div {
         .child(vault.clone())
 }
 
+/// A title can be wider than what stands below it: in a second line it would
+/// push the button down.
 fn heading(title: impl IntoElement, name: Option<impl IntoElement>) -> Div {
-    column(CONTENT_WIDTH)
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .items_center()
+        .text_center()
+        .w_full()
         .gap(u(dimension::SPACE_8))
         .child(title)
         .children(name)

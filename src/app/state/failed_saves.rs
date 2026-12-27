@@ -444,6 +444,13 @@ impl AppState {
         (hopeless, session.0)
     }
 
+    /// Whether every change behind the lock is in its file already, and only
+    /// macOS has not confirmed that yet.
+    pub fn changes_behind_the_lock_are_written(&self) -> bool {
+        let mut held = self.deferred_lock_sessions.keys();
+        held.all(|session| self.trouble_of(*session) == Some(SaveTrouble::Unconfirmed))
+    }
+
     /// Whether saving again can do anything for the vault the screen behind
     /// the lock speaks of.
     pub fn saving_again_can_help(&self) -> bool {

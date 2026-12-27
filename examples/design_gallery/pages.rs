@@ -617,7 +617,7 @@ fn button_label(kind: ButtonKind) -> SharedString {
     match kind {
         ButtonKind::Primary => tr!("action.sap_login.label"),
         ButtonKind::Secondary => tr!("common.cancel"),
-        ButtonKind::Quiet => tr!("common.later"),
+        ButtonKind::Quiet => tr!("common.back"),
         ButtonKind::Ghost => tr!("action.copy_password.label"),
         ButtonKind::Danger => tr!("action.quit.label"),
         ButtonKind::Large => tr!("quick.locked.unlock_touch_id"),
@@ -771,6 +771,7 @@ fn text_fields(samples: &Samples, cx: &App) -> Div {
         "sentence below a field",
         [
             (NoteTone::Error, tr!("msg.wrong_master_password")),
+            (NoteTone::Reason, tr!("save.why.no_room")),
             (NoteTone::Attention, tr!("lock.caps_lock")),
             (NoteTone::Hint, tr!("lock.written_down")),
         ]
