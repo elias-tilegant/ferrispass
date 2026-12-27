@@ -475,8 +475,8 @@ impl StartView {
         if let Some(error) = ask.error.clone() {
             say("start-error", NoteTone::Error, error);
         }
-        if field.is_some_and(|field| field.maybe_damaged) {
-            say("start-damaged", NoteTone::Hint, tr!("lock.maybe_damaged"));
+        if let Some(says) = field.and_then(|field| field.maybe_damaged()) {
+            say("start-damaged", NoteTone::Hint, says);
         }
         let pasted = SecretInput::turned_away(&self.lock.password, Secret::Password, cx);
         if let Some(pasted) = pasted.clone() {

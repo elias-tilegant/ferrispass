@@ -541,10 +541,8 @@ fn notes(
     let written_down = field.written_down.then(|| {
         field_note("lock-hint", NoteTone::Hint, tr!("lock.written_down"), cx).into_any_element()
     });
-    let maybe_damaged = field.maybe_damaged.then(|| {
-        let says = tr!("lock.maybe_damaged");
-        field_note("lock-damaged", NoteTone::Hint, says, cx).into_any_element()
-    });
+    let maybe_damaged = (field.maybe_damaged())
+        .map(|says| field_note("lock-damaged", NoteTone::Hint, says, cx).into_any_element());
     let caps_lock = field.caps_lock.then(|| {
         field_note("lock-caps", NoteTone::Attention, tr!("lock.caps_lock"), cx).into_any_element()
     });
