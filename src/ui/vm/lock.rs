@@ -119,8 +119,9 @@ pub struct Facts {
     pub holds_changes: bool,
 }
 
-/// What Ferris does above the title. The sentences say all of it without him,
-/// and where he may stand is in `ui::ds::components::ferris`.
+/// What Ferris does above the title, here and on the locked panel. The sentences
+/// say all of it without him, and where he may stand is in
+/// `ui::ds::components::ferris`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Figure {
     /// Also below what is a question or has nothing to do with him.
@@ -131,6 +132,18 @@ pub enum Figure {
     Beside(Snag),
     /// Nowhere, and his place is empty: something can still be lost here.
     Away,
+}
+
+impl Figure {
+    /// Before anybody has tried to open anything. `holds_changes`: something
+    /// waits in memory with changes that are in no file.
+    pub fn at_rest(holds_changes: bool, file_missing: bool) -> Self {
+        match (holds_changes, file_missing) {
+            (true, _) => Self::Away,
+            (false, true) => Self::Beside(Snag::Nothing),
+            (false, false) => Self::Asleep,
+        }
+    }
 }
 
 /// What the screen shows below the vault's name.
@@ -371,22 +384,24 @@ impl Facts {
             .then(|| self.file_missing_sentence())
     }
 
+    /// The picture for what [`Facts::stage`] says, by the same order: what makes
+    /// the vault unusable, then an answer to something else, then the last try.
     pub fn figure(&self) -> Figure {
         use UnlockFailure as Failure;
-        if self.holds_changes || self.failure == Some(Failure::OnlyTheFile) {
-            return Figure::Away;
+        let waits = self.progress == Progress::Idle;
+        let about_the_vault = (self.failure).filter(|failure| failure.is_about_the_vault());
+        let is_gone = waits && about_the_vault.is_none() && self.unusable().is_some();
+        let only_in_memory = self.holds_changes || self.failure == Some(Failure::OnlyTheFile);
+        let at_rest = Figure::at_rest(only_in_memory, is_gone);
+        if !waits || at_rest != Figure::Asleep {
+            return at_rest;
         }
-        if self.progress != Progress::Idle {
-            return Figure::Asleep;
-        }
-        let Some(failure) = self.failure else {
-            return match self.unusable() {
-                Some(_) => Figure::Beside(Snag::Nothing),
-                None => Figure::Asleep,
-            };
+        let last_try = self.failure.filter(|_| self.answer.is_none());
+        let Some(failure) = about_the_vault.or(last_try) else {
+            return at_rest;
         };
         match failure {
-            Failure::WrongPassword { .. } if self.answer.is_none() => Figure::SaysNo,
+            Failure::WrongPassword { .. } => Figure::SaysNo,
             Failure::FileMissing if self.file_missing => Figure::Beside(Snag::Nothing),
             Failure::NotAllowed | Failure::KeyFile => Figure::Beside(Snag::NoAccess),
             Failure::Incomplete
@@ -396,7 +411,6 @@ impl Facts {
             | Failure::Unreadable
             | Failure::Limit(_) => Figure::Beside(Snag::Shut),
             Failure::NothingEntered
-            | Failure::WrongPassword { .. }
             | Failure::SavedPassword
             | Failure::SavedMeanwhile
             | Failure::CostQuestion
@@ -1392,11 +1406,69 @@ pub(crate) mod tests {
             };
             assert_eq!(tries_again.figure(), Figure::Asleep);
         }
-        let something_else = Facts {
-            answer: Some(tr!("lock.error.touch_id_kept")),
-            ..wrong()
+        // An answer takes the sentence of the last try away, and its picture
+        // with it. Only a file that opens for nobody is still spoken of.
+        for (failure, figure) in [
+            (Failure::WrongPassword { key_file: false }, Figure::Asleep),
+            (Failure::NotAllowed, Figure::Asleep),
+            (Failure::KeyFile, Figure::Asleep),
+            (Failure::Damaged, Figure::Asleep),
+            (Failure::Unreadable, Figure::Asleep),
+            (Failure::NotAVault, Figure::Beside(Snag::Shut)),
+        ] {
+            let something_else = Facts {
+                failure: Some(failure),
+                answer: Some(tr!("lock.error.touch_id_kept")),
+                ..facts()
+            };
+            assert_eq!(something_else.figure(), figure, "{failure:?}");
+        }
+    }
+
+    /// A file that has gone since the last try is what the screen speaks of, and
+    /// nothing of him tells that somebody typed a wrong password before.
+    #[test]
+    fn a_file_that_is_gone_now_takes_the_picture_of_the_last_try() {
+        use UnlockFailure as Failure;
+        for failure in [
+            Failure::NothingEntered,
+            Failure::WrongPassword { key_file: false },
+            Failure::WrongPassword { key_file: true },
+            Failure::SavedPassword,
+            Failure::SavedMeanwhile,
+            Failure::CostQuestion,
+            Failure::FileMissing,
+            Failure::KeyFile,
+            Failure::NotAllowed,
+            Failure::Damaged,
+        ] {
+            let gone = Facts {
+                failure: Some(failure),
+                file_missing: true,
+                ..facts()
+            };
+            let why = tr!("lock.error.file_missing", vault = "Team");
+            assert_eq!(
+                gone.stage(),
+                Stage::Unusable { why, error: None },
+                "{failure:?}"
+            );
+            assert_eq!(gone.figure(), Figure::Beside(Snag::Nothing), "{failure:?}");
+        }
+        // While somebody types, the page still says what became of the try.
+        let typing = Facts {
+            failure: Some(Failure::WrongPassword { key_file: false }),
+            file_missing: true,
+            password_wanted: true,
+            ..facts()
         };
-        assert_eq!(something_else.figure(), Figure::Asleep);
+        assert_eq!(typing.figure(), Figure::SaysNo);
+        let found_none = Facts {
+            failure: Some(Failure::FileMissing),
+            ..typing
+        };
+        assert!(ask(&found_none).error.is_some());
+        assert_eq!(found_none.figure(), Figure::Beside(Snag::Nothing));
     }
 
     /// Changes that are in no file can be lost, so he is not there, whatever
