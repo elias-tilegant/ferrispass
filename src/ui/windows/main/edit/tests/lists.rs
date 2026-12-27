@@ -1,10 +1,15 @@
 //! The lists that hang in the form.
 
+use gpui::px;
+
 use super::*;
 use crate::app::actions::MoveEntryToGroup;
 use crate::app::editor::EditKind;
 use crate::app::services::settings::SettingsStore;
+use crate::app::settings::{TextSize, ThemeChoice};
+use crate::i18n::{Language, shown_in};
 use crate::keepass::password_rule::RuleKind;
+use crate::ui::ds;
 use crate::ui::ds::components::main_window::{PlacePick, RuleKind as RuleRow, RulePick, heard};
 
 impl App {
@@ -187,6 +192,72 @@ fn a_rule_is_remembered_for_its_kind(cx: &mut TestAppContext) {
     assert_ne!(rule(cx, EditKind::Server), RuleKind::Digits);
     app.keys(cx, "escape");
     assert!(app.focus_of(cx, |focus| &focus.rule));
+}
+
+/// The switch under the length rolls a new password without look-alikes, and
+/// the next entry of this kind gets one as well. Another kind of password
+/// begins without it.
+#[gpui::test]
+fn look_alikes_can_be_left_out(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let looks_alike = |password: &str| password.contains(|c| "0Oo1lIiZzSsbGBq".contains(c));
+    for (title, at_once) in [("Mailbox", false), ("Savings", true)] {
+        app.edit_entry(cx, title);
+        app.with(cx, |view, window, cx| {
+            view.open_rule(Some(0), window, cx);
+            assert_eq!(
+                view.editor
+                    .as_ref()
+                    .expect("the form")
+                    .rule
+                    .avoids_look_alikes(),
+                Some(at_once)
+            );
+        });
+        cx.run_until_parked();
+        if !at_once {
+            let row = app.at(cx, "fp-rule-no-look-alikes").expect("the switch");
+            app.click(cx, gpui::point(row.right() - px(20.), row.center().y));
+        }
+        for _ in 0..20 {
+            app.with(cx, |view, window, cx| {
+                view.pick_rule(RulePick::Kind(RuleRow::Mixed), window, cx);
+            });
+            assert!(!looks_alike(&app.value(cx, EntryField::Password)));
+        }
+        app.keys(cx, "escape");
+        app.leave_the_editor(cx);
+    }
+    app.edit_entry(cx, "Mailbox");
+    app.with(cx, |view, window, cx| {
+        view.open_rule(Some(0), window, cx);
+        view.pick_rule(RulePick::Kind(RuleRow::Words), window, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(app.at(cx, "fp-rule-no-look-alikes"), None);
+}
+
+/// In the smallest window with large text too, the words of a switch do not
+/// push it out of the list.
+#[gpui::test]
+fn the_switches_of_a_rule_fit(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.see(cx).simulate_resize(gpui::size(px(900.), px(600.)));
+    cx.update(|cx| ds::apply_choice(ThemeChoice::Light, TextSize::Large, None, cx));
+    app.edit_entry(cx, "Mailbox");
+    for language in [Language::English, Language::German] {
+        shown_in::with(language, || {
+            app.with(cx, |view, window, cx| {
+                view.open_rule(Some(0), window, cx);
+                view.pick_rule(RulePick::Kind(RuleRow::Mixed), window, cx);
+            });
+            cx.run_until_parked();
+            let row = app.at(cx, "fp-rule-no-look-alikes").expect("the row");
+            let track = app.at(cx, "fp-switch-track").expect("the last track");
+            assert!(row.contains(&track.center()), "{language:?}: another one");
+            assert!(track.right() <= row.right(), "{language:?}: outside");
+        });
+    }
 }
 
 /// The choices of a field, by keyboard.

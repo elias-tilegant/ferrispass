@@ -203,7 +203,9 @@ mod tests {
     fn the_rules_come_back_from_the_settings_file() {
         let mut settings = AppSettings::default();
         let pin = PasswordRule::new(RuleKind::Digits).with_length(8);
-        let sap = PasswordRule::new(RuleKind::SapGui).with_symbols(false);
+        let sap = PasswordRule::new(RuleKind::SapGui)
+            .with_symbols(false)
+            .without_look_alikes(true);
         settings.password_rules.remember(EditKind::Note, pin);
         settings.password_rules.remember(EditKind::Sap, sap);
         let written = serde_json::to_string(&settings).expect("written");

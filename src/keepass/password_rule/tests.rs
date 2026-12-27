@@ -150,6 +150,40 @@ fn nothing_easy_to_type_looks_like_something_else() {
     assert_eq!(seen.len(), 26, "all of them come up");
 }
 
+/// Without look-alikes a password still has some of everything, and nobody
+/// can read one of its characters for another one.
+#[test]
+fn a_mixed_password_can_do_without_look_alikes() {
+    for kind in [RuleKind::Mixed, RuleKind::SapGui] {
+        let rule = PasswordRule::new(kind).with_length(12);
+        let all: BTreeSet<char> = rolls(rule)
+            .iter()
+            .flat_map(|password| password.chars().collect::<Vec<_>>())
+            .collect();
+        assert!("0Oo1lIi2Zz5Ss6bG8B9q".chars().all(|c| all.contains(&c)));
+
+        let rule = rule.without_look_alikes(true);
+        let mut seen = BTreeSet::new();
+        for password in (0..4).flat_map(|_| rolls(rule)) {
+            assert_eq!(password.len(), 12);
+            let has = |class: &[u8]| password.bytes().any(|c| class.contains(&c));
+            assert!(has(UPPER) && has(LOWER) && has(DIGITS) && has(SYMBOLS));
+            if kind == RuleKind::SapGui {
+                assert!(!password.contains(['&', '=']));
+                assert!(!password.starts_with(['!', '?']));
+            }
+            seen.extend(password.chars());
+        }
+        for alike in ["0Oo", "1lIi", "2Zz", "5Ss", "6bG", "8B", "9q"] {
+            let some = alike.chars().filter(|c| seen.contains(c)).count();
+            assert!(some <= 1, "{alike} are mixed up: {kind:?}");
+        }
+        let symbols = if kind == RuleKind::Mixed { 21 } else { 19 };
+        assert_eq!(seen.len(), 20 + 19 + 8 + symbols, "all of them come up");
+        assert!(PasswordRule::new(kind).without_look_alikes(true).bits() >= 60.);
+    }
+}
+
 #[test]
 fn digits_are_digits() {
     for password in rolls(PasswordRule::new(RuleKind::Digits)) {
@@ -323,6 +357,21 @@ fn only_rules_with_symbols_can_go_without() {
     }
 }
 
+/// Whoever takes another kind and comes back finds no switch that does
+/// nothing.
+#[test]
+fn only_a_mixed_rule_can_leave_look_alikes_out() {
+    for kind in RuleKind::ALL {
+        let rule = PasswordRule::new(kind);
+        let without = rule.without_look_alikes(true);
+        let mixed = matches!(kind, RuleKind::SapGui | RuleKind::Mixed);
+        assert_eq!(rule.avoids_look_alikes(), mixed.then_some(false));
+        assert_eq!(without.avoids_look_alikes(), mixed.then_some(true));
+        assert_eq!(without == rule, !mixed);
+        assert_eq!(without.without_look_alikes(false), rule);
+    }
+}
+
 /// The settings file is there for anybody to edit.
 #[test]
 fn a_rule_from_a_file_is_one_that_works() {
@@ -332,9 +381,14 @@ fn a_rule_from_a_file_is_one_that_works() {
     let words = read(r#"{"kind":"words","length":0,"symbols":false}"#).expect("a rule");
     assert_eq!(words, PasswordRule::new(RuleKind::Words).with_length(3));
     assert!(read(r#"{"kind":"unknown","length":9}"#).is_err());
+    // As it was written before there was that choice.
+    let older = read(r#"{"kind":"sap_gui","length":16,"symbols":true}"#).expect("a rule");
+    assert_eq!(older, PasswordRule::new(RuleKind::SapGui));
     for kind in RuleKind::ALL {
         let rule = PasswordRule::new(kind).with_symbols(false).with_length(11);
-        let text = serde_json::to_string(&rule).expect("it is written");
-        assert_eq!(read(&text).expect("it is read"), rule);
+        for rule in [rule, rule.without_look_alikes(true)] {
+            let text = serde_json::to_string(&rule).expect("it is written");
+            assert_eq!(read(&text).expect("it is read"), rule);
+        }
     }
 }

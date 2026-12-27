@@ -853,6 +853,10 @@ main:
     symbols:
       en: Symbols
       de: Sonderzeichen
+    # Leaves out characters that are hard to tell apart.
+    no_look_alikes:
+      en: No look-alike characters
+      de: Ohne verwechselbare Zeichen
     # What the head of the list calls it, once it is copied.
     previous:
       en: Previous password

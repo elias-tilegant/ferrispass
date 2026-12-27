@@ -29,7 +29,7 @@ use std::rc::Rc;
 use gpui::{
     App, ElementId, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
     RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_base::TestSupportExt as _;
 use gpui_component::switch::Switch as KitSwitch;
@@ -182,6 +182,7 @@ impl RenderOnce for Switch {
                         div()
                             .debug_selector(|| "fp-switch-track".into())
                             .relative()
+                            .when(self.at_the_end, |this| this.flex_none())
                             .when(!self.disabled, |this| this.track_focus(&frame))
                             .child(switch)
                             .children(edge)
@@ -189,6 +190,9 @@ impl RenderOnce for Switch {
                     )
                     .children(self.words.then(|| {
                         div()
+                            // Words too long for the row go on below, and the
+                            // track stays at its end.
+                            .when(self.at_the_end, |this| this.min_w(px(0.)))
                             .text_style(TextStyle::Body)
                             .text_color(if self.disabled {
                                 colors.text_tertiary.hsla
@@ -409,6 +413,25 @@ mod tests {
         assert_eq!(track.right(), px(300.));
         cx.simulate_click(track.center(), Modifiers::default());
         assert_eq!(changed.get(), Some(true));
+    }
+
+    /// Words that are too long for the row take a second line.
+    #[gpui::test]
+    fn long_words_leave_the_track_at_the_end(cx: &mut TestAppContext) {
+        let cx = probe::window(cx, |_, _| {
+            let words = text("No characters that somebody could take for each other");
+            let switch = Switch::new("alike", words).at_the_end();
+            let row = div().debug_selector(|| "row".into()).child(switch);
+            div().w(px(160.)).child(row).into_any_element()
+        });
+        let row = cx.debug_bounds("row").expect("the row");
+        let track = cx.debug_bounds("fp-switch-track").expect("the track");
+        assert_eq!(track.right(), px(160.));
+        assert_eq!(
+            track.size,
+            cx.debug_bounds("fp-switch-edge").expect("its edge").size
+        );
+        assert!(row.size.height > px(30.), "one line: {row:?}");
     }
 
     /// A row that has the words already gets the track alone.

@@ -590,6 +590,7 @@ impl MainView {
             }
             RulePick::Length(length) => editor.rule.with_length(length),
             RulePick::Symbols(on) => editor.rule.with_symbols(on),
+            RulePick::NoLookAlikes(on) => editor.rule.without_look_alikes(on),
         };
         editor.rule = rule;
         editor.roll();
