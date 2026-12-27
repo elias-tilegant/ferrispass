@@ -32,7 +32,7 @@ fn change(database: &mut Database, title: &str, to: &str, at: chrono::NaiveDateT
 
 impl Saved {
     /// A vault whose file is there and was read by FerrisPass.
-    fn with_a_file(cx: &mut TestAppContext) -> Self {
+    pub(super) fn with_a_file(cx: &mut TestAppContext) -> Self {
         let saved = Self::open(cx, family());
         saved.app.edit_entry(cx, "Savings");
         saved.app.typed(cx, "!");
