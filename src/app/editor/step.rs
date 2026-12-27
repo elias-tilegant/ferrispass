@@ -65,11 +65,12 @@ impl std::fmt::Debug for OpenStep {
 
 impl EditSession {
     /// Whether the password in the form was made here and replaces another one
-    /// that the file has.
+    /// that the file has. That of a copy replaces none: the other entry keeps
+    /// its own.
     pub(in crate::app) fn replaces_password(&self) -> bool {
         let in_file = &self.fields_in_file().password;
         let is_another = self.fields().password != *in_file;
-        self.rolled().is_some() && !in_file.is_empty() && is_another
+        self.rolled().is_some() && !self.is_new() && !in_file.is_empty() && is_another
     }
 
     /// What to say under the password after a roll, below how strong it is.

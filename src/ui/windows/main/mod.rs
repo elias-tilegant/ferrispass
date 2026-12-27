@@ -108,7 +108,7 @@ use crate::ui::ds::components::{FirstStar, after_the_caret};
 use crate::ui::ds::typography::u;
 use crate::ui::vm::main::differences::DecidesAbout;
 use crate::ui::vm::main::{
-    Apart, EntryKey, ListVm, MainWindowVm, Narrow, Page, Place, Refreshed, SapGui, Subject,
+    Apart, EntryKey, ListVm, MainWindowVm, Marked, Narrow, Page, Place, Refreshed, SapGui, Subject,
     Surroundings, ToDelete,
 };
 use crate::ui::vm::question::Question;
@@ -123,8 +123,8 @@ use on_screen::{Noticed, TheMenu};
 use sidebar::SidebarPane;
 
 /// How long somebody has to pause while typing before the result of the
-/// search is a result: VoiceOver says how many there are, and Ferris turns
-/// up on the page without a match.
+/// search is a result: VoiceOver says how many there are, Ferris turns up on
+/// the page without a match, and the folder of a match comes into view.
 const TYPING_RESTS: Duration = Duration::from_millis(400);
 
 /// A function of the shell that takes a click.
@@ -293,6 +293,8 @@ struct Settled {
     /// Which difference is asked about, or that it is all of them.
     question: Option<DecidesAbout>,
     selected: Option<EntryKey>,
+    /// What the sidebar marked.
+    marked: Marked,
     /// The vault whose differences somebody was deciding.
     decides_on: Option<OpenVaultId>,
     /// Which list it was in: the page or the place, what it is narrowed to and
@@ -305,6 +307,9 @@ struct Settled {
 enum Told {
     /// The entry was handed to SAP GUI.
     HandedOver(SharedString),
+    /// SAP GUI asks for the password, which was copied for it. Over as soon as
+    /// that copy is.
+    AsksThere,
     /// It has the values of an earlier version again.
     BroughtBack(SharedString),
     /// It did not work.
@@ -720,6 +725,7 @@ impl MainView {
             versions: self.vm.shown_versions(),
             question: self.vm.decides_about(),
             selected: self.vm.selected().cloned(),
+            marked: self.vm.marked().clone(),
             decides_on: self.vm.decides_on(),
             list: Some((
                 self.vm.apart(),
@@ -730,6 +736,9 @@ impl MainView {
         };
         self.heads_follow(window, cx);
         let before = std::mem::replace(&mut self.settled, now);
+        if before.marked != self.settled.marked {
+            self.the_mark_moved(window, cx);
+        }
         let left = before.decides_on;
         if let Some(left) = left.filter(|_| left != self.settled.decides_on) {
             // Whatever they wanted to do first, they are somewhere else now.
@@ -1038,13 +1047,35 @@ impl MainView {
     }
 
     fn go_to(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_place(place, false, window, cx);
+    }
+
+    /// `pressed`: somebody pressed the row of the place, and it stays where the
+    /// pointer or the keys are.
+    fn open_place(
+        &mut self,
+        place: Place,
+        pressed: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.close_menu(window, cx);
-        let goes = |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+        let goes = move |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             main.leave_news(cx);
+            if pressed {
+                main.sidebar_pane.update(cx, |pane, _| pane.stays_put());
+            }
+            let searched = main.vm.is_searching();
             main.vm.go_to(place);
             main.acted(window, cx);
             main.search_follows(window, cx);
-            main.rows_pane.update(cx, |rows, _| rows.begin_again());
+            main.rows_pane.update(cx, |rows, _| {
+                rows.begin_again();
+                // The match somebody was at stays selected, if it is in there.
+                if searched {
+                    rows.bring_into_view();
+                }
+            });
         };
         self.leave_then(goes, window, cx);
     }
@@ -1075,17 +1106,28 @@ impl MainView {
             main.leave_news(cx);
             main.vm
                 .show_entry(main.state.read(cx), &Self::surroundings(), &id);
+            // First, so that the sidebar follows without the keys in it.
+            if !main.covered {
+                main.focus_list(window, cx);
+            }
             main.acted(window, cx);
             main.draw_all(cx);
             main.search_follows(window, cx);
             main.rows_pane.update(cx, |rows, _| rows.bring_into_view());
-            if !main.covered {
-                main.focus_list(window, cx);
-            }
         };
         self.leave_then(shows, window, cx);
     }
 
+    /// The button in the field. VoiceOver presses it too, and leaves the
+    /// keyboard where it was.
+    fn press_clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_search(window, cx);
+        self.clear_search(window, cx);
+    }
+
+    /// Whoever calls it takes the keyboard out of the sidebar first. The places
+    /// go back to where they were before the search, but not with the keys
+    /// among them.
     fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.vm.clear_search();
         self.acted(window, cx);
@@ -1124,6 +1166,9 @@ impl MainView {
             let _ = view.update(cx, |view, cx| {
                 view.rested = true;
                 view.draw_head(cx);
+                if view.sidebar_pane.read(cx).has_another_mark() {
+                    view.draw_sidebar(cx);
+                }
                 if matches!(view.vm.page(), Some(Page::NoMatch(_))) {
                     view.page_pane.update(cx, |_, cx| cx.notify());
                 }

@@ -12,8 +12,8 @@ One sheet of paper lies on a colored ground. The sidebar stands on the ground; t
 |---|---|---|
 | `WindowGround` | The whole window: ground, margin of 8, sheet with round corners in one or two tones | A popover or a dialog. It fills the window |
 | `Sidebar` | The three zones, the foot with sync and lock, the tool that hides it | A list of entries |
-| `PlaceZone` | Rows that belong together, with one stop for Tab. The middle one scrolls, brings the row the keys come to into view and keeps it clear of the fade | Rows on paper: its colors are made for the ground |
-| `PlaceRow` | One place: a glyph or a vault mark, the name, and at the end a count, words or a sign. Of words with a number, such as "10 notices", the number stands alone before the name is cut. It folds, and takes what is dropped on it | An entry, for which there is `EntryRow` |
+| `PlaceZone` | Rows that belong together, with one stop for Tab. The middle one scrolls, brings the row the keys come to into view and keeps it clear of the fade. `brings` does the same once for a row that was marked anew | Rows on paper: its colors are made for the ground |
+| `PlaceRow` | One place: a glyph or a vault mark, the name, and at the end a count, words or a sign. Of words with a number, such as "10 notices", the number stands alone before the name is cut. It folds, and takes what is dropped on it. `current` is the place the list shows, `has_match` the one the selected match of a search is in | An entry, for which there is `EntryRow` |
 | `SyncLine` | How the sync stands, in the foot. Each state has a glyph of its own | A message about one entry, for which there is `Notice` |
 | `Slip` | Something that came by itself and that somebody has to know, on a slip of paper under the sheet or at the foot of the lock screen. It stays until it is closed. One lies there at a time | The answer to something somebody has just done. That stands where it was done |
 | `VaultMark` | Which vault: a dot in the color of a team, a ring for one's own, a dashed ring for any other | A status. The colors mean a vault and nothing else |
@@ -115,7 +115,7 @@ The same axis. A field starts 11 before the axis, so a value stays where it is w
 | `EditField` | Typing: one line, several lines, or a frame around an input of the caller's. A press anywhere in the frame is one in the field | A password, for which there is `PasswordField` |
 | `HiddenField` | A hidden secret with tools of the caller's, such as the key of a one-time code. Typing or pasting replaces all of it | A password or a number, for which there is `PasswordField` |
 | `PasswordField` | The password: hidden, shown, typed or empty, with the eye and the die. Without the die it is the field for the number, the PIN and the security code of a card | Making passwords: it says that the die was pressed |
-| `RuleList` | What the die rolls: the kind with an example, the length, symbols, and how strong the last one is | A page of settings |
+| `RuleList` | What the die rolls: the kind with an example, the length, symbols, no look-alikes, and how strong the last one is | A page of settings |
 | `OtherVersion` | The value from elsewhere under the field, with the verb that takes it | A choice between two entries |
 | `SelectField` | A value to pick. It opens nothing itself | Free text |
 | `EditNote` | A line under a field: a hint, what was rolled, or what is wrong with the value | A failure to save, for which there is `EditSays::failed` |

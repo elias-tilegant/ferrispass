@@ -78,6 +78,14 @@ When the arrows scroll the list down it stops where a whole row, or the head of 
 
 A search that found nothing is said on the page, so the head of the list is empty then.
 
+### Where a match is
+
+During a search the sidebar marks the place of the selected match, by the rules of [the model](p2-07b-window-model.md#the-place-of-a-match). The mark is quieter than the one of a shown place: the surface a row has under the pointer, and the name in bold. The raised surface says that the list shows this place, and during a search it shows matches of the whole vault. The mark also moves with ↓, and the brightest surface of the window should not jump about beside the list. VoiceOver reads "contains the selected match" after the name and does not call the row selected.
+
+The marked row comes into view once somebody has stopped typing for 400 ms, no further than it takes, and the keyboard stays where it is. From one match to the next in the same place nothing scrolls. Somebody who scrolls the folders in that moment is left where they are until the next match in another place, and while the keys are among the folders no match scrolls them. When the search ends in the place where it began, the sidebar is scrolled as it was before, unless the keys are still among the folders. While "What's new" is there instead of the list, no row is marked and none comes into view.
+
+A press on the marked row ends the search and shows that place with the match selected, also when it was only the first match and when the search began there. The row stays where it was pressed. Tab comes to the marked row first, and without a match to the place from before the search.
+
 ### The first star
 
 The first time somebody makes a favorite, a starfish wobbles in the place of the star. `first_star_given` in the settings file says that it has been there. A vault that already has favorites sets it without the starfish, because its next star is not somebody's first. With Reduce Motion there is only the star.
@@ -179,7 +187,7 @@ Tab stays in a dialog that lies over the window, whatever has the focus when it 
 | ↑ ↓ Home End | Move in the list, also from the search field |
 | any letter, ⌘F | Search |
 | ⏎ | The main button. On "Security" that is the one of the notice, and never "Sign in" |
-| Esc | Takes back one thing, the one opened last first: the wait for a code, a menu, a name, a question, the editor, then the search, or a step on "Security" |
+| Esc | Takes back one thing, the one opened last first: the wait for a code, a menu, a name, a question, the editor, then the search, or a step on "Security". A match that was picked stays selected, in its folder |
 | ⌃⏎ | The menu of the row |
 | ⌘C, ⇧⌘C, ⌥⌘C | Copy the user, the password, the one-time code. A card and a network have their own in these places, see [entry-editor.md](entry-editor.md) |
 | ⌘Y | Show the password for 6 seconds |
@@ -199,7 +207,7 @@ The keys that copy, show, change or type an entry do nothing to one in the trash
 
 While no entry is shown, the menu bar offers none of this, and the keys do nothing but let the head of the list say to select one first. ⌘⌫ says nothing, because after the last entry the head of the list offers the way back. The keys stay silent where the page is about something else: a form, an earlier version, a folder, a difference between two copies, the page about a version and "When someone leaves". In a vault without an entry there is none to select.
 
-⌘D is the star here. Up to 0.9.6 it duplicated, which is in the menu of the entry now.
+⌘D is the star here. Up to 0.9.6 it duplicated, which is in the menu of the entry now and opens the copy in [the editor](entry-editor.md).
 
 ## Secrets
 

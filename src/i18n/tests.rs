@@ -1780,7 +1780,7 @@ fn the_glossary_rules_fire_in_both_languages() {
 
 /// The standard messages, one key per situation. Every screen that meets one
 /// of these situations uses the key; none writes its own sentence.
-const STANDARD_MESSAGES: [&str; 24] = [
+const STANDARD_MESSAGES: [&str; 23] = [
     "msg.wrong_master_password",
     "msg.file_incomplete",
     "msg.offline",
@@ -1796,7 +1796,6 @@ const STANDARD_MESSAGES: [&str; 24] = [
     "msg.protection_raised",
     "msg.protection_lowered",
     "msg.sap_missing_sysnr",
-    "msg.sap_no_launch_file",
     "msg.sap_quit_immediately",
     "msg.type_nothing_remembered",
     "msg.type_browser_explicit",

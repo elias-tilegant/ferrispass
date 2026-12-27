@@ -70,7 +70,8 @@ use gpui_component::Root;
 
 use crate::app::services::launches;
 use crate::app::{AppState, VaultStatus};
-use crate::launch::{LaunchContext, LaunchError, LaunchHandle, LaunchTarget};
+use crate::domain::VaultEntry;
+use crate::launch::{LaunchContext, LaunchError, LaunchHandle, LaunchTarget, Password};
 use crate::platform::activation;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::{TEXT_SIZE_STANDARD, dimension};
@@ -421,23 +422,43 @@ pub fn panel_bounds(display: Bounds<Pixels>, panel: Size<Pixels>) -> Bounds<Pixe
     }
 }
 
+/// How a sign-in goes on in the other program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::ui::windows) enum SignedIn {
+    WithThePassword,
+    /// It asks for the password, because it could not be handed over. Whoever
+    /// signed in copies it next, and then says so with
+    /// [`hud::password_to_paste`].
+    AsksForThePassword,
+}
+
 /// Hands the entry to SAP GUI, for this window and for the main one. The
 /// other one may be asking about the same system: it hears that somebody
 /// said yes, also when SAP GUI does not start.
 pub(in crate::ui::windows) fn sign_in(
     state: &Entity<AppState>,
     target: LaunchTarget,
-    context: LaunchContext<'_>,
+    entry: &VaultEntry,
+    password: Option<&str>,
     cx: &mut App,
-) -> Result<(), LaunchError> {
+) -> Result<SignedIn, LaunchError> {
     state.update(cx, |_, cx| cx.notify());
-    launches::keep(start(target, context)?, cx);
-    Ok(())
+    hud::nothing_to_paste(cx);
+    let password = Password::or_by_hand(target, password);
+    launches::keep(start(target, LaunchContext { entry, password })?, cx);
+    Ok(match password {
+        Password::AskedThere => SignedIn::AsksForThePassword,
+        Password::Missing | Password::Handed(_) => SignedIn::WithThePassword,
+    })
 }
 
 #[cfg(not(test))]
 fn start(target: LaunchTarget, context: LaunchContext<'_>) -> Result<LaunchHandle, LaunchError> {
-    crate::launch::launch(target, context)
+    let handle = crate::launch::launch(target, context)?;
+    if !handle.finds_an_app() {
+        return Err(std::io::Error::from(std::io::ErrorKind::NotFound).into());
+    }
+    Ok(handle)
 }
 
 /// Unit tests never start SAP GUI: the launch is noted instead. What the
@@ -445,10 +466,14 @@ fn start(target: LaunchTarget, context: LaunchContext<'_>) -> Result<LaunchHandl
 /// the launch file, which starts nothing.
 #[cfg(test)]
 fn start(target: LaunchTarget, context: LaunchContext<'_>) -> Result<LaunchHandle, LaunchError> {
-    let password = context.password.ok_or(LaunchError::NoPassword)?;
+    let password = match context.password {
+        Password::Missing => return Err(LaunchError::NoPassword),
+        Password::Handed(password) => Some(password),
+        Password::AskedThere => None,
+    };
     let user = &context.entry.username;
     crate::launch::sap::render_sapc_body("host", "3200", user, "", "", password, true)?;
-    tests::note_launch(context.entry.id.clone(), context.password.is_some());
+    tests::note_launch(context.entry.id.clone(), password.is_some());
     Ok(LaunchHandle {
         temp_file: None,
         launcher_id: target.id(),

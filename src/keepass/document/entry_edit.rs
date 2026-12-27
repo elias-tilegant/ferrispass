@@ -18,7 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::NaiveDateTime;
-use keepass::db::{EntryId, GroupId, Times, Value, fields};
+use keepass::db::{EntryId, EntryMut, GroupId, Times, Value, fields};
 use zeroize::Zeroizing;
 
 use super::files::{EntryFile, FileWrites, are_too_large, merge_files};
@@ -856,6 +856,49 @@ pub(super) fn set_expiry(times: &mut Times, expires: Option<NaiveDateTime>) {
     }
 }
 
+/// Writes what an edit has changed over an entry. The earlier version and the
+/// time that come with a change are not its business.
+pub(super) fn write_what_changed(entry: &mut EntryMut<'_>, merge: &EditMerge) {
+    for write in &merge.writes {
+        if write.field == EntryField::Expires {
+            let time = write.value.as_ref().and_then(FieldValue::time);
+            set_expiry(&mut entry.times, time);
+        }
+        // The folder is no field of the entry. Whoever writes this moves it.
+        let Some(key) = write.field.key() else {
+            continue;
+        };
+        let extra = matches!(write.field, EntryField::Extra(_));
+        let Some(value) = &write.value else {
+            if extra {
+                entry.fields.remove(key);
+            }
+            continue;
+        };
+        // Another client can protect any field. The editor doesn't show
+        // that for a built-in one, so it stays.
+        let stays_protected = !extra
+            && entry
+                .fields
+                .get(key)
+                .is_some_and(|current| current.is_protected());
+        if value.protected || stays_protected {
+            entry.set_protected(key, value.text.as_str());
+        } else {
+            entry.set_unprotected(key, value.text.as_str());
+        }
+    }
+    if let Some(tags) = &merge.tags {
+        entry.tags = tags.clone();
+    }
+    for name in &merge.files.removed {
+        entry.remove_attachment_by_name(name);
+    }
+    for file in &merge.files.added {
+        entry.add_attachment(file.name(), file.value());
+    }
+}
+
 /// The fields as an entry holds them, without its files and its icon. The title is the real
 /// one, not the "Untitled" the list shows for an entry without one.
 pub(super) fn draft_of(
@@ -1090,44 +1133,7 @@ impl VaultDocument {
             }
             entry.times.location_changed = Some(changed_at);
         }
-        for write in &merge.writes {
-            if write.field == EntryField::Expires {
-                let time = write.value.as_ref().and_then(FieldValue::time);
-                set_expiry(&mut entry.times, time);
-            }
-            // The folder is not a field of the entry; it is `target`.
-            let Some(key) = write.field.key() else {
-                continue;
-            };
-            let extra = matches!(write.field, EntryField::Extra(_));
-            let Some(value) = &write.value else {
-                if extra {
-                    entry.fields.remove(key);
-                }
-                continue;
-            };
-            // Another client can protect any field. The editor doesn't show
-            // that for a built-in one, so it stays.
-            let stays_protected = !extra
-                && entry
-                    .fields
-                    .get(key)
-                    .is_some_and(|current| current.is_protected());
-            if value.protected || stays_protected {
-                entry.set_protected(key, value.text.as_str());
-            } else {
-                entry.set_unprotected(key, value.text.as_str());
-            }
-        }
-        if let Some(tags) = &merge.tags {
-            entry.tags = tags.clone();
-        }
-        for name in &merge.files.removed {
-            entry.remove_attachment_by_name(name);
-        }
-        for file in &merge.files.added {
-            entry.add_attachment(file.name(), file.value());
-        }
+        write_what_changed(&mut entry, merge);
         entry.times.last_modification = Some(changed_at);
         Ok(())
     }

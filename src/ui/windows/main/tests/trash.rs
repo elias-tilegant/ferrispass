@@ -78,6 +78,7 @@ fn a_key_says_why_it_does_nothing_in_the_trash(cx: &mut TestAppContext) {
         assert_eq!(app.news(cx).as_ref(), Some(&why), "{name}");
         assert_eq!(app.copied(), None, "{name}");
         assert_eq!(app.overlay(cx), Overlay::None, "{name}");
+        assert!(!app.is_editing(cx), "{name}");
         let now = cx.executor().now();
         let shows = app
             .view

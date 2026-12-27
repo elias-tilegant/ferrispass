@@ -276,7 +276,9 @@ pub(crate) mod tests {
     /// no launch.
     pub(crate) fn launched(entry: &VaultEntry) -> Option<impl Fn(&str) -> String> {
         let logon = Logon::read(entry).ok()?;
-        let file = logon.launch_file("pw").expect("no sign that is refused");
+        let file = logon
+            .launch_file(crate::launch::Password::Handed("pw"))
+            .expect("no sign that is refused");
         Some(move |name: &str| {
             let mut parts = file.split('&').filter_map(|part| part.split_once('='));
             let part = parts.find_map(|(of, value)| (of == name).then_some(value));

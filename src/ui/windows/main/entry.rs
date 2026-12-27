@@ -472,6 +472,7 @@ impl On<'_> {
             Told::HandedOver(words) | Told::BroughtBack(words) => {
                 Some(StateLine::told("main-told", words.clone()))
             }
+            Told::AsksThere => Some(StateLine::told("main-told", tr!("main.action.asks_there"))),
             Told::Failed(words) => Some(StateLine::asks("main-failed", words.clone())),
             Told::HasChanged => None,
         }

@@ -70,7 +70,7 @@ impl Bench {
         (password(&entry), earlier.collect())
     }
 
-    fn star(&mut self) {
+    pub(super) fn star(&mut self) {
         self.doc.toggle_starred(&self.entry).expect("the entry");
     }
 

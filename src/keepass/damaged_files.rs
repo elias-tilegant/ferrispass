@@ -742,7 +742,12 @@ fn use_vault(document: &mut VaultDocument, rng: &mut StdRng) {
                 bring_a_version_back(document, entry, rng);
                 Ok(())
             }
-            5 => document.duplicate_entry(entry, " copy").map(drop),
+            5 => {
+                let copy = document.save_a_copy(entry, " copy").map(drop);
+                // Until the file has it, only a merge that knows of it may come.
+                document.note_in_file(document.generation());
+                copy
+            }
             1 => document.move_entry(entry, group),
             2 => document.delete_entry(entry),
             3 => document.delete_entry_permanent(entry),

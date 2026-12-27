@@ -50,6 +50,7 @@ mod pages;
 mod rows;
 mod rules;
 mod sidebar;
+mod the_match;
 mod update_hint;
 mod versions;
 mod words;
@@ -80,6 +81,7 @@ pub use sidebar::{
     Adds, EndSign, SidebarGroup, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone, sort_by_name,
     vaults_by_name,
 };
+pub use the_match::{Marked, RowMark};
 pub use update_hint::UpdateHint;
 pub use versions::{
     BringsBack, NowLine, OneVersion, Shows, TheVersions, VersionLine, VersionList, VersionsPage,
@@ -324,6 +326,8 @@ pub struct MainWindowVm {
 
     index: Option<Rc<Index>>,
     sidebar: Option<(SidebarKey, SidebarVm)>,
+    /// Which of its rows is marked.
+    marked: Marked,
     list: Option<(ListKey, ListVm)>,
     page: Option<(PageKey, Page)>,
     builds: Builds,
@@ -364,6 +368,7 @@ impl Default for MainWindowVm {
             places: HashMap::new(),
             index: None,
             sidebar: None,
+            marked: Marked::default(),
             list: None,
             page: None,
             builds: Builds::default(),
@@ -1128,11 +1133,16 @@ impl MainWindowVm {
             care_changed = true;
         }
         let came_back = self.care.came_back.take();
-        let sidebar = self.refresh_sidebar(&index, language, &vaults, sync, open, news);
+        let news = news.as_ref();
+        let mut sidebar = self.refresh_sidebar(&index, language, &vaults, sync, open, news);
+        if self.go_to_the_picked(&index, &vault) {
+            sidebar |= self.refresh_sidebar(&index, language, &vaults, sync, open, news);
+        }
         let name = self.sidebar().map(|sidebar| sidebar.vault.clone());
         let name = name.unwrap_or_default();
         let list = self.refresh_list(state, &index, &vault, name, language, around);
         // Only now it is sure which entry is selected.
+        self.mark_a_place(&index);
         let beside_changed = self.choose_apart(state, &index, around) || care_changed;
         let page = self.refresh_page(state, &index, &vault, vaults, unsaved, around);
         Refreshed {
@@ -1223,7 +1233,7 @@ impl MainWindowVm {
         vaults: &[KnownVault],
         sync: SyncState,
         open: Option<usize>,
-        news: Option<NewsLine>,
+        news: Option<&NewsLine>,
     ) -> bool {
         let care = CareRows {
             open,
@@ -1238,7 +1248,7 @@ impl MainWindowVm {
             && key.vaults == vaults
             && key.sync == sync
             && key.care == care
-            && key.news == news
+            && key.news.as_ref() == news
             && key.naming == self.naming
             && key.unfolded_for_a_drag == self.unfolded_for_a_drag
         {
@@ -1253,7 +1263,7 @@ impl MainWindowVm {
             self.naming.as_ref(),
             &self.unfolded_for_a_drag,
         );
-        sidebar.news.clone_from(&news);
+        sidebar.news = news.cloned();
         self.builds.sidebar += 1;
         let key = SidebarKey {
             snapshot: index.id,
@@ -1264,7 +1274,7 @@ impl MainWindowVm {
             care,
             naming: self.naming.clone(),
             unfolded_for_a_drag: self.unfolded_for_a_drag.clone(),
-            news,
+            news: news.cloned(),
         };
         self.sidebar = Some((key, sidebar));
         true

@@ -7,7 +7,10 @@ use crate::app::actions::{
     NewEntry, OpenWhatsNew, PerformAutoTypeForSelected,
 };
 use crate::autotype::typer::fake::take_typed;
+use crate::keepass::EntryField;
 use crate::tp;
+use crate::ui::vm::hud::Said;
+use crate::ui::windows::hud;
 
 /// Where the focus can be while a vault shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,16 +75,6 @@ fn starred(app: &App, cx: &mut TestAppContext, key: &EntryKey) -> bool {
         let vault = state.open_vault().expect("an open vault");
         let entry = vault.snapshot().find_entry(key.as_str());
         entry.is_some_and(|entry| entry.starred)
-    })
-}
-
-fn copies_of_the_test_system(app: &App, cx: &mut TestAppContext) -> usize {
-    app.state.read_with(cx, |state, _| {
-        let vault = state.open_vault().expect("an open vault");
-        let live = vault.snapshot().live_entries();
-        live.iter()
-            .filter(|entry| entry.username == "NWEISS_TEST")
-            .count()
     })
 }
 
@@ -184,17 +177,12 @@ const CASES: [Case; 12] = [
     Case {
         name: "a second one like it",
         run: |app, cx| app.dispatch(cx, &DuplicateEntry),
-        meant: |app, cx, _| copies_of_the_test_system(app, cx) == 2,
-        back: |app, cx, key| {
-            let copy = app.shown(cx).expect("the copy is shown");
-            assert_ne!(copy, *key, "the copy is another entry");
-            app.state.update(cx, |state, cx| {
-                state
-                    .delete_entry_permanent(copy.as_str(), cx)
-                    .expect("remove the copy");
-            });
-            cx.run_until_parked();
+        meant: |app, cx, _| {
+            app.is_editing(cx)
+                && app.edited(cx).is_none()
+                && app.stands_in(cx, EntryField::Title) == "NHQ 100 - Copy"
         },
+        back: close,
     },
     Case {
         name: TRASH,
@@ -229,6 +217,74 @@ fn only_what_signs_in_counts_as_a_use(cx: &mut TestAppContext) {
     let mut used = app.used(cx);
     used.sort();
     assert_eq!(used, ["Mailbox", "NHQ 100"]);
+}
+
+/// SAP GUI cannot be handed a password with `=`. It starts all the same, with
+/// the password on the clipboard, and both the page and the display over SAP
+/// GUI say what is left to do. A lock takes all of it away.
+#[gpui::test]
+fn a_password_sap_gui_cannot_be_handed_is_copied(cx: &mut TestAppContext) {
+    let app = open(
+        cx,
+        vault(|root| {
+            new("NHQ 100")
+                .login("N.WEISS", "sp=pw-7Qx")
+                .system("nhq.nordhafen.example", "100")
+                .add(root);
+            new("NHD 100")
+                .login("N.WEISS", "sp-pw-7Qx")
+                .system("nhd.nordhafen.example", "100")
+                .add(root);
+        }),
+    );
+    app.lock_screen_is_gone(cx);
+    let key = app.pick(cx, "NHQ 100");
+    let before = launches().len();
+    app.keys(cx, "enter");
+    assert_eq!(launches().len(), before + 1);
+    assert_eq!(launches()[before], (key.as_str().to_string(), false));
+    assert!(app.copied().as_deref() == Some("sp=pw-7Qx"), "not copied");
+    assert_eq!(app.used(cx), ["NHQ 100"]);
+    let words = tr!("main.action.asks_there");
+    assert_eq!(app.hears(cx, &words).0, 1, "on the page");
+    assert!(!words.contains('='), "it names the sign");
+    let said = |cx: &mut TestAppContext| cx.update(|cx| hud::said_for_test(cx));
+    assert_eq!(said(cx), Some(Said::PasswordToPaste));
+
+    // ⌘V pastes the user after this.
+    app.keys(cx, "cmd-c");
+    assert!(app.copied().as_deref() == Some("N.WEISS"), "not the user");
+    app.wait(cx, Duration::from_secs(1));
+    assert_eq!(said(cx), None);
+    assert_eq!(app.hears(cx, &words).0, 0, "still on the page");
+
+    // Nor is it for the next system.
+    app.keys(cx, "enter");
+    assert_eq!(said(cx), Some(Said::PasswordToPaste));
+    app.pick(cx, "NHD 100");
+    app.keys(cx, "enter");
+    assert_eq!(launches().last().map(|it| it.1), Some(true));
+    assert_eq!(said(cx), None);
+
+    app.pick(cx, "NHQ 100");
+    app.keys(cx, "enter");
+    assert_eq!(app.hears(cx, &words).0, 1, "again");
+    app.lock(cx);
+    assert_eq!(app.copied(), None);
+    assert_eq!(said(cx), None);
+}
+
+/// Signs in as ever, and copies nothing for it.
+#[gpui::test]
+fn a_password_that_is_handed_over_is_not_copied(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.lock_screen_is_gone(cx);
+    let key = app.pick(cx, "NHQ 100");
+    let before = launches().len();
+    app.keys(cx, "enter");
+    assert_eq!(launches()[before..], [(key.as_str().to_string(), true)]);
+    assert_eq!(app.copied(), None);
+    assert_eq!(cx.update(|cx| hud::said_for_test(cx)), None);
 }
 
 /// ⇧⌘T that types nothing says why, and then nothing is typed: also not the
@@ -551,9 +607,8 @@ fn the_keys_leave_an_entry_in_the_trash_alone(cx: &mut TestAppContext) {
     assert_eq!(app.overlay(cx), Overlay::None, "it is not edited");
     app.dispatch(cx, &MoveEntryToGroup);
     assert_eq!(app.overlay(cx), Overlay::None, "or moved");
-    let before = copies_of_the_test_system(&app, cx);
     app.dispatch(cx, &DuplicateEntry);
-    assert_eq!(copies_of_the_test_system(&app, cx), before, "or doubled");
+    assert!(!app.is_editing(cx), "or copied");
     app.keys(cx, "cmd-d");
     assert!(!starred(&app, cx, &key), "or starred");
 }

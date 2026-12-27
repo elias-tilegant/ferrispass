@@ -651,8 +651,8 @@ impl MainView {
             }
             EscStep::LeaveVersions => self.leave_versions(None, window, cx),
             EscStep::ClearSearch => {
-                self.clear_search(window, cx);
                 self.take_focus(window, cx);
+                self.clear_search(window, cx);
             }
             // On "Security" there is a way back from an entry and from the
             // page behind it. The search field is left first.

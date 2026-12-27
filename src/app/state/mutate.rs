@@ -20,24 +20,6 @@ impl AppState {
         Ok(new_id)
     }
 
-    /// Copies an entry next to itself, shows the copy and saves.
-    pub fn duplicate_entry(
-        &mut self,
-        entry_id: &str,
-        cx: &mut Context<Self>,
-    ) -> Result<String, MutationError> {
-        let VaultStatus::Open { document, .. } = &mut self.vault else {
-            return Err(MutationError::EntryNotFound);
-        };
-        // Told apart from the other one in the list.
-        let ending = format!(" {}", crate::tr!("main.entry.copy"));
-        let new_id = document.duplicate_entry(entry_id, &ending)?;
-        self.ask_to_show(new_id.clone());
-        cx.notify();
-        self.save_async(cx);
-        Ok(new_id)
-    }
-
     /// An edit was written. An entry that it made is shown.
     pub(super) fn show_what_was_made(&mut self, done: &EditDone, cx: &mut Context<Self>) {
         if let Some(new_entry) = &done.new_entry {

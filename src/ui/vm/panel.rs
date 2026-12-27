@@ -708,9 +708,6 @@ pub enum PanelError {
     WebsiteFailed,
     /// SAP GUI did not start for the entry.
     SignInFailed,
-    /// SAP GUI cannot take the entry's password: the launch file cannot
-    /// carry one of its characters. Which one stays unsaid.
-    PasswordRefused,
 }
 
 impl PanelError {
@@ -738,7 +735,6 @@ impl PanelError {
             },
             Self::WebsiteFailed => tr!("quick.error.website_failed"),
             Self::SignInFailed => tr!("quick.error.sign_in_failed"),
-            Self::PasswordRefused => tr!("quick.error.password_refused"),
         }
     }
 }

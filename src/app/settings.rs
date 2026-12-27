@@ -354,6 +354,15 @@ impl AppSettings {
         )
     }
 
+    /// How long a copied password stays that SAP GUI asks for: as long as the
+    /// launch file would be there that carries the others, since SAP GUI takes
+    /// a while to start, and no shorter than any other copy.
+    pub fn sign_in_copy_lasts(&self) -> Option<std::time::Duration> {
+        let copies = self.clipboard_clear_secs?;
+        let secs = copies.max(self.launch_cleanup_secs_clamped().into());
+        Some(std::time::Duration::from_secs(secs))
+    }
+
     /// Auto-sync interval with the 60 s floor applied. `None` is passed
     /// through unchanged - it means the feature is off, not "every 0 s".
     /// Single choke-point so the timer task and any UI both agree on the

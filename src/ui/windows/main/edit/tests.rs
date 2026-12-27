@@ -4,6 +4,7 @@ mod after;
 mod answers;
 mod blank_names;
 mod changed_file;
+mod copies;
 mod covered;
 mod during;
 mod every_field;
@@ -86,6 +87,13 @@ impl MainView {
         name.expect("a line").clone().update(cx, |state, cx| {
             state.replace_text_in_range(None, text, window, cx);
         });
+    }
+
+    /// The title of the entry a copy of which is in the form.
+    pub(in crate::ui::windows::main) fn copies(&self) -> Option<String> {
+        let form = self.editor.as_ref().filter(|form| form.entry.is_none())?;
+        let title = form.session.text(EntryField::Title).to_string();
+        title.strip_suffix(" - Copy").map(str::to_string)
     }
 
     /// The password in the form, if one is open.

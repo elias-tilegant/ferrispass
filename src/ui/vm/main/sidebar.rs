@@ -116,7 +116,9 @@ pub struct SidebarRow {
     /// What stands in the place of the number, where that needs a word: "7
     /// notices". Where there is no room for it the number stands alone.
     pub words: Option<SharedString>,
-    /// The place the window shows.
+    /// The place the window shows, or showed before the search that is on.
+    /// [`MainWindowVm::mark_of`](super::MainWindowVm::mark_of) says which row
+    /// stands out.
     pub current: bool,
     /// The vault the window shows, where the list has another one to tell it
     /// from.

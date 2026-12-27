@@ -51,6 +51,12 @@
 //! with `UnsupportedCharacter` instead of writing a body that means
 //! something else.
 //!
+//! SAP documents `user`, `clnt` and `lang` as what is filled in on the logon
+//! screen, and knows no way to write `&` (SAP GUI for the Java Environment,
+//! 7.80, "Connection Parameters"). So a password with such a sign can stay out
+//! of the file: SAP GUI then shows that screen, and somebody pastes it there
+//! ([`Password::AskedThere`]).
+//!
 //! ## What is read
 //!
 //! The row of an entry, the question before a production system and the launch
@@ -68,7 +74,7 @@
 
 use crate::domain::{CustomField, VaultEntry, field, said, whole};
 
-use super::{LaunchContext, LaunchError, LaunchHandle, Launcher, TempLaunchFile};
+use super::{LaunchContext, LaunchError, LaunchHandle, Launcher, Password, TempLaunchFile};
 
 /// Reserved custom-field keys. Conventional naming, no namespacing -
 /// KeePassXC's "Additional attributes" UI shows them verbatim, so the
@@ -108,8 +114,7 @@ impl Launcher for SapGuiMacLauncher {
 
     fn launch(&self, ctx: LaunchContext<'_>) -> Result<LaunchHandle, LaunchError> {
         let logon = Logon::read(ctx.entry)?;
-        let password = ctx.password.ok_or(LaunchError::NoPassword)?;
-        let body = logon.launch_file(password)?;
+        let body = logon.launch_file(ctx.password)?;
         let temp_file = TempLaunchFile::create("sapc", body.as_bytes())?;
 
         // We don't `.wait()` - `open` returns as soon as Launch Services
@@ -126,11 +131,10 @@ impl Launcher for SapGuiMacLauncher {
     }
 }
 
-/// Why `launch` would not write the file, whatever the password is. It writes
-/// the same file, without the password: whoever asks before a sign-in does not
-/// have that.
+/// Why `launch` would not write the file, whatever the password is: whoever
+/// asks before a sign-in does not have that.
 pub(crate) fn refusal(entry: &VaultEntry) -> Option<LaunchError> {
-    let file = Logon::read(entry).and_then(|logon| logon.launch_file(""));
+    let file = Logon::read(entry).and_then(|logon| logon.launch_file(Password::AskedThere));
     file.err()
 }
 
@@ -190,7 +194,12 @@ impl Logon {
         })
     }
 
-    pub fn launch_file(&self, password: &str) -> Result<String, LaunchError> {
+    pub fn launch_file(&self, password: Password<'_>) -> Result<String, LaunchError> {
+        let password = match password {
+            Password::Missing => return Err(LaunchError::NoPassword),
+            Password::Handed(password) => Some(password),
+            Password::AskedThere => None,
+        };
         let Self {
             host,
             port,
@@ -307,7 +316,7 @@ pub(crate) fn render_sapc_body(
     user: &str,
     lang: &str,
     client: &str,
-    password: &str,
+    password: Option<&str>,
     expert: bool,
 ) -> Result<String, LaunchError> {
     // SAP GUI reads this file literally: there is no escaping and no
@@ -322,7 +331,7 @@ pub(crate) fn render_sapc_body(
         ("SAP_USER", user),
         ("SAP_LANG", lang),
         ("SAP_CLIENT", client),
-        ("password", password),
+        ("password", password.unwrap_or_default()),
     ] {
         if !fits_launch_file(value) {
             return Err(LaunchError::UnsupportedCharacter { field });
@@ -344,8 +353,11 @@ pub(crate) fn render_sapc_body(
         body.push_str("&clnt=");
         body.push_str(client);
     }
-    body.push_str("&pass=");
-    body.push_str(password);
+    // An empty one would be a password too, and a failed sign-in with it.
+    if let Some(password) = password {
+        body.push_str("&pass=");
+        body.push_str(password);
+    }
     if expert {
         body.push_str("&expert=true");
     }
@@ -355,6 +367,7 @@ pub(crate) fn render_sapc_body(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::launch::LaunchTarget;
 
     fn cf(key: &str, value: &str) -> CustomField {
         CustomField {
@@ -372,7 +385,7 @@ mod tests {
             ..VaultEntry::default()
         };
         let logon = Logon::read(&entry).expect("a system");
-        logon.launch_file("p").expect("a file")
+        logon.launch_file(Password::Handed("p")).expect("a file")
     }
 
     /// The body must be **literal** - SAP GUI doesn't URL-decode, so
@@ -390,7 +403,7 @@ mod tests {
             "alice",
             "DE",
             "100",
-            "hunter2",
+            Some("hunter2"),
             true,
         )
         .expect("body");
@@ -421,7 +434,7 @@ mod tests {
             "u",
             "EN",
             "",
-            "Ss^i4Kcw$FeLtzS^HLET33smA%^ywi*",
+            Some("Ss^i4Kcw$FeLtzS^HLET33smA%^ywi*"),
             true,
         )
         .expect("body");
@@ -436,7 +449,7 @@ mod tests {
     /// treat an empty value differently from an absent param.
     #[test]
     fn render_sapc_body_omits_empty_optional_params() {
-        let body = render_sapc_body("host", "00", "u", "", "", "p", true).expect("body");
+        let body = render_sapc_body("host", "00", "u", "", "", Some("p"), true).expect("body");
         assert!(!body.contains("lang="));
         assert!(!body.contains("clnt="));
         // user + pass + expert still present.
@@ -450,7 +463,7 @@ mod tests {
     /// in the system's default client.
     #[test]
     fn client_is_written_under_the_name_sap_gui_reads() {
-        let body = render_sapc_body("h", "00", "u", "DE", "200", "p", false).expect("body");
+        let body = render_sapc_body("h", "00", "u", "DE", "200", Some("p"), false).expect("body");
         assert!(
             body.contains("&clnt=200"),
             "client must travel as clnt: {body}"
@@ -472,7 +485,7 @@ mod tests {
     /// matches the user's reference payload.
     #[test]
     fn expert_defaults_on_when_field_absent() {
-        let body = render_sapc_body("host", "00", "u", "DE", "100", "p", true).expect("body");
+        let body = render_sapc_body("host", "00", "u", "DE", "100", Some("p"), true).expect("body");
         assert!(body.contains("&expert=true"));
     }
 
@@ -540,7 +553,7 @@ mod tests {
             ("SAP_USER", "h", "has=equals", "p"),
             ("SAP_HOST", "line\nbreak", "u", "p"),
         ] {
-            let error = render_sapc_body(host, "00", user, "", "", password, false)
+            let error = render_sapc_body(host, "00", user, "", "", Some(password), false)
                 .expect_err("a value that changes the connection must not be written");
             assert!(
                 matches!(error, LaunchError::UnsupportedCharacter { field: named } if named == field),
@@ -578,7 +591,7 @@ mod tests {
         let launched = |entry: &VaultEntry| {
             let refused = SAP_GUI_MAC.launch(LaunchContext {
                 entry,
-                password: Some("pw"),
+                password: Password::Handed("pw"),
             });
             match refused.map(|_| ()) {
                 Err(error @ LaunchError::UnsupportedCharacter { .. }) => named(&error),
@@ -658,11 +671,64 @@ mod tests {
     /// logged in with a shorter password than the one in their vault.
     #[test]
     fn a_password_that_cannot_be_carried_is_refused_not_truncated() {
-        let error = render_sapc_body("h", "00", "u", "", "", "before&after", false)
+        let error = render_sapc_body("h", "00", "u", "", "", Some("before&after"), false)
             .expect_err("a truncating password must not be written");
         assert!(matches!(
             error,
             LaunchError::UnsupportedCharacter { field: "password" }
+        ));
+    }
+
+    /// An empty one is none: it never becomes an empty `pass=`.
+    #[test]
+    fn an_empty_password_is_none() {
+        for password in [None, Some("")] {
+            let by_hand = Password::or_by_hand(LaunchTarget::Sap, password);
+            assert!(matches!(by_hand, Password::Missing));
+            assert!(matches!(password.into(), Password::Missing));
+        }
+    }
+
+    /// Without the password the file has all the rest, and no word about it:
+    /// an empty one would be tried.
+    #[test]
+    fn a_password_that_is_asked_for_there_is_not_in_the_file() {
+        let entry = VaultEntry {
+            username: "N.WEISS".into(),
+            custom_fields: vec![
+                cf(KEY_HOST, "nhq.example"),
+                cf(KEY_INSTANCE, "00"),
+                cf(KEY_CLIENT, "100"),
+            ],
+            ..VaultEntry::default()
+        };
+        let logon = Logon::read(&entry).expect("a system");
+        let typed = "before&after";
+        assert!(matches!(
+            Password::or_by_hand(LaunchTarget::Sap, Some(typed)),
+            Password::AskedThere
+        ));
+        let file = logon.launch_file(Password::AskedThere).expect("a file");
+        assert_eq!(
+            file,
+            "conn=/H/nhq.example/S/3200&user=N.WEISS&clnt=100&expert=true"
+        );
+
+        // Any other password goes along as ever, and none is none.
+        let handed = Password::or_by_hand(LaunchTarget::Sap, Some("p"));
+        assert!(
+            logon
+                .launch_file(handed)
+                .expect("a file")
+                .contains("&pass=p")
+        );
+        let none = logon.launch_file(Password::or_by_hand(LaunchTarget::Sap, None));
+        assert!(matches!(none, Err(LaunchError::NoPassword)));
+        // The command line asks nobody, so it still refuses.
+        let refused = logon.launch_file(Some(typed).into());
+        assert!(matches!(
+            refused,
+            Err(LaunchError::UnsupportedCharacter { field: "password" })
         ));
     }
 

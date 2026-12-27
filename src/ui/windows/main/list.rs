@@ -380,10 +380,7 @@ impl Render for ListPane {
             .keys("cmd-f")
             .on_clear(
                 tr!("main.search.clear"),
-                on(&this, |main, _, window, cx| {
-                    main.clear_search(window, cx);
-                    main.focus_search(window, cx);
-                }),
+                on(&this, |main, _, window, cx| main.press_clear(window, cx)),
             );
         let plus = Tool::new("main-new-entry", FpIcon::Plus, tr!("main.tools.new_entry"))
             .keys("cmd-n")

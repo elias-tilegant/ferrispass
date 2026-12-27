@@ -1,6 +1,6 @@
 _version: 2
 # The small display that floats over another app and says what became of typing
-# into it. Somebody may be sharing the screen, so no sentence here takes the
+# into it, or what is left to do there. Somebody may be sharing the screen, so no sentence here takes the
 # name of an entry or the title of a window. The longer ones of the main
 # window are in typing.yml.
 hud:
@@ -23,6 +23,15 @@ hud:
   typed:
     en: Sign-in details typed
     de: Zugangsdaten eingetippt
+
+  # SAP GUI opens and asks for a password that its launch file cannot carry.
+  password_to_paste:
+    what:
+      en: Password copied
+      de: Passwort kopiert
+    helps:
+      en: SAP GUI asks for it. Paste it there with ⌘V.
+      de: SAP GUI fragt danach. Setz es dort mit ⌘V ein.
 
   # It counts down where it stands.
   starts:

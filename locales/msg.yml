@@ -54,9 +54,6 @@ msg:
   sap_missing_sysnr:
     en: Signing in still needs the system number.
     de: Zum Anmelden fehlt noch die Systemnummer.
-  sap_no_launch_file:
-    en: SAP GUI can’t take this password through a launch file.
-    de: SAP GUI kann dieses Passwort nicht per Startdatei übernehmen.
   sap_quit_immediately:
     en: SAP GUI quit right away. This is a known bug in SAP GUI %{gui_version} on macOS %{macos_version}.
     de: SAP GUI hat sich gleich wieder beendet. Das ist ein bekannter Fehler von SAP GUI %{gui_version} unter macOS %{macos_version}.

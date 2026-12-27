@@ -571,6 +571,9 @@ impl Form<'_> {
                 if let Some(on) = editor.rule.symbols() {
                     list = list.symbols(on);
                 }
+                if let Some(on) = editor.rule.avoids_look_alikes() {
+                    list = list.no_look_alikes(on);
+                }
                 Some(match editor.session.rolled() {
                     Some(rule) => list.says(rolled_text(rule, &editor.session.fields().password)),
                     None => list,

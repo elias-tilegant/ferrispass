@@ -2,7 +2,7 @@
 //!
 //! Each kind of password stands there with an example. Below the line is only
 //! what fits the kind that is chosen: how long, and for a mixed one whether
-//! symbols are in it. The last line says how strong the password is that was
+//! symbols are in it and look-alikes stay out. The last line says how strong the password is that was
 //! just rolled: every pick rolls a new one, and the list stays open.
 //!
 //! "For SAP GUI" is there for the entry of an SAP system only,
@@ -93,6 +93,8 @@ pub enum RulePick {
     Length(usize),
     /// Whether there are symbols in it.
     Symbols(bool),
+    /// Whether what looks alike stays out of it, such as 0 and O.
+    NoLookAlikes(bool),
 }
 
 /// The open list with the rule.
@@ -104,6 +106,7 @@ pub struct RuleList {
     least: usize,
     most: usize,
     symbols: Option<bool>,
+    no_look_alikes: Option<bool>,
     says: SharedString,
 }
 
@@ -119,6 +122,7 @@ impl RuleList {
             least: 1,
             most: usize::MAX,
             symbols: None,
+            no_look_alikes: None,
             says: SharedString::default(),
         }
     }
@@ -149,6 +153,13 @@ impl RuleList {
     /// choose, such as for words.
     pub fn symbols(mut self, on: bool) -> Self {
         self.symbols = Some(on);
+        self
+    }
+
+    /// Whether look-alikes stay out of it. Without this the rule leaves no
+    /// choice, such as for words.
+    pub fn no_look_alikes(mut self, on: bool) -> Self {
+        self.no_look_alikes = Some(on);
         self
     }
 
@@ -264,18 +275,34 @@ impl RuleList {
             }
         })
         .children(drawn);
-        let symbols = self.symbols.map(|symbols| {
-            let handler = on_pick.clone();
-            let switch = Switch::new((id.clone(), "symbols"), tr!("main.password.symbols"))
-                .checked(symbols)
+        let switch = |part: &'static str, name, on: Option<bool>, pick: fn(bool) -> RulePick| {
+            let on = on?;
+            let switch = Switch::new((id.clone(), part), name)
+                .checked(on)
                 .at_the_end();
-            let switch = match handler {
-                Some(handler) => switch
-                    .on_change(move |on, window, cx| handler(RulePick::Symbols(*on), window, cx)),
+            let switch = match on_pick.clone() {
+                Some(handler) => {
+                    switch.on_change(move |on, window, cx| handler(pick(*on), window, cx))
+                }
                 None => switch,
             };
-            setting(div().flex_1().child(switch))
-        });
+            let row = setting(div().flex_1().min_w(px(0.)).child(switch));
+            Some(row.debug_selector(move || format!("fp-rule-{part}")))
+        };
+        let switches = [
+            switch(
+                "symbols",
+                tr!("main.password.symbols"),
+                self.symbols,
+                RulePick::Symbols,
+            ),
+            switch(
+                "no-look-alikes",
+                tr!("main.password.no_look_alikes"),
+                self.no_look_alikes,
+                RulePick::NoLookAlikes,
+            ),
+        ];
         let says = self.says.clone();
         let first = says.find(". ").map_or(says.len(), |end| end + 1);
         let length = Length {
@@ -323,7 +350,7 @@ impl RuleList {
         .child(radios)
         .child(parting(cx))
         .child(length)
-        .children(symbols)
+        .children(switches.into_iter().flatten())
         .children(verdict)
     }
 }
@@ -638,13 +665,25 @@ mod tests {
         }
     }
 
-    /// The switch is there where the rule has symbols to choose.
+    /// The switches are there where the rule has symbols and look-alikes to
+    /// choose.
     #[gpui::test]
-    fn words_have_no_symbols(cx: &mut TestAppContext) {
-        let (did, _, cx) = window(cx, || RuleList::new(RuleKind::Mixed, 20, 0).symbols(true));
-        let switch = cx.debug_bounds("fp-switch-track").expect("the switch");
-        cx.simulate_click(switch.center(), Modifiers::default());
-        assert_eq!(did.borrow().picks, [RulePick::Symbols(false)]);
+    fn words_have_no_switches(cx: &mut TestAppContext) {
+        let list = || {
+            RuleList::new(RuleKind::Mixed, 20, 0)
+                .symbols(true)
+                .no_look_alikes(false)
+        };
+        let (did, _, cx) = window(cx, list);
+        for row in ["fp-rule-symbols", "fp-rule-no-look-alikes"] {
+            let row = cx.debug_bounds(row).expect("the switch");
+            let end = gpui::point(row.right() - px(20.), row.center().y);
+            cx.simulate_click(end, Modifiers::default());
+        }
+        assert_eq!(
+            did.borrow().picks,
+            [RulePick::Symbols(false), RulePick::NoLookAlikes(true)]
+        );
         let (_, _, cx) = window(cx, || RuleList::new(RuleKind::Words, 5, 2));
         assert_eq!(cx.debug_bounds("fp-switch-track"), None);
     }

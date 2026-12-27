@@ -1,5 +1,5 @@
-//! What became of typing into another app, in the words of the small display
-//! that floats over that app.
+//! What became of typing into another app, or what is left to do in it, in the
+//! words of the small display that floats over that app.
 //!
 //! 1. Somebody may be sharing the screen. [`Said`] has no room for the name of
 //!    an entry, a user name, a value or the title of a window. The one thing
@@ -25,6 +25,9 @@ pub enum Said {
     /// Typing begins in so many seconds.
     Starts(u64),
     Typed,
+    /// SAP GUI comes to the front and asks for a password it could not be
+    /// handed. That is on the clipboard.
+    PasswordToPaste,
     /// Nothing was typed, or not all of it.
     Not(Why),
 }
@@ -133,6 +136,7 @@ impl Said {
         let why = match self {
             Self::Starts(seconds) => return tp!("hud.starts", *seconds as usize),
             Self::Typed => return tr!("hud.typed"),
+            Self::PasswordToPaste => return tr!("hud.password_to_paste.what"),
             Self::Not(why) => why,
         };
         match why {
@@ -157,11 +161,12 @@ impl Said {
         }
     }
 
-    /// What helps, or what to do meanwhile. After a success there is nothing.
+    /// What helps, or what to do now. Once all is typed there is nothing.
     pub fn helps(&self) -> Option<SharedString> {
         let why = match self {
             Self::Starts(_) => return Some(tr!("hud.starts_helps")),
             Self::Typed => return None,
+            Self::PasswordToPaste => return Some(tr!("hud.password_to_paste.helps")),
             Self::Not(why) => why,
         };
         Some(match why {

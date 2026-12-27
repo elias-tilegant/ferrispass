@@ -957,7 +957,7 @@ impl Rolled {
             .between(4, 64)
             .says(self.made_of());
         match self {
-            Self::Mixed | Self::SapGui => list.symbols(true),
+            Self::Mixed | Self::SapGui => list.symbols(true).no_look_alikes(false),
             Self::Words | Self::Digits => list,
         }
     }

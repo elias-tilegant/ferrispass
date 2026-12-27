@@ -78,6 +78,11 @@ main:
     folder_closed:
       en: collapsed
       de: eingeklappt
+    # What VoiceOver says after the name of the place the selected match of a
+    # search is in: its folder, one around that, or all entries.
+    has_match:
+      en: contains the selected match
+      de: enthält den ausgewählten Treffer
   folder:
     word:
       en: Folder
@@ -551,6 +556,11 @@ main:
     handed_over:
       en: Handed to SAP GUI, %{time}. Launch file is deleted in %{seconds} s.
       de: An SAP GUI übergeben, %{time}. Startdatei wird in %{seconds} s gelöscht.
+    # The launch file cannot carry this password. Which sign is in the way
+    # stays unsaid.
+    asks_there:
+      en: Password copied. SAP GUI asks for it, paste it there with ⌘V.
+      de: Passwort kopiert. SAP GUI fragt danach, setz es dort mit ⌘V ein.
   field:
     # The user SAP GUI signs in with, when the entry has another one.
     sap_user:
@@ -848,6 +858,10 @@ main:
     symbols:
       en: Symbols
       de: Sonderzeichen
+    # Leaves out characters that are hard to tell apart.
+    no_look_alikes:
+      en: No look-alike characters
+      de: Ohne verwechselbare Zeichen
     # What the head of the list calls it, once it is copied.
     previous:
       en: Previous password
