@@ -169,7 +169,7 @@ fn nothing_is_said_unless_a_password_was_replaced_by_a_roll() {
     rolled.take_back(&EntryField::Password.into());
     assert_eq!(rolled.after_roll(true), None);
 
-    // There is no other password anywhere yet.
+    // There is no other password anywhere yet, and nowhere to look for one.
     let mut new = new_editor(EditKind::Login);
     new.roll_password(rule());
     assert_eq!(new.after_roll(true), None);
@@ -219,6 +219,40 @@ fn the_same_password_again_replaces_nothing() {
         same.roll_password(short);
     }
     assert_eq!(same.after_roll(true), None);
+}
+
+/// Somebody who enters an account they have had for years rolls a password the
+/// website does not know. After saving nothing is left open: it may just as
+/// well be a new account.
+#[test]
+fn a_new_entry_asks_whether_there_is_an_account_already() {
+    for (language, question) in [
+        (
+            Language::English,
+            "Do you already have an account there? Then change the password on the website too.",
+        ),
+        (
+            Language::German,
+            "Hast du dort schon ein Konto? Dann ändere das Passwort auch auf der Website.",
+        ),
+    ] {
+        shown_in::with(language, || {
+            let asks = Some(AfterRoll::New(question.into()));
+            let mut new = new_editor(EditKind::Login);
+            new.set_text(EntryField::Url, "https://mail.example");
+            assert_eq!(new.after_roll(true), None, "nothing is rolled");
+            new.roll_password(rule());
+            assert_eq!(new.after_roll(true), asks);
+            assert_eq!(new.after_roll(false), asks, "nothing is lost either");
+            assert!(!new.replaces_password(), "no step after saving");
+            new.set_text(EntryField::Url, "ssh://mw-db02:22");
+            assert_eq!(new.after_roll(true), None, "that is no website");
+            new.set_text(EntryField::Url, "mail.example");
+            assert_eq!(new.after_roll(true), asks);
+            new.set_text(EntryField::Password, "typed");
+            assert_eq!(new.after_roll(true), None);
+        });
+    }
 }
 
 #[test]

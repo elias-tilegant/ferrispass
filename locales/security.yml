@@ -59,7 +59,7 @@ security:
         de: Mehrfach benutzt
       why:
         en: If one gets out, it opens the others too.
-        de: Wird eins davon bekannt, passt es auch anderswo.
+        de: Wer eins davon kennt, kommt auch in die anderen.
     guessable:
       name:
         en: Easy to guess
@@ -240,7 +240,7 @@ security:
         de: Das neue hier eintragen
       # "place" is the system or "the website" below.
       accepted_by:
-        en: Save it only once %{place} has accepted it.
+        en: Wait until %{place} has accepted it, then save it here.
         de: Sichere es erst, wenn %{place} es angenommen hat.
       the_website:
         en: the website
@@ -249,7 +249,7 @@ security:
         en: the router
         de: der Router
       elsewhere:
-        en: Save only after it has been accepted there.
+        en: Wait until it has been accepted there, then save it here.
         de: Erst sichern, wenn es dort angenommen wurde.
     # What VoiceOver reads for a step.
     spoken:

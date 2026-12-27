@@ -368,7 +368,7 @@ fn the_overview_says_what_comes_first() {
                 "„Attic“ ist gesperrt. Die Einträge darin sind nicht geprüft. > Entsperren …",
                 "2 Abgelaufen. Das Datum im Eintrag ist vorbei.",
                 "1 Läuft bald ab. In den nächsten 14 Tagen.",
-                "3 Mehrfach benutzt. Wird eins davon bekannt, passt es auch anderswo.",
+                "3 Mehrfach benutzt. Wer eins davon kennt, kommt auch in die anderen.",
                 "1 Leicht zu erraten. Ein Programm fände es schnell heraus.",
             ]
         );
@@ -388,7 +388,7 @@ fn a_notice_has_its_two_steps() {
         [
             "Password expired 3 days ago",
             "1. Change it in NHP 100 > Type in…",
-            "2. Enter the new one here / Save it only once NHP 100 has accepted it.",
+            "2. Enter the new one here / Wait until NHP 100 has accepted it, then save it here.",
             ">> Change password",
         ]
     );
@@ -398,7 +398,7 @@ fn a_notice_has_its_two_steps() {
             "The same password in three places",
             "Also for Movie night and Shop.",
             "1. Change it on the website > Open website",
-            "2. Enter the new one here / Save it only once the website has accepted it.",
+            "2. Enter the new one here / Wait until the website has accepted it, then save it here.",
             ">> Change password",
         ]
     );
@@ -408,7 +408,7 @@ fn a_notice_has_its_two_steps() {
             "Easy to guess",
             "A program would find it quickly.",
             "1. Change it where you sign in with it",
-            "2. Enter the new one here / Save only after it has been accepted there.",
+            "2. Enter the new one here / Wait until it has been accepted there, then save it here.",
             ">> Change password",
         ]
     );
@@ -418,7 +418,7 @@ fn a_notice_has_its_two_steps() {
             "Password expires in 8 days",
             "This affects everyone in “Team Harbor”.",
             "1. Change it where you sign in with it",
-            "2. Enter the new one here / Save only after it has been accepted there.",
+            "2. Enter the new one here / Wait until it has been accepted there, then save it here.",
             ">> Change password",
         ]
     );
