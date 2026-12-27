@@ -1805,11 +1805,11 @@ fn ways_out_of_a_test_are_found_with_their_build() {
 /// FerrisPass (see `src/app/services/activity.rs`), so every new caller is a
 /// line here and stands out in review.
 const ACTIVITY_CALL_SITES: &[(&str, &str)] = &[
-    // Keys, clicks and the pointer in the main window and in the one of the
-    // first start.
+    // Keys, clicks and the pointer in the main window and in every other one
+    // that follows its input.
     ("src/ui/windows/input.rs", "WindowInput"),
-    // A press of the quick access shortcut, when the one loop for the global
-    // shortcuts hands it on.
+    // A press of the shortcut for quick access or for Auto-Type, when the one
+    // loop for the global shortcuts hands it on.
     ("src/app/services/hotkeys.rs", "Hotkey"),
     // The click that opens quick access or the status menu.
     ("src/app/services/menubar/mod.rs", "StatusItem"),
