@@ -82,9 +82,9 @@ A search that found nothing is said on the page, so the head of the list is empt
 
 During a search the sidebar marks the place of the selected match, by the rules of [the model](p2-07b-window-model.md#the-place-of-a-match). The mark is quieter than the one of a shown place: the surface a row has under the pointer, and the name in bold. The raised surface says that the list shows this place, and during a search it shows matches of the whole vault. The mark also moves with ↓, and the brightest surface of the window should not jump about beside the list. VoiceOver reads "contains the selected match" after the name and does not call the row selected.
 
-The marked row comes into view once somebody has stopped typing for 400 ms, no further than it takes, and the keyboard stays where it is. From one match to the next in the same place nothing scrolls. When the search ends in the place where it began, the sidebar is scrolled as it was before.
+The marked row comes into view once somebody has stopped typing for 400 ms, no further than it takes, and the keyboard stays where it is. From one match to the next in the same place nothing scrolls. Somebody who scrolls the folders in that moment is left where they are until the next match in another place, and while the keys are among the folders no match scrolls them. When the search ends in the place where it began, the sidebar is scrolled as it was before, unless the keys are still among the folders. While "What's new" is there instead of the list, no row is marked and none comes into view.
 
-A press on the marked row ends the search and shows that place with the match selected, also when it was only the first match and when the search began there. Tab comes to the marked row first, and without a match to the place from before the search.
+A press on the marked row ends the search and shows that place with the match selected, also when it was only the first match and when the search began there. The row stays where it was pressed. Tab comes to the marked row first, and without a match to the place from before the search.
 
 ### The first star
 

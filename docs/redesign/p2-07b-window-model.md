@@ -47,7 +47,7 @@ A kind that was chosen never makes a place or a search look empty. While there i
 
 A search goes through the whole vault, except the trash, whatever place was shown. Until it is over no row of the sidebar is the shown place. `mark_of` says which one has the selected match: its folder, or the nearest folder around it that has a row, or "All entries" for an entry in no folder. Nothing unfolds for that. Without a match no place is marked. "Security" and "Differences" are no places of the vault and keep the mark they have.
 
-When the search is cleared, a match somebody picked stays selected. If the place from before does not list it, the window goes to the row that was marked. If it does, the place stays. A match that was only the first one is dropped, and everything is as it was before the search.
+When the search is cleared, a match somebody picked stays selected. If the place from before does not list it, the window goes to the row of its place, found as for the mark. If it does, the place stays. A match that was only the first one is dropped, and everything is as it was before the search.
 
 | The search began in | With a picked match it ends |
 |---|---|

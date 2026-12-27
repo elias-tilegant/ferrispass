@@ -1024,7 +1024,7 @@ impl PlaceZone {
 
     /// Scrolls so that `row` is in view, and only as far as it takes. `once`
     /// says that it is still to happen, and is put out by the frame that does
-    /// it. While the keys are in the zone it stays with them.
+    /// it. While a row has the ring the zone stays with that.
     pub fn brings(mut self, row: usize, once: &Rc<Cell<bool>>) -> Self {
         self.brings = Some((row, once.clone()));
         self
@@ -1138,8 +1138,7 @@ impl RenderOnce for PlaceZone {
                     let brought = brings.filter(|(_, once)| once.take());
                     let to = match (follows, brought) {
                         (Some(follows), _) => is_another.then_some(follows),
-                        (None, Some((row, _))) if !focused => Some((row, false)),
-                        (None, _) => None,
+                        (None, brought) => brought.map(|(row, _)| (row, false)),
                     };
                     let Some((to, with_head)) = to else {
                         return;
@@ -2685,10 +2684,6 @@ mod tests {
         draw(cx);
         let keys = -scroll.offset().y;
         assert_eq!(goes_to(cx, 35), keys, "the keys are on the first row");
-        let beside = point(px(300.), px(450.));
-        cx.simulate_mouse_move(beside, None, Modifiers::default());
-        cx.update(|window, _| assert!(!window.last_input_was_keyboard()));
-        assert_eq!(goes_to(cx, 35), keys, "also without the ring");
         cx.update(|window, cx| window.blur(cx));
         draw(cx);
         assert_eq!(-scroll.offset().y, keys, "and it does not come later");

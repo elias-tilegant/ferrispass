@@ -61,13 +61,17 @@ fn the_sidebar_marks_the_place_of_the_selected_match() {
     window.search("nhp");
     let mut seen = marked(&window);
     window.vm.step(1);
-    assert!(window.refresh().mark, "the next match is somewhere else");
+    let before = window.vm.marked().clone();
+    window.refresh();
+    assert!(window.vm.marked() != &before, "the next match is elsewhere");
     seen.extend(marked(&window));
     seen.sort();
     assert_eq!(seen, ["> Brenner GmbH", "> Nordhafen AG"]);
     window.search("nordhafen");
+    let before = window.vm.marked().clone();
     window.vm.step(1);
-    assert!(!window.refresh().mark, "it is in the same folder");
+    window.refresh();
+    assert!(window.vm.marked() == &before, "it is in the same folder");
     window.search("postfach");
     assert_eq!(marked(&window), ["> All entries"], "it is in no folder");
     window.search("no such thing");
@@ -325,6 +329,29 @@ fn the_neighbor_of_a_match_that_is_gone_counts_only_by_hand() {
         let after = if by_hand { next } else { Place::Favorites };
         assert_eq!(*window.vm.place(), after, "by hand: {by_hand}");
         assert_eq!(window.vm.selected().is_some(), by_hand);
+    }
+}
+
+/// What a sync brings while somebody clears the search counts already: the
+/// folder is folded away by then, or has a row now.
+#[test]
+fn a_search_ends_at_a_row_that_is_there_now() {
+    for (was_folded, row) in [(false, "Reisen"), (true, "Japan")] {
+        let mut window = open(around_the_world());
+        let trips = window.folder("Reisen");
+        let trips = trips.group_id().expect("the id of a folder").to_string();
+        window
+            .change(|document| document.set_group_expanded(&trips, !was_folded))
+            .expect("changed");
+        window.go_to(Place::Favorites);
+        window.search("ryokan");
+        window.pick("Japan/Ryokan Kyoto");
+        window
+            .change(|document| document.set_group_expanded(&trips, was_folded))
+            .expect("changed");
+        window.search("");
+        assert_eq!(marked(&window), [row], "folded before: {was_folded}");
+        assert_eq!(*window.vm.place(), window.folder(row));
     }
 }
 

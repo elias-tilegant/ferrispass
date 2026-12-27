@@ -81,7 +81,7 @@ pub use sidebar::{
     Adds, EndSign, SidebarGroup, SidebarItem, SidebarRow, SidebarVm, SyncState, Zone, sort_by_name,
     vaults_by_name,
 };
-pub use the_match::RowMark;
+pub use the_match::{Marked, RowMark};
 pub use update_hint::UpdateHint;
 pub use versions::{
     BringsBack, NowLine, OneVersion, Shows, TheVersions, VersionLine, VersionList, VersionsPage,
@@ -113,7 +113,6 @@ use crate::update::UpdateInfo;
 use apart::{Care, Listed};
 use index::{Index, Indexed};
 use sidebar::CareRows;
-use the_match::Marked;
 
 /// Which entry something is about: its id, and the vault it is in for as long
 /// as that is unlocked. A copy of a vault has the same ids, so a key that is
@@ -158,9 +157,6 @@ pub struct Surroundings {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Refreshed {
     pub sidebar: bool,
-    /// Another row of the sidebar is marked, without new rows: a search began
-    /// or ended, or its selected match is in another place.
-    pub mark: bool,
     pub list: bool,
     pub page: bool,
     /// The window is back at this step of the way ([`MainWindowVm::steps_back`]),
@@ -171,7 +167,7 @@ pub struct Refreshed {
 
 impl Refreshed {
     pub fn any(self) -> bool {
-        self.sidebar || self.mark || self.list || self.page
+        self.sidebar || self.list || self.page
     }
 }
 
@@ -1137,18 +1133,20 @@ impl MainWindowVm {
             care_changed = true;
         }
         let came_back = self.care.came_back.take();
-        self.go_to_the_picked(&index, &vault);
-        let sidebar = self.refresh_sidebar(&index, language, &vaults, sync, open, news);
+        let news = news.as_ref();
+        let mut sidebar = self.refresh_sidebar(&index, language, &vaults, sync, open, news);
+        if self.go_to_the_picked(&index, &vault) {
+            sidebar |= self.refresh_sidebar(&index, language, &vaults, sync, open, news);
+        }
         let name = self.sidebar().map(|sidebar| sidebar.vault.clone());
         let name = name.unwrap_or_default();
         let list = self.refresh_list(state, &index, &vault, name, language, around);
         // Only now it is sure which entry is selected.
-        let mark = self.mark_a_place(&index);
+        self.mark_a_place(&index);
         let beside_changed = self.choose_apart(state, &index, around) || care_changed;
         let page = self.refresh_page(state, &index, &vault, vaults, unsaved, around);
         Refreshed {
             sidebar,
-            mark,
             list: list || came_back.is_some(),
             page: page || (beside_changed && self.apart().is_some()),
             came_back,
@@ -1161,7 +1159,6 @@ impl MainWindowVm {
     fn close(&mut self) -> Refreshed {
         let had = Refreshed {
             sidebar: self.sidebar.is_some(),
-            mark: false,
             list: self.list.is_some(),
             page: self.page.is_some(),
             came_back: None,
@@ -1236,7 +1233,7 @@ impl MainWindowVm {
         vaults: &[KnownVault],
         sync: SyncState,
         open: Option<usize>,
-        news: Option<NewsLine>,
+        news: Option<&NewsLine>,
     ) -> bool {
         let care = CareRows {
             open,
@@ -1251,7 +1248,7 @@ impl MainWindowVm {
             && key.vaults == vaults
             && key.sync == sync
             && key.care == care
-            && key.news == news
+            && key.news.as_ref() == news
             && key.naming == self.naming
             && key.unfolded_for_a_drag == self.unfolded_for_a_drag
         {
@@ -1266,7 +1263,7 @@ impl MainWindowVm {
             self.naming.as_ref(),
             &self.unfolded_for_a_drag,
         );
-        sidebar.news.clone_from(&news);
+        sidebar.news = news.cloned();
         self.builds.sidebar += 1;
         let key = SidebarKey {
             snapshot: index.id,
@@ -1277,7 +1274,7 @@ impl MainWindowVm {
             care,
             naming: self.naming.clone(),
             unfolded_for_a_drag: self.unfolded_for_a_drag.clone(),
-            news,
+            news: news.cloned(),
         };
         self.sidebar = Some((key, sidebar));
         true

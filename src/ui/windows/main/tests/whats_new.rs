@@ -18,9 +18,13 @@ use crate::update::{Trouble, UpdateStatus, fake};
 
 /// The window after an update from 0.9.
 fn updated(cx: &mut TestAppContext) -> App {
+    updated_with(cx, consultant())
+}
+
+pub(super) fn updated_with(cx: &mut TestAppContext, document: VaultDocument) -> App {
     RUNS.set(Some((1, 0, 0)));
     fake::reset();
-    let app = open(cx, consultant());
+    let app = open(cx, document);
     app.state.update(cx, |state, cx| {
         state.pretend_an_update_from(Found::Nothing { used_before: true });
         cx.notify();
@@ -42,7 +46,7 @@ impl App {
             .read_with(cx, |view, _| Some(view.whats_new.as_ref()?.pane.clone()))
     }
 
-    fn shows_news(&self, cx: &mut TestAppContext) -> bool {
+    pub(super) fn shows_news(&self, cx: &mut TestAppContext) -> bool {
         let shows = self.news_pane(cx).is_some();
         assert_eq!(self.at(cx, "fp-news").is_some(), shows, "and it is drawn");
         let entry = self.at(cx, "fp-entry-title").is_some();

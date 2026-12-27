@@ -26,9 +26,10 @@ pub enum RowMark {
     HasTheMatch,
 }
 
-/// What the sidebar marks.
+/// What the sidebar marks. A window compares it with what it saw the last
+/// time: the model can have been brought up to date more than once since.
 #[derive(Clone, Default, PartialEq, Eq)]
-pub(super) enum Marked {
+pub enum Marked {
     #[default]
     ThePlace,
     /// The place the selected match is in, while there is one.
@@ -48,36 +49,41 @@ impl MainWindowVm {
         }
     }
 
+    pub fn marked(&self) -> &Marked {
+        &self.marked
+    }
+
     /// Marks the place of the match that is selected now, or the place that is
-    /// shown. Returns whether that is another one than before.
-    pub(super) fn mark_a_place(&mut self, index: &Index) -> bool {
-        let now = if self.is_searching() {
+    /// shown.
+    pub(super) fn mark_a_place(&mut self, index: &Index) {
+        self.marked = if self.is_searching() {
             let selected = self.selected();
             Marked::TheMatch(selected.and_then(|key| self.place_with_a_row(index, key)))
         } else {
             Marked::ThePlace
         };
-        let is_another = now != self.marked;
-        self.marked = now;
-        is_another
     }
 
-    /// A search was cleared in which somebody picked an entry: shows the place
-    /// that was marked for it, unless the one from before lists it.
-    pub(super) fn go_to_the_picked(&mut self, index: &Index, vault: &OpenVault<'_>) {
+    /// A search was cleared in which somebody picked an entry: goes to the
+    /// place it is in, unless the one from before lists it. The rows have to
+    /// be those of this state of the vault. Returns whether the place is
+    /// another one now.
+    pub(super) fn go_to_the_picked(&mut self, index: &Index, vault: &OpenVault<'_>) -> bool {
         if self.follow != Follow::BeforeSearch || self.apart().is_some() || !self.is_picked() {
-            return;
+            return false;
         }
         let Some(key) = self.selected() else {
-            return;
+            return false;
         };
         let mut listed = vault.entries_in(&self.place, "").into_iter();
         if listed.any(|entry| entry.id == key.as_str()) {
-            return;
+            return false;
         }
-        if let Some(place) = self.place_with_a_row(index, key) {
-            self.place = place;
-        }
+        let Some(place) = self.place_with_a_row(index, key) else {
+            return false;
+        };
+        self.place = place;
+        true
     }
 
     /// The place of a live entry, as far as the sidebar has a row for it: its
