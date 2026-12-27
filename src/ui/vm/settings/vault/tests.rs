@@ -566,7 +566,7 @@ fn the_state_of_the_sync_reads_like_the_design() {
         (
             SharePoint,
             SyncStage::Running,
-            "Gleicht ab …",
+            "Abgleich läuft …",
             "Zuletzt abgeglichen: heute, 10:42.",
         ),
         (
@@ -598,7 +598,7 @@ fn the_state_of_the_sync_reads_like_the_design() {
             SyncStage::Failed(SyncFailure::FileGone),
             "Nicht abgeglichen",
             "Die Datei liegt nicht mehr in iCloud Drive. Dein Tresor ist noch auf diesem Mac. \
-             Ist die Datei wieder da, gleiche noch einmal ab. \
+             Wenn die Datei wieder da ist, versuch es noch einmal. \
              Sonst trenne den Abgleich und richte ihn neu ein.",
         ),
         (
@@ -606,8 +606,8 @@ fn the_state_of_the_sync_reads_like_the_design() {
             SyncStage::Failed(SyncFailure::NoAccess),
             "Nicht abgeglichen",
             "anna@example.invalid kommt an die Datei in SharePoint nicht heran. \
-             Gehört sie jemand anderem, bitte dort um Zugriff. \
-             Gleiche danach noch einmal ab.",
+             Wenn die Datei jemand anderem gehört, bitte diese Person um Zugriff. \
+             Versuch es danach noch einmal.",
         ),
         (
             SharePoint,
@@ -621,8 +621,8 @@ fn the_state_of_the_sync_reads_like_the_design() {
             SharePoint,
             SyncStage::Failed(SyncFailure::NoRoom),
             "Nicht abgeglichen",
-            "SharePoint ist voll. Schaff dort Platz, leer zum Beispiel den Papierkorb, \
-             und gleiche dann noch einmal ab.",
+            "SharePoint ist voll. Schaff dort Platz, leere zum Beispiel den Papierkorb, \
+             und versuch es dann noch einmal.",
         ),
         (
             SharePoint,
@@ -637,15 +637,15 @@ fn the_state_of_the_sync_reads_like_the_design() {
             "Nicht abgeglichen",
             "FerrisPass kann die Kopie in SharePoint nicht lesen. Dein Tresor auf diesem Mac \
              ist davon nicht betroffen. SharePoint hebt meist frühere Versionen einer Datei \
-             auf. Stell dort eine wieder her, die noch ging, und gleiche dann noch einmal ab.",
+             auf. Stell dort eine wieder her, die noch ging, und versuch es dann noch einmal.",
         ),
         (
             ICloudDrive,
             SyncStage::Failed(SyncFailure::CopyUnreadable),
             "Nicht abgeglichen",
             "FerrisPass kann die Kopie in iCloud Drive nicht lesen. Dein Tresor auf diesem Mac \
-             ist davon nicht betroffen. Ist die Kopie wieder in Ordnung, gleiche noch einmal \
-             ab. Sonst trenne den Abgleich und richte ihn mit einer zweiten Kopie neu ein. \
+             ist davon nicht betroffen. Wenn die Kopie wieder in Ordnung ist, versuch es noch \
+             einmal. Sonst trenne den Abgleich und richte ihn mit einer zweiten Kopie neu ein. \
              Diese hier bleibt, wie sie ist.",
         ),
         (
@@ -653,9 +653,9 @@ fn the_state_of_the_sync_reads_like_the_design() {
             SyncStage::Failed(SyncFailure::CannotMerge),
             "Nicht abgeglichen",
             "Dein Tresor und die Kopie in SharePoint lassen sich nicht zusammenführen. \
-             Vielleicht liegt dort jetzt ein anderer. Liegt dort wieder die richtige Datei, \
-             gleiche noch einmal ab. Weißt du nichts davon, frag die Person, mit der du den \
-             Tresor teilst. Gibt es keine, trenne den Abgleich.",
+             Vielleicht liegt dort jetzt ein anderer. Sobald dort wieder die richtige Datei \
+             liegt, versuch es noch einmal. Wenn du nichts davon weißt, frag die Person, mit \
+             der du den Tresor teilst. Wenn du ihn mit niemandem teilst, trenne den Abgleich.",
         ),
     ];
     for (place, stage, name, about) in cases {
@@ -870,16 +870,17 @@ fn a_copy_that_does_not_open_says_what_helps() {
         said(true, None),
         "Dein Master-Passwort passt nicht zur Kopie in SharePoint. \
          Hast du das Passwort auf einem anderen Gerät geändert, ändere es hier auf dasselbe. \
-         Weißt du nichts davon, frag die Person, mit der du den Tresor teilst. \
-         Gibt es keine, trenne den Abgleich."
+         Wenn du nichts davon weißt, frag die Person, mit der du den Tresor teilst. \
+         Wenn du ihn mit niemandem teilst, trenne den Abgleich."
     );
     assert!(said(true, Some("/keys/a.keyx")).contains("Passwort und deiner Schlüsseldatei geht"));
     assert_eq!(
         said(false, Some("/keys/a.keyx")),
         "Mit deiner Schlüsseldatei geht die Kopie in SharePoint nicht auf. \
-         Hast du auf einem anderen Gerät geändert, was sie aufschließt, mach das dort \
-         rückgängig und gleiche noch einmal ab. Sonst frag die Person, mit der du den \
-         Tresor teilst. Gibt es keine, trenne den Abgleich."
+         Wenn du auf einem anderen Gerät geändert hast, womit der Tresor entsperrt wird, \
+         mach das dort rückgängig und versuch es noch einmal. \
+         Sonst frag die Person, mit der du den Tresor teilst. \
+         Wenn du ihn mit niemandem teilst, trenne den Abgleich."
     );
 }
 
@@ -979,7 +980,7 @@ fn disconnecting_says_what_stays_and_what_becomes_of_the_sign_in() {
     let stays = "Die Datei bleibt, hier und in iCloud Drive.";
     assert_eq!(asks(&facts), format!("{stays} {ends}"));
     facts.file_is_there = false;
-    let stays = "In iCloud Drive bleibt die Kopie.";
+    let stays = "Die Kopie bleibt in iCloud Drive.";
     assert_eq!(asks(&facts), format!("{stays} {ends}"));
     let gone = SyncStage::Failed(SyncFailure::FileGone);
     sync_of(&mut facts).stage = gone;
@@ -1120,7 +1121,7 @@ fn the_question_about_the_cost_shows_both_settings() {
         question.advice,
         "Hast du den Schutz selbst verstärkt, übernimm es. \
          Das Entsperren dauert dann auch hier so lange. \
-         Wenn nicht, lass es. \
+         Warst du es nicht, übernimm es lieber nicht. \
          Der Abgleich ruht dann, bis du es übernimmst oder ihn trennst."
     );
 
@@ -1475,10 +1476,11 @@ fn check(facts: &Facts) {
         file && copy,
         "both stay if both are there",
     );
-    let copy_stays = words
-        .iter()
-        .any(|it| it.starts_with("In ") && it.contains(" the copy stays."));
-    same(copy_stays, copy && !file, "the copy stays if it is there");
+    same(
+        has("The copy stays in "),
+        copy && !file,
+        "the copy stays if it is there",
+    );
     must(!has("Only the copy"), "other things can stay as well");
 
     // What goes out, and what is still here.

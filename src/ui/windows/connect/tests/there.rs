@@ -352,7 +352,7 @@ fn the_keys_are_kept_only_in_front(cx: &mut TestAppContext) {
 
 // Somebody chooses it.
 
-/// The list with twelve files, as after "It is there already…".
+/// The list with twelve files, as after "Use existing file…".
 fn at_the_list(cx: &mut TestAppContext) {
     let list = joins::every_page_to_choose("nora").remove(1);
     assert_eq!(list.page(), JoinPage::Which);

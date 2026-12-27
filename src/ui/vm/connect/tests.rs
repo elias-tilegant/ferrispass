@@ -453,7 +453,7 @@ fn a_pause_after_signing_in_says_who_goes_on() {
     let facts = syncs(SyncProvider::SharePoint, LIBRARY, paused);
     for (by_itself, then) in [
         (true, "FerrisPass versucht es von selbst wieder."),
-        (false, "Gleiche später noch einmal ab."),
+        (false, "Versuch es später noch einmal."),
     ] {
         let shown = again::Shown {
             by_itself,

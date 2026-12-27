@@ -300,7 +300,7 @@ mod tests {
     fn the_mac_password_stands_in_for_nothing_while_no_vault_uses_a_finger() {
         let off = group(true, vec![vault("one", false, true)]).expect("it is shown");
         assert_eq!(off.mac_password, None);
-        assert!(off.about.contains("puts the master password"));
+        assert!(off.about.contains("keeps the master password"));
         let on = vec![vault("one", false, true), vault("two", true, false)];
         let on = group(true, on).expect("it is shown");
         assert!(on.mac_password.is_some_and(|row| row.on));
