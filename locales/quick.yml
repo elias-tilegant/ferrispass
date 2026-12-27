@@ -243,11 +243,14 @@ quick:
     set_up:
       en: Set up
       de: Einrichten
-    # The panel names no vault while everything is locked. The main window
-    # says which file it is.
+    # In the place of the title: no password helps there. The panel names no
+    # vault while everything is locked. The main window says which file it is.
+    file_missing_title:
+      en: Your vault file is missing
+      de: Die Datei deines Tresors fehlt
     file_missing:
-      en: The file of your vault is no longer where it was.
-      de: Die Datei deines Tresors liegt nicht mehr dort, wo sie war.
+      en: It is no longer where it was. FerrisPass shows you which one it is.
+      de: Sie liegt nicht mehr dort, wo sie war. Welche es ist, siehst du in FerrisPass.
   # What failed stands in carmine at the start of the bar, until the next key.
   error:
     website_failed:

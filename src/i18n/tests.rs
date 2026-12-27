@@ -1807,13 +1807,15 @@ const STANDARD_MESSAGES: [&str; 23] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 52] = [
+const MEANT_ALIKE: [&[&str]; 53] = [
     // Where a locked vault can be unlocked, and the same below a title that has
     // said where that is.
     &[
         "quick.locked.needs_main_window",
         "quick.locked.unlock_there",
     ],
+    // A file that is gone, of a vault or for its key. Each has its name above it.
+    &["quick.locked.file_missing", "vault_settings.key_file.gone"],
     // A vault that is locked, over its lock screen, and in the settings one that
     // was not a moment ago.
     &["lock.title_of_one", "vault_settings.new_password.locked"],
