@@ -98,7 +98,7 @@ use crate::app::services::menubar;
 use crate::app::services::one_time_code::{self, Copying, Waiting};
 use crate::app::services::settings::SettingsStore;
 use crate::app::unlock::touch_id;
-use crate::launch::{self, LaunchError};
+use crate::launch;
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
@@ -111,7 +111,8 @@ use crate::ui::vm::panel::{
 };
 
 use super::super::press::{Began, Presses};
-use super::super::{settings, start};
+use super::super::{hud, settings, start};
+use super::SignedIn;
 use super::locked::Locked;
 use super::parts::{
     CodeTime, CopyHandler, action_bar, assemble_preview, missing, page, preview, search_group,
@@ -1049,6 +1050,7 @@ impl PanelView {
     /// Hands `value` to the clipboard service, which clears it after
     /// `clear_after`, and says so in the bar. The panel stays open. A copy
     /// counts as using the entry, except for that of an address or a code.
+    /// Returns whether the clipboard has it.
     fn write(
         &mut self,
         entry_id: &str,
@@ -1056,13 +1058,13 @@ impl PanelView {
         value: Zeroizing<String>,
         clear_after: Option<Duration>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let written = ClipboardService::handle(cx).update(cx, |service, cx| {
             service.write_secret(value, clear_after, cx)
         });
         if written.is_err() {
             self.fail(PanelError::CopyFailed(what), cx);
-            return;
+            return false;
         }
         let note = match what {
             Value::Password => BarNote::CopiedPassword,
@@ -1080,6 +1082,7 @@ impl PanelView {
         }
         self.update_vm(cx, |vm| vm.note(note));
         self.flash_copy(entry_id, what, cx);
+        true
     }
 
     /// Says in the bar that what was typed while locked is gone.
@@ -1133,9 +1136,9 @@ impl PanelView {
     /// Signs in to the selected SAP system through SAP GUI, with the entry
     /// the panel selected, then closes the panel. When SAP GUI cannot be
     /// started for it, the panel stays open and the bar says so, without the
-    /// entry's title or any of its values; a password SAP GUI cannot take
-    /// gets a sentence of its own, which does not name the character. Nothing
-    /// counts as used then.
+    /// entry's title or any of its values, and nothing counts as used. A
+    /// password SAP GUI cannot be handed is copied, because it asks for it
+    /// then. When that fails the panel stays open too.
     fn sign_in(&mut self, entry_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(entry) = entry_of(self.state.read(cx), entry_id) else {
             self.fail(PanelError::SignInFailed, cx);
@@ -1146,18 +1149,24 @@ impl PanelView {
             return;
         };
         let password = self.state.read(cx).password_for_entry(entry_id);
-        let context = launch::LaunchContext {
-            entry: &entry,
-            password: password.as_deref().map(String::as_str),
-        };
-        match super::sign_in(&self.state, target, context, cx) {
-            Ok(()) => {
+        let handed = password.as_deref().map(String::as_str);
+        match super::sign_in(&self.state, target, &entry, handed, cx) {
+            Ok(SignedIn::WithThePassword) => {
                 self.state
                     .update(cx, |state, _| state.mark_entry_used(entry_id));
                 self.close(window, cx);
             }
-            Err(LaunchError::UnsupportedCharacter { field: "password" }) => {
-                self.fail(PanelError::PasswordRefused, cx);
+            Ok(SignedIn::AsksForThePassword) => {
+                let lasts = SettingsStore::handle(cx)
+                    .read(cx)
+                    .get()
+                    .sign_in_copy_lasts();
+                let is_copied = password
+                    .is_some_and(|value| self.write(entry_id, Value::Password, value, lasts, cx));
+                if is_copied {
+                    self.close(window, cx);
+                    hud::password_to_paste(cx);
+                }
             }
             Err(_) => self.fail(PanelError::SignInFailed, cx),
         }

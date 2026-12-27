@@ -2,6 +2,8 @@
 
 With its shortcut FerrisPass types a user name and a password into the app in front. If that did not work, only the main window said so, and that is behind the other app. Now a small display floats at the lower edge of the screen and says what happened.
 
+It also says what is left to do in another app. There is one such case: SAP GUI was started without a password it cannot be handed, and that is on the clipboard for its logon screen ([p1a-10-quick-access.md](p1a-10-quick-access.md)).
+
 The window is in `src/ui/windows/hud.rs`, what it says in `src/ui/vm/hud.rs` and `locales/hud.yml`, how it is drawn in `src/ui/ds/components/hud.rs`, and the calls to AppKit in `src/platform/floating.rs`. The design gallery has a page with everything it can say.
 
 ## What it promises
@@ -9,6 +11,7 @@ The window is in `src/ui/windows/hud.rs`, what it says in `src/ui/vm/hud.rs` and
 - **It never takes the keyboard.** It is a panel that does not activate its app, and AppKit is told to give it the keyboard only if something in it needs typing. Nothing does. It has no shortcuts, and Escape stays with the app in front. If AppKit does not know the window as such a panel, it is closed before anybody sees it.
 - **There is one at a time.** Each typing gets a number. The next one takes the display away, and what an older one still has to say is dropped. The timer of an older one does nothing. AppKit goes on listing a window for a while after it was closed, so a display gives up its title as it goes and cannot come back in the place of the next.
 - **A success goes after 1.5 seconds.** Everything else stays until a click, the next typing or a lock, or until somebody does what it asks for: quick access opens, by whatever way, or a window of FerrisPass comes to the front. A lock takes it away before it returns.
+- **What is left to do stays while it can be done.** "Password copied" is there for as long as a launch file would be kept, and goes with the copy, with the next copy or sign-in, with "OK", with the next typing, when quick access opens, or at a lock. A window of FerrisPass that comes to the front does not take it away, because one often is in front until SAP GUI has started.
 - **It says nothing out of a vault.** Somebody may be sharing the screen. Its words are picked from a list, and the only text from outside that fits in is the name of the app that came to the front, on one line and cut after 32 characters. No entry, no user name and no title of a window.
 - **Every way typing can end has its words.** The list is a `match` without a catch-all, so a new one does not compile without a sentence. Only a run that was called off ends silently, as before.
 - **A click means what was on the screen.** The press has to begin 300 ms after the words came up. An earlier one was meant for the app below.

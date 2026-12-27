@@ -154,8 +154,8 @@ editor:
       en: Key recognized. Once saved, you can copy the code.
       de: Schlüssel erkannt. Nach dem Sichern kannst du den Code kopieren.
     launch_file:
-      en: The launch file for SAP GUI cannot carry & and =. FerrisPass can type the password in instead.
-      de: Die Startdatei für SAP GUI kann & und = nicht übernehmen. FerrisPass kann das Passwort stattdessen eintippen.
+      en: FerrisPass can’t hand a password with & or = to SAP GUI. When you sign in, it copies the password for you to paste.
+      de: Ein Passwort mit & oder = kann FerrisPass nicht an SAP GUI übergeben. Beim Anmelden kopiert es dir das Passwort zum Einsetzen.
     # The same in the server, the user and the like.
     launch_value:
       en: With & or = in it, SAP GUI can’t be opened from here.

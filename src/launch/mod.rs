@@ -65,9 +65,40 @@ pub(crate) trait Launcher: Send + Sync {
 /// launcher must not stash references past `launch`'s return.
 pub struct LaunchContext<'a> {
     pub entry: &'a VaultEntry,
-    /// `None` only when the entry has no password set. Cleartext -
-    /// already exposed in the same trust zone as the snapshot.
-    pub password: Option<&'a str>,
+    pub password: Password<'a>,
+}
+
+/// What a launch gets of the password. Cleartext - already exposed in the
+/// same trust zone as the snapshot.
+#[derive(Clone, Copy)]
+pub enum Password<'a> {
+    /// The entry has none.
+    Missing,
+    Handed(&'a str),
+    /// The program asks for it, and nothing of it goes into the launch.
+    AskedThere,
+}
+
+impl<'a> From<Option<&'a str>> for Password<'a> {
+    fn from(password: Option<&'a str>) -> Self {
+        password
+            .filter(|password| !password.is_empty())
+            .map_or(Self::Missing, Self::Handed)
+    }
+}
+
+impl<'a> Password<'a> {
+    /// For somebody who sits there: a password that `target` cannot be handed
+    /// is asked for by the program, and they paste it. The command line has
+    /// nobody who could do that, so it hands over the password or refuses.
+    pub fn or_by_hand(target: LaunchTarget, password: Option<&'a str>) -> Self {
+        match (target, password) {
+            (LaunchTarget::Sap, Some(password)) if !sap::fits_launch_file(password) => {
+                Self::AskedThere
+            }
+            (LaunchTarget::Sap, password) => password.into(),
+        }
+    }
 }
 
 /// Handle returned from a successful `launch`. Owning the handle
@@ -76,6 +107,22 @@ pub struct LaunchContext<'a> {
 pub struct LaunchHandle {
     pub temp_file: Option<TempLaunchFile>,
     pub launcher_id: &'static str,
+}
+
+impl LaunchHandle {
+    /// Whether there is an app that opens the file. Without one `open` fails,
+    /// but it says so only in the terminal it was started from.
+    pub fn finds_an_app(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if let Some(file) = &self.temp_file {
+            let file = objc2_foundation::NSURL::from_file_path(file.path());
+            return file.is_some_and(|file| {
+                let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
+                workspace.URLForApplicationToOpenURL(&file).is_some()
+            });
+        }
+        true
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -162,6 +209,21 @@ mod tests {
     fn target_ids_are_stable_cli_routing_values() {
         assert_eq!(LaunchTarget::Sap.id(), "sap");
         assert_eq!(LaunchTarget::Sap.label(), "Open in SAP GUI");
+    }
+
+    /// Every Mac opens a text file, and none a kind that nobody has heard of.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_file_without_an_app_is_noticed() {
+        let dir = ::tempfile::tempdir().expect("a folder");
+        for (kind, opens) in [("txt", true), ("ferrispass-of-no-app", false)] {
+            let file = TempLaunchFile::create_in(dir.path(), kind, b"-").expect("a file");
+            let handle = LaunchHandle {
+                temp_file: Some(file),
+                launcher_id: "test",
+            };
+            assert_eq!(handle.finds_an_app(), opens, "{kind}");
+        }
     }
 
     #[cfg(target_os = "macos")]

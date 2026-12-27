@@ -307,11 +307,6 @@ quick:
     sign_in_failed:
       en: SAP GUI didn’t start.
       de: SAP GUI ließ sich nicht starten.
-    # A character of the password can't go into SAP GUI's launch file.
-    # The sentence never says which one.
-    password_refused:
-      en: SAP GUI can’t use this password. Copy it instead.
-      de: SAP GUI nimmt dieses Passwort nicht an. Kopiere es.
   # The name of the search field for VoiceOver.
   header:
     searching_vault:

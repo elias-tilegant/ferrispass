@@ -14,12 +14,14 @@ use gpui::{
 
 use super::*;
 use crate::app::services::lock;
+use crate::app::services::settings::{change_in_memory, keep_in_memory};
 use crate::app::settings::{TextSize, ThemeChoice};
 use crate::platform::activation::fake as shown;
 use crate::ui::ds::components::fitted_text::tests::drawn_texts;
 use crate::ui::ds::components::{Button, CopyState};
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::typography::TextStyle;
+use crate::ui::vm::hud::Said;
 use crate::ui::vm::panel::{PanelError, Value};
 use crate::ui::windows::panel::parts::{
     CodeTime, CopyHandler, PreviewParts, missing, page, preview,
@@ -1370,11 +1372,7 @@ fn what_just_happened_is_never_cut(cx: &mut TestAppContext, large: &mut TestAppC
 
 /// Everything the bar can say failed.
 fn errors() -> Vec<PanelError> {
-    let mut errors = vec![
-        PanelError::WebsiteFailed,
-        PanelError::SignInFailed,
-        PanelError::PasswordRefused,
-    ];
+    let mut errors = vec![PanelError::WebsiteFailed, PanelError::SignInFailed];
     for value in [Value::Password, Value::User, Value::Code, Value::Address] {
         errors.push(PanelError::CopyFailed(value));
         errors.push(PanelError::NothingToCopy(value));
@@ -1659,57 +1657,101 @@ fn what_failed_goes_with_the_next_key(cx: &mut TestAppContext) {
     }
 }
 
-/// SAP GUI cannot take a password with `&`: Return does not start it, the
-/// bar says so without the character, the title or the password, the panel
-/// stays open and the entry does not count as used. A user name with `&`
-/// keeps SAP GUI from starting as well, and the bar says just that.
+/// A system in client `client`.
+fn a_system(title: &'static str, client: &'static str) -> Fixture {
+    entry(title)
+        .field("SAP_HOST", "nhq.example")
+        .field("SAP_INSTANCE", "00")
+        .field("SAP_CLIENT", client)
+}
+
+/// SAP GUI cannot be handed a password with `&`: Return starts it without
+/// one, and the password is on the clipboard for the screen that asks for it.
+/// The panel goes as after any sign-in, and what is left to do is said over
+/// SAP GUI, without the title, the user, the server or the sign. The copy is
+/// there as long as a launch file is, although others go after 10 seconds.
 #[gpui::test]
-fn a_refused_sign_in_is_said_in_the_bar_and_keeps_the_panel_open(cx: &mut TestAppContext) {
-    const REFUSED: &str = "sp&pw-7Qx";
-    let app = open_app(
-        cx,
-        &[
-            entry("NHQ 100")
-                .user("N.WEISS")
-                .password(REFUSED)
-                .field("SAP_HOST", "nhq.example")
-                .field("SAP_INSTANCE", "00")
-                .field("SAP_CLIENT", "100"),
-            entry("NHS 200")
-                .user("N&WEISS")
-                .password("sp-nhs")
-                .field("SAP_HOST", "nhs.example")
-                .field("SAP_INSTANCE", "00")
-                .field("SAP_CLIENT", "200"),
-        ],
-    );
-    let panel = app.open_panel(cx);
-    for (query, error, said) in [
-        (
-            "nhq 100",
-            PanelError::PasswordRefused,
-            tr!("quick.error.password_refused"),
-        ),
-        (
-            "nhs 200",
-            PanelError::SignInFailed,
-            tr!("quick.error.sign_in_failed"),
-        ),
-    ] {
+fn a_password_sap_gui_cannot_be_handed_is_copied_for_it(cx: &mut TestAppContext) {
+    let systems = [
+        ("NHQ 100", "sp&pw-7Qx"),
+        ("NHQ 200", "sp=pw-7Qx"),
+        ("NHQ 300", "sp\npw-7Qx"),
+    ];
+    let entries = systems.map(|(title, password)| {
+        a_system(title, title.trim_start_matches("NHQ "))
+            .user("N.WEISS")
+            .password(password)
+    });
+    cx.update(keep_in_memory);
+    let app = open_app(cx, &entries);
+    cx.update(|cx| change_in_memory(cx, |settings| settings.clipboard_clear_secs = Some(10)));
+    for (at, (title, password)) in systems.into_iter().enumerate() {
+        let panel = app.open_panel(cx);
         if !app.query(cx).is_empty() {
             keys(cx, panel, "escape");
         }
-        type_into(cx, panel, query);
+        type_into(cx, panel, title);
         keys(cx, panel, "enter");
-        assert!(launches().is_empty(), "{query}: SAP GUI started");
-        assert!(panel_is_open(cx), "{query}: the panel closed");
-        assert_eq!(error_of(&app, cx), Some(error), "{query}");
-        assert_eq!(failed(cx).as_ref(), Some(&said));
-        for word in [REFUSED, "&", "NHQ", "NHS", "WEISS", "nhq.example"] {
-            assert!(!said.contains(word), "{query}: {word} in {said}");
+        assert_eq!(launches().len(), at + 1, "{title}");
+        assert_eq!(launches()[at], (app.id(cx, title), false), "{title}");
+        let copied = || app.pasteboard.ledger().text.clone();
+        assert!(copied().as_deref() == Some(password), "{title}: not copied");
+        assert!(!panel_is_open(cx), "{title}: the panel stayed open");
+        assert_eq!(app.recently_used(cx).len(), at + 1, "{title}");
+
+        let said = |cx: &mut TestAppContext| cx.update(|cx| hud::said_for_test(cx));
+        assert_eq!(said(cx), Some(Said::PasswordToPaste), "{title}");
+        for word in ["&", "=", "NHQ", "WEISS", "nhq.example"] {
+            let whole = Said::PasswordToPaste.whole();
+            assert!(!whole.contains(word), "{word} is named");
         }
-        assert!(app.recently_used(cx).is_empty(), "{query}: counted as used");
+        for (seconds, is_there) in [(29, true), (2, false)] {
+            cx.executor().advance_clock(Duration::from_secs(seconds));
+            cx.run_until_parked();
+            assert_eq!(copied().is_some(), is_there, "{title}: the copy");
+            assert_eq!(said(cx).is_some(), is_there, "{title}: the display");
+        }
     }
+}
+
+/// Nothing is copied for a sign-in that did not begin, and a copy that did not
+/// work is said where Return was pressed: SAP GUI would ask for something that
+/// is not there.
+#[gpui::test]
+fn a_sign_in_by_hand_that_fails_is_said_in_the_bar(cx: &mut TestAppContext) {
+    let app = open_app(
+        cx,
+        &[
+            a_system("NHQ 100", "100")
+                .user("N&WEISS")
+                .password("sp&pw-7Qx"),
+            a_system("NHQ 200", "200")
+                .user("N.WEISS")
+                .password("sp&pw-7Qx"),
+        ],
+    );
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "nhq 100");
+    keys(cx, panel, "enter");
+    assert!(launches().is_empty(), "SAP GUI started");
+    assert_eq!(app.pasteboard.ledger().text, None);
+    let error = PanelError::SignInFailed;
+    assert_eq!(error_of(&app, cx), Some(error));
+    assert_eq!(failed(cx), Some(error.text()));
+    for word in ["&", "NHQ", "WEISS", "nhq.example"] {
+        assert!(!error.text().contains(word), "{word} is named");
+    }
+
+    app.pasteboard.fail_writes(true);
+    keys(cx, panel, "escape");
+    type_into(cx, panel, "nhq 200");
+    keys(cx, panel, "enter");
+    assert_eq!(launches().len(), 1, "SAP GUI started");
+    let error = PanelError::CopyFailed(Value::Password);
+    assert_eq!(error_of(&app, cx), Some(error));
+    assert!(panel_is_open(cx));
+    assert_eq!(cx.update(|cx| hud::said_for_test(cx)), None);
+    assert!(app.recently_used(cx).is_empty());
 }
 
 // ------------------------------------------------------ the SAP client --

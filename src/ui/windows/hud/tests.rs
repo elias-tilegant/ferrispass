@@ -210,6 +210,122 @@ fn a_success_goes_by_itself_and_a_failure_stays(cx: &mut TestAppContext) {
     assert_eq!(said(cx), Some(NONE_FITS));
 }
 
+/// What is left to do in another app stays while that can be done. Neither the
+/// main window nor the settings take it away: one of them may be in front until
+/// the other app has started.
+#[gpui::test]
+fn a_reminder_stays_while_it_holds(cx: &mut TestAppContext) {
+    let app = open_app(cx, &[entry("Zq entry")]);
+    let holds = Rc::new(Cell::new(true));
+    let remind = |cx: &mut TestAppContext| {
+        holds.set(true);
+        let still = holds.clone();
+        let lasts = Duration::from_secs(30);
+        cx.update(|cx| remind(Said::PasswordToPaste, lasts, move |_| still.get(), cx));
+        cx.run_until_parked();
+        assert_eq!(said(cx), Some(Said::PasswordToPaste));
+    };
+    remind(cx);
+    for front in [Some(app.main), None, Some(app.main)] {
+        put_in_front(cx, front);
+        assert_eq!(said(cx), Some(Said::PasswordToPaste));
+    }
+    wait(cx, Duration::from_secs(29));
+    assert_eq!(said(cx), Some(Said::PasswordToPaste));
+    wait(cx, Duration::from_secs(1) + TICK);
+    assert_eq!(said(cx), None, "its time is over");
+
+    type End = fn(&mut TestAppContext, &Cell<bool>);
+    let ends: [(&str, End); 4] = [
+        ("it holds no more", |cx, holds| {
+            holds.set(false);
+            wait(cx, TICK);
+        }),
+        ("a click", |cx, _| {
+            cx.update(|cx| press_for_test(Press::Ok, cx))
+        }),
+        ("a lock", |cx, _| {
+            cx.update(|cx| lock::lock_all(LockReason::Menu, cx));
+        }),
+        ("quick access", |cx, _| cx.update(panel::open)),
+    ];
+    for (name, end) in ends {
+        remind(cx);
+        end(cx, &holds);
+        cx.run_until_parked();
+        assert_eq!(said(cx), None, "{name}");
+    }
+}
+
+/// The settings come to the front just as it was asked for, before its window
+/// is there.
+#[gpui::test]
+fn a_reminder_comes_although_a_window_came_first(cx: &mut TestAppContext) {
+    start(cx);
+    cx.update(|cx| {
+        let lasts = Duration::from_secs(30);
+        remind(Said::PasswordToPaste, lasts, |_| true, cx);
+        a_window_came_to_the_front(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(said(cx), Some(Said::PasswordToPaste));
+}
+
+/// ⌘V pastes what was copied last. So it goes with the next copy, also with
+/// one of FerrisPass, and once the copy is cleared.
+#[gpui::test]
+fn what_is_to_paste_is_the_copy_made_for_it(cx: &mut TestAppContext) {
+    start(cx);
+    let write = |cx: &mut TestAppContext, words: &str| {
+        cx.update(|cx| {
+            ClipboardService::handle(cx).update(cx, |service, cx| {
+                let words = zeroize::Zeroizing::new(words.to_string());
+                service.write_secret(words, None, cx).expect("the copy");
+            });
+        });
+    };
+    type End = fn(&mut TestAppContext, &dyn Fn(&mut TestAppContext, &str));
+    let ends: [(&str, End); 3] = [
+        ("another copy", |cx, write| write(cx, "another")),
+        ("it is cleared", |cx, _| {
+            cx.update(|cx| ClipboardService::handle(cx).update(cx, |it, cx| it.clear_owned(cx)));
+        }),
+        ("another sign-in", |cx, _| cx.update(nothing_to_paste)),
+    ];
+    for (name, end) in ends {
+        write(cx, "for SAP GUI");
+        cx.update(password_to_paste);
+        wait(cx, TICK * 2);
+        assert_eq!(said(cx), Some(Said::PasswordToPaste), "{name}");
+        end(cx, &write);
+        wait(cx, TICK);
+        assert_eq!(said(cx), None, "{name}");
+    }
+}
+
+/// Another sign-in takes away a reminder and nothing else.
+#[gpui::test]
+fn another_sign_in_leaves_a_countdown(cx: &mut TestAppContext) {
+    start(cx);
+    let token = CancellationToken::new();
+    let run = cx.update(|cx| count_down(Duration::from_secs(3), token, cx));
+    cx.run_until_parked();
+    cx.update(nothing_to_paste);
+    assert!(cx.update(|cx| is_newest(run, cx)));
+}
+
+/// The next typing takes its place, and its end takes nothing of that away.
+#[gpui::test]
+fn a_reminder_gives_way_to_the_next_typing(cx: &mut TestAppContext) {
+    start(cx);
+    let lasts = Duration::from_secs(10);
+    cx.update(|cx| remind(Said::PasswordToPaste, lasts, |_| true, cx));
+    cx.run_until_parked();
+    told(cx, NONE_FITS);
+    wait(cx, lasts * 2);
+    assert_eq!(said(cx), Some(NONE_FITS));
+}
+
 /// A lock takes it away before it returns, and what was typed for the vault
 /// that is locked now has nothing more to say.
 #[gpui::test]

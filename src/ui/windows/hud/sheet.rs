@@ -51,7 +51,7 @@ impl RenderOnce for HudSheet {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let said = self.said;
         let sign = match said {
-            Said::Typed => HudSign::Done,
+            Said::Typed | Said::PasswordToPaste => HudSign::Done,
             Said::Starts(_) => HudSign::Types,
             Said::Not(_) => HudSign::Failed,
         };
@@ -73,7 +73,7 @@ impl RenderOnce for HudSheet {
                         .on_click(on(Press::Cancel)),
                 );
             }
-            Said::Not(_) => {}
+            Said::PasswordToPaste | Said::Not(_) => {}
         }
         let hud = match said.help() {
             Some(help) => hud.button(

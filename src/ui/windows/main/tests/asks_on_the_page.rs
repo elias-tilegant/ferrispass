@@ -73,7 +73,7 @@ fn a_vault(expired: bool, file: File) -> VaultDocument {
 impl App {
     /// How often a text reaches VoiceOver, and in how many controls that can
     /// be pressed.
-    fn hears(&self, cx: &mut TestAppContext, text: &str) -> (usize, usize) {
+    pub(super) fn hears(&self, cx: &mut TestAppContext, text: &str) -> (usize, usize) {
         let heard = heard::again(&mut self.see(cx));
         let has = |node: &&heard::Heard| node.name.contains(text) || node.value.contains(text);
         let said = heard.iter().filter(has).count();

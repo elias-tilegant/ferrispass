@@ -551,6 +551,11 @@ main:
     handed_over:
       en: Handed to SAP GUI, %{time}. Launch file is deleted in %{seconds} s.
       de: An SAP GUI übergeben, %{time}. Startdatei wird in %{seconds} s gelöscht.
+    # The launch file cannot carry this password. Which sign is in the way
+    # stays unsaid.
+    asks_there:
+      en: Password copied. SAP GUI asks for it, paste it there with ⌘V.
+      de: Passwort kopiert. SAP GUI fragt danach, setz es dort mit ⌘V ein.
   field:
     # The user SAP GUI signs in with, when the entry has another one.
     sap_user:

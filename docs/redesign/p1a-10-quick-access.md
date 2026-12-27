@@ -62,7 +62,15 @@ Which commands ask is `registry::asks_first`, the one place for it. That a sign-
 
 ## When SAP GUI does not start
 
-When SAP GUI cannot be started for the entry, the panel stays open and says so in the bar; a password SAP GUI's launch file cannot carry, with `&`, `=` or a line break, gets a sentence of its own that says to copy it instead and does not name the character. The entry then does not count as used.
+When SAP GUI cannot be started for the entry, the panel stays open and says so in the bar. The entry then does not count as used.
+
+## A password SAP GUI cannot be handed
+
+SAP GUI gets a sign-in as a file of `name=value` pairs with `&` between them, and SAP documents no way to write a `&` or `=` that belongs to a value. A password with one of them, or with a line break, stays out of that file. SAP GUI starts all the same and shows its logon screen with the client, the user and the language filled in, which is what SAP documents these fields for.
+
+FerrisPass copies the password for that screen, by the same path as every copy. It stays on the clipboard for as long as a launch file would be kept, or longer if the settings keep copies longer, because SAP GUI takes a while to start. The panel closes, and the small display over the app in front says that the password is copied and can be pasted ([typing-display.md](typing-display.md)). It does not say which character was in the way. In the main window the line under the button says the same.
+
+The password is copied only after macOS was asked to open SAP GUI. When no app on the Mac opens such a file, the bar says that SAP GUI did not start and nothing is copied. The display goes with that copy, with the next one and with the next sign-in: ⌘V would paste something else then. Before a production system the question comes first, as always. A server, a user or another value with such a character still keeps SAP GUI from starting: without it the sign-in would go somewhere else. The command line refuses such a password as before, because nobody may be there to paste it.
 
 ## Copies
 
