@@ -90,6 +90,17 @@ fn has_room(cx: &mut TestAppContext, what: &str) {
         // Three lines are enough to see that there is more. The way of the
         // file and the longer words above them take the rest.
         assert!(middle.size.height > px(70.), "{about}: {middle:?}");
+        // Ferris beside what went wrong is there as a whole and takes only room
+        // that the page does not need, or he is not there at all.
+        if let Some(him) = bounds("fp-start-beside").filter(|him| him.left() < px(width)) {
+            assert!(
+                him.top() > px(44. * width / 460.) - px(1.),
+                "{about}: {him:?}"
+            );
+            assert!(him.bottom() <= sheet.top() + px(1.), "{about}: {him:?}");
+            let page = bounds("fp-start-end").expect("the end");
+            assert!(page.bottom() <= middle.bottom() + px(1.), "{about}");
+        }
         let Some(foot) = bounds("fp-start-foot") else {
             assert!(middle.bottom() <= sheet.bottom(), "{about}");
             continue;

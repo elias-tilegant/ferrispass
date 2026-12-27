@@ -83,10 +83,11 @@ use crate::biometric::BiometricError;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::{
-    Announced, BarNotice, BarStatus, Button, Ferris, page_notice, search_frame,
+    Announced, BarNotice, BarStatus, Button, Ferris, FerrisMoment, Snag, page_notice, search_frame,
 };
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
+use crate::ui::vm::lock::Figure;
 use crate::ui::vm::panel::{BarModel, Hint};
 
 /// How wide Ferris is on the locked panel, in points at text size 13: a
@@ -252,6 +253,7 @@ pub(super) struct Look {
     pub(super) hint: Option<Hint>,
     /// Another vault is unlocked, so FerrisPass is not locked.
     pub(super) another_is_open: bool,
+    pub(super) figure: Figure,
 }
 
 impl Look {
@@ -460,7 +462,12 @@ fn placeholder_in_its_color(cx: &App) -> gpui::Div {
 /// field still holds the keyboard. The caret stands after what was typed, as
 /// in any field, while the keyboard is here. It adds nothing to the parts
 /// that assistive technology reads.
-fn assemble(built: Built, takes_keys: bool, has_keys: bool, cx: &App) -> (AnyElement, BarModel) {
+fn assemble(
+    built: Built,
+    figure: Figure,
+    (takes_keys, has_keys): (bool, bool),
+    cx: &App,
+) -> (AnyElement, BarModel) {
     let colors = cx.ds().colors;
     let Built {
         field,
@@ -499,7 +506,7 @@ fn assemble(built: Built, takes_keys: bool, has_keys: bool, cx: &App) -> (AnyEle
             .child(div().h_0().overflow_hidden().child(field))
             .into_any_element()
     };
-    let ferris = Ferris::asleep().width(FERRIS_WIDTH).into_any_element();
+    let ferris = ferris(figure).into_any_element();
     let body = div()
         .size_full()
         .flex()
@@ -519,6 +526,31 @@ fn assemble(built: Built, takes_keys: bool, has_keys: bool, cx: &App) -> (AnyEle
     (body, bar)
 }
 
+/// What Ferris does above the title, by the rules of the lock screen. Nobody
+/// types a password here, so there is none that he could say no to, and what
+/// Touch ID did not recognize wakes nobody.
+fn figure(kind: &Kind, waits_for_a_save: bool) -> Figure {
+    match kind {
+        _ if waits_for_a_save => Figure::Away,
+        Kind::FileMissing(_) => Figure::Beside(Snag::Nothing),
+        Kind::TouchId { .. } | Kind::NeedsMainWindow | Kind::NotSetUp | Kind::Unlocking => {
+            Figure::Asleep
+        }
+    }
+}
+
+/// He, in a place that is as large for every picture.
+fn ferris(figure: Figure) -> gpui::Div {
+    let place = div().w(u(FERRIS_WIDTH)).h(u(FERRIS_WIDTH * 0.8));
+    match figure {
+        Figure::Asleep | Figure::SaysNo => place.child(Ferris::asleep().width(FERRIS_WIDTH)),
+        Figure::Beside(snag) => {
+            place.child(FerrisMoment::beside("panel-ferris", snag).width(FERRIS_WIDTH))
+        }
+        Figure::Away => place,
+    }
+}
+
 impl PanelView {
     /// Whether no vault is open, which is when the panel is locked.
     pub(super) fn is_locked(&self, cx: &App) -> bool {
@@ -527,7 +559,10 @@ impl PanelView {
 
     /// What the locked panel shows now.
     pub(super) fn look(&self, cx: &App) -> Look {
+        let status = self.state.read(cx).vault_status();
+        let waits_for_a_save = matches!(status, VaultStatus::LockedPendingSave);
         Look {
+            figure: figure(&self.locked.kind(), waits_for_a_save),
             kind: self.locked.kind(),
             dots: self.locked.dots,
             asks: self.locked.prompt_up,
@@ -941,10 +976,11 @@ impl PanelView {
     /// The locked panel: the field with its dots, the page for the case, and
     /// what the bar says.
     pub(super) fn render_locked(&mut self, cx: &mut Context<Self>) -> (AnyElement, BarModel) {
-        let takes_keys = self.look(cx).collects();
+        let look = self.look(cx);
         // The Touch ID dialog has the keyboard while it is up.
         let has_keys = !self.locked.prompt_up;
-        assemble(self.locked_parts(cx), takes_keys, has_keys, cx)
+        let keys = (look.collects(), has_keys);
+        assemble(self.locked_parts(cx), look.figure, keys, cx)
     }
 }
 

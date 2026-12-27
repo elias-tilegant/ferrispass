@@ -60,6 +60,7 @@ impl ConnectView {
                 .scene(CodeKeys::new(tr!("join.code.name"), letters)),
             vm::Stage::Asleep => StartFrame::new(Stage::Asleep, sheet)
                 .scene(Ferris::asleep().on_the_ground().width(ASLEEP)),
+            vm::Stage::Beside(snag) => Stage::beside("connect-ferris", snag, sheet),
         };
         let frame = frame
             .still(is_wrong)

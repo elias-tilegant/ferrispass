@@ -153,6 +153,15 @@ fn texts(page: &Page) -> Texts {
 
 /// What has to be so on every page, whatever leads there.
 fn holds(page: &Page, is_over: bool) {
+    assert!(
+        !matches!(page.stage, Stage::Beside(_)),
+        "a page about the vault of somebody, its file or its password: {:?}",
+        page.title
+    );
+    is_whole(page, is_over);
+}
+
+fn is_whole(page: &Page, is_over: bool) {
     let title = &page.title;
     let acts = page.acts();
     let different: BTreeSet<_> = acts.iter().map(|act| format!("{act:?}")).collect();

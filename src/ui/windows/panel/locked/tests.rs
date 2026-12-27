@@ -925,6 +925,7 @@ fn every_locked_case_renders_its_sentence(cx: &mut TestAppContext) {
             notice: None,
             hint: None,
             another_is_open: false,
+            figure: Figure::Asleep,
         };
         let parts = parts_of(cx, shown_as(0));
         let value = |name: &str| {
@@ -1023,6 +1024,33 @@ fn the_bar_of_the_locked_panel_opens_ferrispass(cx: &mut TestAppContext) {
         assert!(!panel_is_open(cx), "by key: {by_key}: the panel stayed");
         assert_eq!(app.retrieves(), 0, "by key: {by_key}: Touch ID");
     }
+}
+
+/// Over a file that is gone Ferris holds the empty chest, and nobody is there
+/// while the lock waits for a save: something can still be lost then.
+#[gpui::test]
+fn the_figure_goes_with_the_sentence(cx: &mut TestAppContext) {
+    let kinds = [
+        Kind::NotSetUp,
+        Kind::NeedsMainWindow,
+        Kind::Unlocking,
+        Kind::TouchId {
+            device_password: false,
+        },
+    ];
+    for kind in &kinds {
+        assert_eq!(figure(kind, false), Figure::Asleep);
+        assert_eq!(figure(kind, true), Figure::Away);
+    }
+    let gone = Kind::FileMissing(PathBuf::from("/Volumes/x/team-beratung.kdbx"));
+    assert_eq!(figure(&gone, false), Figure::Beside(Snag::Nothing));
+
+    let app = locked_app(cx, Setup::Missing);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    let mut window = gpui::VisualTestContext::from_window(panel, cx);
+    assert!(window.debug_bounds("fp-ferris").is_some());
+    assert!(!crate::ui::ds::components::ferris::drawings::asleep());
 }
 
 /// When the vault's file goes away under typed text, the field goes, and so
@@ -1235,6 +1263,7 @@ fn there_is_said_below_the_main_window_only() {
                         notice: notices[case / 8],
                         hint: None,
                         another_is_open: case & 4 != 0,
+                        figure: Figure::Asleep,
                     };
                     let said = described(&look);
                     assert!(said.matches(window).count() <= 1, "{at}, {case}");
@@ -1262,6 +1291,7 @@ fn the_locked_panel_does_not_count_the_vaults() {
             notice: None,
             hint: None,
             another_is_open,
+            figure: Figure::Asleep,
         })
     };
     for language in Language::ALL {
@@ -1641,6 +1671,7 @@ fn a_failed_unlock_is_read_out(cx: &mut TestAppContext) {
         notice,
         hint: None,
         another_is_open: false,
+        figure: Figure::Asleep,
     };
     for (shown, live, said) in [
         (None, None, tr!("quick.locked.typed_ahead")),
