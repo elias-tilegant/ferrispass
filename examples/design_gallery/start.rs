@@ -314,7 +314,10 @@ fn sheet_page(to_copy: Option<SharedString>, shown: bool) -> StartPage {
         }))
         .action(main_action(tr!("start.sheet.print")))
         .other(verb("start-pdf", tr!("start.sheet.save_pdf")))
-        .other(verb("start-later", tr!("common.later")))
+        .other(verb(
+            "start-without-the-sheet",
+            tr!("start.sheet.go_without"),
+        ))
 }
 
 fn unlock(samples: &Samples, wrong: bool, cx: &App) -> StartPage {

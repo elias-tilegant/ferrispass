@@ -649,8 +649,13 @@ fn the_page_of_the_sheet_is_right_with_every_fact() {
             page.says("Apple Account", goes_to_icloud(&start, file));
             // Whatever the place is.
             page.says("can reset", true);
-            page.says("Print the sheet", true);
             page.says("by hand", true);
+            // Many people have no printer.
+            page.says("any piece of paper", true);
+            page.says("Print", false);
+            // What the page shows is gone after it, so nothing on it says that
+            // there is a later.
+            page.says("later", false);
         }
     }
 }

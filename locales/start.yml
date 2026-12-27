@@ -307,14 +307,14 @@ start:
       en: Just in case
       de: Für den Fall der Fälle
     text:
-      en: If you forget your master password, nobody can reset it. Print the sheet, write the password on it by hand and keep it with your important papers.
-      de: Vergisst du dein Master-Passwort, kann es niemand zurücksetzen. Druck das Blatt aus, schreib das Passwort von Hand hinein und leg es zu deinen wichtigen Papieren.
+      en: If you forget your master password, nobody can reset it. Write it by hand on the sheet or on any piece of paper, and keep it with your important papers.
+      de: Vergisst du dein Master-Passwort, kann es niemand zurücksetzen. Schreib es von Hand auf das Blatt oder einen Zettel und leg es zu deinen wichtigen Papieren.
     text_icloud:
-      en: Nobody can reset your master password. On a new Mac you need it and the password of your Apple Account. Print the sheet, write both on it by hand and keep it with your important papers.
-      de: Dein Master-Passwort kann niemand zurücksetzen. Auf einem neuen Mac brauchst du es und das Passwort deines Apple-Accounts. Druck das Blatt aus, schreib beide von Hand hinein und leg es zu deinen wichtigen Papieren.
+      en: Nobody can reset your master password. On a new Mac you need it and the password of your Apple Account. Write both by hand on the sheet or on any piece of paper, and keep it with your important papers.
+      de: Dein Master-Passwort kann niemand zurücksetzen. Auf einem neuen Mac brauchst du es und das Passwort deines Apple-Accounts. Schreib beide von Hand auf das Blatt oder einen Zettel und leg es zu deinen wichtigen Papieren.
     not_printed:
-      en: The password is neither on the sheet nor in the PDF. You can find the sheet later in Settings, under “Vaults”.
-      de: Das Passwort steht weder auf dem Blatt noch im PDF. Das Blatt findest du später in den Einstellungen unter „Tresore“.
+      en: The password is neither on the sheet nor in the PDF.
+      de: Das Passwort steht weder auf dem Blatt noch im PDF.
     words:
       en: The five words to copy down
       de: Die fünf Wörter zum Abschreiben
@@ -345,6 +345,10 @@ start:
     print:
       en: Print emergency sheet
       de: Notfallblatt drucken
+    # Beside it, and not "Later": what the page shows is not shown again.
+    go_without:
+      en: Go on without the sheet
+      de: Ohne Blatt weiter
     save_pdf:
       en: Save as PDF…
       de: Als PDF sichern …

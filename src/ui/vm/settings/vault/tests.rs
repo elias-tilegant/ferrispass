@@ -221,9 +221,9 @@ fn a_private_vault_reads_like_the_design() {
             ),
             (
                 "Notfallblatt",
-                "Vergisst du dein Master-Passwort, kann es niemand zurücksetzen. Druck das \
-                 Blatt aus, schreib das Passwort von Hand hinein und leg es zu deinen \
-                 wichtigen Papieren.",
+                "Vergisst du dein Master-Passwort, kann es niemand zurücksetzen. Schreib es \
+                 von Hand auf das Blatt oder einen Zettel und leg es zu deinen wichtigen \
+                 Papieren.",
                 &[Act::PrintSheet]
             ),
             (
@@ -1567,7 +1567,7 @@ fn check(facts: &Facts) {
         _ => file,
     };
     let sheet = may_have_a_password && is_where_it_says;
-    same(has("Print the sheet"), sheet, "why there is a sheet");
+    same(has("any piece of paper"), sheet, "why there is a sheet");
     same(
         has("Apple Account"),
         sheet && facts.sheet_is_for_icloud,

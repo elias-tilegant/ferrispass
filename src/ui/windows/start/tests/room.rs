@@ -162,7 +162,7 @@ fn a_new_vault_has_room(cx: &mut TestAppContext) {
         has_room(&app, cx, "the new vault");
         app.with(cx, |view, _, cx| view.act(cx, FirstStart::ready_done));
         has_room(&app, cx, "the shortcut");
-        all_tell_that_they_go_on_but(&["the sheet in a window of 531 by 530"]);
+        all_tell_that_they_go_on_but(&[]);
     });
 }
 
