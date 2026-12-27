@@ -22,14 +22,14 @@ security:
   head:
     urgent_first:
       en: Most urgent first
-      de: Das Dringende zuerst
+      de: Das Dringendste zuerst
     checking:
       en: Still checking…
-      de: Prüft noch …
+      de: Wird noch geprüft …
     # The last changes are on their way into the file, about half a second.
     saving:
       en: Still saving…
-      de: Sichert noch …
+      de: Wird noch gesichert …
     not_saved:
       en: Not saved
       de: Nicht gesichert
@@ -65,8 +65,8 @@ security:
         en: Easy to guess
         de: Leicht zu erraten
       why:
-        en: A program would find it quickly.
-        de: Ein Programm fände es schnell heraus.
+        en: A program could guess it quickly.
+        de: Ein Programm hätte es schnell erraten.
   # The second line of an entry in the list says its reason.
   row:
     expired:

@@ -101,9 +101,9 @@ main:
     not_in_trash:
       en: That folder is not in the trash, so it was not deleted.
       de: Dieser Ordner liegt nicht im Papierkorb. Er wurde nicht gelöscht.
-    # On the page of a deleted folder: "In it: 12 entries, 3 folders".
+    # On the page of a deleted folder: "Contents: 12 entries, 3 folders".
     holds:
-      en: In it
+      en: Contents
       de: Darin
     # The field in the row of a folder, for VoiceOver.
     name:
@@ -161,7 +161,7 @@ main:
     # of the version the line would be too long for the sidebar.
     secure:
       en: Install security update
-      de: Sicherheitsupdate laden
+      de: Sicherheitsupdate installieren
     loads:
       en: Downloading version %{version}
       de: Version %{version} wird geladen
@@ -181,11 +181,11 @@ main:
       de: Aktuell, %{time}
     running:
       en: Syncing…
-      de: Gleicht ab …
+      de: Abgleich läuft …
     # The answers of "Differences" are on their way to the file.
     saving:
       en: Saving…
-      de: Sichert …
+      de: Wird gesichert …
     offline:
       en: Offline
       de: Offline
@@ -220,7 +220,7 @@ main:
         de: Frage offen
       failed:
         en: Not synced
-        de: Kein Abgleich
+        de: Nicht aktuell
     # The page over the foot of the sidebar when the sync needs somebody.
     popover:
       name:
@@ -309,7 +309,7 @@ main:
       de: Passwort
   group:
     network:
-      en: Way into the network
+      en: Remote access
       de: Weg ins Netz
     # Systems no line is written down for.
     systems:
@@ -738,11 +738,11 @@ main:
       de: Noch keine Favoriten
     # The same without Ferris.
     text:
-      en: ⌘D gives a star to the entry you are looking at.
+      en: Press ⌘D to add the entry you’re looking at.
       de: ⌘D gibt dem Eintrag, den du gerade siehst, einen Stern.
     playful:
       text:
-        en: "This star belongs to Ferris.\nYou give yours with ⌘D."
+        en: "This star belongs to Ferris.\nPress ⌘D to give an entry its own."
         de: "Der Stern hier gehört Ferris.\nDeine vergibst du mit ⌘D."
     show_all:
       en: Show all entries
@@ -771,12 +771,12 @@ main:
       de: Nichts gefunden
     # What the search really goes through. Notes are not part of it.
     searched:
-      en: Searched names, user names, addresses, folders and tags.
-      de: Gesucht in Namen, Benutzern, Adressen, Ordnern und Schlagwörtern.
+      en: Searched names, user names, addresses, folders and tags, but not notes.
+      de: Gesucht in Namen, Benutzern, Adressen, Ordnern und Schlagwörtern, aber nicht in Notizen.
     playful:
       searched:
-        en: "Ferris turned everything upside down: names, user names, addresses, folders and tags."
-        de: "Ferris hat alles auf den Kopf gestellt: Namen, Benutzer, Adressen, Ordner und Schlagwörter."
+        en: Ferris turned the chest upside down and looked through names, user names, addresses, folders and tags, but not through notes.
+        de: Ferris hat die Truhe auf den Kopf gestellt und in Namen, Benutzern, Adressen, Ordnern und Schlagwörtern gesucht, aber nicht in Notizen.
     # In front of the vaults: searched, unlocked but not searched, locked.
     in:
       en: Searched in
@@ -996,7 +996,7 @@ main:
       en: changed
       de: geändert
     undo:
-      en: "Take this change back: %{field}"
+      en: "Undo this change: %{field}"
       de: "Diese Änderung zurücknehmen: %{field}"
     changes:
       one:

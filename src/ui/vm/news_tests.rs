@@ -384,7 +384,7 @@ fn the_head_of_an_update_says_how_it_stands() {
     assert_eq!(words(0.42).words, "42 %");
     assert_eq!(
         (words(0.).percent, words(0.).words.as_ref()),
-        (None, "Lädt …")
+        (None, "Wird geladen …")
     );
     assert_eq!(offer(&UpdateStatus::Idle, &info), None, "withdrawn");
 }

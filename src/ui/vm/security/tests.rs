@@ -323,7 +323,7 @@ fn the_list_says_every_reason() {
         assert_eq!(
             list(&page(&state)),
             [
-                "Sicherheit 7 / Das Dringende zuerst",
+                "Sicherheit 7 / Das Dringendste zuerst",
                 "[Abgelaufen]",
                 "NHP 100 (Prd) / seit 3 Tagen",
                 "Passport / seit gestern",
@@ -355,7 +355,7 @@ fn the_overview_says_what_comes_first() {
             "2 Expired. The date in the entry has passed.",
             "1 Expires soon. Within the next 14 days.",
             "3 Reused. If one gets out, it opens the others too.",
-            "1 Easy to guess. A program would find it quickly.",
+            "1 Easy to guess. A program could guess it quickly.",
         ]
     );
     german(|| {
@@ -369,7 +369,7 @@ fn the_overview_says_what_comes_first() {
                 "2 Abgelaufen. Das Datum im Eintrag ist vorbei.",
                 "1 Läuft bald ab. In den nächsten 14 Tagen.",
                 "3 Mehrfach benutzt. Wird eins davon bekannt, passt es auch anderswo.",
-                "1 Leicht zu erraten. Ein Programm fände es schnell heraus.",
+                "1 Leicht zu erraten. Ein Programm hätte es schnell erraten.",
             ]
         );
     });
@@ -406,7 +406,7 @@ fn a_notice_has_its_two_steps() {
         shown("Radio"),
         [
             "Easy to guess",
-            "A program would find it quickly.",
+            "A program could guess it quickly.",
             "1. Change it where you sign in with it",
             "2. Enter the new one here / Save only after it has been accepted there.",
             ">> Change password",

@@ -316,8 +316,7 @@ fn the_last_sentence_is_true_for_every_place() {
     // A lock came before the page.
     let page = german(|| ready_page(&start, true, true)).unwrap();
     assert_eq!((page.text, page.second), (text(Place::ThisMac), None));
-    let locked = page.locked.unwrap();
-    assert!(locked.starts_with("Der Tresor ist gerade gesperrt."));
+    assert_eq!(page.locked.unwrap(), "Der Tresor ist gerade gesperrt.");
 }
 
 #[test]

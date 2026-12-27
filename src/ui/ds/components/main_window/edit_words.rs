@@ -347,7 +347,7 @@ mod tests {
                 ("Kind, Web login", "", None),
                 ("Kind, Web login", "", Some(false)),
                 ("Kind, Web login", "changed", Some(true)),
-                ("Take this change back: Kind, Web login", "", None),
+                ("Undo this change: Kind, Web login", "", None),
             ]
         );
         assert!(said.iter().all(|node| node.role == Role::Button));

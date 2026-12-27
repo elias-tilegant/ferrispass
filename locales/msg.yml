@@ -50,7 +50,7 @@ msg:
       de: Entsperren dauert künftig etwa %{count} Sekunden. Weißt du nichts davon, frag kurz nach.
   protection_lowered:
     en: The team vault is now less well protected. That rarely happens on purpose. Ask before you keep working.
-    de: Der Team-Tresor ist jetzt schwächer gesichert. Das passiert selten absichtlich. Frag nach, bevor du weiterarbeitest.
+    de: Der Team-Tresor ist jetzt schwächer geschützt. Das passiert selten absichtlich. Frag nach, bevor du weiterarbeitest.
   sap_missing_sysnr:
     en: Signing in still needs the system number.
     de: Zum Anmelden fehlt noch die Systemnummer.

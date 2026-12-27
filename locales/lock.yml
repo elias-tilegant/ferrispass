@@ -65,7 +65,7 @@ lock:
       de: Entsperren dauert länger als eine Minute.
     exact:
       en: This vault is protected more strongly than usual. If these settings change, you are asked again.
-      de: Dieser Tresor ist stärker gesichert als üblich. Ändern sich diese Einstellungen, wirst du wieder gefragt.
+      de: Dieser Tresor ist stärker geschützt als üblich. Wenn sich diese Einstellungen ändern, wirst du wieder gefragt.
     allow:
       en: Allow and unlock
       de: Erlauben und entsperren

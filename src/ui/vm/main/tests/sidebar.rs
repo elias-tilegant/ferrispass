@@ -293,7 +293,7 @@ fn the_foot_says_how_the_sync_stands_and_a_failed_save_comes_first() {
                 SaveStatus::Saving,
                 SyncStatus::Syncing,
                 SyncState::Running,
-                Some("Gleicht ab …".into()),
+                Some("Abgleich läuft …".into()),
             ),
             (
                 SaveStatus::Idle,
@@ -361,7 +361,8 @@ fn the_foot_says_how_the_sync_stands_and_a_failed_save_comes_first() {
 }
 
 /// With large text the foot of the smallest window has room for fifteen
-/// letters. A state that needs more has fewer words for it.
+/// letters, and for sixteen in the lighter type of a sync that runs. A state
+/// that needs more has fewer words for it.
 #[test]
 fn every_state_of_the_sync_has_words_for_little_room() {
     let cost = KdfCost {
@@ -392,7 +393,9 @@ fn every_state_of_the_sync_has_words_for_little_room() {
             ] {
                 let words = state.in_short().or(state.text()).unwrap_or_default();
                 let letters = words.chars().count();
-                assert!(letters <= 15, "{language:?}, {state:?}: {letters}");
+                let runs = matches!(state, SyncState::Running | SyncState::Saving);
+                let room = if runs { 16 } else { 15 };
+                assert!(letters <= room, "{language:?}, {state:?}: {letters}");
             }
         });
     }

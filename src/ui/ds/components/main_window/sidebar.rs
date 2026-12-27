@@ -2873,7 +2873,10 @@ mod tests {
             ("Downloading version 1.0.2", "Downloading version~1.0.2"),
             ("Version 1.0.2 installieren", "Version~1.0.2 installieren"),
             ("Install security update", "Install security update"),
-            ("Sicherheitsupdate laden", "Sicherheitsupdate laden"),
+            (
+                "Sicherheitsupdate installieren",
+                "Sicherheitsupdate installieren",
+            ),
             ("", ""),
         ] {
             assert_eq!(in_pairs(words).replace('\u{a0}', "~"), pairs);

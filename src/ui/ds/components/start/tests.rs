@@ -165,7 +165,7 @@ fn hints_are_read_out_politely(cx: &mut TestAppContext) {
             .child(Hint::good("a", "The link points to a file."))
             .child(Hint::attention_to(
                 "b",
-                "That would be guessed quickly.",
+                "That would not take long to guess.",
                 Some("Too short.".into()),
             ))
             .child(Hint::danger("c", "The third word was different.").then("Look again."))
@@ -181,7 +181,10 @@ fn hints_are_read_out_politely(cx: &mut TestAppContext) {
         read_out(&heard),
         [
             ("The link points to a file.", Live::Polite),
-            ("That would be guessed quickly. Too short.", Live::Polite),
+            (
+                "That would not take long to guess. Too short.",
+                Live::Polite
+            ),
             ("The third word was different. Look again.", Live::Polite),
         ]
     );

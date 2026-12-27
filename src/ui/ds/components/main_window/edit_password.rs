@@ -1203,7 +1203,7 @@ mod tests {
             heard::names(&said),
             [
                 "Code, hidden, changed",
-                "Take this change back: Code",
+                "Undo this change: Code",
                 "Show Code"
             ]
         );
@@ -1407,7 +1407,7 @@ mod tests {
                 };
                 field.into_any_element()
             });
-            assert_eq!(heard::names(&said), ["Take this change back: Password"]);
+            assert_eq!(heard::names(&said), ["Undo this change: Password"]);
         }
         let mut named = named.borrow().clone();
         named.dedup();
