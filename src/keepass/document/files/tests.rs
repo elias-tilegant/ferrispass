@@ -173,12 +173,11 @@ fn files_that_are_too_large_together_are_neither_edited_nor_copied() {
     assert!(are_too_large([u64::MAX, u64::MAX].into_iter()));
 
     // Fifty times this is what an entry can have.
-    let (mut document, entry) = one_file_under(51, 20_000_000);
+    let (document, entry) = one_file_under(51, 20_000_000);
     let opened = document.open_entry(&entry).expect("the entry");
     assert!(opened.is_too_much_to_edit());
-    let copied = document.duplicate_entry(&entry, " copy");
+    let copied = document.copy_of(&entry, " copy");
     assert!(matches!(copied, Err(MutationError::FilesTooLarge)));
-    assert_eq!(document.snapshot().entries_recursive().len(), 1);
 }
 
 /// Ten times the files take ten times as long and not a hundred times, in an

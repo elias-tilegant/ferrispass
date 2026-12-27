@@ -39,6 +39,14 @@ pub fn editor(fields: &EntryDraft) -> EditSession {
     opened(document).open_editor(&entry).expect("the entry")
 }
 
+/// For a copy of this entry.
+pub fn copy_editor(fields: &EntryDraft) -> EditSession {
+    let mut document = empty_vault();
+    let root = document.database().root().id().to_string();
+    let entry = document.create_entry(&root, fields).expect("an entry");
+    opened(document).open_copy(&entry).expect("a copy")
+}
+
 /// For an entry this app would not make.
 pub fn editor_in(database: keepass::Database, entry: &str) -> EditSession {
     let snapshot = VaultSnapshot::new(VaultGroup::default());

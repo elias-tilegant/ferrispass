@@ -500,21 +500,6 @@ impl MainView {
         self.leave_the_page(window, cx);
     }
 
-    /// Makes a copy of the entry that is shown, and shows the copy.
-    pub(super) fn duplicate_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(key) = self.live_or_say(window, cx) else {
-            return;
-        };
-        self.acted(window, cx);
-        // The state asks for the copy to be shown, as for any new entry.
-        let done = self
-            .state
-            .update(cx, |state, cx| state.duplicate_entry(key.as_str(), cx));
-        if let Err(error) = done {
-            self.failed(&error, cx);
-        }
-    }
-
     /// `button` of the page of `key` was pressed. When the page is another one
     /// by now, or its buttons do or say something else, the press meant
     /// neither of the two that are there.

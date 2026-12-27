@@ -30,6 +30,7 @@ pub fn mutation_message(error: &MutationError) -> String {
         MutationError::GroupTooDeep => tr!("refused.too_deep"),
         MutationError::GroupTooDeepForRecycleBin => tr!("refused.too_deep_for_the_trash"),
         MutationError::FilesTooLarge => tr!("editor.files_too_large"),
+        MutationError::TooMuchToEdit => tr!("editor.too_much"),
         MutationError::FieldNameTwice => tr!("refused.same_name_twice"),
     };
     words.to_string()
@@ -63,6 +64,7 @@ mod tests {
             MutationError::GroupTooDeep,
             MutationError::GroupTooDeepForRecycleBin,
             MutationError::FilesTooLarge,
+            MutationError::TooMuchToEdit,
         ] {
             let [english, german] = [Language::English, Language::German]
                 .map(|language| shown_in::with(language, || mutation_message(&error)));

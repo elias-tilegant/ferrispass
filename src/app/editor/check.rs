@@ -108,7 +108,10 @@ impl EditSession {
         let password = EntryField::Password;
         let is_over = self.fields().expires.is_some_and(|expires| expires <= now);
         let has_another = !self.text(&password).is_empty() && self.is_changed(&password.into());
-        (is_over && has_another && !self.is_new()).then(|| StillExpired {
+        // A new entry has only a day that somebody has just typed, and a copy
+        // has that of the other one.
+        let was_there = !self.is_new() || self.is_new_copy();
+        (is_over && has_another && was_there).then(|| StillExpired {
             text: tr!("editor.expired.text").to_string(),
             new_date: tr!("editor.expired.new_date").to_string(),
             no_expiry: tr!("editor.expired.no_expiry").to_string(),
@@ -164,19 +167,27 @@ impl EditSession {
         self.kind() == EditKind::Sap || self.kind_after_saving() == EditKind::Sap
     }
 
-    /// The extra fields that need a name and are not from the file. The same
-    /// value can stand there once and here twice.
+    /// The extra fields that need a name and that the entry has neither in the
+    /// file nor in the vault.
     pub fn nameless(&self) -> impl Iterator<Item = usize> {
         let rows = &self.fields().custom_fields;
-        (0..rows.len()).filter(|&at| needs_a_name(&rows[at]) && self.is_from_here(at))
+        (0..rows.len()).filter(|&at| {
+            let is_new = self.is_from_here(at) && self.is_not_among(self.extras_in_vault(), at);
+            is_new && needs_a_name(&rows[at])
+        })
     }
 
     /// Whether the file does not have the extra field in this row.
     fn is_from_here(&self, at: usize) -> bool {
+        self.is_not_among(self.fields_in_file().custom_fields.iter(), at)
+    }
+
+    /// Whether `others` don't have the extra field in this row. The same one
+    /// can be there once and here twice.
+    fn is_not_among<'a>(&self, others: impl Iterator<Item = &'a CustomField>, at: usize) -> bool {
         let rows = &self.fields().custom_fields;
         let is_it = |other: &&CustomField| **other == rows[at];
-        let in_file = self.fields_in_file().custom_fields.iter().filter(is_it);
-        rows[..=at].iter().filter(is_it).count() > in_file.count()
+        rows[..=at].iter().filter(is_it).count() > others.filter(is_it).count()
     }
 
     /// How many extra fields somebody has begun that are none of the

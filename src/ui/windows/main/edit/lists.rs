@@ -796,15 +796,7 @@ impl MainView {
 
     /// Goes to the day the entry expired, to type another one over it.
     pub(super) fn ask_for_a_new_date(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = Key::from(EntryField::Expires);
-        self.go_to_field(&key, window, cx);
-        let field = self.editor.as_ref().and_then(|editor| editor.at(&key));
-        if let Some(state) = field.and_then(|field| field.line()) {
-            state.update(cx, |state, cx| {
-                let end = state.value().len();
-                state.set_selected_range(0..end, cx);
-            });
-        }
+        self.go_over_the_text_in(&EntryField::Expires.into(), window, cx);
     }
 
     /// Takes the day away that is over. The die has the keyboard then, since

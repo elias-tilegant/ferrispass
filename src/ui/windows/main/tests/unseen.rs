@@ -61,6 +61,8 @@ struct Done {
     overlay: Overlay,
     /// The one in the editor.
     edits: Option<EntryKey>,
+    /// The title of the one a copy of which is in the editor.
+    copies: Option<String>,
     revealed: Option<EntryKey>,
 }
 
@@ -74,6 +76,7 @@ impl Done {
             (self.entries != was.entries, "an entry"),
             (self.folders != was.folders, "a folder"),
             (self.overlay != was.overlay, "a dialog"),
+            (self.copies != was.copies, "a copy"),
             (self.revealed != was.revealed, "revealed"),
         ];
         let news = news.into_iter().filter(|(is_new, _)| *is_new);
@@ -128,6 +131,7 @@ fn done(view: &MainView, copied: Option<String>, cx: &gpui::App) -> Done {
         folders,
         overlay: state.overlay().clone(),
         edits: view.edited(),
+        copies: view.copies(),
         revealed: view.vm.revealed(now).map(|reveal| reveal.key.clone()),
     }
 }
@@ -514,17 +518,22 @@ impl App {
         if let Some(edits) = &is.edits {
             assert_eq!(edits, key, "{what}");
         }
+        if let Some(title) = &is.copies {
+            let is_called = self.state.read_with(cx, |state, _| {
+                let vault = state.open_vault().expect("an open vault");
+                let entry = vault.snapshot().find_entry(key.as_str());
+                entry.is_some_and(|entry| entry.title == *title)
+            });
+            assert!(is_called, "{what}");
+        }
         if press == Presses::Drop {
             let folder = reads.folder.as_ref().map(SharedString::as_str);
             let is_in = is.entries.get(key.as_str()).map(|entry| entry.2.as_str());
             assert_eq!(is_in, folder, "{what}");
         }
         for (id, entry) in &is.entries {
-            let new = !was.entries.contains_key(id) && press == Presses::Duplicate;
-            assert!(
-                new || id == key.as_str() || was.entries.get(id) == Some(entry),
-                "{what}"
-            );
+            let same = was.entries.get(id) == Some(entry);
+            assert!(same || id == key.as_str(), "{what}");
         }
         for id in was.entries.keys() {
             assert!(id == key.as_str() || is.entries.contains_key(id), "{what}");
@@ -732,7 +741,7 @@ fn a_press_never_acts_on_what_nobody_has_seen(cx: &mut TestAppContext) {
         if is.overlay != Overlay::None {
             app.close_dialog(cx);
         }
-        if is.edits.is_some() {
+        if is.edits.is_some() || is.copies.is_some() {
             // The list of the folders first.
             app.keys(cx, "escape escape");
         }

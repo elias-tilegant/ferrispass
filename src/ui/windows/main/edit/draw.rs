@@ -109,12 +109,18 @@ impl MainView {
 }
 
 impl Editor {
+    /// Whether nothing was in the form at first. A copy has all of another
+    /// entry in it, and looks like that one.
+    fn began_empty(&self) -> bool {
+        self.session.is_new() && !self.session.is_new_copy()
+    }
+
     /// The kind its picture is of: the one the list has for it after a save. A
     /// new entry shows what it is going to be.
     pub(super) fn kind_now(&self) -> ListKind {
         let session = &self.session;
         match session.kind() {
-            EditKind::Login if !session.is_new() => {
+            EditKind::Login if !self.began_empty() => {
                 ListKind::by_what_it_has(&session.after_saving())
             }
             EditKind::Login => ListKind::Web,
@@ -136,7 +142,7 @@ impl Editor {
 
     /// The letter of a website, which follows the title.
     pub(super) fn letter_now(&self) -> Option<TileLetter> {
-        if self.kind_now() != ListKind::Web || self.session.is_new() {
+        if self.kind_now() != ListKind::Web || self.began_empty() {
             return None;
         }
         let title = self.session.text(EntryField::Title);

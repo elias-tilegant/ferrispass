@@ -42,10 +42,12 @@ use super::{
 };
 use crate::keepass::history;
 use crate::keepass::repository::standard_icon;
+pub use copy::EntryCopy;
 pub(super) use unsaved::Unsaved;
 use unsaved::{Before, Held, Rest, State, Version, Written};
 
 mod answered;
+mod copy;
 #[cfg(test)]
 mod random;
 #[cfg(test)]
@@ -56,6 +58,11 @@ mod unsaved;
 /// vault has it.
 #[derive(Debug, Default)]
 pub struct Editing {
+    /// What a new entry is a copy of. It stays until the editor closes: a save
+    /// can be given up, and the next one begins with it again.
+    copy: Option<EntryCopy>,
+    /// Whether the entry in the vault has a picture of its own.
+    has_picture: bool,
     /// `None` for a new entry until it is in the file. What was changed
     /// elsewhere since counts as in the file, because it is no change of this
     /// editor.
@@ -74,6 +81,38 @@ pub struct Editing {
 }
 
 impl Editing {
+    /// A new entry that is a copy of another one.
+    pub fn of_a_copy(copy: EntryCopy) -> Self {
+        Self {
+            copy: Some(copy),
+            ..Self::default()
+        }
+    }
+
+    /// Whether it is one, saved or not.
+    pub fn is_a_copy(&self) -> bool {
+        self.copy.is_some()
+    }
+
+    /// Whether the icon is a picture and none of the standard ones. No edit
+    /// puts another icon in its place.
+    pub fn has_a_picture(&self) -> bool {
+        match (&self.in_vault, &self.copy) {
+            (None, Some(copy)) => copy.has_a_picture(),
+            _ => self.has_picture,
+        }
+    }
+
+    /// The same editor with the entry as it is in the vault now, or without
+    /// one.
+    fn goes_on_with(&mut self, now: Option<Self>) {
+        let copy = self.copy.take();
+        *self = Self {
+            copy,
+            ..now.unwrap_or_default()
+        };
+    }
+
     /// The entry in the file, which the changes are counted against. `None`
     /// for a new entry.
     pub fn in_file(&self) -> Option<&OpenedEntry> {
@@ -132,11 +171,16 @@ pub enum GivenUp {
     ButTheFolder,
 }
 
+fn is_a_picture(icon: Option<&Icon>) -> bool {
+    matches!(icon, Some(Icon::Custom(_)))
+}
+
 impl VaultDocument {
     /// Opens an entry for an editor. For a new one there is
-    /// [`Editing::default`]. An edit that did not reach the file is still one,
-    /// also if its editor was closed. One that something else was put over is
-    /// none any more: what was typed there is an earlier version now.
+    /// [`Editing::default`], and for a copy [`Editing::of_a_copy`]. An edit that
+    /// did not reach the file is still one, also if its editor was closed. One
+    /// that something else was put over is none any more: what was typed there
+    /// is an earlier version now.
     pub fn edit_entry(&self, entry_id: &str) -> Option<Editing> {
         self.assert_nothing_slipped_by();
         let opened = self.open_entry(entry_id)?;
@@ -156,7 +200,16 @@ impl VaultDocument {
             asked_with: None,
             is_unsaved: edit.is_some(),
             is_replaced: false,
+            copy: None,
+            has_picture: self.has_a_picture(entry_id),
         })
+    }
+
+    fn has_a_picture(&self, entry_id: &str) -> bool {
+        let entry = self
+            .entry_id(entry_id)
+            .and_then(|id| self.database.entry(id));
+        entry.is_some_and(|entry| is_a_picture(entry.icon()))
     }
 
     /// Notes what became of the last save, once it does not wait for the file
@@ -201,9 +254,10 @@ impl VaultDocument {
     }
 
     /// Saves an edit as [`Self::save_edit`] does, or creates the entry if it
-    /// is a new one. `folder` is the one the editor shows, and
-    /// `opens_a_step` says of a new password that it has to be changed
-    /// somewhere else too, see [`Self::has_open_step`].
+    /// is a new one. A copy gets what the form does not show as well. `folder`
+    /// is the one the editor shows, and `opens_a_step` says of a new password
+    /// that it has to be changed somewhere else too, see
+    /// [`Self::has_open_step`].
     ///
     /// The entry has one earlier version more in the end, however many tries
     /// it takes until the file has the edit.
@@ -224,9 +278,12 @@ impl VaultDocument {
         self.settle_editing(editing);
         let Some(seen) = &editing.in_vault else {
             let folder = self.folder_outside_trash(folder)?.to_string();
-            let id = self.make_entry(&folder, mine)?;
+            let id = match &editing.copy {
+                Some(copy) => self.add_copy(copy, &folder, mine)?,
+                None => self.make_entry(&folder, mine)?,
+            };
             self.note_new_entry(&id, &mine.password, opens_a_step);
-            *editing = self.edit_entry(&id).unwrap_or_default();
+            editing.goes_on_with(self.edit_entry(&id));
             return Ok(EditOutcome::Done(EditDone {
                 fields_changed: true,
                 moved_to: Some(folder),
@@ -251,7 +308,7 @@ impl VaultDocument {
                 let is_other = in_file.is_none_or(|it| it.fields().password != mine.password);
                 let opens = had_it || (opens_a_step && is_other);
                 self.note_new_entry(new_entry, &mine.password, opens);
-                *editing = self.edit_entry(new_entry).unwrap_or_default();
+                editing.goes_on_with(self.edit_entry(new_entry));
             }
             return Ok(outcome);
         };
@@ -334,7 +391,7 @@ impl VaultDocument {
                 self.refresh_snapshot();
             }
         }
-        *editing = self.edit_entry(&id).unwrap_or_default();
+        editing.goes_on_with(self.edit_entry(&id));
         Ok(EditOutcome::Done(done))
     }
 
@@ -369,15 +426,16 @@ impl VaultDocument {
                 self.unsaved.remove(&id);
                 self.put_step(&id, edit.step);
             }
-            *editing = Editing {
-                in_vault: editing.in_file.clone(),
-                in_file: editing.in_file.take(),
+            let in_file = editing.in_file.take();
+            editing.goes_on_with(Some(Editing {
+                in_vault: in_file.clone(),
+                in_file,
                 ..Editing::default()
-            };
+            }));
             return Ok(GivenUp::All);
         };
         let Some(mut edit) = edit else {
-            *editing = self.edit_entry(&id).unwrap_or_default();
+            editing.goes_on_with(self.edit_entry(&id));
             return Ok(GivenUp::All);
         };
         if !edit.was_shown(editing.as_of) {
@@ -424,7 +482,7 @@ impl VaultDocument {
         self.can_be_back_in(&id, before, &mut contents);
         // Of a new one there is nothing left to edit, not even in the Trash.
         let left = self.edit_entry(&id).filter(|_| !is_new);
-        *editing = left.unwrap_or_default();
+        editing.goes_on_with(left);
         Ok(given_up)
     }
 
@@ -682,10 +740,10 @@ impl VaultDocument {
         let Some(id) = self.entry_id(id).filter(|_| was != icon) else {
             return false;
         };
-        let is_ours = self.database.entry(id).is_some_and(|entry| {
-            let has_a_picture = matches!(entry.icon(), Some(Icon::Custom(_)));
-            !has_a_picture && standard_icon(&entry) == was
-        });
+        let is_ours = self
+            .database
+            .entry(id)
+            .is_some_and(|entry| !is_a_picture(entry.icon()) && standard_icon(&entry) == was);
         if is_ours && let Some(mut entry) = self.database.entry_mut(id) {
             match icon {
                 Some(number) => entry.set_icon_builtin(number),

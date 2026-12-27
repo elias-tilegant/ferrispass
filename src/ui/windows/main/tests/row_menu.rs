@@ -13,7 +13,11 @@ use crate::ui::vm::main::{Naming, Zone};
 use gpui::MouseButton;
 
 impl App {
-    pub(super) fn right_click(&self, cx: &mut TestAppContext, at: Point<Pixels>) {
+    pub(in crate::ui::windows::main) fn right_click(
+        &self,
+        cx: &mut TestAppContext,
+        at: Point<Pixels>,
+    ) {
         let mut window = self.see(cx);
         let none = Modifiers::default();
         window.simulate_mouse_down(at, MouseButton::Right, none);
@@ -22,7 +26,11 @@ impl App {
     }
 
     /// The middle of the row of `key` in the list.
-    pub(super) fn row_of(&self, cx: &mut TestAppContext, key: &EntryKey) -> Point<Pixels> {
+    pub(in crate::ui::windows::main) fn row_of(
+        &self,
+        cx: &mut TestAppContext,
+        key: &EntryKey,
+    ) -> Point<Pixels> {
         let left = self.at(cx, "fp-entry-list").expect("the list").left();
         self.view.read_with(cx, |view, cx| {
             let (top, bottom) = view.rows_pane.read(cx).place_of(Some(key));
@@ -48,7 +56,7 @@ impl App {
     }
 
     /// Chooses a command of the open menu with the mouse.
-    pub(super) fn choose(&self, cx: &mut TestAppContext, id: CommandId) {
+    pub(in crate::ui::windows::main) fn choose(&self, cx: &mut TestAppContext, id: CommandId) {
         let at = self.view.read_with(cx, |view, _| {
             let kind = view.menu.expect("an open menu").kind;
             let rows = view.menu_rows(kind);

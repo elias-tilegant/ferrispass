@@ -17,8 +17,8 @@ use crate::app::state::VaultSessionId;
 use crate::domain::{CustomField, VaultEntry, can_be_read};
 use crate::keepass::password_rule::PasswordRule;
 use crate::keepass::{
-    EditMerge, Editing, EntryDraft, EntryField, EntryFile, FieldQuestion, FieldValue, FieldWrite,
-    OpenedEntry, is_star, merge_edit,
+    EditMerge, Editing, EntryCopy, EntryDraft, EntryField, EntryFile, FieldQuestion, FieldValue,
+    FieldWrite, OpenedEntry, is_star, merge_edit,
 };
 
 #[cfg(test)]
@@ -80,12 +80,15 @@ pub struct EditSession {
     /// The vault it was opened in. It is never saved into another one.
     vault: VaultSessionId,
     pub(in crate::app) editing: Editing,
-    /// What a new entry began with.
+    /// What a new entry began with: nothing, or what it is a copy of.
     blank: Form,
     form: Form,
     kind: EditKind,
     /// The kind a new entry began as.
     blank_kind: EditKind,
+    /// The icon the entry had when the editor opened, and the one of its kind.
+    icon: Option<usize>,
+    icon_of_its_kind: Option<usize>,
     /// The kinds the form had before this one, the last one last.
     pub(super) kinds_before: Vec<EditKind>,
     /// What was added to the form and can still be empty.
@@ -119,18 +122,30 @@ struct Form {
 
 impl EditSession {
     pub(in crate::app) fn open(vault: VaultSessionId, editing: Editing) -> Self {
-        Self::new(vault, editing, EditKind::Login, String::new())
+        Self::new(vault, editing, EditKind::Login, Form::default())
     }
 
     pub(in crate::app) fn open_new(vault: VaultSessionId, kind: EditKind, folder: &str) -> Self {
-        Self::new(vault, Editing::default(), kind, folder.to_string())
-    }
-
-    fn new(vault: VaultSessionId, editing: Editing, kind: EditKind, folder: String) -> Self {
         let blank = Form {
-            folder,
+            folder: folder.to_string(),
             ..Form::default()
         };
+        let mut session = Self::new(vault, Editing::default(), kind, blank);
+        session.icon = session.icon_of_its_kind;
+        session
+    }
+
+    /// The form of a new entry with all of another one in it.
+    pub(in crate::app) fn open_copy(vault: VaultSessionId, copy: EntryCopy) -> Self {
+        let blank = Form {
+            fields: copy.fields(),
+            folder: copy.folder(),
+        };
+        let kind = EditKind::of(&blank.fields);
+        Self::new(vault, Editing::of_a_copy(copy), kind, blank)
+    }
+
+    fn new(vault: VaultSessionId, editing: Editing, kind: EditKind, blank: Form) -> Self {
         let mut session = Self {
             vault,
             editing,
@@ -138,6 +153,8 @@ impl EditSession {
             blank,
             kind,
             blank_kind: kind,
+            icon: None,
+            icon_of_its_kind: None,
             kinds_before: Vec::new(),
             opened: Vec::new(),
             named_here: Vec::new(),
@@ -146,6 +163,8 @@ impl EditSession {
             rolled: None,
         };
         session.show_what_is_in_the_vault();
+        session.icon = session.form.fields.standard_icon;
+        session.icon_of_its_kind = icon_of(session.kind, &mut session.form.fields.clone());
         session
     }
 
@@ -161,6 +180,12 @@ impl EditSession {
     /// Whether the file has no such entry yet.
     pub fn is_new(&self) -> bool {
         self.editing.in_file().is_none()
+    }
+
+    /// Whether it is a copy of another entry that the file does not have yet.
+    /// It is worth saving as it is.
+    pub fn is_new_copy(&self) -> bool {
+        self.is_new() && self.editing.is_a_copy()
     }
 
     /// What kind of entry the form shows.
@@ -261,8 +286,8 @@ impl EditSession {
         &self.form.folder
     }
 
-    /// What the file has, which the changes are counted against. Empty for a
-    /// new entry.
+    /// What the file has, which the changes are counted against. For a new
+    /// entry it is what the form began with.
     pub fn fields_in_file(&self) -> &EntryDraft {
         let in_file = self.editing.in_file();
         in_file.map_or(&self.blank.fields, |entry| entry.fields())
@@ -634,14 +659,24 @@ impl EditSession {
     }
 
     /// The name an extra field is saved under. Blanks around it are dropped,
-    /// unless the file has it with them.
+    /// unless the entry has it with them, in the file or in the vault.
     pub(super) fn name_of<'a>(&self, extra: &'a CustomField) -> &'a str {
-        let in_file = &self.fields_in_file().custom_fields;
-        if in_file.iter().any(|it| it.key == extra.key) {
+        let in_file = self.fields_in_file().custom_fields.iter();
+        if in_file
+            .chain(self.extras_in_vault())
+            .any(|it| it.key == extra.key)
+        {
             &extra.key
         } else {
             extra.key.trim()
         }
+    }
+
+    /// The extra fields the entry has in the vault. A copy that did not reach
+    /// the file has them only there, and another program can have named them.
+    pub(super) fn extras_in_vault(&self) -> impl Iterator<Item = &CustomField> {
+        let in_vault = self.editing.in_vault().into_iter();
+        in_vault.flat_map(|entry| &entry.fields().custom_fields)
     }
 
     fn rows_of(&self, key: &str) -> impl Iterator<Item = usize> {
@@ -737,10 +772,28 @@ impl EditSession {
         }
         self.say_how_to_connect(&mut fields);
         if self.is_new() {
-            let icon = self.kind.standard_icon();
-            fields.standard_icon = icon.or_else(|| EditKind::of(&fields).standard_icon());
+            fields.standard_icon = self.icon_to_save(&mut fields);
         }
         fields
+    }
+
+    /// The icon of a new entry is the one of its kind. A copy keeps the icon
+    /// it has as long as it stays what it is. If it becomes something else,
+    /// one that somebody has chosen stays where that kind has none, and a
+    /// picture always does.
+    fn icon_to_save(&self, fields: &mut EntryDraft) -> Option<usize> {
+        if self.editing.has_a_picture() {
+            return None;
+        }
+        let now = icon_of(self.kind, fields);
+        if now == self.icon_of_its_kind {
+            return self.icon;
+        }
+        let is_of_a_kind = |icon: &usize| {
+            let mut kinds = EditKind::ALL.into_iter();
+            kinds.any(|kind| kind.standard_icon() == Some(*icon))
+        };
+        now.or(self.icon.filter(|icon| !is_of_a_kind(icon)))
     }
 
     /// Whether the file has the entry without a name.
@@ -806,6 +859,14 @@ impl EditSession {
             })
             .collect()
     }
+}
+
+/// The icon for an entry of this kind. A field can tell more than the kind that
+/// was picked, but not the icon it had before.
+fn icon_of(kind: EditKind, fields: &mut EntryDraft) -> Option<usize> {
+    fields.standard_icon = None;
+    kind.standard_icon()
+        .or_else(|| EditKind::of(fields).standard_icon())
 }
 
 /// The last second of `day` in `zone`, in UTC. A day that has it twice, because
