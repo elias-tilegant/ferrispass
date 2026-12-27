@@ -459,8 +459,10 @@ fn the_button_of_a_menu_opens_and_closes_it(cx: &mut TestAppContext) {
     assert!(!app.menu_is_open(cx), "the button closes it");
     app.press_mouse(cx, BUTTON, 1);
     assert!(app.menu_is_open(cx), "and opens it again");
-    app.press_mouse(cx, "fp-entry-title", 1);
+    // The menu lies over half of the title.
+    app.press_mouse(cx, "fp-entry-tile", 1);
     assert!(!app.menu_is_open(cx), "a click elsewhere closes it");
+    assert!(!app.is_editing(cx), "and runs none of its rows");
     app.press_mouse(cx, BUTTON, 1);
     assert!(app.menu_is_open(cx), "the first click after it opens it");
     app.press_mouse(cx, BUTTON, 1);
