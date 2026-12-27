@@ -744,16 +744,16 @@ impl Facts {
                 vec![last],
                 Some(Act::SyncNow),
             ),
-            // Another try would not find it either.
+            // Somebody can take it out of the trash again, and then another try finds
+            // it. Without the file on this Mac there is nothing to sync or to set up.
             SyncStage::Failed(SyncFailure::FileGone) => (
                 not_synced(),
                 Sign::Attention,
                 vec![
                     Some(tr!("vault_settings.sync.file_gone", place = place)),
-                    // Without the file on this Mac there is nothing to set up.
-                    (self.file_is_there).then(|| tr!("vault_settings.sync.start_over")),
+                    (self.file_is_there).then(|| tr!("vault_settings.sync.back_or_start_over")),
                 ],
-                None,
+                (self.file_is_there).then_some(Act::SyncNow),
             ),
             SyncStage::Failed(SyncFailure::NoAccess) => {
                 let account = display_untrusted(account);

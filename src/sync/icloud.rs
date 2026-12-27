@@ -877,6 +877,38 @@ mod tests {
         assert!(matches!(damaged, Err(ICloudError::Bookmark(_))));
     }
 
+    /// Taken out of the Trash it is the same file, and icloud.com makes a new one
+    /// at the same place. A sync finds it either way.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_file_that_is_back_is_found_again() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let [drive, trash] = ["drive", "trash"].map(|name| folder.path().join(name));
+        fs::create_dir(&drive).expect("a folder");
+        fs::create_dir(&trash).expect("a folder");
+        fake_drive::add(&drive);
+        let [there, thrown_away] = [&drive, &trash].map(|folder| folder.join("vault.kdbx"));
+        fs::write(&there, "the file").expect("a file");
+        let bookmark = create_bookmark(&there).expect("a bookmark");
+        let finds = |what: &[u8]| {
+            let found = read(&bookmark).expect("it is back");
+            assert_eq!(found.bytes, what);
+            assert_eq!(found.path, there.canonicalize().expect("it is there"));
+        };
+
+        fs::rename(&there, &thrown_away).expect("it goes");
+        assert!(read(&bookmark).is_err());
+        fs::rename(&thrown_away, &there).expect("it comes back");
+        finds(b"the file");
+
+        fs::remove_file(&there).expect("it goes");
+        assert!(matches!(read(&bookmark), Err(ICloudError::Missing)));
+        fs::write(&there, "a new file").expect("it comes back");
+        finds(b"a new file");
+        publish(&bookmark, &revision(b"a new file"), b"a newer one").expect("it goes up");
+        finds(b"a newer one");
+    }
+
     /// The sentence of macOS can have the name of the file in it.
     #[cfg(target_os = "macos")]
     #[test]
