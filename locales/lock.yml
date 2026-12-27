@@ -104,6 +104,11 @@ lock:
   written_down:
     en: The master password can’t be reset. Check whether you wrote it down.
     de: Das Master-Passwort lässt sich nicht zurücksetzen. Sieh nach, ob du es notiert hast.
+  # Below that. A wrong key is far more common than a broken file, so the first
+  # tries do not say it.
+  maybe_damaged:
+    en: If you are sure it is right, the file may be damaged.
+    de: Stimmt es sicher, ist vielleicht die Datei beschädigt.
   touch_id:
     enable:
       en: Enable Touch ID for this vault
@@ -181,7 +186,7 @@ lock:
       de: Gib das Master-Passwort ein.
     with_key_file:
       en: The password or the key file doesn’t match. If you are sure both are right, the vault file may be damaged.
-      de: Das Passwort oder die Schlüsseldatei passt nicht. Bist du sicher, dass beides stimmt, ist vielleicht die Tresor-Datei beschädigt.
+      de: Das Passwort oder die Schlüsseldatei passt nicht. Wenn du sicher bist, dass beides stimmt, ist vielleicht die Tresor-Datei beschädigt.
     saved_password:
       en: The password saved for Touch ID no longer matches. Enter the master password.
       de: Das für Touch ID gespeicherte Passwort passt nicht mehr. Gib das Master-Passwort ein.

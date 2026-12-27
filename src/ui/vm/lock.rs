@@ -164,6 +164,9 @@ pub struct PasswordField {
     pub others_can_read: bool,
     /// Several wrong passwords in a row.
     pub written_down: bool,
+    /// The same, and the sentence about the last one does not say yet that the
+    /// file may be damaged.
+    pub maybe_damaged: bool,
     pub key_file: KeyFile,
     /// The switch that stores the password for Touch ID.
     pub offers_touch_id: bool,
@@ -296,6 +299,8 @@ impl Facts {
             (None, Some(failure)) => touch_id_sentence(failure),
             (None, None) => None,
         });
+        let several_wrong = self.wrong_passwords >= WRONG_PASSWORDS_BEFORE_HINT;
+        let password_only = Some(UnlockFailure::WrongPassword { key_file: false });
         let note = (error.is_none() && self.failure == Some(UnlockFailure::SavedMeanwhile))
             .then(|| tr!("lock.saved_meanwhile"));
         let second = match (password, way) {
@@ -311,8 +316,9 @@ impl Facts {
                 key_file_wrong: about_key_file && !answers,
                 caps_lock: self.caps_lock && self.password_focused,
                 others_can_read: self.shield_refused && self.password_focused,
-                written_down: self.wrong_passwords >= WRONG_PASSWORDS_BEFORE_HINT
+                written_down: several_wrong
                     && self.failure.is_some_and(UnlockFailure::is_wrong_password),
+                maybe_damaged: several_wrong && self.failure == password_only,
                 key_file: if self.key_file_known || self.key_file_wanted || about_key_file {
                     KeyFile::Field
                 } else if second.is_some() {
@@ -934,6 +940,26 @@ pub(crate) mod tests {
                 typed >= 3,
                 "wrong {typed} times"
             );
+            // A typing mistake does not frighten anybody, and a file that is
+            // damaged is still spoken of.
+            assert_eq!(field(&wrong).maybe_damaged, typed >= 3, "{typed}");
+            for language in i18n::Language::ALL {
+                i18n::shown_in::with(language, || {
+                    let damaged = match language {
+                        i18n::Language::English => "damaged",
+                        i18n::Language::German => "beschädigt",
+                    };
+                    assert!(!tr!("msg.wrong_master_password").contains(damaged));
+                    assert!(tr!("lock.maybe_damaged").contains(damaged));
+                });
+            }
+            // With a key file the first sentence says it.
+            let either = Facts {
+                failure: Some(UnlockFailure::WrongPassword { key_file: true }),
+                ..wrong
+            };
+            assert!(ask(&either).error.expect("a sentence").contains("damaged"));
+            assert!(!field(&either).maybe_damaged);
         }
         // The hint is about the password, not about a file that is damaged.
         let other = Facts {
@@ -942,7 +968,7 @@ pub(crate) mod tests {
             password_wanted: true,
             ..facts()
         };
-        assert!(!field(&other).written_down);
+        assert!(!field(&other).written_down && !field(&other).maybe_damaged);
         assert!(!field(&other).wrong, "nothing typed is wrong");
         assert_eq!(ask(&other).error, Some(tr!("msg.file_incomplete")));
     }

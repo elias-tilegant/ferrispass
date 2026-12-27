@@ -9,8 +9,8 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, IntoElement as _, ParentElement as _, PathPromptOptions,
-    SharedString, Styled as _, Window, div,
+    AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, PathPromptOptions, SharedString, Styled as _, Window, div,
 };
 use gpui_component::input::{InputContentType, InputState};
 use zeroize::Zeroizing;
@@ -423,8 +423,10 @@ impl StartView {
             .and_then(|prompt| vm::may_be_a_yubikey(prompt.error.as_ref()?));
         let key_file = self.key_file(cx);
         let mut notes: Vec<AnyElement> = Vec::new();
-        let mut say = |id, tone, text: SharedString| {
-            notes.push(field_note(id, tone, text, cx).into_any_element());
+        let mut say = |id: &'static str, tone, text: SharedString| {
+            let note = field_note(id, tone, text, cx);
+            let note = div().debug_selector(move || id.into()).child(note);
+            notes.push(note.into_any_element());
         };
         if field.is_some_and(|field| field.caps_lock) {
             say("start-caps", NoteTone::Attention, tr!("lock.caps_lock"));
@@ -438,6 +440,9 @@ impl StartView {
         }
         if let Some(error) = ask.error.clone() {
             say("start-error", NoteTone::Error, error);
+        }
+        if field.is_some_and(|field| field.maybe_damaged) {
+            say("start-damaged", NoteTone::Hint, tr!("lock.maybe_damaged"));
         }
         let pasted = SecretInput::turned_away(&self.lock.password, Secret::Password, cx);
         if let Some(pasted) = pasted.clone() {
