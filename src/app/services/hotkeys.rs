@@ -13,10 +13,11 @@
 //!   Releases and ids that are not ours are dropped. A pass hands on
 //!   everything it took, so one shortcut pressed often cannot hold back
 //!   the other.
-//! - A press of the quick access shortcut counts as activity
+//! - A press of either shortcut counts as activity
 //!   (`activity::touch(Hotkey)`) when it is handed on. Being registered
 //!   does not count, and nothing else that happens in another app reaches
-//!   the idle clock from here.
+//!   the idle clock from here. A lock that is overdue by then comes first,
+//!   so no press can take it back.
 //! - While the quick access panel is open, a press of the Auto-Type
 //!   shortcut runs nothing. The panel has the keyboard while the app behind
 //!   it stays in front, so Auto-Type would find that app's entry and type
@@ -40,11 +41,13 @@ use gpui::{App, Global, Task};
 
 use crate::app::AppSettings;
 use crate::app::services::activity::{self, ActivitySource};
+use crate::app::services::lock;
 use crate::app::services::settings::SettingsStore;
 use crate::app::services::shortcuts;
 use crate::app::shortcuts::Combo;
 use crate::autotype::hotkey::{self, HotkeyError, HotkeyRegistry};
 use crate::ui::AppShell;
+use crate::ui::windows::panel;
 
 /// How often the loop drains the channel. ~30 Hz: fast enough that nobody
 /// notices a delay between the press and what it opens, slow enough that
@@ -344,10 +347,10 @@ pub fn quick_access(cx: &mut App) -> Option<Combo> {
     Combo::from_setting(&settings.quick_access_hotkey).filter(|combo| combo.id() == id)
 }
 
-/// Hands each press in `events` on: the quick access shortcut opens or
-/// closes the panel and counts as activity, the Auto-Type shortcut goes to
-/// the main window, the way it did when the loop ran on the window, unless
-/// the panel is open.
+/// Hands each press in `events` on and counts it as activity: the quick access
+/// shortcut opens or closes the panel, the Auto-Type shortcut goes to the main
+/// window, the way it did when the loop ran on the window, unless the panel is
+/// open.
 ///
 /// If one of the presses ends the recording of a shortcut in the settings, the
 /// ones after it are dropped. They were pressed before anybody could see that.
@@ -355,16 +358,22 @@ fn handle(events: Vec<GlobalHotKeyEvent>, cx: &mut App) {
     let ids = registered(cx);
     let recording = shortcuts::is_listening(cx);
     for shortcut in drain_pressed(events.into_iter(), &ids) {
+        // The idle check comes every few seconds only, and later still when a
+        // menu is open. Auto-Type would type a password in between.
+        let was_open = panel::is_open(cx);
+        let just_locked = lock::lock_if_overdue(cx);
+        // The lock ends a recording as well.
         if recording && !shortcuts::is_listening(cx) {
             return;
         }
+        activity::touch(ActivitySource::Hotkey);
         if shortcuts::arrived(shortcut, cx) {
             continue;
         }
         match shortcut {
+            // The lock has closed the panel, which is what the press was for.
+            Shortcut::QuickAccess if just_locked && was_open => {}
             Shortcut::QuickAccess => {
-                activity::touch(ActivitySource::Hotkey);
-                use crate::ui::windows::panel;
                 if panel::is_open(cx) {
                     panel::close(cx);
                 } else {
@@ -377,7 +386,7 @@ fn handle(events: Vec<GlobalHotKeyEvent>, cx: &mut App) {
             }
             Shortcut::AutoType => {
                 use crate::ui::vm::hud::{Said, Why};
-                use crate::ui::windows::{hud, panel};
+                use crate::ui::windows::hud;
                 // The typing would go to the panel, which has the keyboard.
                 let why = if panel::is_open(cx) {
                     Why::QuickAccessIsOpen
@@ -638,8 +647,6 @@ mod tests {
     /// nothing.
     #[gpui::test]
     fn the_quick_access_hotkey_counts_as_activity(cx: &mut TestAppContext) {
-        use crate::ui::windows::panel;
-
         let _app = panel::tests::open_app(cx, &[panel::tests::entry("Salesforce")]);
         cx.update(|cx| reconcile(&settings(true, true), cx));
         let quick = id_of(QUICK_ACCESS_DEFAULT);
@@ -671,5 +678,73 @@ mod tests {
             !cx.update(|cx| panel::is_open(cx)),
             "the next press closed it"
         );
+    }
+
+    /// Whoever only ever fills in passwords with ⌃⌥⌘V uses FerrisPass too, and
+    /// is not locked out of it after four minutes.
+    #[gpui::test]
+    fn the_auto_type_hotkey_counts_as_activity(cx: &mut TestAppContext) {
+        let _app = panel::tests::open_app(cx, &[panel::tests::entry("Salesforce")]);
+        cx.update(|cx| reconcile(&settings(true, true), cx));
+        let auto = id_of(DEFAULT_HOTKEY);
+        let three_minutes = Duration::from_secs(180);
+
+        for panel_is_open in [false, true] {
+            if panel_is_open {
+                cx.update(panel::toggle);
+                cx.run_until_parked();
+            }
+            assert_eq!(cx.update(|cx| panel::is_open(cx)), panel_is_open);
+            activity::reset(SystemTime::now() - three_minutes);
+            fake::send(released(auto));
+            poll(cx);
+            assert!(activity::idle_for(SystemTime::now()) >= three_minutes);
+
+            fake::send(pressed(auto));
+            poll(cx);
+            let idle = activity::idle_for(SystemTime::now());
+            assert!(
+                idle < Duration::from_secs(1),
+                "the Auto-Type shortcut left the clock idle for {idle:?}"
+            );
+        }
+    }
+
+    /// A press that comes before the idle check does not take back a lock that is
+    /// overdue. Auto-Type types nothing then, and quick access asks for the
+    /// password, or is closed if it was open.
+    #[gpui::test]
+    fn an_overdue_lock_comes_before_a_press(cx: &mut TestAppContext) {
+        use crate::ui::vm::hud::{Said, Why};
+        use crate::ui::windows::hud;
+
+        let presses = [
+            (DEFAULT_HOTKEY, false),
+            (QUICK_ACCESS_DEFAULT, false),
+            (QUICK_ACCESS_DEFAULT, true),
+        ];
+        for (number, (combo, panel_was_open)) in presses.into_iter().enumerate() {
+            let cx = &mut cx.new_app();
+            let app = panel::tests::open_app(cx, &[panel::tests::entry("Salesforce")]);
+            cx.update(|cx| reconcile(&settings(true, true), cx));
+            if panel_was_open {
+                cx.update(panel::toggle);
+                cx.run_until_parked();
+            }
+            let locks = cx.update(|cx| lock::locks(cx));
+            activity::reset(SystemTime::now() - Duration::from_secs(241));
+            fake::send(pressed(id_of(combo)));
+            poll(cx);
+
+            let state = &app.state;
+            let is_unlocked = state.read_with(cx, |state, _| state.has_any_unlocked());
+            assert!(!is_unlocked, "press {number}");
+            assert_eq!(cx.update(|cx| lock::locks(cx)), locks + 1);
+            let said = cx.update(|cx| hud::said_for_test(cx));
+            let auto_type = combo == DEFAULT_HOTKEY;
+            assert_eq!(said == Some(Said::Not(Why::Locked)), auto_type);
+            let shows = combo == QUICK_ACCESS_DEFAULT && !panel_was_open;
+            assert_eq!(cx.update(|cx| panel::is_open(cx)), shows, "press {number}");
+        }
     }
 }
