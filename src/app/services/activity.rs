@@ -355,7 +355,10 @@ mod tests {
 
     #[test]
     fn a_clock_never_set_reads_as_idle() {
-        assert!(lock_is_due(idle_for(SystemTime::now()), Some(FOUR_MINUTES)));
+        // On a thread of its own: this one may have run other tests before.
+        let idle = std::thread::spawn(|| idle_for(SystemTime::now()));
+        let idle = idle.join().expect("it only reads the clock");
+        assert!(lock_is_due(idle, Some(FOUR_MINUTES)));
     }
 
     const FIFTEEN_MINUTES: Duration = Duration::from_secs(15 * 60);

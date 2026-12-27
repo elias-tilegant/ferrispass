@@ -96,19 +96,15 @@ fn system(#[cfg_attr(not(test), allow(unused_variables))] cx: &App) -> &dyn Syst
 }
 
 /// The real call through the library as the app builds it, outside the test
-/// build, so `idle_for` reads CoreGraphics and not the no-op. Whoever runs the
-/// tests has used the Mac within the last day.
+/// build, so `idle_for` reads CoreGraphics and not the no-op. How long it says
+/// is up to the Mac: nobody may have touched it for weeks.
 ///
 /// ```
 /// # #[cfg(target_os = "macos")]
 /// # {
-/// use std::time::Duration;
-///
 /// let cx = gpui::TestAppContext::single();
-/// let idle = cx
-///     .update(|cx| ferrispass::platform::system_idle::idle_for(cx))
+/// cx.update(|cx| ferrispass::platform::system_idle::idle_for(cx))
 ///     .expect("CoreGraphics reports an idle time");
-/// assert!(idle < Duration::from_secs(24 * 60 * 60), "idle for {idle:?}");
 /// # }
 /// ```
 #[cfg(doctest)]
@@ -241,18 +237,15 @@ mod tests {
         assert_eq!(cx.update(|cx| idle_for(cx)), Err(IdleError::Unsupported));
     }
 
-    /// CoreGraphics itself, on a libtest worker thread. Whoever runs the
-    /// tests has used the Mac within the last day.
+    /// CoreGraphics itself, on a libtest worker thread. How long it says is up
+    /// to the Mac: nobody may have touched it for weeks.
     #[cfg(target_os = "macos")]
     #[test]
     fn the_real_call_answers_on_macos() {
         let seconds =
             core_graphics::seconds_since_last_input().expect("CoreGraphics reports an idle time");
-        let idle = checked(seconds).unwrap_or_else(|error| panic!("{seconds}: {error}"));
-        assert!(
-            idle < Duration::from_secs(24 * 60 * 60),
-            "idle for {idle:?}"
-        );
+        checked(seconds).unwrap_or_else(|error| panic!("{seconds}: {error}"));
+        checked(7.0 * 24.0 * 60.0 * 60.0).expect("a week is an idle time as well");
     }
 
     #[gpui::test]
