@@ -9,8 +9,8 @@
 //! app's state, windows and services: its own code reads no settings, no
 //! vault and no clipboard. The text fields on its pages are the Kit's
 //! inputs and keep the Kit's copy, cut and paste.
-//! `docs/redesign/p1a-30-design-gallery.md` says what each page shows and
-//! how to switch the mode, the text size and the language.
+//! `docs/how-it-works/interface.md` says how to switch the mode, the text size
+//! and the language.
 
 mod about;
 mod gallery;

@@ -1,128 +1,103 @@
-# Release Process
+# Release process
 
-End-to-end checklist for cutting a `v0.x.y` release. Read once before your first release; use as a runbook for subsequent ones.
+This page covers everything between a finished change and a version that installed apps offer as an update. For a release, go through it from top to bottom. The last sections are for building on your own Mac, for the secrets on GitHub and for forks. `X.Y.Z` stands for the version you are making.
 
-## Pre-release checklist
+The commands are for zsh on a Mac that can [build FerrisPass](../CONTRIBUTING.md#setting-up). You also need these tools, once:
 
-Run before bumping the version:
+```sh
+brew install gh git-cliff
+gh auth login
+cargo install cargo-audit
+```
+
+## Before you raise the version
+
+Get in sync with GitHub. `git status` must show a clean working tree:
+
+```sh
+git switch master
+git pull --rebase origin master
+git status
+```
+
+These checks must all pass:
 
 ```sh
 cargo fmt --all --check
 cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo test --locked                              # every test green
+cargo test --locked
 cargo audit
-# House style: plain hyphens, no em or en dashes. Both scans must be empty.
-git ls-files -z | xargs -0 grep -nIE $'\u2014|\u2013'
-git log --format='%B' origin/master..HEAD | grep -En $'\u2014|\u2013'
-git status                                       # working tree clean
-git pull --rebase origin master                  # in sync with remote
 ```
 
-The format, clippy, test, audit and dash checks are CI gates too, so a failure
-in any of them here is a failure there. The last two lines are not: nothing in
-CI can tell you your working tree is dirty or your branch is behind.
+These two look for em and en dashes in files and commit messages, and must print nothing:
 
-The dash rule covers commit messages as well as files, so it takes two scans:
-the first reads the working tree, the second reads the messages of the commits
-this release adds. The first scan asks git for the file list rather than
-naming directories: the list it used to carry left out `scripts/`, and two
-build scripts kept their dashes through a whole release cycle because of it.
-macOS ships BSD grep, which has no `-P`, hence the `$'...'` escapes rather
-than a Perl pattern, and `-E`, because `\|` is a literal in a basic regular
-expression there: written as `$'\u2014\|\u2013'` the scan matched nothing at
-all and passed on files that were full of dashes. The test count is deliberately not written
-down here: a number in a checklist is wrong by the next commit, and a stale
-one teaches the reader to ignore the line.
+```sh
+git ls-files -z | xargs -0 grep -nIE $'\u2014|\u2013'
+git log --format='%B' origin/master..HEAD | grep -En $'\u2014|\u2013'
+```
 
-`cargo test` already runs the CLI binary as a process over a vault written to
-disk (`tests/vault_round_trip.rs`), because a green unit suite has never
-caught a broken parse path: the units hand each other in-memory databases and
-never serialise. It is the test-profile binary, not the signed one in the app
-bundle, and both halves use the same pinned keepass library, so it proves the
-parse path and not the format. The two things it cannot do are below: run the
-binary you are about to ship, and read the file with a second implementation.
+CI runs the checks and the search for dashes too. The two commands use `-E` and `$'...'` because the `grep` in macOS supports neither `-P` nor `\|`.
+
+`cargo test` runs a debug build of the command line tool on a vault (`tests/vault_round_trip.rs`), and the same KeePass library writes and reads the file. So try the release build as well:
 
 ```sh
 cargo build --release --locked
 work=$(mktemp -d) && trap 'rm -rf "$work"' EXIT INT TERM
-cargo run --release --example make_test_vault -- "$work/test.kdbx"   # prompts
+cargo run --release --example make_test_vault -- "$work/test.kdbx"
 ./target/release/ferrispass-cli --vault "$work/test.kdbx" \
-    --format json entry list                                          # prompts
+    --format json entry list
+echo "$work"
 ```
 
-Both commands prompt without echo, so the password is never in an argument,
-never in the shell history and never in a file. The scratch directory is
-private to the user and removed when the shell leaves this block, including
-on failure and on Ctrl+C.
+`make_test_vault` and `ferrispass-cli` ask for the password without showing it, so it is in no argument, no file and no shell history. Only your account can open the folder, and it is deleted when the shell ends, even after Ctrl+C.
 
-Open the same file in KeePassXC afterwards and check the entries, the group
-tree and any custom icons survived. Copy it out of `$work` first, or run the
-KeePassXC step before leaving the shell. The KDBX write path is a pinned fork,
-and reading it with a second implementation is the only thing that proves it.
+Before you close the shell, open the same file in KeePassXC and check that the entries, the groups and any custom icons are there. FerrisPass writes KDBX with its own fork of a library, and only a second program can show that others can read the result.
 
-## GPUI supply chain (on every GPUI bump)
+## GPUI supply chain
 
-GPUI and GPUI Kit come from crates.io: `gpui`, `gpui_platform` and their parts are the official crates of Zed, and
-`gpui-component`, `gpui-base`, `gpui-component-macros` and `gpui-kit-assets` are published by Longbridge. One crate of the Kit,
-`gpui-pre-macros`, still comes from the time before the official crates. Every change of these pins in `Cargo.toml` is checked
-before the lock change is committed:
+You can skip this section unless the versions of GPUI or GPUI Kit have changed since the last release.
+
+GPUI and GPUI Kit come from crates.io. `gpui`, `gpui_platform` and their parts are the official crates of Zed. `gpui-component`, `gpui-base`, `gpui-component-macros` and `gpui-kit-assets` are published by Longbridge, and so is `gpui-pre-macros`, an older crate that the Kit still uses. Check every change of these versions in `Cargo.toml` before you commit the new `Cargo.lock`. `verify-gpui.py` needs Python 3.11 or later, and the `python3` of Xcode is 3.9, so install a newer one first with `brew install python`.
 
 ```sh
-scripts/fetch-crates.sh      # the archives, and what one build script asks for
-scripts/verify-gpui.py       # "all of it holds", exit 0
+scripts/fetch-crates.sh
+scripts/verify-gpui.py
 cargo audit
 ```
 
-`verify-gpui.py` needs Python 3.11, and the `python3` of Xcode is 3.9. It reads the archives as they are, and builds and runs
-nothing out of them; only the `cargo tree` it asks at the end may unpack one, into cargo's own folder. It holds each crate against
-the commit of its release:
+`verify-gpui.py` must end with "all of it holds". It reads the archives and neither builds nor runs anything from them. Only the `cargo tree` it calls at the end may unpack one, into cargo's own folder. It compares each crate with the commit of its release:
 
-- the archive is the one `Cargo.lock` names, by its checksum, and comes from crates.io;
-- it names the commit of the release (`.cargo_vcs_info.json`), was not published with changes nobody committed, and the tag on
-  GitHub is still that commit;
-- every file in it is the file of that commit and is there once. git's own ids are compared, so only a few files are fetched;
-- it is built with what the manifest in the commit says, under the name and version of the lock. cargo writes a manifest of its own
-  into each archive, so that one is compared on its own, key by key: `COMPARED` has those that decide what is built or that the
-  code can read, and `DECIDES_NOTHING` the rest. A key in neither list fails the run until somebody has looked up what it does;
-- nothing is built that nobody turned on: `inspector`, `hot-reload`, speech, the web view and the other crates in
-  `NEVER_BUILT` and `FEATURES_OFF`, and our manifest does not name `gpui-kit`;
-- the lock that `gpui_platform_apple` ships has a checksum for each crate, see below. It is the one of our lock where both name
-  the same version, and its `gpui` is ours.
+- The archive is the one `Cargo.lock` names, by its checksum, and comes from crates.io.
+- It names the commit of the release (`.cargo_vcs_info.json`) and was not published with uncommitted changes. The tag on GitHub still points to that commit.
+- Every file in it is the file of that commit and is there once.
+- It is built with what the manifest in the commit says, under the name and version in the lock. cargo writes its own manifest into each archive, so the script compares the two key by key. `COMPARED` has the keys that decide what is built or that the code can read, `DECIDES_NOTHING` the rest. A key in neither list fails the run until somebody has looked up what it does.
+- None of the optional parts we leave out is built: `inspector`, `hot-reload`, speech, the web view and the other crates in `NEVER_BUILT` and `FEATURES_OFF`. Our manifest does not name `gpui-kit`.
+- The lock that `gpui_platform_apple` ships has a checksum for each crate. Where both locks name the same version, the checksum is the one in our lock, and its `gpui` is ours.
 
-A new crate whose name begins with `gpui`, `zed-` or `zed_` fails the run until somebody says where it comes from.
+A new crate whose name begins with `gpui`, `zed-` or `zed_` fails the run until somebody adds where it comes from.
 
-On a bump:
+To move to a new version:
 
-1. Change the pins, and let cargo change no more than it has to: `cargo update -p gpui --precise <version>` and the same for the
-   others. No blanket `cargo update`.
-2. Look up the commit of each release tag and write tag and commit into `RELEASES` at the top of the script. Run it.
-3. Read what changed between the two tags where it reaches out: build scripts, macros, network, processes, files, `unsafe`,
-   the pasteboard, the keyboard.
-4. A crate that names no commit goes into `READ_BY_HAND`, with the checksum of the archive somebody has read, the commit it was
-   taken from and the files that differ there. Read those files.
-5. Recheck [the capability matrix](gpui-matrix.md): the line numbers move, and sometimes what they say.
+1. Change the versions in `Cargo.toml`, and let cargo change no more than it has to: `cargo update -p gpui --precise <version>` and the same for the others. Do not run `cargo update` without `-p`.
+2. Look up the commit of each release tag and write tag and commit into `RELEASES` at the top of the script. Then run it.
+3. Read what changed between the two tags in the parts that reach outside: build scripts, macros, network, processes, files, `unsafe`, the pasteboard, the keyboard.
+4. A crate that names no commit goes into `READ_BY_HAND`, with the checksum of the archive somebody has read, the commit it was made from and the files that differ from it. Read those files.
+5. Go through [what no compiler error tells you](how-it-works/gpui-on-macos.md#after-an-update-of-gpui).
 
-Result for GPUI 0.3.0 and GPUI Kit 1.1.0, checked on 26 December 2026: 2,854 files are those of their commits, and every crate is
-built with the manifest of its commit. `gpui-pre-macros` 0.3.16 names no commit. It is the macro crate of zed@344bcda with one
-addition: it can rewrite paths to the `gpui-kit` facade. That does nothing unless the crate being compiled names
-`gpui-kit` in its manifest, which is why FerrisPass cannot list `gpui-kit` even as a dev-dependency. No crate opens a
-connection while the app runs, only `hot-reload` would, and that is off.
+`gpui-pre-macros` is such a crate without a commit. It is Zed's macro crate with one addition: it can rewrite paths to `gpui-kit`, and does so as soon as the crate being compiled names `gpui-kit` in its manifest. That is why FerrisPass cannot list `gpui-kit`, not even as a dev-dependency. None of the GPUI crates opens a network connection while the app runs. Only `hot-reload` would, and that is off.
 
-One build script calls cargo, and cargo may fetch crates for the answer. [Building without a
-network](gpui-matrix.md#building-without-a-network) says which and what holds them. Therefore `scripts/build-mac.sh` and CI fetch first
-and then build with the network off, in CI the tests as well. Only running them has it, because some talk to this Mac:
+One build script calls cargo, which may then download crates. [Building without a network](how-it-works/gpui-on-macos.md#building-without-a-network) says which one. So `scripts/build-mac.sh` and CI fetch the crates first and then build with the network off. CI builds the tests that way too and turns the network on only to run them, because some talk to the Mac they run on.
 
 ```sh
 scripts/fetch-crates.sh
 scripts/without-network.sh cargo build --locked --release
 ```
 
-If that build fails with "Operation not permitted" or "--offline was specified", a build script wanted something from elsewhere.
-Find out which and what before anything else.
+If that build fails with "Operation not permitted" or "--offline was specified", a build script wanted something from the network. Find out which one and what it wanted before you do anything else.
 
-## Commit message conventions
+## Commit messages
 
-The Release-page body is auto-generated from commit messages by [git-cliff](https://git-cliff.org), driven by `cliff.toml` at the repo root. Prefix each commit with a Conventional-Commits-style tag so it lands in the right section. A hand-written note for the tag, `docs/release-notes/<tag>.md`, goes above the generated list; [`docs/release-notes/README.md`](./release-notes/README.md) says what belongs in it.
+[git-cliff](https://git-cliff.org) makes the list on the release page out of the commit messages, following `cliff.toml`. The prefix of a commit decides the section:
 
 | Prefix | Section | Example |
 |---|---|---|
@@ -132,137 +107,118 @@ The Release-page body is auto-generated from commit messages by [git-cliff](http
 | `docs:` | Documentation | `docs: add architecture diagram` |
 | `refactor:` | Refactoring | `refactor: extract sync helper` |
 | `build:` | Build & Tooling | `build: bump cargo-packager-updater to 0.3` |
-| (no prefix or unknown) | Other Changes | `add Author section to README` |
-| `chore:` / `ci:` / `test:` / `style:` / `release:` | **skipped** | not surfaced in release notes |
+| `deps:` | Dependencies | `deps: update chrono` |
+| none, or another one | Other Changes | `add Author section to README` |
+| `chore:`, `ci:`, `test:`, `style:`, `release:` | left out | |
 
-Optional scope in parentheses (`fix(merge):`, `feat(ui):`) - purely documentary; doesn't affect rendering, but useful for `git log --grep`.
+Merge commits are left out as well. A scope in parentheses, as in `fix(merge):`, changes nothing in the list and helps with `git log --grep`.
 
-**Preview before tagging:**
+Look at the list before you tag:
+
 ```sh
-brew install git-cliff      # one-time
 git-cliff --unreleased --tag vX.Y.Z
 ```
-Prints the exact markdown that will appear on the Release page. If the output looks empty or stuffs everything into "Other Changes", check that recent commits use the prefixes above.
 
-## Bumping the version
+If it is empty or has everything under "Other Changes", check the prefixes of the latest commits.
 
-Single source of truth is `Cargo.toml`'s `[package].version`. Everything else (Welcome footer, About box, .app Info.plist, update manifest) reads it via `env!("CARGO_PKG_VERSION")` or `sed`-substitution at build time.
+A note written by hand, `docs/release-notes/<tag>.md`, goes above the list. [Its README](release-notes/README.md) says what belongs in it.
 
-`Info.plist` gets the numeric part only, because Apple allows nothing but
-numbers and periods in its two version keys: for `0.10.0-pre.3` both
-`CFBundleShortVersionString` and `CFBundleVersion` read `0.10.0`, so Finder
-shows a test build as 0.10.0. The About box, the Welcome footer, the file
-names, `update.json` and the download URL keep the full version, and the
-updater compares the version compiled into the binary, not the bundle's.
-Without a suffix, as for every 0.9.x, both keys carry the version unchanged.
+## Raising the version
 
-A release needs its words first: `news/X.Y.Z.json`, in English and German, is
-what the app says about the version, and `news/README.md` says how to write
-it. They are inside the app and in the signed `update.json`, so they cannot be
-added after the tag. Without them the test `a_release_has_its_words` fails and
-`scripts/build-mac.sh` stops. A test build, a version with a hyphen, may be
-without.
+The version is set in one place, `[package].version` in `Cargo.toml`. The About window, `Info.plist`, the file names and the update manifest take it from there.
 
-```sh
-# Patch (bug fixes only):     0.2.0 → 0.2.1
-# Minor (new features):       0.2.x → 0.3.0
-# Major (API breaks):         0.x.y → 1.0.0     (don't until you mean it)
+| Kind | When | Example |
+|---|---|---|
+| Patch | only bug fixes | 1.0.0 → 1.0.1 |
+| Minor | new features | 1.0.1 → 1.1.0 |
+| Major | breaks what people rely on | 1.1.0 → 2.0.0 |
 
-# Edit Cargo.toml manually, then:
-cargo check                                      # regenerate Cargo.lock with new version
-git add Cargo.toml Cargo.lock
-git commit -m "release: v0.x.y"
-```
+1. Write `news/X.Y.Z.json`, in English and German, and add it to `INSIDE` in `src/news/words.rs`. It is what the app itself says about the version, and [`news/README.md`](../news/README.md) says how to write it. It is built into the app and into the signed `update.json`, so you cannot add it after the tag. Without it the test `a_release_has_its_words` fails and `scripts/build-mac.sh` stops.
+2. If the version needs a note, write `docs/release-notes/vX.Y.Z.md`.
+3. Set the version in `Cargo.toml`.
+4. Update the lock, test and commit. `cargo check` writes the new version into `Cargo.lock`:
 
-## Tagging + pushing
+   ```sh
+   cargo check
+   cargo test --locked
+   git add Cargo.toml Cargo.lock news src/news/words.rs docs/release-notes
+   git commit -m "release: vX.Y.Z"
+   ```
+
+Apple allows only numbers and periods in the two version keys of `Info.plist`. For `1.1.0-pre.3` both `CFBundleShortVersionString` and `CFBundleVersion` are `1.1.0`, and the Finder shows the test build as 1.1.0. The About window, the file names, `update.json` and the download URL keep the full version, and the updater compares the version compiled into the binary.
+
+## Tagging
 
 ```sh
-git tag -a v0.x.y -m "FerrisPass 0.x.y"
+git tag -a vX.Y.Z -m "FerrisPass X.Y.Z"
 git push origin master
-git push origin v0.x.y
+git push origin vX.Y.Z
 ```
 
-The `v` prefix matters - `release.yml` matches `tags: ['v*']`. Tagging without push to master means CI runs against a commit nobody else can see; not catastrophic but messy.
+The `v` matters: `release.yml` starts for `tags: ['v*']`. Push the branch as well, or the release is built from a commit that is on no branch on GitHub.
 
-A test build is tagged on `rebuild` instead, so the branch push is `git push origin rebuild`. Either way the tag only publishes a pre-release; going live is the next section.
+The tag starts the workflow, which publishes a pre-release. It usually takes 8 to 12 minutes, and `gh run watch` follows it.
 
-## Pre-releases, test builds and going live
+## Going live
 
-Every tag on a tree that carries this release workflow is published as a
-GitHub pre-release. The in-app updater asks `releases/latest` for its
-manifest, and GitHub resolves "latest" to the newest release *without* the
-pre-release flag, so such a tag reaches nobody's installed app on its own.
-Shipping a version to everyone is a separate step, taken by hand once the
-release page is right:
+A tag alone never reaches installed apps. The workflow publishes every version as a GitHub pre-release. The updater in the app asks `releases/latest` for its manifest, and there GitHub gives out the newest release without the pre-release flag.
+
+After the run, check the release page:
+
+- The release is marked Pre-release. It has the disk image, the archive of the app, the archive of the command line tool and `update.json`, a `.minisig` file for each of these four, and `SHA256SUMS`.
+- The note written by hand, if there is one, is above the generated list.
+- The release `pre-release-channel` is still a pre-release and has `update.json` and `update.json.minisig` of the highest version released so far. That is this one, unless a higher one is already out, which the run reports in a notice.
+
+Then download the disk image, open the app from it and try it. When all is well, ship the version to everyone:
 
 ```sh
 gh release edit vX.Y.Z --prerelease=false --latest
 ```
 
-**Never do this for a tag with a hyphen** (`v0.10.0-pre.3`). Those are test
-builds, and they stay pre-releases. The version order is the second guard:
-`0.9.x < 0.10.0-pre.N < 0.10.0`, so a tester on a test build is never offered
-a 0.9.x as an update, and is offered the release once it is live.
+**Never do this for a tag with a hyphen** (`v1.1.0-pre.3`). Those are test builds, and they stay pre-releases. The order of versions is a second safeguard: `1.0.x < 1.1.0-pre.N < 1.1.0`. Somebody with a test build is never offered a 1.0.x as an update, and is offered the release once it is live.
 
-**Older trees still publish as latest.** GitHub runs `release.yml` from the
-tagged commit, not from `master`. A tag on a tree without this workflow, such
-as `rebuild` before `master` was merged into it, runs the old workflow,
-which publishes a full release and makes it latest straight away. For a
-test build that means every 0.9.x install is offered it. So check the tree
-before tagging it (step 3 below for test builds). A manual run picks its
-workflow the same way, from the ref it is started on: start it from
-`master`, as `gh workflow run release.yml -f tag=vX.Y.Z` does, never with an
-old tag as `--ref`.
+A release candidate has its final version number, without a suffix, and stays a pre-release while the test group uses it. It goes live with the same `gh release edit` on the same release. Nothing is built again.
 
-After the run, before going live, check the release page:
+### Test builds
 
-- the release is marked Pre-release and carries the disk image, both
-  archives, `update.json`, a `.minisig` file for each of these four, and
-  `SHA256SUMS`;
-- the hand-written note, if there is one, sits above the generated list;
-- the `pre-release-channel` release is still a pre-release and carries
-  `update.json` and `update.json.minisig` of the highest version released
-  so far: this tag's, unless a higher one is already out, which the run
-  reports in a notice.
+Test builds are made on the branch `rebuild`, and nothing else is tagged there.
 
-**0.9.x fixes** come from `master` and take exactly this path: tag, check,
-then mark the release latest.
+1. Set the version in `Cargo.toml` to `X.Y.Z-pre.N` and run `cargo check`, which updates `Cargo.lock`.
+2. Write a short note, `docs/release-notes/vX.Y.Z-pre.N.md`. [The README there](release-notes/README.md#a-test-build) says what goes into it. A test build needs no file in `news/`.
+3. Commit all three:
 
-**Test builds** come from `rebuild`, and `rebuild` is tagged for nothing else:
+   ```sh
+   git add Cargo.toml Cargo.lock docs/release-notes
+   git commit -m "release: vX.Y.Z-pre.N"
+   ```
 
-1. Set the version in `Cargo.toml` to `0.10.0-pre.N` and commit it as
-   `release: v0.10.0-pre.N`.
-2. Add a short build note, `docs/release-notes/v0.10.0-pre.N.md` (what goes
-   into it is in [`docs/release-notes/README.md`](./release-notes/README.md)),
-   in that commit or before it.
-3. Check that the commit you are about to tag has this workflow; nothing
-   printed means stop and merge `master` into `rebuild` first:
+4. Check that this commit has the current workflow. If this prints nothing, stop and merge `master` into `rebuild` first:
 
    ```sh
    git show HEAD:.github/workflows/release.yml | grep -q 'prerelease: true' && echo ok
    ```
 
-4. Tag and push as above, with `rebuild` in place of `master`.
+5. Tag and push:
 
-Testers install them from the release page; they are never marked latest.
+   ```sh
+   git tag -a vX.Y.Z-pre.N -m "FerrisPass X.Y.Z-pre.N"
+   git push origin rebuild
+   git push origin vX.Y.Z-pre.N
+   ```
 
-**A release candidate** carries its real version number, without a suffix,
-and stays a pre-release while the test group uses it. Going live is the same
-`gh release edit` on that same release; nothing is rebuilt.
+Testers install them from the release page. They are never marked latest.
 
-**The pre-release channel.** After publishing, a job of its own runs
-`scripts/update-channel.sh`. It finds the highest version among the
-published `v*` releases that carry `update.json` and `update.json.minisig`,
-and makes a permanent release named `pre-release-channel` hold exactly that
-pair. The channel only moves forward: a 0.9.x fix tagged after a test build
-leaves the test build's manifest in place, and the run says so in a notice.
-Versions are compared by SemVer precedence (`scripts/semver-compare.py`),
-which ranks `0.10.0-pre.3` below `0.10.0`; `sort -V` gets that wrong. The
-release's tag has no `v`, so it never starts the workflow. The app does not
-read this release yet; test builds will, to find the next test build, while
-builds without a suffix keep reading only `releases/latest`. The release has
-to exist, as a pre-release, before the first tag that runs this workflow;
-create it once:
+### Tags on older commits
+
+GitHub runs `release.yml` from the tagged commit, not from `master`. A commit from before the pre-release step has a workflow that publishes a full release and makes it latest at once, and a test build tagged there would be offered to every installed app. So check the commit before you tag it, as in step 4 above. A manual run takes its workflow from the ref it is started on. Start it from `master`, as `gh workflow run release.yml -f tag=vX.Y.Z` does, never with an old tag as `--ref`.
+
+### The pre-release channel
+
+`pre-release-channel` is a permanent release that holds `update.json` and `update.json.minisig` of the highest version, test builds included. No version of the app reads it yet: every build asks `releases/latest`. It is there so that a later test build can find the next one automatically.
+
+After publishing, a separate job runs `scripts/update-channel.sh`. It looks at all published `v*` releases that have both files, finds the highest version and copies its two files into the channel. The channel only moves forward: a 1.0.x tagged after a test build of 1.1.0 leaves the test build's manifest in place, and the run says so in a notice. `scripts/semver-compare.py` compares the versions, because `sort -V` would put `1.1.0-pre.3` above `1.1.0`. The tag of the channel has no `v`, so it never starts the workflow.
+
+The release has to exist, as a pre-release, before the first tag that runs this workflow. In a new repository, create it once:
 
 ```sh
 gh release create pre-release-channel --prerelease \
@@ -270,40 +226,25 @@ gh release create pre-release-channel --prerelease \
     --notes "Holds the update manifest of the highest version released so far. Do not delete."
 ```
 
-It must stay a pre-release: as a full release it could become latest and
-hand test builds to every installed app, so the channel job fails if it is
-not one. Files that have not finished uploading count as missing, in the
-channel and in the releases, and a `v*` release whose tag is not a version
-is skipped with a warning. The job fails, and leaves the channel alone,
-when `pre-release-channel` is missing, is not a pre-release, holds any
-file but those two, or holds a lone manifest above every release, and when
-a manifest or a version cannot be read or a release's manifest names
-another version than its tag. If `pre-release-channel` was missing, create
-it and re-run the failed channel job; the release itself is already up as a
-pre-release and is not touched again.
+It must stay a pre-release. As a full release it could become latest and offer test builds to every installed app.
 
-Because every run looks at all releases, not only the one it published, a
-later run puts right whatever an earlier one left behind. A channel job may
-have been cancelled while it waited: only one runs at a time, and a newer
-one replaces one that is still waiting. A release may have been re-run and
-signed again. Or an upload may have broken off: `gh release upload
---clobber` deletes the old files before it uploads the new ones, so that
-leaves the channel empty or holding one of the two files. A lone manifest
-still says its version, and the channel moves on from there as from a pair.
-A lone signature says nothing, but every pair in the channel came from a
-release, so the highest release is not lower, and its pair goes in. The
-same script runs by hand with `gh` logged in to an account that may edit
-releases:
+The job fails, and leaves the channel alone, when
+
+- `pre-release-channel` is missing or is not a pre-release,
+- it holds any file but those two, or a manifest without its signature that is above every release,
+- a manifest or a version cannot be read, or the manifest of a release names another version than its tag.
+
+A file that has not finished uploading counts as missing, in the channel and in the releases. A `v*` release whose tag is not a version is skipped with a warning. If `pre-release-channel` was missing, create it and run the failed channel job again. The release itself is already published as a pre-release and is not touched again.
+
+Every run looks at all releases, so a later run repairs what an earlier one left behind: a waiting job that a newer run canceled, a release that was built and signed again, or an interrupted upload. Only one of these jobs runs at a time. `gh release upload --clobber` deletes the old files before it uploads the new ones, so after an interrupted upload the channel is empty or holds one of the two.
+
+You can run the same script by hand, with `gh` logged in to an account that can edit releases:
 
 ```sh
 scripts/update-channel.sh elias-tilegant/ferrispass
 ```
 
-It never moves the channel back. To point it at an older release, for
-instance to withdraw a test build, first take `update.json` and
-`update.json.minisig` off the withdrawn release (or delete the release), so
-no later run moves the channel forward to it again, then copy the older pair
-over by hand:
+It never moves the channel back. To withdraw a test build, first remove both files from its release, or delete the release, so that no later run moves the channel forward to it again. Then copy the older files over by hand:
 
 ```sh
 gh release delete-asset vX.Y.Z-pre.N update.json
@@ -312,214 +253,167 @@ gh release download vX.Y.Z --pattern 'update.json*' --dir channel
 gh release upload pre-release-channel channel/update.json channel/update.json.minisig --clobber
 ```
 
-Two things this relies on:
+### Two things to keep in mind
 
-- Re-running the workflow for a version that is already live sets the
-  pre-release flag again, because the publishing step always does, and takes
-  the version off "latest". Mark it latest again afterwards.
-- Immutable releases stay off for this repository (Settings, General,
-  Releases). The publishing step creates a pre-release first and uploads the
-  files to it afterwards, and the channel release is rewritten on every tag;
-  an immutable release allows neither.
+- If you run the workflow again for a version that is already live, it sets the pre-release flag again and the version is no longer latest. Mark it latest again afterwards.
+- Immutable releases have to stay off for this repository (Settings, General, Releases). The workflow creates the pre-release first and uploads the files to it afterwards, and it rewrites the channel on every tag. An immutable release allows neither.
 
-The same order means that when an upload fails, the run fails with the
-pre-release already visible and some files missing. It reaches no installed
-app, but testers could see it. Re-run the failed publish job, which uploads
-the files again, and check the release page before anyone is pointed at it.
+## What the workflow does
 
-## What the pipeline does
+`release.yml` has separate jobs for the build, the notes, the signatures, the release page and the channel. Only the signing job gets the private key for updates.
 
-`release.yml` uses separate build, notes, signing, publishing and channel jobs. The
-build and notes jobs never receive the updater private key. The notes job
-puts the tag's hand-written note, if there is one, above the generated list.
-The isolated signing job treats the combined notes as bounded data, verifies
-the payload size, and only then signs the payload and complete manifest.
-It also signs the disk image with the same key and writes `SHA256SUMS` for
-the disk image and both archives. The updater reads neither; they are for
-anyone who downloads the disk image by hand, such as a tester going back to
-a 0.9.x release:
+The build job runs `scripts/build-mac.sh`:
+
+1. Fetch the crates, then `cargo build --release --target aarch64-apple-darwin` without a network.
+2. Compile `bundle/icon/AppIcon.icon` into `Assets.car` with `actool`.
+3. Put the `.app` together and fill in `Info.plist`.
+4. Sign it with the Developer ID and Hardened Runtime.
+5. Build the disk image with `create-dmg`, or with `hdiutil` if that is not installed.
+6. Sign the disk image.
+7. Send it to Apple with `xcrun notarytool submit --wait`.
+8. Staple the notarization ticket to it.
+9. Pack the app (`FerrisPass-X.Y.Z-arm64.app.tar.gz`) and the command line tool (`FerrisPass-CLI-X.Y.Z-aarch64-apple-darwin.tar.gz`), and write an unsigned `update.json` with the size of the app's archive and the text from `news/`.
+
+The signing job puts the notes into the manifest and refuses more than 128 KiB of them. It checks that the disk image has a valid ticket and that version, URL and size in the manifest are those of the app's archive. Then it signs both archives, the complete manifest and the disk image, and writes `SHA256SUMS`. After that `softprops/action-gh-release@v2` publishes the pre-release, and the channel job runs.
+
+Of the 8 to 12 minutes, compiling takes 3 to 7 and Apple's queue 1 to 5.
+
+The updater reads neither `SHA256SUMS` nor the signature of the disk image. They are for people who download the disk image by hand and want to check it. For that, put `SHA256SUMS` and the `.minisig` file of the disk image into the same folder and run the commands there. The last one needs `brew install minisign`.
 
 ```sh
+curl -fsSLO https://raw.githubusercontent.com/elias-tilegant/ferrispass/master/bundle/minisign-pub.txt
 shasum -a 256 -c SHA256SUMS --ignore-missing
-minisign -V -p bundle/minisign-pub.txt -m FerrisPass-X.Y.Z-arm64.dmg
+minisign -V -p minisign-pub.txt -m FerrisPass-X.Y.Z-arm64.dmg
 ```
 
-Stages, with rough timing:
+## When a run fails
 
-| # | Stage | Time | Failure modes |
-|---|---|---|---|
-| 1 | Fetch the crates, then `cargo build --release --target aarch64-apple-darwin` without a network | 3-7 min | code errors (caught by CI before tagging if you ran `cargo test` first) |
-| 2 | Compile `bundle/icon/AppIcon.icon` into `Assets.car` (actool) | <10 s | icon folder missing or actool older than 26 → script exits early; actool writes no `Assets.car`, or one with the icon in a single appearance → script stops before signing |
-| 3 | Assemble `.app` bundle, render `Info.plist` | <1 s | - |
-| 4 | Codesign with Developer ID + Hardened Runtime | <5 s | cert not in Keychain (CI: `APPLE_CERT_BASE64` invalid) |
-| 5 | Build DMG via `create-dmg` | 10-30 s | - |
-| 6 | Codesign the DMG | <5 s | same as step 4 |
-| 7 | Notarize via `xcrun notarytool submit --wait` | 1-5 min | Apple's queue. Rejection = read the notarization log carefully |
-| 8 | Staple notarization ticket | <5 s | - |
-| 9 | Generate `.app.tar.gz` + unsigned `update.json` with exact payload size and the words from `news/` | <10 s | `jq` missing or archive creation fails. A release without words stops before stage 1 |
-| Sign | Check the disk image's notarization ticket, inject notes, sign payload, then the complete manifest, then the disk image; write `SHA256SUMS` | <10 s | disk image without a valid ticket; minisign key missing, malformed, or payload size mismatch |
-| End | `softprops/action-gh-release@v2` publishes a pre-release with the files | <30 s | `permissions: contents: write` not granted; a file missing from `signed-release` (the step stops before creating the release); an upload failing after the release is created (see above) |
-| Channel | Point `pre-release-channel` at the highest release with a manifest, one run at a time | <30 s | `pre-release-channel` missing, not a pre-release, or holding anything but the manifest and its signature (see above) |
+**The build stops early.** A release without a file in `news/` stops before anything is compiled. The script also stops when the icon folder is missing, when `actool` is older than 26, when it writes no `Assets.car` or one with the icon in a single appearance, and when `jq` is missing.
 
-Total wall-clock: usually 8-12 minutes.
+**"MINISIGN_PRIVATE_KEY secret is malformed"**, or **"base64 conversion failed - was an actual secret key given?"** The secret `MINISIGN_PRIVATE_KEY` is not complete. In the first case the line `untrusted comment:` at the top is missing, in the second the line below it was cut off. Copy the whole file, update the secret, and choose Actions → failed run → "Re-run failed jobs".
 
-## Common failure modes
-
-### "base64 conversion failed - was an actual secret key given?"
-
-The signing job's `MINISIGN_PRIVATE_KEY` GitHub Secret is malformed. Most often: the user pasted only the second line of `~/.ferrispass/minisign.key` (the base64 blob) without the `untrusted comment:` header line.
-
-**Fix:**
 ```sh
-cat ~/.ferrispass/minisign.key | pbcopy
+pbcopy < ~/.ferrispass/minisign.key
 ```
-Then update the GitHub Secret with the full clipboard content. Re-run the workflow via Actions → failed run → "Re-run failed jobs."
 
-The pre-flight check in `release.yml`'s "Stage minisign private key" step now catches this case before anything is signed and prints a clear remediation message.
+**"errSecInternalComponent" while signing** (steps 4 and 6). The certificate was imported, but its keychain is locked or the private key is missing. Check on your Mac that `security find-identity -v -p codesigning | grep "Developer ID Application"` shows the certificate. If it shows nothing, export the .p12 from Keychain Access again **with the private key**: Command-click both items before you export.
 
-### "errSecInternalComponent" during codesign
-
-Step 4 or 6. The Developer ID cert was imported but the keychain password isn't unlocked, or the cert lacks the matching private key.
-
-**Fix:** verify locally that `security find-identity -v -p codesigning | grep "Developer ID Application"` returns the cert. If empty, re-export the .p12 from your Mac's Keychain Access **with the private key included** (cmd-click both items before exporting).
-
-### Notarization rejected
-
-Step 7. `xcrun notarytool` returns status `Invalid`. Read the log:
+**Apple rejects the notarization** (step 7). `xcrun notarytool` returns the status `Invalid`. Read the log:
 
 ```sh
 xcrun notarytool log <submission-id> --keychain-profile ferrispass-notarize
 ```
 
-Common causes:
-- Hardened Runtime not enabled (we always pass `--options runtime`, so unlikely)
-- Binary not signed with the right cert (check Step 4)
-- Embedded helper binary unsigned (we have none, but watch for this if you add Sparkle/etc later)
+The usual causes are a binary that was signed with the wrong certificate, a helper program in the bundle that is not signed, or a missing Hardened Runtime. The script always passes `--options runtime`.
 
-### "permission denied" creating GitHub Release
+**"permission denied" when the release is created.** The workflow needs `contents: write`. Check that the `permissions:` block of the job `release` in `release.yml` still has it.
 
-Step End. The workflow lacks `contents: write` permission. Already set in `release.yml`'s `permissions:` block; only an issue if someone removed it.
+**An upload fails.** The pre-release is already visible then, with some files missing. No installed app is offered it, but testers could see it. Run the failed publish job again, which uploads the files again, and check the release page before you send anyone there. If a file is missing before the upload, the job stops and creates no release.
 
-### Users report duplicate entries after sync
+**The channel job fails.** See [The pre-release channel](#the-pre-release-channel).
 
-Symptom: a single entry created in KeePass2 (or another KeePass client) shows up two, three, or more times in FerrisPass after a sync round-trip - and the counts grow with each cycle. The duplication is real (in the .kdbx file), not a UI artefact.
+## Repairing a bad release
 
-Root cause: pre-v0.2.1 builds had a bug in `src/keepass/merge.rs::add_entry_under` that re-randomised UUIDs on remote-only entry imports. Other clients then saw the entry as "new on the cloud" on every cycle and kept their own original copy alongside, producing exponential duplication. Fixed by making the fork expose the fields the import needs and rewriting `add_entry_under` to preserve the source UUID.
-
-Recovery for users on a corrupted vault is documented in §"v0.2.1 release: cleanup recipe for affected users" below - they need a one-time manual deduplication; the code fix only stops the bleeding.
-
-## Recovery: re-tagging a botched release
-
-If the pipeline failed before creating the GitHub Release, no cleanup needed - just fix the issue, re-run the failed job. The tag stays put.
-
-If the pipeline succeeded but the build was bad (e.g., regression slipped through), don't move the tag in place. Push a patch:
+If the workflow failed before it created the release, there is nothing to clean up. If the cause is outside the repository, such as a secret, fix it and run the failed job again. If you have to change a file, commit the change, delete the tag and set it again:
 
 ```sh
-# Edit Cargo.toml: 0.x.y → 0.x.(y+1)
-git commit -am "release: v0.x.(y+1) - fix <thing>"
-git tag -a v0.x.(y+1) -m "FerrisPass 0.x.(y+1)"
-git push origin master --tags
+git tag -d vX.Y.Z
+git push --delete origin vX.Y.Z
+git tag -a vX.Y.Z -m "FerrisPass X.Y.Z"
+git push origin master
+git push origin vX.Y.Z
 ```
 
-Existing v0.x.y installs will see the new release on their next auto-update check once it is marked latest (see "Pre-releases, test builds and going live").
+Do not do that once anybody has installed `X.Y.Z`. With one name on two commits, nobody can tell later which code a version had.
 
-If the tag was pushed but no Release was ever created (workflow failed early), it's safe to delete + re-push:
+If the release is out and the build is bad, leave the tag where it is and ship a patch. Go through this page again from [Raising the version](#raising-the-version), with the next patch number and a file in `news/` like every release. Installed apps see it the next time they check for an update, once it is marked latest.
 
-```sh
-git tag -d v0.x.y
-git push --delete origin v0.x.y
-git tag -a v0.x.y -m "FerrisPass 0.x.y"
-git push origin v0.x.y
-```
+## The update key
 
-Don't do this once any user has installed `v0.x.y` - re-tagging the same name on a different commit makes future bisects miserable.
+Every update and its manifest are signed with [minisign](https://jedisct1.github.io/minisign/). The manifest names the version, the URL, the size and the signature of the archive, and the app installs an update only when all of them are right. The code is in `src/update/`. The public key is `bundle/minisign-pub.txt`, which is compiled into every build.
 
-## Minisign-key backup strategy
+The private key, `~/.ferrispass/minisign.key`, **cannot be replaced**. An installed app only trusts the key it was built with. If you lose the private key, everybody has to install FerrisPass again by hand.
 
-The minisign private key at `~/.ferrispass/minisign.key` is **irreplaceable**. If you lose it:
+Keep at least two encrypted copies in different places, each with the passphrase:
 
-- Every installed FerrisPass refuses to apply updates from a new key (the public key is embedded at compile time; old installs only trust the old key)
-- The fix is "reinstall from scratch" for every user - which, for an auto-updating app, defeats the purpose
+- in a password manager, as a secure note
+- on an encrypted external drive, with the passphrase in a separate file
 
-Store at least two copies, in different physical locations, encrypted at rest:
+Change the key **only** when there is evidence that somebody else has it. No app that was installed before the change accepts another update.
 
-| Location | Form | Why |
-|---|---|---|
-| Password manager (1Password / Bitwarden / KeePass itself) | `~/.ferrispass/minisign.key` content + passphrase as a "secure note" | Always with you, encrypted by your master password |
-| Encrypted external drive | `minisign.key` file + passphrase in a separate file | Survives laptop loss / drive failure / OS reinstall |
+## Building on your own Mac
 
-Rotate **only** when there's evidence of compromise. Rotation is a release-blocker for old installs, so it's an emergency-only operation.
+`scripts/build-mac.sh` makes a full release build. `scripts/build-mac.sh --skip-notarize` makes one without waiting for Apple.
 
-## Manual local build (skip-notarize)
+You need, once:
 
-For testing changes without burning ~5 minutes on Apple's notarization queue:
+- the full Xcode 26 or newer, selected with `xcode-select`. The Command Line Tools alone have no `actool`, which compiles the app icon. `python3` comes with Xcode.
+- a `Developer ID Application` certificate in the keychain (Xcode → Settings → Accounts → Manage Certificates)
+- `jq`, which comes with macOS
+- the credentials for notarization, as a keychain profile named `ferrispass-notarize`:
 
-```sh
-scripts/build-mac.sh --skip-notarize
-```
+  ```sh
+  xcrun notarytool store-credentials "ferrispass-notarize" \
+      --apple-id <your-apple-id> --team-id <your-team-id> \
+      --password <app-specific-password>
+  ```
 
-Outputs `dist/FerrisPass-X.Y.Z-arm64.dmg` that opens with a Gatekeeper warning (signed but not notarized). Useful for verifying the icon, app start-up flow, etc., before committing to a real release.
+- `create-dmg`, if you want the nicer window of the disk image: `brew install create-dmg`
+- `minisign` and the [update key](#the-update-key), if the build is to be signed for updates. The script signs a notarized build when it finds both.
 
-The build needs full Xcode 26 or newer, selected with `xcode-select`: `actool`
-compiles the app icon, and the Command Line Tools alone have none. Right after
-cargo, the script stops if a binary it copied is not the one cargo left in
-`${CARGO_TARGET_DIR:-target}/aarch64-apple-darwin/release`, or if the dep-info
-file cargo wrote next to it (`ferrispass.d`, `ferrispass-cli.d`) is missing,
-names no file in this checkout, or names a file that no longer exists or is
-newer than the binary.
-The dep-info lists what cargo compiled into the binary, so a change to a test
-module alone does not stop the build.
+The result is `dist/FerrisPass-X.Y.Z-arm64.dmg`. With `--skip-notarize` it is signed but not notarized, and Gatekeeper warns when you open it. That is enough to check that the app starts and has its icon.
 
-Before cargo builds anything, `scripts/library-list.py` lists the Rust libraries
-that a release links, with the texts of their licenses, for the window "About
-FerrisPass". It needs `python3`, which comes with Xcode, and stops the build when
-it finds no text for a license or cannot read what a crate says about it. A crate
-without a text for the MIT or the Apache license gets ours, and the log has a line
-for each. If a new one is there, look into the crate: it may have a license that
-the script does not find.
+Before cargo builds anything, `scripts/library-list.py` lists the Rust libraries in the release with the texts of their licenses, for the About window. It stops the build when it finds no text for a license or cannot read what a crate says about it. If a crate ships no text for the MIT or the Apache license, the script uses our copy, and the log has a line for each such crate. If a new one appears there, look into the crate: it may have a license that the script does not find.
 
-`--skip-notarize` leaves out notarization, stapling and the final Gatekeeper
-check, and still builds the updater artefacts: `.app.tar.gz`, the CLI archive
-and an unsigned `update.json`, the same files a notarized build produces. It
-never signs them on its own, even with a key in `~/.ferrispass/`: a signed
-manifest is what installed apps accept, and it should only exist for a build
-Apple has checked. For the same reason `scripts/build-mac.sh --sign-update`
-signs only when `xcrun stapler validate` passes on the disk image, which it
-does once the notarization ticket is stapled. To try the signing step on an
-unnotarized build, use a throwaway key, never the real one, and set
-`FERRISPASS_ALLOW_UNSTAPLED=1`. The script refuses the override unless
-`MINISIGN_KEY` names a key, and one other than `~/.ferrispass/minisign.key`:
+After cargo, the script stops if a binary it copied is not the one cargo left in `${CARGO_TARGET_DIR:-target}/aarch64-apple-darwin/release`. It also stops if the dep-info file next to it (`ferrispass.d`, `ferrispass-cli.d`) is missing, names no file in this checkout, or names a file that is gone or newer than the binary. That file lists what cargo compiled into the binary, so a change to a test module alone does not stop the build.
+
+`--skip-notarize` leaves out notarization, stapling and the final Gatekeeper check. It still makes the files for an update: both archives and an unsigned `update.json`, which the app rejects. It never signs them, even with a key in `~/.ferrispass/`, because installed apps accept a signed manifest, and there should only be one for a build that Apple has checked. For the same reason `scripts/build-mac.sh --sign-update` signs only when `xcrun stapler validate` passes on the disk image.
+
+To try the signing on a build that is not notarized, use a throwaway key, never the real one, and set `FERRISPASS_ALLOW_UNSTAPLED=1`. The script refuses that unless `MINISIGN_KEY` names a key other than `~/.ferrispass/minisign.key`. The first command makes a throwaway key without a passphrase:
 
 ```sh
-minisign -G -W -p /tmp/test.pub -s /tmp/test.key         # throwaway, no passphrase
+minisign -G -W -p /tmp/test.pub -s /tmp/test.key
 FERRISPASS_ALLOW_UNSTAPLED=1 MINISIGN_KEY=/tmp/test.key scripts/build-mac.sh --sign-update
 ```
 
-It ends with an error there, because the result is checked against the real
-public key in `bundle/minisign-pub.txt`. That check is the point: nothing
-signed with a throwaway key passes for a release. Delete `dist/` afterwards.
-Unsigned manifests are rejected by the application.
+This ends with an error, as it should: the result is checked against the real public key in `bundle/minisign-pub.txt`, so nothing signed with a throwaway key passes for a release. Delete `dist/` afterwards.
 
-## v0.2.1 release: cleanup recipe for affected users
+### Publishing without GitHub Actions
 
-The duplicate-entries sync bug (see §Common failure modes) was fixed in v0.2.1, but already-corrupted vaults won't auto-heal - the duplicates are real bytes in the .kdbx file, the fix only stops new ones from appearing. Paste the following into the GitHub Release body for v0.2.1 so users running the affected v0.2.0 know what to do:
+If you do not want to give GitHub your keys, leave out the [secrets](#secrets-on-github). The workflow then fails after a tag and publishes nothing. After `scripts/build-mac.sh` has built, notarized and signed everything on your Mac, publish it yourself. This needs the tag on GitHub and a note:
 
-> **⚠️ One-time cleanup needed if you hit duplicate entries**
->
-> Earlier FerrisPass builds (v0.2.0 and before) had a sync bug that accumulated duplicate entries on cross-client merges with KeePass2 / KeePassXC. The bug is fixed in this release, but existing vault files may already contain duplicates that won't disappear on their own. To clean up:
->
-> 1. In KeePass2 or KeePassXC, open your `.kdbx` file
-> 2. Sort entries by Title and identify duplicates (typically same title, possibly identical fields)
-> 3. Delete the older copies (keep the most recent per logical entry; "Last Modified" column helps)
-> 4. Save and let the change propagate to the cloud
-> 5. In FerrisPass: Settings → Sync → Disconnect, then reconnect from scratch (Welcome screen → Connect OneDrive → pick the cleaned file)
-> 6. Subsequent syncs will not produce new duplicates
->
-> Vaults that were never synced cross-client are unaffected.
+```sh
+gh release create vX.Y.Z --verify-tag --prerelease --notes-file docs/release-notes/vX.Y.Z.md \
+    dist/*.dmg dist/*.tar.gz dist/*.minisig dist/update.json dist/SHA256SUMS
+scripts/update-channel.sh <owner>/<repository>
+```
 
-## See also
+Such an `update.json` has the text from `news/` but not the release notes, because only the workflow adds those. FerrisPass 0.9 then shows no notes before the update. Version 1.0 and later show the text from `news/`.
 
-- [`SECURITY.md`](../SECURITY.md) - threat model, vulnerability reporting
-- [`docs/architecture.md`](./architecture.md) - module layout, data flow, state pattern
-- [`scripts/build-mac.sh`](../scripts/build-mac.sh) - the actual pipeline implementation
-- [`.github/workflows/release.yml`](../.github/workflows/release.yml) - CI orchestration
+## Secrets on GitHub
+
+`release.yml` needs these secrets in the repository (Settings → Secrets and variables → Actions):
+
+| Secret | Where it comes from |
+|---|---|
+| `APPLE_CERT_BASE64` | `base64 < cert.p12 \| pbcopy`, after you exported the Developer ID certificate from Keychain Access |
+| `APPLE_CERT_PASSWORD` | the password you set for the .p12 |
+| `APPLE_ID` | the email address of the Apple Account used for notarization |
+| `APPLE_TEAM_ID` | the Team ID, ten characters |
+| `APPLE_NOTARIZE_PASSWORD` | an app-specific password from [account.apple.com](https://account.apple.com) |
+| `MINISIGN_PRIVATE_KEY` | all of `~/.ferrispass/minisign.key`, **both lines**, with `untrusted comment:` |
+| `MINISIGN_PASSWORD` | the passphrase you typed for `scripts/setup-minisign.sh` |
+
+## Building a fork
+
+A fork that ships its own builds has to change these:
+
+- `TEAM_ID` and `SIGNING_IDENTITY` at the top of `scripts/build-mac.sh`
+- the bundle id: `CFBundleIdentifier` in `bundle/macos/Info.plist`, and `BUNDLE_ID` in the script, which only prints it
+- the address of the releases, in `scripts/build-mac.sh` (it is there twice) and in `src/update/mod.rs` (`UPDATE_ENDPOINT` and `UPDATE_SIGNATURE_ENDPOINT`)
+- the links to the repository, in `cliff.toml`, `src/about/mod.rs` and `src/ui/windows/news.rs`
+- the update key: delete `bundle/minisign-pub.txt` and run `scripts/setup-minisign.sh`, which makes a new pair of keys and puts the public one there
+
+The app of one fork does not accept updates signed by another.
+
+To sign in to Microsoft with an app registration of your own, build with `FERRISPASS_CLIENT_ID=<guid>` in the environment.

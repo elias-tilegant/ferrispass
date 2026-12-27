@@ -40,8 +40,8 @@ use std::time::Duration;
 
 /// The longest wait for all answers of an app together. Titles come within
 /// 1 ms once an app has been asked before and within 40 ms the first time;
-/// Safari was seen to take 395 ms while a page loads (docs/gpui-matrix.md,
-/// "Reading browsers through the accessibility API").
+/// Safari was seen to take 395 ms while a page loads
+/// (docs/how-it-works/gpui-on-macos.md, "Asking other apps").
 const BUDGET: Duration = Duration::from_millis(500);
 
 /// A longer title counts as none. A web page sets its title freely, and the

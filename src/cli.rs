@@ -502,8 +502,8 @@ fn open_vault(
     // Handed over, so it is wiped before the key is derived rather than
     // living through the rest of the command: a `launch` waits
     // ten seconds for the target app, a `sync` makes network calls, and a
-    // `run` waits for its program. The GUI does the same, and SECURITY.md
-    // says so for both.
+    // `run` waits for its program. The GUI does the same, and
+    // docs/security-contract.md says so for both.
     let password = unlock_password(cli, reason, store, registry)?;
     KeePassRepository::open(vault, password, cli.key_file.as_deref())
         .map_err(|e| does_not_open("unlock_failed", &e))

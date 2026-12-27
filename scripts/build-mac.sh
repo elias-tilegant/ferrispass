@@ -2,10 +2,7 @@
 #
 # Builds a notarized, stapled FerrisPass.dmg from source.
 #
-# Apple Silicon (arm64) only. Intel Macs are not supported in v0.1.0 - adding
-# x86_64 requires removing `target-cpu=native` from .cargo/config.toml because
-# that flag mixes host CPU features into cross-compiles. Worth doing later if
-# there's demand; for now the simpler path wins.
+# Apple Silicon (arm64) only.
 #
 # Pipeline:
 #   1. fetch the crates, then cargo build --release --target
@@ -48,7 +45,7 @@
 #   - Optional: brew install create-dmg  (else falls back to plain hdiutil)
 #
 # Output:
-#   dist/FerrisPass-<version>-universal.dmg
+#   dist/FerrisPass-<version>-arm64.dmg
 
 set -euo pipefail
 

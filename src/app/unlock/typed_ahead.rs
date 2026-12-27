@@ -57,9 +57,8 @@
 //! Who owns the buffer and calls these methods is the panel. It begins one as
 //! soon as it is key while locked, before any key arrives, puts every typed
 //! key into it, checks [`TypedAhead::expire_if_due`] on every tick and
-//! keystroke, the ticks while the Touch ID dialog is up included, and
-//! [`TypedAhead::wipe_if_password_like`] after every search, and wipes it on
-//! Esc. When the Touch ID dialog takes key status, which the panel knows
+//! keystroke, the ticks while the Touch ID dialog is up included, asks
+//! [`is_password_like`] once after the unlock, and wipes the buffer on Esc. When the Touch ID dialog takes key status, which the panel knows
 //! because its unlock is under way, it calls
 //! [`TypedAhead::release_secure_input`], and
 //! [`TypedAhead::rearm_secure_input`] as soon as it is key again. When it
