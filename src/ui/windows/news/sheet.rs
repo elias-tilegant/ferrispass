@@ -9,13 +9,13 @@ use gpui::{
 
 use crate::news::{Act, Open, ThingId};
 use crate::tr;
-use crate::ui::ds::components::FerrisMoment;
 use crate::ui::ds::components::Holds;
 use crate::ui::ds::components::main_window::{EntryShape, MainAction, QuietVerb, VerbTone};
 use crate::ui::ds::components::news::{
     BigThing, HoleNotice, KeysChanged, NewsAct, NewsColumn, NewsHead, NewsRow, OlderVersion,
     OlderVersions, Picture,
 };
+use crate::ui::ds::components::{FerrisMoment, Snag};
 use crate::ui::vm::news::{Ferris, NewsPage, Row, Thing};
 
 /// What somebody can press on the page.
@@ -122,6 +122,11 @@ impl NewsSheet {
             Ferris::OnTheChest => FerrisMoment::back_to_where_you_were("news-ferris", Holds::Key),
             Ferris::CarriesTheChest => FerrisMoment::moved_house("news-ferris"),
             Ferris::Sweeps => FerrisMoment::swept("news-ferris"),
+            // He fills his picture up to its upper edge, and the first line of
+            // the window is close above a head with two short lines.
+            Ferris::TriesThePlug => {
+                FerrisMoment::beside("news-ferris", Snag::NoConnection).width(90.)
+            }
         };
         Some(him.covered(self.covered))
     }
