@@ -60,12 +60,20 @@ impl MainView {
             .filter(move |row| row.zone == zone && !matches!(row.item, SidebarItem::Head(_)))
     }
 
-    /// The row of a zone the keys are on, or come to with Tab.
+    /// The row of a zone that is marked.
+    pub(super) fn marked_in(&self, zone: Zone) -> Option<usize> {
+        self.rows_of(zone)
+            .position(|row| self.vm.mark_of(row).is_some())
+    }
+
+    /// The row of a zone the keys are on, or come to with Tab: the marked one,
+    /// or that of the place from before the search.
     pub(super) fn cursor_in(&self, zone: Zone) -> usize {
-        let current = self.rows_of(zone).position(|row| row.current);
+        let before = || self.rows_of(zone).position(|row| row.current);
+        let marked = self.marked_in(zone).or_else(before);
         let last = self.rows_of(zone).count().saturating_sub(1);
         // A sync can take rows away below the one the keys are on.
-        let cursor = self.cursors[zone as usize].or(current).unwrap_or(0);
+        let cursor = self.cursors[zone as usize].or(marked).unwrap_or(0);
         cursor.min(last)
     }
 

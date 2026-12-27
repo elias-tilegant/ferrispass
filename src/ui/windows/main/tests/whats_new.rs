@@ -86,6 +86,26 @@ impl App {
 
 // --------------------------------------------------- there and back again --
 
+/// A search stays while the page is open. The list with its match is not
+/// there then, and no place is marked for it.
+#[gpui::test]
+fn the_page_leaves_no_mark_of_a_search(cx: &mut TestAppContext) {
+    let app = updated(cx);
+    app.keys(cx, "cmd-f n h q");
+    let marked = |cx: &mut TestAppContext| {
+        let rows = heard::again(&mut app.see(cx)).into_iter();
+        rows.filter(|node| node.name.contains("contains the selected match"))
+            .count()
+    };
+    assert_eq!(marked(cx), 1);
+    app.click_on(cx, "fp-hint-line");
+    assert!(app.shows_news(cx));
+    assert_eq!(marked(cx), 0);
+    app.keys(cx, "escape");
+    assert!(!app.shows_news(cx));
+    assert_eq!(marked(cx), 1);
+}
+
 /// The line opens the page and is the chosen place then. "Back" shows what was
 /// there before, and the line does not come again.
 #[gpui::test]

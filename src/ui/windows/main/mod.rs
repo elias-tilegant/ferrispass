@@ -123,8 +123,8 @@ use on_screen::{Noticed, TheMenu};
 use sidebar::SidebarPane;
 
 /// How long somebody has to pause while typing before the result of the
-/// search is a result: VoiceOver says how many there are, and Ferris turns
-/// up on the page without a match.
+/// search is a result: VoiceOver says how many there are, Ferris turns up on
+/// the page without a match, and the folder of a match comes into view.
 const TYPING_RESTS: Duration = Duration::from_millis(400);
 
 /// A function of the shell that takes a click.
@@ -793,13 +793,18 @@ impl MainView {
         }
         let Refreshed {
             sidebar,
-            mark: _,
+            mark,
             list,
             page,
             came_back: _,
         } = refreshed;
+        if mark {
+            self.the_mark_moved(window, cx);
+        }
         if sidebar {
             self.rests_on_nothing();
+        }
+        if sidebar || mark {
             self.draw_sidebar(cx);
         }
         if list || moved {
@@ -1045,10 +1050,17 @@ impl MainView {
         self.close_menu(window, cx);
         let goes = |main: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             main.leave_news(cx);
+            let searched = main.vm.is_searching();
             main.vm.go_to(place);
             main.acted(window, cx);
             main.search_follows(window, cx);
-            main.rows_pane.update(cx, |rows, _| rows.begin_again());
+            main.rows_pane.update(cx, |rows, _| {
+                rows.begin_again();
+                // The match somebody was at stays selected, if it is in there.
+                if searched {
+                    rows.bring_into_view();
+                }
+            });
         };
         self.leave_then(goes, window, cx);
     }
@@ -1128,6 +1140,9 @@ impl MainView {
             let _ = view.update(cx, |view, cx| {
                 view.rested = true;
                 view.draw_head(cx);
+                if view.sidebar_pane.read(cx).has_another_mark() {
+                    view.draw_sidebar(cx);
+                }
                 if matches!(view.vm.page(), Some(Page::NoMatch(_))) {
                     view.page_pane.update(cx, |_, cx| cx.notify());
                 }
