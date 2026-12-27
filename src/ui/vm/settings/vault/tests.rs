@@ -637,7 +637,7 @@ fn the_state_of_the_sync_reads_like_the_design() {
             "Nicht abgeglichen",
             "FerrisPass kann die Kopie in SharePoint nicht lesen. Dein Tresor auf diesem Mac \
              ist davon nicht betroffen. SharePoint hebt meist frühere Versionen einer Datei \
-             auf. Stell dort eine wieder her, die noch ging, und versuch es dann noch einmal.",
+             auf. Stell dort eine wieder her, die noch ging, und starte dann den Abgleich noch einmal.",
         ),
         (
             ICloudDrive,
@@ -878,7 +878,7 @@ fn a_copy_that_does_not_open_says_what_helps() {
         said(false, Some("/keys/a.keyx")),
         "Mit deiner Schlüsseldatei geht die Kopie in SharePoint nicht auf. \
          Wenn du auf einem anderen Gerät geändert hast, womit der Tresor entsperrt wird, \
-         mach das dort rückgängig und versuch es noch einmal. \
+         mach das dort rückgängig und starte den Abgleich noch einmal. \
          Sonst frag die Person, mit der du den Tresor teilst. \
          Wenn du ihn mit niemandem teilst, trenne den Abgleich."
     );
@@ -1121,7 +1121,7 @@ fn the_question_about_the_cost_shows_both_settings() {
         question.advice,
         "Hast du den Schutz selbst verstärkt, übernimm es. \
          Das Entsperren dauert dann auch hier so lange. \
-         Warst du es nicht, übernimm es lieber nicht. \
+         Wenn nicht, übernimm es nicht. \
          Der Abgleich ruht dann, bis du es übernimmst oder ihn trennst."
     );
 

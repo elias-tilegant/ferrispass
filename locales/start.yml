@@ -94,7 +94,7 @@ start:
         en: On this Mac
         de: Auf diesem Mac
       text:
-        en: Only here. If this Mac breaks, you need a backup.
+        en: Only here. Make backups in case this Mac breaks.
         de: Nur hier. Mach Backups, falls der Mac kaputtgeht.
     icloud:
       title:

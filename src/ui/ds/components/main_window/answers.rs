@@ -440,7 +440,7 @@ mod tests {
     const LABELS: [&str; 2] = ["From this Mac", "From iCloud Drive"];
     const FATE: [&str; 2] = [
         "The other one stays under Earlier versions.",
-        "Your answer is saved right away.",
+        "Your answer will be saved right away.",
     ];
 
     type Given = Rc<RefCell<Vec<usize>>>;

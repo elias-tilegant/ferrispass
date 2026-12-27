@@ -392,7 +392,7 @@ fn two_passwords_are_the_usual_case() {
     assert_eq!(asks.answers[1].says, "Keep the password from iCloud Drive");
     assert_eq!(
         below(&asks),
-        "The other one stays under “Earlier versions”. Your answer is saved right away."
+        "The other one stays under “Earlier versions”. Your answer will be saved right away."
     );
     assert_eq!(asks.look_first, None);
 
@@ -1022,7 +1022,7 @@ fn an_entry_in_two_folders_asks_where_it_belongs() {
     assert_eq!(labels, ["As on this Mac", "As in iCloud Drive"]);
     assert_eq!(
         below(&asks),
-        "You can move it at any time. Your answer is saved right away."
+        "You can move it at any time. Your answer will be saved right away."
     );
     assert_eq!(asks.look_first, None);
     assert_eq!(line(&question, None, ICLOUD).what, "Folder");
@@ -1124,21 +1124,27 @@ fn the_page_says_when_it_is_saved() {
     let question = copies.asked();
     let team = Some(SharedString::from("Haushalt"));
     for (open, all, answer, shared, says) in [
-        (1, 1, None, None, "Your answer is saved right away."),
+        (1, 1, None, None, "Your answer will be saved right away."),
         (
             1,
             1,
             None,
             team.clone(),
-            "Your answer is saved right away, for everyone in “Haushalt”.",
+            "Your answer will be saved right away, for everyone in “Haushalt”.",
         ),
-        (2, 3, None, None, "All answers are saved at the end."),
+        (
+            2,
+            3,
+            None,
+            None,
+            "All answers are saved after the last one.",
+        ),
         (
             1,
             3,
             Some(Side::Local),
             None,
-            "All answers are saved at the end.",
+            "All answers are saved after the last one.",
         ),
         (1, 3, None, None, "With this answer FerrisPass saves all 3."),
         (
@@ -1227,7 +1233,7 @@ fn a_deleted_entry_shows_what_it_holds() {
         assert_ne!(asks.answers[1].side, keeps);
         assert_eq!(
             below(&asks),
-            "You can bring it back from the trash. Your answer is saved right away."
+            "You can bring it back from the trash. Your answer will be saved right away."
         );
         assert_eq!(asks.look_first, None);
 
@@ -1441,7 +1447,7 @@ fn only_what_is_lost_has_a_warning() {
     difference.what = What::EarlierVersionsDays;
     let asks = page(&question, &around());
     assert!(asks.fate.is_empty() && asks.look_first.is_none());
-    assert_eq!(below(&asks), "Your answer is saved right away.");
+    assert_eq!(below(&asks), "Your answer will be saved right away.");
     question.thing = Thing::Setting(Setting::OtherProgram("KPXC".into()));
     question.differences[0].what = What::OtherPrograms;
     let asks = page(&question, &around());

@@ -128,7 +128,7 @@ differences:
   # side.
   entry:
     verb:
-      en: Compare
+      en: Review
       de: Ansehen
     cloud:
       password:
@@ -623,13 +623,13 @@ differences:
   # After it: when it is saved. Not as long as the answers wait.
   saved:
     at_once:
-      en: Your answer is saved right away.
+      en: Your answer will be saved right away.
       de: Mit dem Klick wird gesichert.
     at_once_for:
-      en: Your answer is saved right away, for everyone in “%{vault}”.
+      en: Your answer will be saved right away, for everyone in “%{vault}”.
       de: Mit dem Klick wird gesichert, für alle in „%{vault}“.
     after_the_last:
-      en: All answers are saved at the end.
+      en: All answers are saved after the last one.
       de: Gesichert wird nach der letzten Antwort.
     all:
       en: With this answer FerrisPass saves all %{count}.
@@ -656,7 +656,7 @@ differences:
       en: Go to the entry
       de: Zum Eintrag
     look_up:
-      en: Still there
+      en: For reference
       de: Zum Nachsehen
     # About one password.
     if_it_fails:

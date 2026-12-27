@@ -262,7 +262,7 @@ vault_settings:
     # Next. Only for OneDrive and SharePoint, where most files have some.
     earlier_version:
       en: "%{place} usually keeps earlier versions of a file. Restore one there that still worked, then sync again."
-      de: "%{place} hebt meist frühere Versionen einer Datei auf. Stell dort eine wieder her, die noch ging, und versuch es dann noch einmal."
+      de: "%{place} hebt meist frühere Versionen einer Datei auf. Stell dort eine wieder her, die noch ging, und starte dann den Abgleich noch einmal."
     # The same for iCloud Drive, which has none to restore.
     second_copy:
       en: Once the copy is all right again, sync again. Otherwise disconnect and set sync up again with a second copy. This one stays as it is.
@@ -295,7 +295,7 @@ vault_settings:
     # The same two for a vault that opens with its key file alone.
     change_it_back:
       en: If you used another device to change how this vault is unlocked, change it back there and sync again.
-      de: Wenn du auf einem anderen Gerät geändert hast, womit der Tresor entsperrt wird, mach das dort rückgängig und versuch es noch einmal.
+      de: Wenn du auf einem anderen Gerät geändert hast, womit der Tresor entsperrt wird, mach das dort rückgängig und starte den Abgleich noch einmal.
     else_disconnect:
       en: Otherwise ask whoever shares the vault with you. If you don’t share it with anyone, disconnect.
       de: Sonst frag die Person, mit der du den Tresor teilst. Wenn du ihn mit niemandem teilst, trenne den Abgleich.
@@ -386,7 +386,7 @@ vault_settings:
       de: Hast du den Schutz selbst verstärkt, übernimm es. Das Entsperren dauert dann auch hier so lange.
     leave_it:
       en: If not, leave it. Sync then waits until you accept it or disconnect.
-      de: Warst du es nicht, übernimm es lieber nicht. Der Abgleich ruht dann, bis du es übernimmst oder ihn trennst.
+      de: Wenn nicht, übernimm es nicht. Der Abgleich ruht dann, bis du es übernimmst oder ihn trennst.
     leave:
       en: Do not accept
       de: Nicht übernehmen

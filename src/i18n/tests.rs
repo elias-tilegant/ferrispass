@@ -1807,7 +1807,7 @@ const STANDARD_MESSAGES: [&str; 23] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 53] = [
+const MEANT_ALIKE: [&[&str]; 52] = [
     // Where a locked vault can be unlocked, and the same below a title that has
     // said where that is.
     &[
@@ -1937,8 +1937,6 @@ const MEANT_ALIKE: [&[&str]; 53] = [
     &["differences.fate", "refused.no_trash"],
     // What becomes of one entry, and that each of many keeps its own.
     &["differences.at_once.stays", "differences.fate"],
-    // An answer is saved: said before it, and after it.
-    &["differences.decided.says", "differences.saved"],
     // The verb over the list and the page it leads to.
     &[
         "differences.at_once.rest.title",

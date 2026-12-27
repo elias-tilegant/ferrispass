@@ -220,7 +220,7 @@ main:
         de: Frage offen
       failed:
         en: Not synced
-        de: Nicht aktuell
+        de: Abgleich hakt
     # The page over the foot of the sidebar when the sync needs somebody.
     popover:
       name:
