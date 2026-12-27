@@ -21,7 +21,7 @@
 //! tree, and one line says what is going on.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Role, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
@@ -135,7 +135,9 @@ fn figure(screen: &LockScreen, shell: &AppShell, place: &Place) -> Div {
         Figure::SaysNo => screen.no.as_ref(),
         Figure::Beside(snag) => {
             shell.ride().end();
-            let him = FerrisMoment::beside("lock-ferris-beside", snag)
+            // What somebody set off here does not go on for another vault.
+            let id = (ElementId::from("lock-ferris-beside"), screen.path.clone());
+            let him = FerrisMoment::beside(id, snag)
                 .width(place.figure)
                 .covered(!screen.uncovered);
             return nobody(place).child(him);
