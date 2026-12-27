@@ -16,7 +16,7 @@ use crate::app::kinds::{KEY_ROLE, KEY_SID, KEY_SSID, is_secret};
 use crate::i18n::current_language;
 use crate::keepass::EntryField;
 use crate::launch::sap::KEY_HOST;
-use crate::platform::key_repeat;
+use crate::platform::{key_repeat, last_picture};
 use crate::tr;
 use crate::ui::ds::components::{OneLine, fits_one_line, forget_refused_paste};
 use crate::ui::secret_input::SecretInput;
@@ -1022,12 +1022,16 @@ impl MainView {
                     return;
                 };
                 if editor.shown.is_some() && editor.shown == editor.cursor {
-                    editor.other_shown = None;
+                    let other = editor.other_shown.take();
                     main.hide_after_a_while(window, cx);
-                    main.draw_page(cx);
+                    if other.is_some() {
+                        main.draw_page(cx);
+                        last_picture::renew(cx);
+                    }
                     return;
                 }
                 main.hide_in_the_editor(cx);
+                last_picture::renew(cx);
             });
         }));
     }

@@ -60,7 +60,7 @@ use ::keepass::db::{Database, EntryMut, GroupMut, fields};
 use gpui::{
     AnyWindowHandle, AppContext as _, Bounds, ClickEvent, Context, Entity, Focusable as _,
     KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Pixels, Point, ScrollDelta, ScrollEvent,
-    TestAppContext, VisualTestContext, Window, point,
+    TestAppContext, VisualTestContext, Window, WindowVisibility, point,
 };
 
 use super::*;
@@ -70,7 +70,7 @@ use crate::app::{OpenVaultId, Overlay, VaultStatus};
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::keepass::repository::snapshot_from_database;
 use crate::keepass::{FAVORITE_TAG, VaultDocument};
-use crate::platform::key_repeat;
+use crate::platform::{key_repeat, last_picture};
 use crate::ui::vm::main::{EndDoes, FieldId};
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::windows::panel::tests::{apps, launches};
@@ -639,6 +639,22 @@ impl App {
     pub fn lock(&self, cx: &mut TestAppContext) {
         cx.update(|cx| lock_all(LockReason::Menu, cx));
         cx.run_until_parked();
+    }
+
+    /// From here on nobody can see the window, though it is still the active
+    /// one, as when somebody goes to a Space with nothing on it.
+    pub fn goes_out_of_sight(&self, cx: &mut TestAppContext) {
+        self.see(cx)
+            .simulate_visibility_change(WindowVisibility::Hidden);
+        self.wait(cx, last_picture::ALL_LOOKS);
+        last_picture::fake::take();
+    }
+
+    /// Whether the window was asked for a picture since the last call, and
+    /// not left with the one macOS has of it.
+    pub fn has_a_new_picture(&self, cx: &mut TestAppContext) -> bool {
+        self.wait(cx, last_picture::ALL_LOOKS);
+        last_picture::fake::take().contains(&self.window)
     }
 
     pub fn is_open(&self, cx: &mut TestAppContext) -> bool {

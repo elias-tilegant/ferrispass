@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
 
-use gpui::TestAppContext;
+use gpui::{TestAppContext, WindowVisibility};
 use zeroize::Zeroizing;
 
 use super::fake_session_lock::FakeSessionLock;
@@ -560,6 +560,36 @@ fn a_change_of_the_open_vault_wipes_without_a_window(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(app.pasteboard.ledger().text, None);
     assert!(!launch.exists());
+}
+
+/// A lock takes what the windows show, also with no vault open. An unlock takes
+/// nothing, and must not put the vault on such a window. Quitting only wipes:
+/// the windows go anyway.
+#[gpui::test]
+fn a_window_out_of_sight_gets_a_new_picture(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let window = cx.add_empty_window();
+    window.simulate_visibility_change(WindowVisibility::Hidden);
+    let asked = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(last_picture::ALL_LOOKS);
+        cx.run_until_parked();
+        !last_picture::fake::take().is_empty()
+    };
+    assert!(!asked(cx), "nothing happened");
+    cx.update(|cx| lock_all(LockReason::Idle, cx));
+    assert!(asked(cx), "a lock");
+    cx.update(lock_waits);
+    assert!(asked(cx), "a lock that asks first");
+    app.unlock("Work", cx);
+    assert!(!asked(cx), "an unlock");
+    app.unlock("Private", cx);
+    assert!(!asked(cx), "another one");
+    app.state.update(cx, |state, cx| {
+        let _ = state.lock_vault(cx);
+    });
+    assert!(asked(cx), "a lock that did not come through `lock_all`");
+    cx.update(wipe);
+    assert!(!asked(cx), "as on quitting");
 }
 
 /// The last unlocked vault is taken off the list while another one waits behind

@@ -1,31 +1,42 @@
 //! What a window tells about its input: that somebody is there, for the
 //! auto-lock, and whether it was a key or the pointer, because nothing moves
 //! after a key press. And that it came to the front, for the display after
-//! typing.
+//! typing, or went out of sight, for the picture macOS keeps of it.
 //!
 //! Nothing here calls `cx.notify`: only the auto-lock task reads the clock, on
 //! its own schedule, and motion reads the kind when something is about to move.
 
 use gpui::{
     App, Context, DispatchPhase, InputEvent as _, IntoElement, MouseDownEvent, MouseMoveEvent,
-    ScrollEvent, Styled as _, Subscription, Window, canvas,
+    ScrollEvent, Styled as _, Subscription, Window, WindowVisibility, canvas,
 };
 
 use crate::app::services::activity::{self, ActivitySource};
+use crate::platform::last_picture;
 use crate::ui::ds::motion::{self, Input};
 use crate::ui::windows::hud;
 
 /// Every window of FerrisPass calls this as it is made: its key presses count
 /// ([`count_key_presses`]), and the display after typing goes when somebody
-/// comes to it. Quick access has its own way for both.
+/// comes to it. When it goes out of sight, or is no longer the active one, macOS
+/// gets a new picture of it. Quick access has its own way for its keys and for
+/// the display, and it closes then.
 pub fn follow<T: 'static>(window: &mut Window, cx: &mut Context<T>) -> Subscription {
     let front = cx.observe_window_activation(window, |_, window, cx| {
         if window.is_window_active() {
             // The display looks at the main window, and this may be it.
             cx.defer(hud::a_window_came_to_the_front);
+        } else {
+            last_picture::renew(cx);
         }
     });
-    Subscription::join(count_key_presses(window, cx), front)
+    let unseen = cx.observe_window_visibility(window, |_, visibility, _, cx| {
+        if visibility == WindowVisibility::Hidden {
+            last_picture::renew(cx);
+        }
+    });
+    let there = Subscription::join(count_key_presses(window, cx), front);
+    Subscription::join(there, unseen)
 }
 
 /// Every key press in `window`, typed text and shortcuts alike. The

@@ -1,0 +1,14 @@
+# Advisories that `cargo audit` passes over, here and on GitHub.
+#
+# Only for a crate that is in no release. Cargo.lock lists what GPUI needs on
+# Linux and Windows as well, and `cargo audit` reads nothing but that list.
+# `tests/audit_exceptions.rs` has the crate for each number, and fails once a
+# release has it. Take a line out as soon as an update helps.
+
+[advisories]
+ignore = [
+    # zbus talks to D-Bus, which macOS doesn't have: one message can cut a
+    # program off from it. The version with the fix, 6.9.0, was not out yet on
+    # 27 December 2026, and notify-rust still needs zbus 5.
+    "RUSTSEC-2026-0724",
+]
