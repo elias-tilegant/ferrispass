@@ -59,7 +59,7 @@ security:
         de: Mehrfach benutzt
       why:
         en: If one gets out, it opens the others too.
-        de: Wer eins davon kennt, kommt auch in die anderen.
+        de: Wer eins davon kennt, kommt auch in die anderen Zugänge.
     guessable:
       name:
         en: Easy to guess

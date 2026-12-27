@@ -415,7 +415,7 @@ fn two_passwords_are_the_usual_case() {
         assert_eq!(asks.answers[1].label, "Aus iCloud Drive");
         assert_eq!(
             below(&asks),
-            "Das andere bleibt unter „Frühere Versionen“. Mit dem Klick wird gesichert."
+            "Das andere bleibt unter „Frühere Versionen“. Deine Antwort wird sofort gesichert."
         );
     });
 }
