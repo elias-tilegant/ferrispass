@@ -16,6 +16,7 @@ use super::super::main_window::prose::in_company;
 use super::BLEED;
 use super::list::Listed;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -180,7 +181,7 @@ impl RenderOnce for AboutRow {
                     .when_some(self.handler, |row, handler| {
                         let presses = voiceover_press(handler.clone());
                         row.cursor_pointer()
-                            .on_a11y_action(accesskit::Action::Click, presses)
+                            .on_aid_action(accesskit::Action::Click, presses)
                             .on_click(move |click, window, cx| handler(click, window, cx))
                     });
                 (row, listed.ringed)

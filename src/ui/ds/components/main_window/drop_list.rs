@@ -29,6 +29,7 @@ use super::mark::VaultMark;
 use super::name::{FadingName, Fitting};
 use super::nodes::spoken;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -470,7 +471,7 @@ pub(super) fn row(
             })
         })
         .when(marked, |this| this.aria_active_descendant())
-        .on_a11y_action(accesskit::Action::Click, move |_, window, cx| {
+        .on_aid_action(accesskit::Action::Click, move |window, cx| {
             says.pick(at, window, cx)
         });
     let row = spoken(node)

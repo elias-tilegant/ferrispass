@@ -27,6 +27,7 @@ use super::drop_list::{
 use super::nodes::{announced, spoken};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, tabular_figures, u};
@@ -391,10 +392,10 @@ impl Length {
                 .aria_numeric_value(value as f64)
                 .aria_min_numeric_value(least as f64)
                 .aria_max_numeric_value(most.min(u32::MAX as usize) as f64)
-                .on_a11y_action(accesskit::Action::Decrement, move |_, window, cx| {
+                .on_aid_action(accesskit::Action::Decrement, move |window, cx| {
                     says_down(window, cx)
                 })
-                .on_a11y_action(accesskit::Action::Increment, move |_, window, cx| {
+                .on_aid_action(accesskit::Action::Increment, move |window, cx| {
                     says_up(window, cx)
                 }),
         )

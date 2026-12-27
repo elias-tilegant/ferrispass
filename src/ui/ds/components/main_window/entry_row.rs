@@ -40,6 +40,7 @@ use super::name::{FADE, FadingName, fade_right};
 use super::nodes::spoken;
 use super::tile::EntryTile;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, u};
@@ -599,7 +600,7 @@ impl RenderOnce for EntryRow {
                 })
             })
             .when_some(self.on_click, |this, handler| {
-                this.on_a11y_action(accesskit::Action::Click, voiceover_press(handler.clone()))
+                this.on_aid_action(accesskit::Action::Click, voiceover_press(handler.clone()))
                     .on_click(move |event, window, cx| handler(event, window, cx))
             })
             .map(|this| opens_menu(this, self.on_menu))

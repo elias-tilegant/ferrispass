@@ -28,6 +28,7 @@ use super::editor::{Change, width_of};
 use super::nodes::spoken;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -450,7 +451,7 @@ impl KindWords {
                     let pick = KindPick::Kind(kind);
                     keep_press(this, focus.clone())
                         .cursor_pointer()
-                        .on_a11y_action(accesskit::Action::Click, move |_, window, cx| {
+                        .on_aid_action(accesskit::Action::Click, move |window, cx| {
                             says(pick, window, cx)
                         })
                         .on_click(move |_, window, cx| handler(pick, window, cx))

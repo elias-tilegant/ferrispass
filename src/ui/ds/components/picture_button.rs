@@ -15,6 +15,7 @@ use super::button::{ClickHandler, PRESSED_OPACITY, voiceover_press};
 use super::focus_ring::{Outline, keyboard_focus_ring};
 use super::keycap::keys_text;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 
@@ -67,7 +68,7 @@ impl PictureButton {
             .when_some(self.accessibility_id, |this, id| id.apply(this))
             .when_some(keys, |this, keys| this.aria_keyshortcuts(keys))
             .when_some(self.on_click, |this, handler| {
-                this.on_a11y_action(accesskit::Action::Click, voiceover_press(handler.clone()))
+                this.on_aid_action(accesskit::Action::Click, voiceover_press(handler.clone()))
                     .on_click(move |event, window, cx| handler(event, window, cx))
             })
             .relative()

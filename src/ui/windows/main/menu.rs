@@ -32,6 +32,7 @@ use crate::app::actions::{
 use crate::app::registry::CommandId;
 use crate::platform::key_repeat;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::components::Shortcut;
 use crate::ui::ds::components::main_window::{DRAWN_WHOLE, brought_into_view, prose, rows_to_draw};
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -1038,9 +1039,9 @@ fn menu_row(
         .on_mouse_move(on(this, move |main, _, _, cx| {
             main.point_in_menu(kind, at, cx);
         }))
-        .on_a11y_action(accesskit::Action::Click, {
+        .on_aid_action(accesskit::Action::Click, {
             let (this, runs) = (this.clone(), row.runs.clone());
-            move |_, window, cx| {
+            move |window, cx| {
                 let _ = this.update(cx, |main, cx| {
                     let now = cx.background_executor().now();
                     main.run_in_menu(kind, runs.clone(), now, window, cx);
