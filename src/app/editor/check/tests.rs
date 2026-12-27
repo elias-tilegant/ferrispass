@@ -400,7 +400,8 @@ fn every_judgement_has_its_sentence() {
     assert!(english[2].starts_with("That is not a key"));
     assert!(english[3].starts_with("Month and year"));
     assert!(english[4].starts_with("Key recognized"));
-    assert!(english[5].contains("& and =") && english[6].contains("& or ="));
+    assert!(english[5].contains("copies the password") && english[5].contains("& or ="));
+    assert!(english[6].starts_with("With & or ="));
     assert!(english[7].contains("8 to 63"));
     english.extend(shown_in::with(Language::German, texts));
     english.sort();

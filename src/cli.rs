@@ -868,7 +868,7 @@ fn execute_launch(command: &LaunchCommand, document: &VaultDocument) -> Result<V
     let password = document.password_for_entry(&args.id);
     let context = crate::launch::LaunchContext {
         entry: &entry,
-        password: password.as_deref().map(String::as_str),
+        password: password.as_deref().map(String::as_str).into(),
     };
     if !INTERRUPT_CLEANUP_ARMED.load(Ordering::Acquire) {
         // Not fatal: the launch still works and the file is still unlinked on

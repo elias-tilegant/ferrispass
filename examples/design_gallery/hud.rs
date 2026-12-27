@@ -38,6 +38,7 @@ pub fn all() -> Vec<(&'static str, Said)> {
     ];
     let mut all = vec![
         ("typed", Said::Typed),
+        ("password-to-paste", Said::PasswordToPaste),
         ("starts", Said::Starts(3)),
         ("starts-one", Said::Starts(1)),
     ];

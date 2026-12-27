@@ -150,6 +150,9 @@ impl MainView {
         if face == Face::Nothing {
             self.copied = None;
         }
+        if matches!(face, Face::Nothing | Face::Cleared) {
+            self.nothing_to_paste(cx);
+        }
         self.show_face(face, cx);
     }
 
@@ -172,6 +175,7 @@ impl MainView {
         }
         self.copied = None;
         self._flash = None;
+        self.nothing_to_paste(cx);
         self.stop_waiting(cx);
         self.page_pane.update(cx, |_, cx| cx.notify());
         self.draw_head(cx);
@@ -386,15 +390,16 @@ impl MainView {
     }
 
     /// Copies `value`. A password, a user, the name of a network or a number of
-    /// a card copied counts as using the entry.
-    fn write(
+    /// a card copied counts as using the entry. Returns whether the clipboard
+    /// has it.
+    pub(super) fn write(
         &mut self,
         key: &EntryKey,
         field: FieldId,
         value: Zeroizing<String>,
         clears_after: Option<Duration>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let copied = Copied {
             key: key.clone(),
             field: Some(field.clone()),
@@ -413,10 +418,13 @@ impl MainView {
         };
         if !self.start_copy(value, copied, cx) {
             self.fail_to_copy(key, None, &field, cx);
-        } else if is_used {
+            return false;
+        }
+        if is_used {
             self.state
                 .update(cx, |state, _| state.mark_entry_used(key.as_str()));
         }
+        true
     }
 
     /// Copies `value` of an earlier version of the entry `key`, which is no
@@ -529,6 +537,7 @@ impl MainView {
     /// The clipboard has it, and the window says so until it is cleared.
     fn was_copied(&mut self, copied: Copied, cx: &mut Context<Self>) {
         self.own_copies += 1;
+        self.nothing_to_paste(cx);
         self.face = match copied.clears_after {
             Some(time) => Face::Running(time.as_secs() + u64::from(time.subsec_nanos() > 0)),
             None => Face::Kept,

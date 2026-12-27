@@ -1681,7 +1681,7 @@ fn action_bars() -> Div {
             "failed",
             bar("failed")
                 .primary(sign_in())
-                .notice(BarNotice::Failed(tr!("quick.error.password_refused"))),
+                .notice(BarNotice::Failed(tr!("quick.error.sign_in_failed"))),
         ),
         (
             "matches that look the same",

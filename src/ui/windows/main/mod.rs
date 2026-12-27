@@ -305,6 +305,9 @@ struct Settled {
 enum Told {
     /// The entry was handed to SAP GUI.
     HandedOver(SharedString),
+    /// SAP GUI asks for the password, which was copied for it. Over as soon as
+    /// that copy is.
+    AsksThere,
     /// It has the values of an earlier version again.
     BroughtBack(SharedString),
     /// It did not work.

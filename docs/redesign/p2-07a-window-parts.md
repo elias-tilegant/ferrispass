@@ -115,7 +115,7 @@ The same axis. A field starts 11 before the axis, so a value stays where it is w
 | `EditField` | Typing: one line, several lines, or a frame around an input of the caller's. A press anywhere in the frame is one in the field | A password, for which there is `PasswordField` |
 | `HiddenField` | A hidden secret with tools of the caller's, such as the key of a one-time code. Typing or pasting replaces all of it | A password or a number, for which there is `PasswordField` |
 | `PasswordField` | The password: hidden, shown, typed or empty, with the eye and the die. Without the die it is the field for the number, the PIN and the security code of a card | Making passwords: it says that the die was pressed |
-| `RuleList` | What the die rolls: the kind with an example, the length, symbols, and how strong the last one is | A page of settings |
+| `RuleList` | What the die rolls: the kind with an example, the length, symbols, no look-alikes, and how strong the last one is | A page of settings |
 | `OtherVersion` | The value from elsewhere under the field, with the verb that takes it | A choice between two entries |
 | `SelectField` | A value to pick. It opens nothing itself | Free text |
 | `EditNote` | A line under a field: a hint, what was rolled, or what is wrong with the value | A failure to save, for which there is `EditSays::failed` |

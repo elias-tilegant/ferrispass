@@ -34,6 +34,13 @@ const NOT_FIRST_IN_SAP: &[u8] = b"!?";
 const EASY_LETTERS: &[u8] = b"acdefghjkmnprtuvwx";
 const EASY_DIGITS: &[u8] = b"23456789";
 
+/// The letters of a mixed password without look-alikes, which go with
+/// [`EASY_DIGITS`]: whoever reads it from another screen cannot tell 0 from O
+/// and o, or 1 from l, I and i. The same goes for 2 and Z, 5 and S, 6 and b
+/// and G, 8 and B, 9 and q. A digit stays and the letters go, as above.
+const CLEAR_UPPER: &[u8] = b"ACDEFHJKLMNPQRTUVWXY";
+const CLEAR_LOWER: &[u8] = b"acdefghjkmnprtuvwxy";
+
 /// How many words a list has. A power of two, so a word is worth 11 bits.
 const WORDS: usize = 2048;
 
@@ -85,6 +92,12 @@ impl RuleKind {
     pub fn has_symbols(self) -> bool {
         matches!(self, RuleKind::SapGui | RuleKind::Mixed)
     }
+
+    /// Whether look-alikes can be left out. What is easy to type never has
+    /// any, and words and digits by themselves are not mixed up.
+    pub fn has_look_alikes(self) -> bool {
+        matches!(self, RuleKind::SapGui | RuleKind::Mixed)
+    }
 }
 
 /// Which list the words come from.
@@ -110,6 +123,7 @@ pub struct PasswordRule {
     kind: RuleKind,
     length: usize,
     symbols: bool,
+    no_look_alikes: bool,
 }
 
 /// A rule as it stands in the settings file, where anybody can write any
@@ -120,6 +134,8 @@ struct StoredRule {
     length: usize,
     #[serde(default = "yes")]
     symbols: bool,
+    #[serde(default)]
+    no_look_alikes: bool,
 }
 
 fn yes() -> bool {
@@ -131,6 +147,7 @@ impl From<StoredRule> for PasswordRule {
         PasswordRule::new(stored.kind)
             .with_length(stored.length)
             .with_symbols(stored.symbols)
+            .without_look_alikes(stored.no_look_alikes)
     }
 }
 
@@ -140,6 +157,7 @@ impl PasswordRule {
             kind,
             length: kind.default_length(),
             symbols: true,
+            no_look_alikes: false,
         }
     }
 
@@ -156,6 +174,15 @@ impl PasswordRule {
     pub fn with_symbols(self, symbols: bool) -> Self {
         Self {
             symbols: symbols || !self.kind.has_symbols(),
+            ..self
+        }
+    }
+
+    /// Leaves the look-alikes out or brings them back. A rule that has none
+    /// stays as it is.
+    pub fn without_look_alikes(self, without: bool) -> Self {
+        Self {
+            no_look_alikes: without && self.kind.has_look_alikes(),
             ..self
         }
     }
@@ -186,10 +213,18 @@ impl PasswordRule {
         self.kind.has_symbols().then_some(self.symbols)
     }
 
+    /// Whether look-alikes are left out, or `None` where that is no choice.
+    pub fn avoids_look_alikes(&self) -> Option<bool> {
+        self.kind.has_look_alikes().then_some(self.no_look_alikes)
+    }
+
     /// The groups the characters come from. A password has at least one
     /// character of each, because many websites ask for that.
     fn classes(&self) -> Vec<&'static [u8]> {
         let mut classes: Vec<&'static [u8]> = match self.kind {
+            RuleKind::SapGui | RuleKind::Mixed if self.no_look_alikes => {
+                vec![CLEAR_UPPER, CLEAR_LOWER, EASY_DIGITS]
+            }
             RuleKind::SapGui | RuleKind::Mixed => vec![UPPER, LOWER, DIGITS],
             RuleKind::EasyToType => vec![EASY_LETTERS, EASY_DIGITS],
             RuleKind::Digits => vec![DIGITS],

@@ -1,5 +1,6 @@
 //! The small display that floats over another app and says what became of
-//! typing into it. The main window is behind that app then.
+//! typing into it, or what is left to do there. The main window is behind that
+//! app then.
 //!
 //! 1. It never takes the keyboard and never makes FerrisPass the active app.
 //!    It is a panel that does not activate its app, opened without the focus
@@ -23,6 +24,10 @@
 //!    A countdown moves here as soon as another window is in front.
 //! 7. What it says is a [`Said`], which has no room for anything out of a
 //!    vault or for the title of a window.
+//! 8. What is left to do stays until it can't be done any more, or until a
+//!    click ([`password_to_paste`]). The app it is about takes a while to start, and a
+//!    window of FerrisPass may be in front until then, so none of them takes
+//!    it away.
 //!
 //! [`QUESTION_RESTS`]: crate::ui::vm::question::QUESTION_RESTS
 
@@ -39,6 +44,8 @@ use gpui::{
 use gpui_component::Root;
 
 use crate::app::actions;
+use crate::app::services::clipboard::ClipboardService;
+use crate::app::services::settings::SettingsStore;
 use crate::autotype::CancellationToken;
 use crate::platform::floating;
 use crate::tr;
@@ -119,6 +126,59 @@ pub fn say(run: Run, said: Said, cx: &mut App) {
         })
         .detach();
     }
+}
+
+/// A password that SAP GUI asks for was just copied. That is said over SAP GUI,
+/// which comes to the front, for as long as a launch file with a password would
+/// be there, and no longer than that copy is: ⌘V would paste another one.
+pub fn password_to_paste(cx: &mut App) {
+    let settings = SettingsStore::handle(cx).read(cx).get();
+    let lasts = Duration::from_secs(settings.launch_cleanup_secs_clamped().into());
+    let service = ClipboardService::handle(cx);
+    let copy = service.read(cx).mark();
+    let is_there = move |cx: &App| {
+        let service = service.read(cx);
+        service.copy_is_current() && !service.copied_since(copy)
+    };
+    remind(Said::PasswordToPaste, lasts, is_there, cx);
+}
+
+/// Another sign-in begins. ⌘V is not for that one.
+pub fn nothing_to_paste(cx: &mut App) {
+    if says(cx) == Some(Said::PasswordToPaste) {
+        close(cx);
+    }
+}
+
+/// What the display says, or will as soon as it is there.
+fn says(cx: &mut App) -> Option<Said> {
+    let display = cx.default_global::<Display>();
+    if let Some((_, said)) = &display.coming {
+        return Some(said.clone());
+    }
+    let view = display.shown.as_ref()?.view.upgrade()?;
+    Some(view.read(cx).said.clone())
+}
+
+/// Says what is left to do in another app, for `lasts` and only while `holds`.
+/// What is said about a typing before it goes.
+fn remind(said: Said, lasts: Duration, holds: impl Fn(&App) -> bool + 'static, cx: &mut App) {
+    let run = begin(cx);
+    let ends = cx.background_executor().now() + lasts;
+    show(run, said, cx);
+    cx.spawn(async move |cx| {
+        while cx.update(|cx| {
+            let is_said = is_newest(run, cx) && says(cx).is_some();
+            let goes_on = is_said && cx.background_executor().now() < ends && holds(cx);
+            if !goes_on {
+                close_after(run, cx);
+            }
+            goes_on
+        }) {
+            cx.background_executor().timer(TICK).await;
+        }
+    })
+    .detach();
 }
 
 /// Counts down to a typing that begins in `lasts`, unless `cancellation` ends
@@ -244,13 +304,16 @@ pub(crate) fn put_away(cx: &mut App) {
 }
 
 /// Somebody went to a window of FerrisPass: to do what the display asks for, or
-/// they see there what it says. Only a countdown stays beside a window that
-/// tells nothing about it, with its button.
+/// they see there what it says. A countdown stays beside a window that tells
+/// nothing about it, with its button, and what is left to do in another app
+/// beside every one.
 pub(crate) fn a_window_came_to_the_front(cx: &mut App) {
-    let shown = cx.default_global::<Display>().shown.as_ref();
-    let view = shown.and_then(|shown| shown.view.upgrade());
-    let counts = view.is_some_and(|view| matches!(view.read(cx).said, Said::Starts(_)));
-    if !counts || the_main_window_is_in_front(cx) {
+    let stays = match says(cx) {
+        Some(Said::Starts(_)) => !the_main_window_is_in_front(cx),
+        Some(Said::PasswordToPaste) => true,
+        Some(Said::Typed | Said::Not(_)) | None => false,
+    };
+    if !stays {
         put_away(cx);
     }
 }

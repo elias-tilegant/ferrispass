@@ -12,7 +12,7 @@ use crate::app::kinds::KEY_NUMBER;
 use crate::app::services::settings::SettingsStore;
 use crate::i18n::fmt;
 use crate::keepass::MutationError;
-use crate::launch::{self, LaunchError};
+use crate::launch;
 use crate::tr;
 use crate::ui::ds::components::FirstStar;
 use crate::ui::ds::components::main_window::in_a_sentence;
@@ -20,6 +20,8 @@ use crate::ui::errors;
 use crate::ui::vm::main::{Does, EntryKey, FieldId, Lacks, Page, Press, PressedBy, Step};
 use crate::ui::vm::panel::{PanelError, web_url};
 use crate::ui::vm::question::Question;
+use crate::ui::windows::hud;
+use crate::ui::windows::panel::{self, SignedIn};
 
 /// The two buttons at the top of a page, as they were drawn: with what they
 /// do, or as the answers to the question whether to delete the entry.
@@ -194,14 +196,11 @@ impl MainView {
             .as_ref()
             .and_then(|entry| Some((entry, launch::primary_launcher_for(entry)?)))
             .map(|(entry, target)| {
-                let context = launch::LaunchContext {
-                    entry,
-                    password: password.as_deref().map(String::as_str),
-                };
-                super::super::panel::sign_in(&self.state, target, context, cx)
+                let handed = password.as_deref().map(String::as_str);
+                panel::sign_in(&self.state, target, entry, handed, cx)
             });
         match started {
-            Some(Ok(())) => {
+            Some(Ok(SignedIn::WithThePassword)) => {
                 self.state
                     .update(cx, |state, _| state.mark_entry_used(key.as_str()));
                 let seconds = SettingsStore::handle(cx)
@@ -214,10 +213,23 @@ impl MainView {
                     seconds = seconds
                 );
                 self.tell(key, Told::HandedOver(words), cx);
-                self.told_for(Duration::from_secs(seconds.into()), cx);
+                self.told_for(seconds, cx);
             }
-            Some(Err(LaunchError::UnsupportedCharacter { field: "password" })) => {
-                self.tell(key, Told::Failed(PanelError::PasswordRefused.text()), cx);
+            Some(Ok(SignedIn::AsksForThePassword)) => {
+                self.stop_waiting(cx);
+                let settings = SettingsStore::handle(cx).read(cx).get();
+                let (lasts, seconds) = (
+                    settings.sign_in_copy_lasts(),
+                    settings.launch_cleanup_secs_clamped(),
+                );
+                let is_copied = password
+                    .is_some_and(|value| self.write(key, FieldId::Password, value, lasts, cx));
+                if is_copied {
+                    // As long as the display over SAP GUI.
+                    self.tell(key, Told::AsksThere, cx);
+                    self.told_for(seconds, cx);
+                    hud::password_to_paste(cx);
+                }
             }
             Some(Err(_)) | None => {
                 self.tell(key, Told::Failed(PanelError::SignInFailed.text()), cx);
@@ -250,9 +262,18 @@ impl MainView {
         self.page_pane.update(cx, |_, cx| cx.notify());
     }
 
+    /// The copy SAP GUI asks for is gone, or another one has its place.
+    pub(super) fn nothing_to_paste(&mut self, cx: &mut Context<Self>) {
+        if self.told.take_if(|it| it.1 == Told::AsksThere).is_some() {
+            self._told_ends = None;
+            self.page_pane.update(cx, |_, cx| cx.notify());
+        }
+    }
+
     /// The line goes once what it says is over.
-    fn told_for(&mut self, time: Duration, cx: &mut Context<Self>) {
+    fn told_for(&mut self, seconds: u32, cx: &mut Context<Self>) {
         self._told_ends = Some(cx.spawn(async move |view, cx| {
+            let time = Duration::from_secs(seconds.into());
             cx.background_executor().timer(time).await;
             let _ = view.update(cx, |view, cx| {
                 view.told = None;

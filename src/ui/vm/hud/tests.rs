@@ -47,6 +47,7 @@ fn everything() -> Vec<Said> {
     let mut all = vec![
         Said::Starts(3),
         Said::Starts(1),
+        Said::PasswordToPaste,
         Said::Not(Why::QuickAccessIsOpen),
         Said::Not(Why::NotSetUp),
     ];
@@ -84,7 +85,7 @@ fn every_end_has_words_of_its_own() {
     let all = everything();
     assert_eq!(
         all.len(),
-        2 + 2 + 15 + 2,
+        2 + 1 + 2 + 15 + 2,
         "in a browser and without a title"
     );
     for language in [Language::English, Language::German] {
