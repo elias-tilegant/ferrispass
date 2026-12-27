@@ -364,7 +364,7 @@ impl MainAction {
 
     /// It is the answer to a question, and calm because Return must not give it.
     /// It has the edge of the two in [`Answers`](super::Answers), so that nobody
-    /// takes it for a button that waits.
+    /// takes it for a button that waits. One that cannot run has none.
     pub fn as_an_answer(mut self) -> Self {
         self.calm = true;
         self.edged = true;
@@ -454,7 +454,8 @@ impl RenderOnce for MainAction {
         };
         // A neutral surface in the dark is close to the entry behind it.
         let is_dark = matches!(ds.mode, Mode::Dark | Mode::DarkHc);
-        let edge = match (self.edged, self.calm && is_dark) {
+        let answers = self.edged && self.why_not.is_none();
+        let edge = match (answers, self.calm && is_dark) {
             (true, _) => Some(colors.border_control.hsla),
             (false, true) => Some(colors.border_separator.hsla),
             (false, false) => None,
@@ -671,7 +672,8 @@ mod tests {
     }
 
     /// A question is read before the next press, so it has the ink of a text.
-    /// Its answer has an edge, and a calm button without a question has none.
+    /// Its answer has an edge. A calm button without a question has none, and
+    /// neither has an answer that nobody can give now.
     #[gpui::test]
     fn a_question_and_its_answer_stand_out(cx: &mut TestAppContext) {
         type State = fn() -> StateLine;
@@ -690,21 +692,22 @@ mod tests {
             assert!(!lines.is_empty(), "{at}");
             assert!(lines.iter().all(|(_, color)| *color == ink), "{at}");
         }
-        for answers in [false, true] {
+        for (answers, waits) in [(false, false), (true, false), (true, true), (false, true)] {
             let cx = probe::window(cx, move |_, _| {
-                let button = action(true);
+                let button = action(true).why_not(waits.then_some("Not yet."));
                 let button = match answers {
                     true => button.as_an_answer(),
                     false => button,
                 };
                 button.into_any_element()
             });
+            let has_an_edge = answers && !waits;
             let edge = cx.debug_bounds("fp-action-edge");
-            assert_eq!(edge.is_some(), answers);
+            assert_eq!(edge.is_some(), has_an_edge);
             let line = LIGHT.border_control.hsla;
             let quads = cx.update(|window, _| window.painted_quads());
             let drawn = quads.iter().any(|quad| quad.border_color == line);
-            assert_eq!(drawn, answers);
+            assert_eq!(drawn, has_an_edge);
         }
     }
 
