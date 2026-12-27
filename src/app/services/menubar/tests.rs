@@ -580,6 +580,26 @@ fn menu_opens_settings_after_an_overdue_lock_took_the_draft(cx: &mut TestAppCont
     assert!(settings_are_open(cx));
 }
 
+/// Whoever comes back to an open menu and moves the pointer over a window first
+/// has set the clock to nothing. The command still finds the vaults locked.
+#[gpui::test]
+fn a_fresh_input_does_not_hide_an_overdue_lock_from_the_menu(cx: &mut TestAppContext) {
+    let app = setup(cx);
+    let item = actions::in_the_app_menu(cx, &tr!("menu.app.settings"));
+    for (held_up, locks) in [(IDLE / 2, false), (IDLE, true)] {
+        activity::reset(SystemTime::now());
+        cx.update(|cx| {
+            lock::lock_if_overdue(cx);
+            lock::hold_up_the_checks(held_up + Duration::from_secs(5), cx);
+            activity::touch(ActivitySource::WindowInput);
+            cx.dispatch_action(item.as_ref());
+        });
+        cx.run_until_parked();
+        let is_locked = app.state.read_with(cx, |state, _| is_locked(state));
+        assert_eq!(is_locked, locks, "after {held_up:?}");
+    }
+}
+
 /// The menu of the app holds up the timer as well. An entry that is not saved does
 /// not keep a vault open whose time is over, and nothing is locked twice.
 #[gpui::test]

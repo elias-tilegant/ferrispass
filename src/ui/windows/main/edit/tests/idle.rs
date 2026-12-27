@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use super::after::failed;
 use super::*;
 use crate::app::services::activity::{self, LONGEST_FOR_CHANGES};
-use crate::app::services::lock::{IDLE_CHECK_SECS, idle_check_runs};
+use crate::app::services::lock::{IDLE_CHECK_SECS, hold_up_the_checks, idle_check_runs};
 use crate::app::services::settings::change_in_memory;
 use crate::platform::system_idle::{self, IdleError};
 
@@ -170,6 +170,54 @@ fn changes_keep_the_other_vaults_open_as_well(cx: &mut TestAppContext) {
             assert!(!app.outlasts(cx, FIVE_MINUTES, FIVE_MINUTES));
         }
         assert_eq!(unlocked(cx), 0);
+    }
+}
+
+/// Somebody opens a menu and goes away. An open menu holds up the checks, and
+/// the click with which somebody comes back sets the clocks to nothing before
+/// the next one. The vault is not open for whoever that is.
+#[gpui::test]
+fn a_menu_that_stays_open_keeps_nothing_open(cx: &mut TestAppContext) {
+    // Somebody is there at the check before, and again right before the late one.
+    let outlasts = |app: &App, cx: &mut TestAppContext, away: Duration| {
+        assert!(app.outlasts(cx, Duration::ZERO, Duration::ZERO));
+        cx.update(|cx| hold_up_the_checks(away, cx));
+        app.outlasts(cx, Duration::ZERO, Duration::ZERO)
+    };
+    for (here, on_the_mac, with_changes) in [
+        (Some(240), None, true),
+        (Some(240), None, false),
+        (None, Some(240), false),
+        (Some(3600), Some(240), true),
+    ] {
+        let cx = &mut cx.new_app();
+        let app = changed(cx);
+        if !with_changes {
+            app.keys(cx, "backspace");
+        }
+        cx.update(|cx| {
+            change_in_memory(cx, |settings| {
+                settings.auto_lock_secs = here;
+                settings.mac_idle_lock_secs = on_the_mac;
+            })
+        });
+        cx.run_until_parked();
+        let case = format!("{here:?}, {on_the_mac:?}, {with_changes}");
+        // Ten seconds less, for a computer that is slow at this moment.
+        let nearly = FOUR_MINUTES - SECOND * 10;
+        assert!(outlasts(&app, cx, nearly), "{case}: it was no four minutes");
+        let away = FOUR_MINUTES + SECOND * 10;
+        assert!(!outlasts(&app, cx, away), "{case}: it stayed open");
+    }
+}
+
+/// While the checks come on time, whoever is busy in another app stays so for
+/// as long as they like.
+#[gpui::test]
+fn checks_on_time_lock_nobody_who_is_at_the_mac(cx: &mut TestAppContext) {
+    let app = changed(cx);
+    for _ in 0..200 {
+        assert!(app.outlasts(cx, FIVE_MINUTES, SECOND));
     }
 }
 
