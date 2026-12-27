@@ -372,7 +372,7 @@ fn two_passwords_are_the_usual_case() {
         all(&asks.why),
         format!(
             "Changed today: here at {here}, in iCloud Drive at {there}. \
-             The later one need not be the right one."
+             The newer one isn’t always the right one."
         )
     );
     assert_eq!(asks.fields.len(), 1);
@@ -392,7 +392,7 @@ fn two_passwords_are_the_usual_case() {
     assert_eq!(asks.answers[1].says, "Keep the password from iCloud Drive");
     assert_eq!(
         below(&asks),
-        "The other one stays under “Earlier versions”. Your click saves it."
+        "The other one stays under “Earlier versions”. Your answer is saved right away."
     );
     assert_eq!(asks.look_first, None);
 
@@ -568,7 +568,7 @@ fn the_reason_says_what_is_known_about_the_time() {
     let some = Some(at(23, 9, 15));
     let two = format!(
         "Changed here yesterday at {early}, in iCloud Drive today at {early}. \
-         The later one need not be the right one."
+         The newer one isn’t always the right one."
     );
     let none = "FerrisPass can’t tell which one is newer.";
     for (number, why, says) in [
@@ -1022,7 +1022,7 @@ fn an_entry_in_two_folders_asks_where_it_belongs() {
     assert_eq!(labels, ["As on this Mac", "As in iCloud Drive"]);
     assert_eq!(
         below(&asks),
-        "You can move it at any time. Your click saves it."
+        "You can move it at any time. Your answer is saved right away."
     );
     assert_eq!(asks.look_first, None);
     assert_eq!(line(&question, None, ICLOUD).what, "Folder");
@@ -1124,21 +1124,21 @@ fn the_page_says_when_it_is_saved() {
     let question = copies.asked();
     let team = Some(SharedString::from("Haushalt"));
     for (open, all, answer, shared, says) in [
-        (1, 1, None, None, "Your click saves it."),
+        (1, 1, None, None, "Your answer is saved right away."),
         (
             1,
             1,
             None,
             team.clone(),
-            "Your click saves it, for everyone in “Haushalt”.",
+            "Your answer is saved right away, for everyone in “Haushalt”.",
         ),
-        (2, 3, None, None, "It is saved after the last answer."),
+        (2, 3, None, None, "All answers are saved at the end."),
         (
             1,
             3,
             Some(Side::Local),
             None,
-            "It is saved after the last answer.",
+            "All answers are saved at the end.",
         ),
         (1, 3, None, None, "With this answer FerrisPass saves all 3."),
         (
@@ -1227,7 +1227,7 @@ fn a_deleted_entry_shows_what_it_holds() {
         assert_ne!(asks.answers[1].side, keeps);
         assert_eq!(
             below(&asks),
-            "You can bring it back from the trash. Your click saves it."
+            "You can bring it back from the trash. Your answer is saved right away."
         );
         assert_eq!(asks.look_first, None);
 
@@ -1441,7 +1441,7 @@ fn only_what_is_lost_has_a_warning() {
     difference.what = What::EarlierVersionsDays;
     let asks = page(&question, &around());
     assert!(asks.fate.is_empty() && asks.look_first.is_none());
-    assert_eq!(below(&asks), "Your click saves it.");
+    assert_eq!(below(&asks), "Your answer is saved right away.");
     question.thing = Thing::Setting(Setting::OtherProgram("KPXC".into()));
     question.differences[0].what = What::OtherPrograms;
     let asks = page(&question, &around());

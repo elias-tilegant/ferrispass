@@ -243,8 +243,8 @@ fn it_says_everything_once(cx: &mut TestAppContext) {
         "125 entries are different",
         "You only have to look at 5 of them.",
         "Look at the passwords",
-        "Passwords, 4. You notice",
-        "other details, 120. You answer",
+        "Passwords, 4. You only notice",
+        "other details, 120. You can answer",
         "One by one. Buchladen.",
     ] {
         let times = all.iter().filter(|says| says.contains(words)).count();
