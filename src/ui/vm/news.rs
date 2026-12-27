@@ -194,9 +194,15 @@ impl NewsPage {
         });
         let has_copy = status.kept().is_some_and(can_show);
         let head = Self::head_of(&offer, &shown_text(&info.version), has_copy);
-        let ferris = match &offer {
-            Offer::NotSure(trouble) | Offer::Failed(trouble) => Ferris::beside(trouble),
-            Offer::There | Offer::Asks | Offer::Loads(_) | Offer::Ready => None,
+        // What is known of a release that has changed is about the one before it.
+        // After a look that failed nobody knows whether there is still one.
+        let ferris = match status {
+            UpdateStatus::InstallFailed {
+                trouble,
+                release_changed: false,
+                ..
+            } => Ferris::beside(trouble),
+            _ => None,
         };
         Some(Self {
             ferris: ferris.filter(|_| holes == 0 && left.is_empty()),
