@@ -41,6 +41,7 @@ use crate::i18n::{Language, current_language};
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, tabular_figures, u};
@@ -613,7 +614,7 @@ impl DayField {
                     window.prevent_default();
                     cx.stop_propagation();
                 })
-                .on_a11y_action(accesskit::Action::Click, voiceover_press(handler))
+                .on_aid_action(accesskit::Action::Click, voiceover_press(handler))
                 .on_click(move |event, window, cx| {
                     cx.stop_propagation();
                     click(event, window, cx);

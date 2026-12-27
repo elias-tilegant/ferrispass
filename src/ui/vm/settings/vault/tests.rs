@@ -516,7 +516,7 @@ fn each_state_of_the_sync_has_the_button_that_helps() {
     use SyncProvider::SharePoint;
     let helps = |stage| match stage {
         SyncStage::Connecting | SyncStage::Running => None,
-        SyncStage::Failed(SyncFailure::FileGone | SyncFailure::Paused) => None,
+        SyncStage::Failed(SyncFailure::Paused) => None,
         SyncStage::Waiting => None,
         SyncStage::SignInNeeded => Some(Act::SignIn),
         SyncStage::Conflict => Some(Act::LookAtVersions),
@@ -598,7 +598,8 @@ fn the_state_of_the_sync_reads_like_the_design() {
             SyncStage::Failed(SyncFailure::FileGone),
             "Nicht abgeglichen",
             "Die Datei liegt nicht mehr in iCloud Drive. Dein Tresor ist noch auf diesem Mac. \
-             Trenne den Abgleich und richte ihn dann neu ein.",
+             Ist die Datei wieder da, gleiche noch einmal ab. \
+             Sonst trenne den Abgleich und richte ihn neu ein.",
         ),
         (
             SharePoint,
@@ -663,21 +664,23 @@ fn the_state_of_the_sync_reads_like_the_design() {
 }
 
 /// Whoever reads that the file is gone from the cloud hears that the vault is
-/// not, unless its file is gone here as well.
+/// not, and can sync again once the file is back. If the one on this Mac is gone
+/// as well, there is nothing to sync.
 #[test]
 fn a_copy_that_is_gone_is_not_the_vault() {
     let said = |file_is_there| {
         let stage = SyncStage::Failed(SyncFailure::FileGone);
         let mut facts = synced(SyncProvider::SharePoint, stage);
         facts.file_is_there = file_is_there;
-        about(&sync_row(&facts)).to_owned()
+        let row = sync_row(&facts);
+        (about(&row).to_owned(), row.acts)
     };
     let gone = "The file is no longer in SharePoint.";
-    assert_eq!(
-        said(true),
-        format!("{gone} Your vault is still on this Mac. Disconnect, then set sync up again.")
-    );
-    assert_eq!(said(false), gone);
+    let then = "Your vault is still on this Mac. If the file is back, sync again. \
+                Otherwise disconnect, then set sync up again.";
+    let both = vec![Act::Disconnect, Act::SyncNow];
+    assert_eq!(said(true), (format!("{gone} {then}"), both));
+    assert_eq!(said(false), (gone.into(), vec![Act::Disconnect]));
 }
 
 /// "They then only arrive when you save or sync yourself" is no promise for a sync
@@ -1434,7 +1437,8 @@ fn leads_somewhere(act: Act, facts: &Facts) -> bool {
             let is_there = facts.in_icloud && facts.file_is_there && !facts.icloud_is_full;
             facts.place.is_some() || (sync.is_none() && is_there)
         }
-        Act::SyncNow => facts.place.is_some() && stage != Some(gone),
+        // A copy that is gone can be back by now, and the vault goes there.
+        Act::SyncNow => facts.place.is_some() && (stage != Some(gone) || facts.file_is_there),
         Act::SignIn => stage == Some(SyncStage::SignInNeeded),
         Act::LookAtVersions => stage == Some(SyncStage::Conflict),
         Act::LookAtCost => facts.cost().is_some(),
@@ -1515,6 +1519,19 @@ fn check(facts: &Facts) {
     );
     same(has("Up to date"), is_good, "and only that is up to date");
 
+    // A copy that is gone can come back, and the row has what it speaks of.
+    let sync_words = page.sync.as_ref().map(about).unwrap_or_default();
+    let can_sync = (page.sync.iter()).any(|row| row.acts.contains(&Act::SyncNow));
+    same(
+        has("Your vault is still on this Mac."),
+        stage == Some(gone) && is_known && file,
+        "the vault is not gone with its copy",
+    );
+    must(
+        !sync_words.to_lowercase().contains("sync again") || can_sync,
+        "whoever is told to sync again can",
+    );
+
     // The password, Touch ID and the key file.
     let has_password = open.is_some_and(|open| open.has_password);
     let (on, outdated) = (facts.stored.touch_id, facts.touch_id_is_outdated);
@@ -1567,7 +1584,6 @@ fn check(facts: &Facts) {
         has_password && facts.key_file_is_there && with_a_key_file,
         "no word of a password there is not",
     );
-    let sync_words = page.sync.as_ref().map(about).unwrap_or_default();
     must(
         !sync_words.contains("password") || has_password,
         "no password",

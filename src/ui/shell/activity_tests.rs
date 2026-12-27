@@ -1,5 +1,5 @@
 //! The auto-lock reads the app-wide idle clock. Input in the window moves
-//! it, the TOTP tick and the auto-lock check don't, and the pointer counts
+//! it, also through an accessibility aid, the TOTP tick and the auto-lock check don't, and the pointer counts
 //! only while the window is in front. With the Mac idle setting on, the
 //! Mac's idle time decides instead, and the app's clock with the Mac
 //! threshold when macOS cannot report it. With it off, the Mac's idle time
@@ -13,11 +13,14 @@ use crate::app::services::settings::change_in_memory;
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::keepass::VaultDocument;
 use crate::platform::system_idle;
+use crate::ui::ds::aid::{AidAction as _, fake::Heard};
 use gpui::{
     Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
     VisualTestContext, WindowHandle, point,
 };
 use gpui_component::Root;
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::SystemTime;
 
 const VAULT: &str = "/tmp/activity-clock.kdbx";
@@ -199,6 +202,31 @@ fn auto_lock_locks_once_the_clock_passes_the_threshold(cx: &mut TestAppContext) 
     advance(cx, IDLE_CHECK_SECS);
     assert!(is_open(cx, &harness), "locked after three idle minutes");
 
+    activity::reset(SystemTime::now() - Duration::from_secs(241));
+    advance(cx, IDLE_CHECK_SECS);
+    assert!(!is_open(cx, &harness), "still open after four idle minutes");
+}
+
+/// Whoever presses with VoiceOver or Voice Control is there. GPUI calls the
+/// listener of the element for that, without a click or a key press.
+#[gpui::test]
+fn a_press_with_an_accessibility_aid_holds_off_the_lock(cx: &mut TestAppContext) {
+    let harness = open_vault(cx, Some(240));
+    let presses = Rc::new(Cell::new(0));
+    let counted = presses.clone();
+    let press = gpui::accesskit::Action::Click;
+    let mut button =
+        Heard::default().on_aid_action(press, move |_, _| counted.set(counted.get() + 1));
+
+    activity::reset(SystemTime::now() - Duration::from_secs(241));
+    AnyWindowHandle::from(harness.window)
+        .update(cx, |_, window, cx| button.does(press, window, cx))
+        .unwrap();
+    assert_eq!(presses.get(), 1);
+    advance(cx, IDLE_CHECK_SECS);
+    assert!(is_open(cx, &harness), "locked after a press");
+
+    // Without another one, the four minutes end as before.
     activity::reset(SystemTime::now() - Duration::from_secs(241));
     advance(cx, IDLE_CHECK_SECS);
     assert!(!is_open(cx, &harness), "still open after four idle minutes");

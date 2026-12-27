@@ -29,6 +29,7 @@ use gpui::{
 use super::button::{ClickHandler, voiceover_press};
 use crate::tp;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::tokens::dimension;
 
 /// How far the strip that takes a click reaches above and below the line,
@@ -95,7 +96,7 @@ impl CopyThread {
                 .top(px(-REACH))
                 .bottom(px(-REACH))
                 .cursor_pointer()
-                .on_a11y_action(accesskit::Action::Click, voiceover_press(handler.clone()))
+                .on_aid_action(accesskit::Action::Click, voiceover_press(handler.clone()))
                 .on_click(move |event, window, cx| handler(event, window, cx)),
         )
     }

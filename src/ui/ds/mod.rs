@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod a11y_prefs;
+pub mod aid;
 pub mod components;
 pub mod icons;
 pub mod kit_theme;

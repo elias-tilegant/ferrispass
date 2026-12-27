@@ -1815,6 +1815,8 @@ const ACTIVITY_CALL_SITES: &[(&str, &str)] = &[
     ("src/app/services/menubar/mod.rs", "StatusItem"),
     // Keys and clicks in the quick access panel.
     ("src/ui/windows/panel/view.rs", "Panel"),
+    // What VoiceOver or Voice Control does with an element, in any window.
+    ("src/ui/ds/aid.rs", "Aid"),
     // The test of the clock as the app builds it. Its second thread stands in
     // for the one that will listen for the global shortcuts; it is not input.
     ("tests/idle_clock.rs", "Hotkey"),
@@ -1839,6 +1841,62 @@ const RESET_CALL_SITES: &[(&str, &str)] = &[
         "the_app_has_one_idle_clock_for_every_thread",
     ),
 ];
+
+/// The one place that listens to VoiceOver, Voice Control and the other
+/// accessibility aids. GPUI makes no click and no key press of what they do, so
+/// a listener added anywhere else would leave the idle clock alone, and the
+/// vault would lock on somebody who is working in it.
+const AID_LISTENER: &str = "src/ui/ds/aid.rs";
+
+/// The lines that name GPUI's `on_a11y_action`, of an element or of a window,
+/// outside items switched off by `#[cfg(test)]`.
+fn aid_listeners(source: &str) -> Result<Vec<usize>, String> {
+    let p = parse(source)?;
+    let test_items = cfg_test_items(&p);
+    let named = |i: &usize| p.tokens[*i].name() == Some("on_a11y_action");
+    Ok((0..p.tokens.len())
+        .filter(named)
+        .filter(|i| !test_items.iter().any(|item| item.contains(i)))
+        .map(|i| p.tokens[i].line)
+        .collect())
+}
+
+#[test]
+fn only_one_place_listens_to_accessibility_aids() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut here = 0;
+    let mut elsewhere = Vec::new();
+    for (rel, path) in rust_sources(root) {
+        let source = fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("cannot read {}: {err}", path.display()));
+        let lines = aid_listeners(&source).unwrap_or_else(|err| panic!("cannot read {rel}: {err}"));
+        if rel == AID_LISTENER {
+            here += lines.len();
+        } else {
+            elsewhere.extend(lines.into_iter().map(|line| format!("{rel}:{line}")));
+        }
+    }
+    assert!(
+        elsewhere.is_empty(),
+        "{elsewhere:#?}\nuse on_aid_action from {AID_LISTENER}: it counts what an \
+         accessibility aid does as input, and the vault stays open"
+    );
+    assert_eq!(here, 1, "{AID_LISTENER}");
+}
+
+#[test]
+fn a_listener_for_accessibility_aids_is_found_outside_tests_only() {
+    let source = r##"
+        // row.on_a11y_action(Action::Click, f) in a comment
+        fn row(it: Div) -> Div { it.on_a11y_action(Action::Click, |_, _, _| {}) }
+        const NOTE: &str = "on_a11y_action";
+        fn bare(it: Div) -> Div { StatefulInteractiveElement::on_a11y_action(it, a, f) }
+        fn ours(it: Div) -> Div { it.on_aid_action(Action::Click, |_, _| {}) }
+        #[cfg(test)]
+        mod tests { fn row(it: Div) -> Div { it.on_a11y_action(a, f) } }
+    "##;
+    assert_eq!(aid_listeners(source).expect("scan"), vec![3, 5]);
+}
 
 // ------------------------------------------------- the locked quick access panel --
 
@@ -1943,7 +2001,8 @@ const LOCK_CALL_SITES: &[(&str, &str, &str)] = &[
     ),
     ("src/ui/shell/secrets.rs", "click_lock_vault", "lock_all"),
     ("src/ui/shell/lock.rs", "cancel_unlock", "lock_all"),
-    // Lock everything in the menu bar item. The quick access panel's key and
+    // Lock everything in the menu bar item, in the menu of the Dock and in the
+    // one of the app. The quick access panel's key and
     // its row in the action list call the panel's function of the same name,
     // and that one calls the menu bar item's.
     ("src/app/services/menubar/mod.rs", "run", "lock_all"),

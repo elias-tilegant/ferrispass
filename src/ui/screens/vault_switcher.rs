@@ -22,6 +22,7 @@ use crate::app::{AppState, Overlay};
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::components::main_window::VaultMark;
 use crate::ui::ds::components::{SearchLine, box_shadows};
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -255,9 +256,9 @@ impl VaultSwitcher {
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
                 this.point_at(pointed.clone(), cx);
             }))
-            .on_a11y_action(accesskit::Action::Click, {
+            .on_aid_action(accesskit::Action::Click, {
                 let this = cx.weak_entity();
-                move |_, window, cx| {
+                move |window, cx| {
                     let stop = pressed.clone();
                     let _ = this.update(cx, |this, cx| this.choose(stop, window, cx));
                 }

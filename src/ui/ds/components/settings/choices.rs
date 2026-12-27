@@ -17,6 +17,7 @@ use super::super::AccessibilityId;
 use super::super::button::PRESSED_OPACITY;
 use super::super::main_window::{keep_press, spoken};
 use super::described;
+use crate::ui::ds::aid::AidAction as _;
 
 /// Runs with the place of the choice somebody takes.
 pub(super) type ChooseHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -118,7 +119,7 @@ impl Choices {
             keep_press(this, focus)
                 .cursor_pointer()
                 .active(|style| style.opacity(PRESSED_OPACITY))
-                .on_a11y_action(accesskit::Action::Click, move |_, window, cx| {
+                .on_aid_action(accesskit::Action::Click, move |window, cx| {
                     pressed(at, window, cx)
                 })
                 .on_click(move |_, window, cx| {

@@ -57,6 +57,7 @@ use super::name::{FadingName, Fitting, tip, yields};
 use super::nodes::spoken;
 use crate::i18n::fmt;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::{Mode, dimension};
 use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, tabular_figures, u};
@@ -685,10 +686,10 @@ impl RenderOnce for PlaceRow {
                 } else {
                     accesskit::Action::Expand
                 };
-                this.on_a11y_action(action, voiceover_press(toggle))
+                this.on_aid_action(action, voiceover_press(toggle))
             })
             .when_some(self.on_open, |this, open| {
-                this.on_a11y_action(accesskit::Action::Click, voiceover_press(open.clone()))
+                this.on_aid_action(accesskit::Action::Click, voiceover_press(open.clone()))
                     .on_click(move |event, window, cx| open(event, window, cx))
             })
             .map(|this| opens_menu(this, self.on_menu))

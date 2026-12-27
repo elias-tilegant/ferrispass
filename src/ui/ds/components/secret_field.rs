@@ -39,6 +39,7 @@ use super::focus_ring::{Outline, keyboard_focus_ring};
 use super::{AccessibilityId, IconButton, counted};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -308,7 +309,7 @@ impl SecretField {
                     .track_focus(&focus.clone().tab_stop(true))
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
-                    .on_a11y_action(accesskit::Action::Click, voiceover_press(handler.clone()))
+                    .on_aid_action(accesskit::Action::Click, voiceover_press(handler.clone()))
                     .on_click(move |event, window, cx| handler(event, window, cx));
                 (Value::Button(button), ring)
             }

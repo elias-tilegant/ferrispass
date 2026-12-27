@@ -32,6 +32,7 @@ use super::focus_ring::{Outline, keyboard_focus_ring};
 use super::keycap::{Keycap, keys_text, parse_keys};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::icons::IconSize;
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -508,7 +509,7 @@ impl Button {
             .when_some(self.expanded, |this, open| this.aria_expanded(open))
             .when_some(keys, |this, keys| this.aria_keyshortcuts(keys))
             .when_some(handler, |this, handler| {
-                this.on_a11y_action(accesskit::Action::Click, voiceover_press(handler.clone()))
+                this.on_aid_action(accesskit::Action::Click, voiceover_press(handler.clone()))
                     .on_click(move |event, window, cx| handler(event, window, cx))
             })
             .relative()
@@ -657,8 +658,8 @@ impl RenderOnce for Button {
 /// What VoiceOver's press does: the same as a click from the keyboard.
 pub(super) fn voiceover_press(
     handler: ClickHandler,
-) -> impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static {
-    move |_, window, cx| handler(&ClickEvent::default(), window, cx)
+) -> impl FnMut(&mut Window, &mut App) + 'static {
+    move |window, cx| handler(&ClickEvent::default(), window, cx)
 }
 
 /// Whether `event` is VoiceOver's press, for which no key and no mouse button
@@ -1102,7 +1103,7 @@ mod tests {
         let registration = handler_registration();
         assert!(
             registration.contains(
-                ".on_a11y_action(accesskit::Action::Click,voiceover_press(handler.clone()))"
+                ".on_aid_action(accesskit::Action::Click,voiceover_press(handler.clone()))"
             ),
             "VoiceOver's press is not registered with the click handler: {registration}"
         );
@@ -1116,7 +1117,7 @@ mod tests {
                 assert!(is_voiceover_press(event));
                 counted.set(counted.get() + 1);
             });
-            voiceover_press(handler)(None, window, cx);
+            voiceover_press(handler)(window, cx);
             pressed.get()
         });
         assert_eq!(pressed, 1);

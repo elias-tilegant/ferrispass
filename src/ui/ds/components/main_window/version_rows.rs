@@ -26,6 +26,7 @@ use super::nodes::spoken;
 use super::prose::prose;
 use super::sidebar::moved;
 use crate::ui::ds::ActiveTokens as _;
+use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
@@ -317,7 +318,7 @@ impl RenderOnce for VersionRows {
                     row.focus,
                 )
                 .cursor_pointer()
-                .on_a11y_action(accesskit::Action::Click, voiceover_press(opens))
+                .on_aid_action(accesskit::Action::Click, voiceover_press(opens))
                 .on_click(move |event, window, cx| {
                     cx.stop_propagation();
                     click(event, window, cx);

@@ -26,6 +26,7 @@ Started from `p1a-08-secure-input` at `5031d12` on 2026-11-02.
 | `Panel` | a key press or a click in the quick access panel | not yet; the panel doesn't exist |
 | `Hotkey` | a global shortcut, at the moment it is pressed | not yet; the Auto-Type shortcut leaves the clock alone, as it did before |
 | `StatusItem` | a click on the menu bar item | not yet; the menu bar item doesn't exist |
+| `Aid` | VoiceOver, Voice Control or another accessibility aid presses, opens or steps something in a window or in the quick access panel | `src/ui/ds/aid.rs`, added later: see below |
 
 Nothing else moves the clock, apart from the baseline the auto-lock task sets when it starts (see below). Background work doesn't: sync, the TOTP tick, favicon downloads, the update check, launch cleanup, and the auto-lock check itself, which only reads it. Nothing from outside the process reaches it either: there is no function that turns an event in another app into a `touch`, and a global shortcut counts when it is pressed, not while it is registered.
 
@@ -36,6 +37,8 @@ The window's input used to be counted by two listeners on its root element, `on_
 - A dialog that blocks the pointer for the view below (`occlude`, as the About box and the entry editor do) hid the root element's listener, so pointer input in it didn't count. The pointer listeners now go on the window itself, registered in the paint of an empty canvas, and see every pointer event in the window.
 
 GPUI also tracks the pointer over a window while another app is in front (`NSTrackingActiveAlways` in its macOS backend), so moving the mouse in another app across a visible FerrisPass window used to count as activity. A move now counts only when `window.is_window_active()`. Clicks and scrolling count either way: macOS sends a scroll to the window under the pointer, so scrolling there is scrolling FerrisPass, and a click brings the window to the front. Key presses only reach the window in front.
+
+An accessibility aid was added after a test on a Mac, where a vault locked after four minutes in which nothing but buttons had been pressed. GPUI calls the listener that an element has for the aid and makes neither a click nor a key press of it, so nothing above saw it. Every such listener is now added with `on_aid_action`, which counts it, and `only_one_place_listens_to_accessibility_aids` in `tests/architecture.rs` turns down GPUI's own `on_a11y_action` anywhere else. An element with a click handler and no such listener gets a click from GPUI, which counted before as well.
 
 ## Where the clock is read
 
@@ -95,9 +98,13 @@ On a preview build, with the auto-lock at its default of 4 minutes and a vault o
 - Work only with the keyboard for five minutes: Cmd+F, the arrow keys through the list, Cmd+C on an entry. The vault stays open.
 - Put the FerrisPass window next to another app, click into the other app and work there for five minutes, moving the mouse across the FerrisPass window a few times. The vault locks within five seconds of the four minutes being up.
 - Leave the Mac alone with FerrisPass in front for five minutes. The vault locks.
+- Turn VoiceOver on, leave the pointer alone and press something with Ctrl+Option+Space once a minute for five minutes. The vault stays open.
 
 ## Limits
 
+- A command chosen in the menus of the app with the pointer doesn't count by itself. macOS shows the menu, GPUI hands the command to the window or to the app, and there is no one place where FerrisPass sees all of them. The pointer that comes back to the window counts.
+- Text that comes in without a key press doesn't count either: dictation, the emoji picker, and an accessibility aid that sets the text of a field or puts the keyboard there. Those listeners belong to the text field of the component library.
+- For whoever has chosen that input "on the Mac" counts, only the clock of the Mac does, and a press with an accessibility aid does not move it. If macOS does not count such a press as input, a vault locks on somebody who works with Voice Control alone. That is a guess. Nobody has tried it on a Mac.
 - The quick access panel, the menu bar item and the global shortcuts don't call `touch` yet, and SECURITY.md already names them: the row in the security contract applies from the redesign release, which ships with them. Until then the Auto-Type shortcut does not hold off the auto-lock, as before.
 - The scan sees the calls themselves, not who calls the function around them. A function in a listed file that wraps `touch`, or a listed function that wraps `reset`, can be called from anywhere, and code that another crate's macro generates is out of its reach; review of the listed files covers both. Code inside `src/app/services/activity.rs` sets the clock without the module's path and is not on either list; it is the clock.
 - `RESET_CALL_SITES` pins a reset to its function, not to its place in it. Moved from the start of `sync_idle_check` into the task's loop, the reset still matches its line; `auto_lock_locks_once_the_clock_passes_the_threshold` and `background_tick_does_not_reset_the_clock` fail then.

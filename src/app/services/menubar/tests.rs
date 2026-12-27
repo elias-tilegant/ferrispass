@@ -580,6 +580,22 @@ fn menu_opens_settings_after_an_overdue_lock_took_the_draft(cx: &mut TestAppCont
     assert!(settings_are_open(cx));
 }
 
+/// The menu of the app holds up the timer as well. An entry that is not saved does
+/// not keep a vault open whose time is over, and nothing is locked twice.
+#[gpui::test]
+fn the_menu_of_the_app_also_observes_an_overdue_lock(cx: &mut TestAppContext) {
+    let app = dirty_editor(cx);
+    let item = actions::in_the_app_menu(cx, &tr!("menu.app.lock_all"));
+    let locks = cx.update(|cx| lock::locks(cx));
+    activity::reset(SystemTime::now() - IDLE);
+    cx.update(|cx| cx.dispatch_action(item.as_ref()));
+    cx.run_until_parked();
+    assert!(app.state.read_with(cx, |state, _| is_locked(state)));
+    assert_eq!(cx.update(|cx| lock::locks(cx)), locks + 1);
+    assert_eq!(SHOWS.get(), 0, "the draft that is gone held the lock back");
+    assert!(!unsaved::is_asked_about(cx));
+}
+
 #[gpui::test]
 fn menu_dismissal_also_observes_an_overdue_lock(cx: &mut TestAppContext) {
     let app = setup(cx);

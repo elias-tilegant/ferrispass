@@ -1,19 +1,25 @@
 use gpui::{
-    Action as _, AnyWindowHandle, App, Global, KeyBinding, Menu, MenuItem, OsAction, SharedString,
-    Unbind, Window, actions,
+    Action as _, AnyWindowHandle, App, Entity, Global, KeyBinding, Menu, MenuItem, OsAction,
+    SharedString, Unbind, Window, actions,
 };
 use gpui_component::input;
 
 use super::services::lock::{self, LockReason};
 use super::services::settings::SettingsStore;
-use super::services::terminal_command;
-use super::state::QuitWaits;
+use super::services::{menubar, terminal_command};
+use super::state::{AppState, QuitWaits};
+use crate::app::registry::CommandId;
 use crate::i18n::{Language, current_language};
 use crate::platform::{activation, minimized, named_menus};
 use crate::tr;
 use crate::ui::windows::{connect, start};
 
 pub const APP_CONTEXT: &str = "FerrisPass";
+
+/// No window has this context, so a key that is bound in it means nothing to a
+/// window. It is the key of an item in the menus: macOS shows it there, and runs
+/// the item when the window in front does not take the key.
+const MENU_ONLY_CONTEXT: &str = "OnlyInTheMenus";
 
 /// The key context of the quick access panel's root.
 pub const PANEL_CONTEXT: &str = "Panel";
@@ -79,6 +85,15 @@ actions!(
         ForgetBiometric,
         CancelUnlock,
         LockVault,
+        /// "Lock Everything" in the menu of the app while a vault is
+        /// unlocked. macOS grays out what nobody listens for, and GPUI does
+        /// not find a panel such as Quick Access when it looks for the window
+        /// in front. So the app listens for this one, whatever is in front.
+        LockFromTheMenu,
+        /// The same item while every vault is locked. Nobody listens for it,
+        /// so it is gray. It is an action of its own because a listener of
+        /// the app cannot be taken back.
+        NothingToLock,
         /// Minimize the window. Bound to the macOS-standard Cmd+M, which the
         /// app did not answer at all before.
         MinimizeWindow,
@@ -594,6 +609,12 @@ pub fn init(cx: &mut App) {
 
     cx.on_action(|_: &InstallTerminalCommand, cx: &mut App| terminal_command::install(cx));
 
+    // Cmd+L gets here as well if the window in front does not take it, such as
+    // "What's New" or a dialog of macOS, and is to lock there too.
+    cx.on_action(|_: &LockFromTheMenu, cx: &mut App| {
+        cx.defer(|cx| menubar::run_from_a_menu(CommandId::APP_LOCK_ALL, cx))
+    });
+
     cx.on_action(|_: &RestartToUpdate, cx: &mut App| {
         let again = |cx: &mut App| cx.dispatch_action(&RestartToUpdate);
         if main_window_holds_back(again, cx) {
@@ -609,6 +630,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("enter", SubmitPassword, Some(APP_CONTEXT)),
         KeyBinding::new("escape", CancelUnlock, Some(APP_CONTEXT)),
         KeyBinding::new("cmd-l", LockVault, Some(APP_CONTEXT)),
+        KeyBinding::new("cmd-l", LockFromTheMenu, Some(MENU_ONLY_CONTEXT)),
+        KeyBinding::new("cmd-l", NothingToLock, Some(MENU_ONLY_CONTEXT)),
         KeyBinding::new("cmd-f", FocusSearch, Some(APP_CONTEXT)),
         // The copy keys, the same as in the quick access panel. The standard
         // copy gesture takes the harmless value of the selected entry, its
@@ -792,19 +815,44 @@ fn bind_settings_keys(cx: &mut App) {
     }));
 }
 
-/// The language the menus at the top of the screen are in.
-struct MenusIn(Language);
+/// What the menus at the top of the screen were put up for.
+#[derive(Clone, Copy, PartialEq)]
+struct MenusFor {
+    language: Language,
+    /// A vault is unlocked, in the main window or behind it.
+    can_lock: bool,
+}
 
-impl Global for MenusIn {}
+impl Global for MenusFor {}
 
 /// Puts the menus up again once the app shows another language. Whatever
 /// changes the language draws every window anew and says nothing else about
 /// it, so this belongs to each frame.
 pub fn menus_follow_the_language(cx: &mut App) {
-    let shown = cx.try_global::<MenusIn>().map(|menus| menus.0);
-    if shown.is_some_and(|shown| shown != current_language()) {
+    let language = current_language();
+    put_up_for(|shown| MenusFor { language, ..shown }, cx);
+}
+
+/// From now on "Lock Everything" is gray while there is nothing to lock.
+pub fn menus_follow_the_lock(state: &Entity<AppState>, cx: &mut App) {
+    let follow = |state: Entity<AppState>, cx: &mut App| {
+        let can_lock = state.read(cx).has_any_unlocked();
+        put_up_for(|shown| MenusFor { can_lock, ..shown }, cx);
+    };
+    cx.observe(state, follow).detach();
+    follow(state.clone(), cx);
+}
+
+/// Puts the menus up again if that changes them. Before the app has any there
+/// is nothing to change.
+fn put_up_for(change: impl FnOnce(MenusFor) -> MenusFor, cx: &mut App) {
+    let Some(shown) = cx.try_global::<MenusFor>().copied() else {
+        return;
+    };
+    let now = change(shown);
+    if now != shown {
         // Noted before they are up: every open window asks in the same frame.
-        cx.set_global(MenusIn(current_language()));
+        cx.set_global(now);
         cx.defer(install_app_menus);
     }
 }
@@ -816,7 +864,11 @@ pub fn menus_follow_the_language(cx: &mut App) {
 /// and the same action dispatches still work - the items are simply not
 /// rendered in a system menu bar.
 fn install_app_menus(cx: &mut App) {
-    cx.set_global(MenusIn(current_language()));
+    let can_lock = can_lock(cx);
+    cx.set_global(MenusFor {
+        language: current_language(),
+        can_lock,
+    });
     let app_menu = app_menu(cx);
     let windows = tr!("menu.window.title");
     let help = tr!("menu.help.title");
@@ -882,9 +934,20 @@ fn file_menu() -> Menu {
     ])
 }
 
+fn can_lock(cx: &App) -> bool {
+    cx.try_global::<MenusFor>()
+        .is_some_and(|menus| menus.can_lock)
+}
+
 /// The menu with the name of the app. The command for Terminal is on it until
 /// it is installed; from then on the settings have a row to remove it.
 fn app_menu(cx: &mut App) -> Menu {
+    let lock = tr!("menu.app.lock_all");
+    let lock = if can_lock(cx) {
+        MenuItem::action(lock, LockFromTheMenu)
+    } else {
+        MenuItem::action(lock, NothingToLock)
+    };
     let command = terminal_command::CommandService::handle(cx);
     let offer = command
         .read(cx)
@@ -900,7 +963,7 @@ fn app_menu(cx: &mut App) -> Menu {
         .chain(offer)
         .chain([
             MenuItem::separator(),
-            MenuItem::action(tr!("menu.app.lock_all"), LockVault),
+            lock,
             MenuItem::separator(),
             MenuItem::action(tr!("menu.app.quit"), Quit),
         ]),
@@ -914,6 +977,20 @@ pub(crate) fn menu_titles(cx: &mut gpui::TestAppContext) -> Vec<SharedString> {
     menus.into_iter().map(|menu| menu.name).collect()
 }
 
+/// What the item called `name` in the menu of the app does at the moment.
+#[cfg(test)]
+pub(crate) fn in_the_app_menu(cx: &mut gpui::TestAppContext, name: &str) -> Box<dyn gpui::Action> {
+    let menus = cx.update(|cx| cx.get_menus()).expect("the menus");
+    let items = menus.into_iter().next().expect("the menu of the app").items;
+    let mut actions = items.into_iter().filter_map(|item| match item {
+        gpui::OwnedMenuItem::Action {
+            name: its, action, ..
+        } => (its == name).then_some(action),
+        _ => None,
+    });
+    actions.next().expect("the item")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -922,7 +999,7 @@ mod tests {
     use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
     use crate::i18n::shown_in;
     use crate::platform::secure_input::{self, fake::FakeApi};
-    use gpui::{OwnedMenuItem, TestAppContext};
+    use gpui::{AppContext as _, OwnedMenuItem, TestAppContext};
 
     fn offers_the_command(cx: &mut TestAppContext) -> bool {
         cx.update(app_menu)
@@ -1037,6 +1114,63 @@ mod tests {
             });
             assert_eq!(named_menus::fake::times(), before + 1);
         });
+    }
+
+    /// The item has another action once there is something to lock. It shows
+    /// its key with both, and that key belongs to no window. The menus are put
+    /// up for that change and for no other of the vaults.
+    #[gpui::test]
+    fn the_lock_in_the_app_menu_follows_the_vaults(cx: &mut TestAppContext) {
+        terminal::reset(Disk::Free);
+        cx.update(init);
+        let state = cx.new(|_| AppState::default());
+        cx.update(|cx| menus_follow_the_lock(&state, cx));
+        cx.run_until_parked();
+        let put_up = named_menus::fake::times();
+        let is_on = |cx: &mut TestAppContext| {
+            let action = in_the_app_menu(cx, &tr!("menu.app.lock_all"));
+            cx.update(|cx| {
+                let keymap = cx.key_bindings();
+                let keymap = keymap.borrow();
+                let mut keys = keymap.bindings_for_action(action.as_ref());
+                let key = keys.next().expect("its key");
+                assert_eq!(
+                    key.keystrokes()[0].unparse(gpui::OperatingSystem::Mac),
+                    "cmd-l"
+                );
+                let context = key.predicate().expect("a context").to_string();
+                assert_eq!(context, MENU_ONLY_CONTEXT);
+                assert!(keys.next().is_none(), "one key");
+            });
+            action.partial_eq(&LockFromTheMenu)
+        };
+        assert!(!is_on(cx), "no vault");
+        let change = |cx: &mut TestAppContext, change: fn(&mut AppState)| {
+            state.update(cx, |state, cx| {
+                change(state);
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        let open = |state: &mut AppState| {
+            let home = std::path::Path::new("/nonexistent/Home.kdbx");
+            state.open_in_front_for_test(home, keepass::Database::new());
+        };
+        change(cx, open);
+        assert!(is_on(cx));
+        change(cx, |_| ());
+        assert_eq!(named_menus::fake::times(), put_up + 1);
+        shown_in::with(Language::German, || {
+            cx.update(menus_follow_the_language);
+            assert!(is_on(cx), "also in the other language");
+        });
+        cx.update(menus_follow_the_language);
+        state.update(cx, |state, cx| {
+            let _ = state.lock_vault(cx);
+        });
+        cx.run_until_parked();
+        assert!(!is_on(cx));
+        assert_eq!(named_menus::fake::times(), put_up + 4);
     }
 
     #[gpui::test]
