@@ -71,7 +71,7 @@ pub use folders::{FolderPage, FolderRow, Goal, Holds, Naming, ToDelete, folder_n
 pub use index::{ListKind, Narrow, SignInField};
 pub use landscape::SystemRole;
 pub use menu::{MenuCommand, Subject};
-pub use pages::{NamedVault, NoMatch, NothingSelected, Offered, Page, evening};
+pub use pages::{Looked, NamedVault, NoMatch, NothingSelected, Offered, Page, evening};
 pub use rows::{
     ApartRow, EXPIRES_SOON_DAYS, EndDoes, EntryRow, Expiry, KindCount, ListEnd, ListHead, ListItem,
     ListVm, RowState, expiry,

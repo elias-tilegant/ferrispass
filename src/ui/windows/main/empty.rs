@@ -2,8 +2,9 @@
 //!
 //! Each of these pages says where to go from here, and names only what is
 //! there: a new vault offers its first entry and nothing about imports. The
-//! figure on a page is Ferris, one at a time, and he is not there while a
-//! vault that could hold what was searched for is locked.
+//! figure on a page is Ferris, one at a time. After a search without a match he
+//! claims no more than the page does: beside a locked vault he sleeps on a chest
+//! that is shut.
 
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, Entity, IntoElement as _, ParentElement as _,
@@ -22,7 +23,7 @@ use crate::ui::ds::components::main_window::{
 use crate::ui::ds::components::{FerrisMoment, Holds};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
-use crate::ui::vm::main::{ListKind, NamedVault, NoMatch, NothingSelected, Page, Place};
+use crate::ui::vm::main::{ListKind, Looked, NamedVault, NoMatch, NothingSelected, Page, Place};
 
 /// The page the model asks for, that of a folder among them, or nothing for
 /// the page of an entry.
@@ -188,10 +189,14 @@ fn no_match(
         tr!("main.no_match.title", query = page.query)
     };
     let title = BlankTitle::new("main-blank", title).text(page.sentence.clone());
-    let mut children = vec![if page.ferris {
+    let mut children = vec![if let Some(looked) = page.ferris {
         // He comes once the typing rests, and has his room before that.
         // Nobody sees him then, so he keeps still.
-        let ferris = FerrisMoment::upside_down("main-upside-down")
+        let ferris = match looked {
+            Looked::Everywhere => FerrisMoment::upside_down("main-upside-down"),
+            Looked::NotInTheLocked => FerrisMoment::turned_in("main-ferris-shut-chest"),
+        };
+        let ferris = ferris
             .width(Shelf::figure_width(shape))
             .covered(covered || !main.rested);
         let figure = div()
@@ -248,7 +253,7 @@ fn no_match(
         )
     });
     let first = lines.remove(0);
-    children.push(if page.ferris {
+    children.push(if page.ferris.is_some() {
         first.under_a_shelf().into_any_element()
     } else {
         first.into_any_element()

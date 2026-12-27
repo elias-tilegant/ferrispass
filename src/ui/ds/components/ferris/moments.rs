@@ -7,12 +7,14 @@
 //! | nothing is selected | sits on his chest and holds the kind of thing used last | his eyes follow the pointer, a click makes him wave |
 //! | the same, late in the evening | sleeps | the pointer near him: one eye has a look |
 //! | a search without a result | holds the empty chest upside down over his head | the pointer on him: he shakes it, and a moth flies its loop |
+//! | the same beside a locked vault | sleeps on a chest that is shut | the pointer near him |
+//! | "Security" has nothing to do | sits on his chest with the key | his eyes follow the pointer, a click makes him wave |
 //! | a new, empty vault | has put his things outside and holds the key | once by himself, then the pointer on him: he waves |
 //! | no favorites | balances a starfish on his head | the pointer on him: it wobbles |
 //! | the welcome | sits on his chest with the key | once by himself, then the pointer on him: he waves |
 //! | a vault was made or opened | laughs, both claws up | once by himself: he hops twice |
-//! | a version that has moved things | carries his chest over his head | a click: he lifts it |
-//! | a version with small corrections | holds a broom | a click: he sweeps |
+//! | a version that has moved things, or an app that has to move | carries his chest over his head | a click: he lifts it |
+//! | a version with small corrections, or one that was not installed | holds a broom | a click: he sweeps |
 //! | "About FerrisPass" | sits on his chest with the key | his eyes follow the pointer, a click turns the key |
 //! | nothing is there, [`Snag::Nothing`] | as after a search without a result | the pointer on him |
 //! | nobody answers, [`Snag::NoConnection`] | looks at the end of a plug | the pointer on him: he tries it twice |
@@ -265,6 +267,7 @@ impl FerrisMoment {
     }
 
     /// The same page while it is late, see [`is_late`](super::evening::is_late).
+    /// And a search without a match while a vault is locked.
     pub fn turned_in(id: impl Into<ElementId>) -> Self {
         Self::new(id, Scene::Sleeping)
     }

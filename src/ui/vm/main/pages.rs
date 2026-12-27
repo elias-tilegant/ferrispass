@@ -107,6 +107,29 @@ pub struct NamedVault {
     pub name: SharedString,
 }
 
+/// What Ferris did while a search found nothing. His picture claims no more than
+/// the page does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Looked {
+    /// He turned everything upside down.
+    Everywhere,
+    /// He sleeps on a chest that is shut: there is a locked vault, and what is
+    /// searched for may be in it.
+    NotInTheLocked,
+}
+
+impl Looked {
+    /// Nothing for a vault that is open and was not searched. He has not looked
+    /// there, and its chest is not shut.
+    fn of(not_searched: &[NamedVault], locked: &[NamedVault]) -> Option<Self> {
+        match (not_searched, locked) {
+            ([], []) => Some(Self::Everywhere),
+            (_, [_, ..]) => Some(Self::NotInTheLocked),
+            (_, []) => None,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub struct NoMatch {
     /// What was searched for, for the head and for a new entry.
@@ -115,10 +138,8 @@ pub struct NoMatch {
     /// Unlocked, and not part of the search: it goes through one vault.
     pub not_searched: Vec<NamedVault>,
     pub locked: Vec<NamedVault>,
-    /// Ferris turned everything upside down. Only when he really has: with a
-    /// vault he did not look into, the page is the plain one. It is as well
-    /// beside a save that failed.
-    pub ferris: bool,
+    /// What Ferris did meanwhile. He is not beside a save that failed.
+    pub ferris: Option<Looked>,
     /// What was searched, in his words or in plain ones.
     pub sentence: SharedString,
 }
@@ -137,14 +158,14 @@ pub(super) fn no_match(query: &str, vaults: &[KnownVault], quiet: bool) -> NoMat
     };
     let not_searched = of(VaultStanding::Unlocked);
     let locked = of(VaultStanding::Locked);
-    let ferris = !quiet && not_searched.is_empty() && locked.is_empty();
+    let ferris = Looked::of(&not_searched, &locked).filter(|_| !quiet);
     NoMatch {
         query: names::name(query),
         searched: of(VaultStanding::Shown),
         not_searched,
         locked,
         ferris,
-        sentence: if ferris {
+        sentence: if ferris == Some(Looked::Everywhere) {
             tr!("main.no_match.playful.searched")
         } else {
             tr!("main.no_match.searched")
