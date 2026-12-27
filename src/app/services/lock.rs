@@ -39,7 +39,7 @@ use super::{activity, clipboard, launches, save_file, save_retry, shortcuts};
 use crate::app::VaultStatus;
 use crate::app::state::About;
 use crate::app::{AppState, actions};
-use crate::platform::{secure_input, system_idle};
+use crate::platform::{last_picture, secure_input, system_idle};
 #[cfg(target_os = "macos")]
 use crate::session_lock::{SessionLockEvent, SessionLockMonitor};
 use crate::ui::windows::{hud, panel};
@@ -171,6 +171,8 @@ pub fn lock_all(reason: LockReason, cx: &mut App) {
         let _ = state.lock_vault(cx);
     });
     wipe(cx);
+    // With no vault open a window can still have shown something.
+    last_picture::renew(cx);
 }
 
 /// Instead of [`lock_all`], while the main window asks. Every way to a lock
@@ -183,6 +185,7 @@ pub(crate) fn lock_waits(cx: &mut App) {
             cx.emit(LockWaits);
         });
     }
+    last_picture::renew(cx);
     // The question is in the main window, behind that panel.
     save_file::stop_asking(cx);
 }
@@ -292,10 +295,15 @@ impl LockService {
         self.leave_word_of_a_failed_save(cx);
         let vault = state.read(cx).vault_on_screen();
         if self.vault_seen != vault {
-            self.vault_seen = vault;
+            let (_, is_open) = vault;
+            let (_, was_open) = std::mem::replace(&mut self.vault_seen, vault);
             // Another vault may ask for its password in the same window.
             shortcuts::cancel(cx);
             wipe(cx);
+            // An open vault is not for a window nobody can see.
+            if was_open && !is_open {
+                last_picture::renew(cx);
+            }
         }
     }
 

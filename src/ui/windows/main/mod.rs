@@ -98,6 +98,7 @@ use crate::app::services::clipboard::{ClipboardEvent, ClipboardService};
 use crate::app::services::copy_clock::CopyClock;
 use crate::app::{AppState, OpenVaultId};
 use crate::keepass::HistorySeen;
+use crate::platform::last_picture;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
@@ -962,6 +963,7 @@ impl MainView {
                 if view.vm.end(now) {
                     view.page_pane.update(cx, |_, cx| cx.notify());
                     view.draw_head(cx);
+                    last_picture::renew(cx);
                 }
                 view.ends_later(cx);
             });

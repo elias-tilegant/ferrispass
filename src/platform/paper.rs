@@ -274,11 +274,17 @@ pub fn paper() -> Paper {
     Paper::nearest(size.width as f32)
 }
 
-/// The window of macOS behind `window`. GPUI only gives away the view it
-/// draws in. That view is looked for in the windows of the app and compared,
-/// so nothing here has to trust a pointer.
+/// The window of macOS behind `window`.
 #[cfg(not(test))]
 pub fn window_of(window: &gpui::Window) -> Option<Retained<NSWindow>> {
+    view_of(window)?.window()
+}
+
+/// The view GPUI draws `window` in. GPUI gives away a pointer to it. The view
+/// is looked for in the windows of the app and compared, so nothing here has to
+/// trust that pointer.
+#[cfg(not(test))]
+pub fn view_of(window: &gpui::Window) -> Option<Retained<NSView>> {
     let mtm = MainThreadMarker::new()?;
     let handle = HasWindowHandle::window_handle(window).ok()?;
     let RawWindowHandle::AppKit(drawn_in) = handle.as_raw() else {
@@ -287,11 +293,12 @@ pub fn window_of(window: &gpui::Window) -> Option<Retained<NSWindow>> {
     let drawn_in = drawn_in.ns_view.as_ptr().cast_const();
     let is_it = |view: &NSView| std::ptr::eq(std::ptr::from_ref(view).cast(), drawn_in);
     let windows = NSApplication::sharedApplication(mtm).windows();
-    windows.iter().find(|window| {
-        let content = window.contentView();
-        content.is_some_and(|content| {
-            is_it(&content) || content.subviews().iter().any(|view| is_it(&view))
-        })
+    windows.iter().find_map(|window| {
+        let content = window.contentView()?;
+        if is_it(&content) {
+            return Some(content);
+        }
+        content.subviews().iter().find(|view| is_it(view))
     })
 }
 

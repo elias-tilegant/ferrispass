@@ -546,9 +546,28 @@ fn the_other_value_is_hidden_after_a_while(cx: &mut TestAppContext) {
     app.go(cx, PASSWORD);
     app.eye(cx, PASSWORD);
     assert!(app.form(cx, |form| form.other_shown.is_some()));
+    app.goes_out_of_sight(cx);
     app.wait(cx, SHOWN_BY_BUTTON);
     assert!(app.form(cx, |form| form.other_shown.is_none()));
     assert!(app.form(cx, |form| form.shown.is_some()), "at it");
+    assert!(
+        app.has_a_new_picture(cx),
+        "macOS keeps no picture with the other one"
+    );
+}
+
+#[gpui::test]
+fn a_secret_that_had_its_time_leaves_no_picture(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Savings");
+    app.go(cx, PASSWORD);
+    app.eye(cx, PASSWORD);
+    app.go(cx, EntryField::Notes);
+    app.goes_out_of_sight(cx);
+    assert!(!app.is_masked(cx, PASSWORD) && !app.has_a_new_picture(cx));
+    app.wait(cx, SHOWN_BY_BUTTON);
+    assert!(app.form(cx, |form| form.shown.is_none()));
+    assert!(app.has_a_new_picture(cx));
 }
 
 /// The frame on the screen holds the inputs until the next one is drawn, and a
