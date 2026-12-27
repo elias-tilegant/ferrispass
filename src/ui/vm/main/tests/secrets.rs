@@ -70,6 +70,7 @@ impl Texts {
             places,
             index,
             sidebar,
+            marked,
             list,
             page,
             builds: _,
@@ -103,6 +104,9 @@ impl Texts {
         // Which version, and how many of its files.
         let _: &Option<Unfolded> = unfolded;
         self.place(place);
+        if let Marked::TheMatch(Some(place)) = marked {
+            self.place(place);
+        }
         self.say(query);
         self.narrow(filter);
         for choice in choice.iter().chain(before_search) {

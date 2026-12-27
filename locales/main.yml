@@ -78,6 +78,11 @@ main:
     folder_closed:
       en: collapsed
       de: eingeklappt
+    # What VoiceOver says after the name of the place the selected match of a
+    # search is in: its folder, one around that, or all entries.
+    has_match:
+      en: contains the selected match
+      de: enthält den ausgewählten Treffer
   folder:
     word:
       en: Folder

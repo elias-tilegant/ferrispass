@@ -46,7 +46,7 @@ impl App {
         cx.run_until_parked();
     }
 
-    fn list_is_in_view(&self, cx: &mut TestAppContext) -> bool {
+    pub(super) fn list_is_in_view(&self, cx: &mut TestAppContext) -> bool {
         let list = self.at(cx, "fp-entry-list").expect("the list");
         let row = self.row_is_at(cx);
         list.top() <= row && row < list.bottom()

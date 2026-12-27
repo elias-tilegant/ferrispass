@@ -5,6 +5,8 @@
 //! says whether a vault belongs to a team or to one person, so each has the
 //! mark of an own one.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
@@ -31,8 +33,8 @@ use crate::ui::ds::components::main_window::{
 };
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::vm::main::{
-    Adds, EndSign, Place, SidebarGroup, SidebarItem, SidebarRow, SidebarVm, Subject, SyncState,
-    UpdateHint, Zone,
+    Adds, EndSign, Place, RowMark, SidebarGroup, SidebarItem, SidebarRow, SidebarVm, Subject,
+    SyncState, UpdateHint, Zone,
 };
 use crate::ui::vm::news::NewsLine;
 use crate::ui::vm::save::InTheBar;
@@ -40,6 +42,13 @@ use crate::ui::vm::save::InTheBar;
 pub(super) struct SidebarPane {
     main: WeakEntity<MainView>,
     scroll: ScrollHandle,
+    /// A search has marked another row, which is still to come into view, and
+    /// where the rows were then.
+    another_mark: Rc<Cell<bool>>,
+    marked_from: Point<Pixels>,
+    /// The place that was shown when the search began, and where the rows were
+    /// then.
+    before_search: Option<(Place, Point<Pixels>)>,
     /// The stop for Tab of the button in each head with customers under it,
     /// and which folder that is.
     heads: Vec<(SharedString, FocusHandle)>,
@@ -59,7 +68,10 @@ pub(super) struct SidebarPane {
     pub drawn: usize,
     /// How many rows the last frame has.
     #[cfg(test)]
-    pub rows: std::cell::Cell<usize>,
+    pub rows: Cell<usize>,
+    /// Where the marked row of the part that scrolls was drawn last.
+    #[cfg(test)]
+    pub marked_at: Measured,
 }
 
 impl SidebarPane {
@@ -67,6 +79,9 @@ impl SidebarPane {
         Self {
             main,
             scroll: ScrollHandle::new(),
+            another_mark: Rc::default(),
+            marked_from: Point::default(),
+            before_search: None,
             heads: Vec::new(),
             at_the_keys: Measured::default(),
             keys: None,
@@ -79,16 +94,70 @@ impl SidebarPane {
             drawn: 0,
             #[cfg(test)]
             rows: Default::default(),
+            #[cfg(test)]
+            marked_at: Default::default(),
         }
     }
 
     pub fn forget(&mut self) {
         self.scroll.set_offset(point(px(0.), px(0.)));
+        self.another_mark.set(false);
+        self.marked_from = Point::default();
+        self.before_search = None;
         self.heads.clear();
         self.at_the_keys.set(None);
         self.keys = None;
         self.shown_item = Drawn::default();
         self.shown_places = Drawn::default();
+    }
+
+    /// A search marks another row, or none any more. If it is one of those that
+    /// scroll, it comes into view. When the search is over and the window shows
+    /// the same place as before, the rows are where they were instead, unless
+    /// the keys are among them.
+    fn mark_moved(&mut self, place: &Place, searching: bool, has_keys: bool) {
+        let comes = if searching {
+            let now = || (place.clone(), self.scroll.offset());
+            self.before_search.get_or_insert_with(now);
+            true
+        } else {
+            match self.before_search.take() {
+                Some((shown, offset)) if shown == *place => {
+                    if !has_keys {
+                        self.scroll.set_offset(offset);
+                    }
+                    false
+                }
+                Some(_) => true,
+                // A press on a row ended the search, and that is where they
+                // look.
+                None => false,
+            }
+        };
+        self.another_mark.set(comes);
+        self.marked_from = self.scroll.offset();
+    }
+
+    /// A press on a row, which stays where it is. That goes for what an earlier
+    /// search has left to come into view as well: its place can have a row that
+    /// does not scroll.
+    pub fn stays_put(&mut self) {
+        self.before_search = None;
+        self.another_mark.set(false);
+    }
+
+    /// Whether the marked row is still to come into view. Not any more once
+    /// somebody has scrolled since, or has the keys among the rows.
+    fn mark_comes(&self, has_keys: bool) -> bool {
+        if has_keys || self.scroll.offset() != self.marked_from {
+            self.another_mark.set(false);
+        }
+        self.another_mark.get()
+    }
+
+    /// Whether the marked row is still to come into view.
+    pub fn has_another_mark(&self) -> bool {
+        self.another_mark.get()
     }
 
     #[cfg(test)]
@@ -211,6 +280,21 @@ impl MainView {
         Some((about, pane.at_the_keys.get()?))
     }
 
+    /// A search marks another row of the sidebar, or none any more. Tab comes
+    /// to that one then, wherever the keys stood in there before.
+    pub(super) fn the_mark_moved(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let has_keys = self.keys_are_at_the_folders(window, cx);
+        for (cursor, focus) in self.cursors.iter_mut().zip(&self.zone_focus) {
+            if !focus.is_focused(window) {
+                *cursor = None;
+            }
+        }
+        let (place, searching) = (self.vm.place().clone(), self.vm.is_searching());
+        self.sidebar_pane
+            .update(cx, |pane, _| pane.mark_moved(&place, searching, has_keys));
+        self.draw_sidebar(cx);
+    }
+
     pub(super) fn open_row(
         &mut self,
         item: &SidebarItem,
@@ -231,13 +315,13 @@ impl MainView {
                 self.begin_folder(None, window, cx);
                 return;
             }
-            SidebarItem::Place(place) => self.go_to(place.clone(), window, cx),
+            SidebarItem::Place(place) => self.open_place(place.clone(), true, window, cx),
             SidebarItem::Differences => self.open_differences(None, window, cx),
             SidebarItem::Security => self.open_security(window, cx),
             SidebarItem::Vault {
                 standing: VaultStanding::Shown,
                 ..
-            } => self.go_to(Place::AllItems, window, cx),
+            } => self.open_place(Place::AllItems, true, window, cx),
             SidebarItem::Vault { path, .. } => self.open_vault(path.clone(), window, cx),
         }
         self.draw_sidebar(cx);
@@ -335,15 +419,19 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
             .depth(row.indent)
             .naming(&field.input);
     }
+    let mark = main.mark_of(row);
     let mut drawn = PlaceRow::new(id, row.name.clone())
         .depth(row.indent)
-        .current(row.current && main.list_is_on_screen())
+        .current(mark == Some(RowMark::Shown))
         .on_open(on(this, {
             let item = row.item.clone();
             move |main, click, window, cx| main.open_row(&item, click, window, cx)
         }));
     if row.shown {
         drawn = drawn.shown(tr!("main.line.shown"));
+    }
+    if mark == Some(RowMark::HasTheMatch) {
+        drawn = drawn.has_match(tr!("main.place.has_match"));
     }
     if let Some(about) = subject(&row.item) {
         drawn = drawn
@@ -374,7 +462,7 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
         (Some(EndSign::SignIn), _) => drawn.attention(tr!("main.sync.sign_in_needed")),
         (Some(EndSign::Decided), _) => {
             let colors = cx.ds().colors;
-            let ink = if row.current && main.list_is_on_screen() {
+            let ink = if mark == Some(RowMark::Shown) {
                 colors.status_ok_text
             } else {
                 colors.ground_text_secondary
@@ -551,6 +639,15 @@ fn place_zone(
         .map(|group| (group.head.is_some(), group.rows.len()))
         .collect();
     let named = named_in(main, sidebar, &groups);
+    let marked = main.marked_in(zone).filter(|_| zone == Zone::Middle);
+    // While somebody types, every letter can have its first match somewhere
+    // else. The rows go to the last one of them. It is among those that are
+    // drawn, since Tab comes to it.
+    let comes = pane.mark_comes(main.keys_are_at_the_folders(window, cx));
+    let rested = main.rested || !main.vm.is_searching();
+    if let Some(row) = marked.filter(|_| comes && rested) {
+        drawn = drawn.brings(row, &pane.another_mark);
+    }
     // Only the zone in the middle scrolls. The three places at the top and the
     // two at the foot are so few that all are drawn, wherever that one is
     // scrolled to.
@@ -567,6 +664,10 @@ fn place_zone(
             pane.rows.update(|rows| rows + 1);
             let row = &all[number - before];
             let mut drawn = place_row(main, this, row, cx).among(row.among);
+            #[cfg(test)]
+            if marked == Some(number) {
+                drawn = drawn.measured(&pane.marked_at);
+            }
             if has_keys && number == cursor {
                 drawn = drawn.measured(&pane.at_the_keys);
             }
@@ -604,6 +705,7 @@ impl Render for SidebarPane {
         {
             self.drawn += 1;
             self.rows.set(0);
+            self.marked_at.set(None);
         }
         let around = div().size_full();
         let this = self.main.clone();
