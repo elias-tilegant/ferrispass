@@ -8,6 +8,7 @@ use super::services::lock::{self, LockReason};
 use super::services::settings::SettingsStore;
 use super::services::{menubar, terminal_command};
 use super::state::{AppState, QuitWaits};
+use crate::app::registry::CommandId;
 use crate::i18n::{Language, current_language};
 use crate::platform::{activation, minimized, named_menus};
 use crate::tr;
@@ -15,8 +16,9 @@ use crate::ui::windows::{connect, start};
 
 pub const APP_CONTEXT: &str = "FerrisPass";
 
-/// No window has this context. A key that is bound in it does nothing and only
-/// shows beside its item in the menus.
+/// No window has this context, so a key that is bound in it means nothing to a
+/// window. It is the key of an item in the menus: macOS shows it there, and runs
+/// the item when the window in front does not take the key.
 const MENU_ONLY_CONTEXT: &str = "OnlyInTheMenus";
 
 /// The key context of the quick access panel's root.
@@ -607,10 +609,10 @@ pub fn init(cx: &mut App) {
 
     cx.on_action(|_: &InstallTerminalCommand, cx: &mut App| terminal_command::install(cx));
 
+    // Cmd+L gets here as well if the window in front does not take it, such as
+    // "What's New" or a dialog of macOS, and is to lock there too.
     cx.on_action(|_: &LockFromTheMenu, cx: &mut App| {
-        cx.defer(|cx| {
-            menubar::lock_all(cx);
-        })
+        cx.defer(|cx| menubar::run_from_a_menu(CommandId::APP_LOCK_ALL, cx))
     });
 
     cx.on_action(|_: &RestartToUpdate, cx: &mut App| {

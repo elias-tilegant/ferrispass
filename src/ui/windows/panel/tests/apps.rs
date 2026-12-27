@@ -1934,8 +1934,8 @@ fn the_menu_of_the_app_works_over_the_panel(cx: &mut TestAppContext) {
     assert!(panel_is_open(cx), "and nothing happens");
 }
 
-/// The same over the windows, some of which listen for Cmd+L themselves. One
-/// press locks once.
+/// The same over windows that listen for Cmd+L themselves, as all three of these
+/// do. One press locks once.
 #[gpui::test]
 fn the_menu_of_the_app_locks_once_over_every_window(cx: &mut TestAppContext) {
     let app = open_app(cx, &[sales()]);
@@ -1961,20 +1961,29 @@ fn the_menu_of_the_app_locks_once_over_every_window(cx: &mut TestAppContext) {
     }
 }
 
-/// An unsaved entry holds that lock back too, and the main window asks.
+/// An unsaved entry holds that lock back too, and the main window asks, also when
+/// it is in front itself. GPUI hands it the command then, and it is busy with that
+/// while the app hears of it.
 #[gpui::test]
 fn a_draft_holds_back_the_lock_from_the_menu(cx: &mut TestAppContext) {
-    let app = open_app(cx, &[sales()]);
-    unsaved::begin(cx, app.main);
-    open_the_panel_in_front(&app, cx);
-    lock_from_the_menu(cx);
-    assert!(is_anything_unlocked(&app, cx) && unsaved::is_there(cx));
-    assert!(!panel_is_open(cx));
-    assert!(unsaved::is_asked_about(cx));
-    let front = cx.update(|cx| cx.active_window());
-    assert_eq!(front, Some(app.main), "the question is seen");
-    unsaved::give_up(cx, app.main);
-    assert!(!is_anything_unlocked(&app, cx), "that was the answer");
+    for over_the_panel in [true, false] {
+        let cx = &mut cx.new_app();
+        let app = open_app(cx, &[sales()]);
+        unsaved::begin(cx, app.main);
+        if over_the_panel {
+            open_the_panel_in_front(&app, cx);
+        } else {
+            activate(cx, app.main);
+        }
+        lock_from_the_menu(cx);
+        assert!(is_anything_unlocked(&app, cx) && unsaved::is_there(cx));
+        assert!(!panel_is_open(cx));
+        assert!(unsaved::is_asked_about(cx));
+        let front = cx.update(|cx| cx.active_window());
+        assert_eq!(front, Some(app.main), "the question is seen");
+        unsaved::give_up(cx, app.main);
+        assert!(!is_anything_unlocked(&app, cx), "that was the answer");
+    }
 }
 
 /// A lock that an unsaved entry holds back is seen: Cmd+L brings the main
