@@ -21,9 +21,11 @@ use crate::app::unlock::failure::UnlockFailure;
 use crate::app::{BiometricAttempt, VaultStatus};
 use crate::tr;
 use crate::ui::ds::components::main_window::gone_above;
-use crate::ui::ds::components::{BreathPhase, Ride, WakeUp};
+use crate::ui::ds::components::{BreathPhase, No, Ride, WakeUp};
 use crate::ui::ds::motion::{self, Input, Shake};
-use crate::ui::vm::lock::{Ask, CostOnScreen, Facts, Progress, Sensor, Stage, shown_name, title};
+use crate::ui::vm::lock::{
+    Ask, CostOnScreen, Facts, Figure, Progress, Sensor, Stage, shown_name, title,
+};
 use crate::ui::vm::panel::vault_name;
 use crate::ui::windows::start;
 
@@ -127,6 +129,10 @@ pub(super) struct LockVisit {
     key_file_wanted: bool,
     pub(super) wrong_passwords: u32,
     pub(super) shake: Option<Shake>,
+    /// What Ferris says to it, until somebody types again.
+    no: Option<No>,
+    /// The vault waits in memory with changes that are in no file.
+    holds_changes: bool,
     /// `None` until someone has looked.
     file: Option<VaultFile>,
     /// What stood on the screen when the focus was last looked after.
@@ -169,7 +175,10 @@ pub struct LockScreen {
     pub vault: SharedString,
     pub path: SharedString,
     pub stage: Stage,
+    pub figure: Figure,
     pub shake: Option<Shake>,
+    /// For [`Figure::SaysNo`]. None once somebody types again.
+    pub no: Option<No>,
     pub password_focused: bool,
     pub enrolled: bool,
     pub enrolment_pending: bool,
@@ -189,7 +198,9 @@ impl AppShell {
             vault: self.shown_vault_name(path, cx),
             path: path.display().to_string().into(),
             stage: facts.stage(),
+            figure: facts.figure(),
             shake: self.visit.shake,
+            no: self.visit.no,
             password_focused: facts.password_focused,
             enrolled: facts.enrolled,
             enrolment_pending: state.pending_biometric_enrollment(),
@@ -271,6 +282,7 @@ impl AppShell {
             password_focused,
             caps_lock: window.capslock().on,
             shield_refused: self.visit.shield_refused,
+            holds_changes: self.visit.holds_changes,
         }
     }
 
@@ -464,6 +476,9 @@ impl AppShell {
             self.visit.key_file_found = self.state.read(cx).pending_unlock_keyfile();
             self.look_for_vault_file(window, cx);
         }
+        let holds_changes = (self.visit.vault.as_deref())
+            .is_some_and(|vault| self.state.read(cx).holds_unsaved_changes_of(vault));
+        self.visit.holds_changes = holds_changes;
         self.sync_key_file_placeholder(window, cx);
         self.sync_cost_question(cx);
 
@@ -741,6 +756,7 @@ impl AppShell {
         self.visit.password_wanted = true;
         self.visit.sent_by = Some(motion::last_input(cx));
         self.visit.shake = None;
+        self.visit.no = None;
         self.visit.answer = None;
     }
 
@@ -748,6 +764,7 @@ impl AppShell {
     pub(super) fn note_wrong_password(&mut self, cx: &mut Context<Self>) {
         self.visit.wrong_passwords = self.visit.wrong_passwords.saturating_add(1);
         self.visit.shake = Shake::begin(cx);
+        self.visit.no = Some(No::begin(cx));
         cx.notify();
     }
 
@@ -760,8 +777,11 @@ impl AppShell {
 
     /// What somebody types next is about the password again.
     pub(super) fn password_changed(&mut self, cx: &mut Context<Self>) {
-        let is_typed = !self.password_input.read(cx).value().is_empty();
-        if is_typed && self.visit.answer.take().is_some() {
+        if self.password_input.read(cx).value().is_empty() {
+            return;
+        }
+        let (answer, no) = (self.visit.answer.take(), self.visit.no.take());
+        if answer.is_some() || no.is_some() {
             cx.notify();
         }
     }
@@ -833,12 +853,13 @@ impl AppShell {
     /// Ferris wakes up over the open vault, if this window shows it. What
     /// Touch ID opened was completed by the finger, whatever key asked for
     /// it, and a vault the quick access panel opened leaves this window
-    /// alone.
+    /// alone. One that comes back with changes that are in no file yet is
+    /// there without him.
     fn wake_ferris(&mut self, left: &LockVisit, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(path), true) = (&left.vault, window.is_window_active()) else {
             return;
         };
-        if self.is_covered(cx) {
+        if self.is_covered(cx) || left.holds_changes {
             return;
         }
         let input = left.sent_by.unwrap_or(Input::System);

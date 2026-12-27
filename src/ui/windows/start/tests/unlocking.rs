@@ -113,6 +113,50 @@ fn a_damaged_file_says_so_and_a_good_copy_opens(cx: &mut TestAppContext) {
     assert!(app.state.read_with(cx, is_open));
 }
 
+/// The Ferris on this page answers as the one of the main window does: he says
+/// no, keeps an eye open and sleeps on with the first key. The caret is in the
+/// field all the time.
+#[gpui::test]
+fn ferris_answers_the_password_here_too(cx: &mut TestAppContext) {
+    use crate::ui::ds::components::ferris::drawings;
+    let app = start(cx);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    fs::create_dir_all(home()).unwrap();
+    let file = home().join("Sagt nein.kdbx");
+    create_vault(&file, "Sagt nein", String::from(PASSWORD).into()).expect("a vault");
+    app.opens(cx, &file);
+    assert!(drawings::asleep());
+    for _ in 0..2 {
+        app.sends(cx, "not this one");
+        assert!(matches!(
+            app.error(cx),
+            Some(UnlockFailure::WrongPassword { .. })
+        ));
+        assert!(app.password_has_the_caret(cx));
+        cx.executor().advance_clock(Duration::from_millis(80));
+        app.see(cx)
+            .update(|window, cx| window.simulate_next_frame(cx));
+        assert!(
+            drawings::eyes_open() && !drawings::has_said_no(),
+            "he moves"
+        );
+        cx.executor().advance_clock(Duration::from_millis(400));
+        app.see(cx)
+            .update(|window, cx| window.simulate_next_frame(cx));
+        assert!(drawings::has_said_no());
+        app.type_text(cx, "p");
+        assert!(drawings::asleep());
+        app.keys(cx, "backspace");
+    }
+
+    // One that is no vault, whoever tries.
+    app.opens(cx, &no_vault("Zugenagelt"));
+    assert!(drawings::asleep(), "nobody has tried yet");
+    app.sends(cx, "regen tuba");
+    assert!(!drawings::asleep());
+    assert!(app.see(cx).debug_bounds("fp-ferris").is_some());
+}
+
 /// The password of one vault does not get to another one, and choosing the
 /// same one again is a new begin as well.
 #[gpui::test]

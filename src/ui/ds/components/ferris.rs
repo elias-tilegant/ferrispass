@@ -463,23 +463,29 @@ impl Ride {
 /// nothing may move, the eye is open from the first frame on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct No {
-    began: Instant,
+    /// `None` once he only keeps the eye open.
+    began: Option<Instant>,
 }
 
 impl No {
     pub fn begin(cx: &App) -> Self {
         Self {
-            began: cx.background_executor().now(),
+            began: Some(cx.background_executor().now()),
         }
+    }
+
+    /// The open eye alone, for the caller that lays something over the figure.
+    pub fn at_rest(self) -> Self {
+        Self { began: None }
     }
 
     /// How far into it he is in the frame that is drawn now, [`NO`] at most.
     fn elapsed(self, window: &mut Window, cx: &mut App) -> Duration {
-        if !motion::may_answer(window, cx) {
+        let Some(began) = self.began.filter(|_| motion::may_answer(window, cx)) else {
             return NO;
-        }
+        };
         let now = cx.background_executor().now();
-        now.saturating_duration_since(self.began).min(NO)
+        now.saturating_duration_since(began).min(NO)
     }
 }
 
@@ -1345,6 +1351,15 @@ mod tests {
             assert_eq!(next_frame(cx, 8), 0, "{what}");
             cx.deactivate_window();
         }
+
+        // Below something of the app, which the caller knows of.
+        let (view, cx) = turned_down(cx);
+        view.update(cx, |view, cx| {
+            view.no = view.no.map(No::at_rest);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(drawings::has_said_no());
     }
 
     #[gpui::test]

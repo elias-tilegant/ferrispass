@@ -23,6 +23,8 @@
 //!   ([`CostOnScreen`]).
 //! - What went wrong is one sentence of the catalogue, chosen here from the
 //!   typed failure. No text of macOS or of a library reaches the screen.
+//! - Ferris answers the same failure with a picture, see [`Figure`]. He is not
+//!   there while changes of the vault are only in memory.
 
 use std::path::{Component, Path};
 use std::time::{Duration, Instant};
@@ -33,6 +35,7 @@ use crate::app::unlock::failure::UnlockFailure;
 use crate::biometric::BiometricError;
 use crate::i18n::{self, fmt};
 use crate::keepass::limits::{Argon2Variant, KdfCost, LimitExceeded};
+use crate::ui::ds::components::Snag;
 use crate::ui::vm::panel::{display_untrusted, vault_name};
 use crate::ui::vm::readable::looks_like;
 use crate::{tp, tr};
@@ -112,6 +115,22 @@ pub struct Facts {
     pub caps_lock: bool,
     /// macOS did not shield the password field from other programs.
     pub shield_refused: bool,
+    /// The vault waits in memory with changes that are in no file.
+    pub holds_changes: bool,
+}
+
+/// What Ferris does above the title. The sentences say all of it without him,
+/// and where he may stand is in `ui::ds::components::ferris`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Figure {
+    /// Also below what is a question or has nothing to do with him.
+    Asleep,
+    /// The typed password does not fit.
+    SaysNo,
+    /// The file is what does not open.
+    Beside(Snag),
+    /// Nowhere, and his place is empty: something can still be lost here.
+    Away,
 }
 
 /// What the screen shows below the vault's name.
@@ -346,6 +365,40 @@ impl Facts {
             .then(|| self.file_missing_sentence())
     }
 
+    pub fn figure(&self) -> Figure {
+        use UnlockFailure as Failure;
+        if self.holds_changes || self.failure == Some(Failure::OnlyTheFile) {
+            return Figure::Away;
+        }
+        if self.progress != Progress::Idle {
+            return Figure::Asleep;
+        }
+        let Some(failure) = self.failure else {
+            return match self.unusable() {
+                Some(_) => Figure::Beside(Snag::Nothing),
+                None => Figure::Asleep,
+            };
+        };
+        match failure {
+            Failure::WrongPassword { .. } if self.answer.is_none() => Figure::SaysNo,
+            Failure::FileMissing if self.file_missing => Figure::Beside(Snag::Nothing),
+            Failure::NotAllowed | Failure::KeyFile => Figure::Beside(Snag::NoAccess),
+            Failure::Incomplete
+            | Failure::Damaged
+            | Failure::Format
+            | Failure::NotAVault
+            | Failure::Unreadable
+            | Failure::Limit(_) => Figure::Beside(Snag::Shut),
+            Failure::NothingEntered
+            | Failure::WrongPassword { .. }
+            | Failure::SavedPassword
+            | Failure::SavedMeanwhile
+            | Failure::CostQuestion
+            | Failure::FileMissing => Figure::Asleep,
+            Failure::OnlyTheFile => Figure::Away,
+        }
+    }
+
     fn file_missing_sentence(&self) -> SharedString {
         tr!("lock.error.file_missing", vault = &self.vault)
     }
@@ -552,6 +605,7 @@ pub(crate) mod tests {
             password_focused: false,
             caps_lock: false,
             shield_refused: false,
+            holds_changes: false,
         }
     }
 
@@ -1246,6 +1300,107 @@ pub(crate) mod tests {
         // These two show as the question and as the screen of its own.
         assert_eq!(failure_sentence(UnlockFailure::CostQuestion), None);
         assert_eq!(failure_sentence(UnlockFailure::FileMissing), None);
+    }
+
+    /// The picture goes with the sentence: one for the password, one for a file
+    /// that is gone, one for one that may not be read, and one for all that do
+    /// not open. A question and a hint leave him asleep.
+    #[test]
+    fn ferris_answers_what_the_sentence_says() {
+        use UnlockFailure as Failure;
+        let says = |failure| {
+            let facts = Facts {
+                failure: Some(failure),
+                file_missing: failure == Failure::FileMissing,
+                ..facts()
+            };
+            facts.figure()
+        };
+        for key_file in [false, true] {
+            assert_eq!(says(Failure::WrongPassword { key_file }), Figure::SaysNo);
+        }
+        for shut in [
+            Failure::Incomplete,
+            Failure::Damaged,
+            Failure::Format,
+            Failure::NotAVault,
+            Failure::Unreadable,
+            Failure::Limit(LimitExceeded::Memory),
+        ] {
+            assert_eq!(says(shut), Figure::Beside(Snag::Shut), "{shut:?}");
+        }
+        for not_yours in [Failure::NotAllowed, Failure::KeyFile] {
+            assert_eq!(says(not_yours), Figure::Beside(Snag::NoAccess));
+        }
+        assert_eq!(says(Failure::FileMissing), Figure::Beside(Snag::Nothing));
+        for asks in [
+            Failure::NothingEntered,
+            Failure::SavedPassword,
+            Failure::SavedMeanwhile,
+            Failure::CostQuestion,
+        ] {
+            assert_eq!(says(asks), Figure::Asleep, "{asks:?}");
+        }
+
+        // Nobody has tried yet, and the file is gone; or it was, and is back.
+        let gone = Facts {
+            file_missing: true,
+            ..facts()
+        };
+        assert_eq!(gone.figure(), Figure::Beside(Snag::Nothing));
+        let is_back = Facts {
+            failure: Some(Failure::FileMissing),
+            ..facts()
+        };
+        assert_eq!(is_back.figure(), Figure::Asleep);
+        // What somebody does next is another matter, and so is what is said
+        // about something else.
+        let wrong = || Facts {
+            failure: Some(Failure::WrongPassword { key_file: false }),
+            ..facts()
+        };
+        for progress in [Progress::Confirm, Progress::Opening] {
+            let tries_again = Facts {
+                progress,
+                ..wrong()
+            };
+            assert_eq!(tries_again.figure(), Figure::Asleep);
+        }
+        let something_else = Facts {
+            answer: Some(tr!("lock.error.touch_id_kept")),
+            ..wrong()
+        };
+        assert_eq!(something_else.figure(), Figure::Asleep);
+    }
+
+    /// Changes that are in no file can be lost, so he is not there, whatever
+    /// else goes wrong or well.
+    #[test]
+    fn ferris_stays_away_while_changes_are_only_in_memory() {
+        use UnlockFailure as Failure;
+        for failure in [
+            None,
+            Some(Failure::WrongPassword { key_file: false }),
+            Some(Failure::OnlyTheFile),
+            Some(Failure::Damaged),
+            Some(Failure::FileMissing),
+        ] {
+            for progress in [Progress::Idle, Progress::Confirm, Progress::Opening] {
+                let holds = Facts {
+                    holds_changes: true,
+                    file_missing: true,
+                    progress,
+                    failure,
+                    ..facts()
+                };
+                assert_eq!(holds.figure(), Figure::Away, "{failure:?}, {progress:?}");
+            }
+        }
+        let only_the_file = Facts {
+            failure: Some(Failure::OnlyTheFile),
+            ..facts()
+        };
+        assert_eq!(only_the_file.figure(), Figure::Away);
     }
 
     /// The limits stand in the sentences as text; this holds them to the
