@@ -7,11 +7,15 @@
 //! A place is one row of 28: a glyph or the mark of a vault, or neither, the
 //! name, and on the right one thing at most, a count, a few words, or a sign.
 //! Of words with a number the number stands alone before the name is cut.
-//! The row of the place that is shown is raised, not colored. A name that is
-//! too long fades, and the tooltip has all of it. A folder stands further in
-//! than the one it is in, down to [`DEEPEST`]; deeper ones share a place, and
-//! VoiceOver reads how deep each is. With a large text the steps get smaller,
-//! so that the name keeps [`NAME_MIN`].
+//! The row of the place that is shown is raised, not colored. During a search
+//! the list shows no place. The row the selected match is in has the surface
+//! of a row under the pointer then, and its name stands out
+//! ([`PlaceRow::has_match`]).
+//!
+//! A name that is too long fades, and the tooltip has all of it. A folder
+//! stands further in than the one it is in, down to [`DEEPEST`]; deeper ones
+//! share a place, and VoiceOver reads how deep each is. With a large text the
+//! steps get smaller, so that the name keeps [`NAME_MIN`].
 //!
 //! A folder gets its name in its row, [`PlaceRow::naming`]: a field stands
 //! where the name does, and the row does nothing else meanwhile. What can be
@@ -146,6 +150,7 @@ pub struct PlaceRow {
     fold: Option<Fold>,
     current: bool,
     shown: Option<SharedString>,
+    has_match: Option<SharedString>,
     held: bool,
     dropping: bool,
     accept: Option<Accept>,
@@ -176,6 +181,7 @@ impl PlaceRow {
             fold: None,
             current: false,
             shown: None,
+            has_match: None,
             held: false,
             dropping: false,
             accept: None,
@@ -279,6 +285,14 @@ impl PlaceRow {
     /// place in it. `says` is what VoiceOver reads after the name.
     pub fn shown(mut self, says: impl Into<SharedString>) -> Self {
         self.shown = Some(says.into());
+        self
+    }
+
+    /// The place the selected match of a search is in. The list shows matches
+    /// from everywhere and not this place, so the row is not raised: it is
+    /// marked in a quieter way. `says` is what VoiceOver reads after the name.
+    pub fn has_match(mut self, says: impl Into<SharedString>) -> Self {
+        self.has_match = Some(says.into());
         self
     }
 
@@ -387,9 +401,10 @@ impl PlaceRow {
         self
     }
 
-    /// The place the window shows and its vault stand out.
+    /// The place the window shows and its vault stand out, and so does the
+    /// place a match is in.
     fn style_of_the_name(&self) -> TextStyle {
-        if self.current || self.shown.is_some() {
+        if self.current || self.shown.is_some() || self.has_match.is_some() {
             TextStyle::Headline
         } else {
             TextStyle::Body
@@ -402,8 +417,9 @@ impl PlaceRow {
             End::Words(says, _) | End::Attention(says) | End::Drawn(_, says) => Some(says),
             End::Nothing => None,
         };
-        let says: Vec<&str> = [Some(&self.name), self.shown.as_ref(), end]
-            .into_iter()
+        let says = [self.shown.as_ref(), self.has_match.as_ref(), end];
+        let says: Vec<&str> = std::iter::once(Some(&self.name))
+            .chain(says)
             .flatten()
             .map(|says| &**says)
             .filter(|says| !says.is_empty())
@@ -487,7 +503,7 @@ impl RenderOnce for PlaceRow {
         let colors = cx.ds().colors;
         let spoken_name = self.spoken_name();
         let hover = colors.ground_hover.hsla;
-        let over = self.held || self.dropping;
+        let over = self.held || self.dropping || self.has_match.is_some();
         // What a row looks like with something over it that it takes. The
         // current one keeps its surface, which its colors are made for.
         let (landing, edge) = if self.current {
@@ -929,6 +945,7 @@ pub struct PlaceZone {
     groups: Vec<PlaceGroup>,
     cursor: usize,
     scroll: Option<ScrollHandle>,
+    brings: Option<(usize, Rc<Cell<bool>>)>,
     first: bool,
     on_move: Option<MoveHandler>,
 }
@@ -950,6 +967,7 @@ impl PlaceZone {
             groups: Vec::new(),
             cursor: 0,
             scroll: None,
+            brings: None,
             first: false,
             on_move: None,
         }
@@ -1001,6 +1019,14 @@ impl PlaceZone {
     /// more follows.
     pub fn scrolls(mut self, scroll: &ScrollHandle) -> Self {
         self.scroll = Some(scroll.clone());
+        self
+    }
+
+    /// Scrolls so that `row` is in view, and only as far as it takes. `once`
+    /// says that it is still to happen, and is put out by the frame that does
+    /// it. While the keys are in the zone it stays with them.
+    pub fn brings(mut self, row: usize, once: &Rc<Cell<bool>>) -> Self {
+        self.brings = Some((row, once.clone()));
         self
     }
 
@@ -1093,6 +1119,7 @@ impl RenderOnce for PlaceZone {
             before += count;
         }
         let follows = named.or(ringed.then_some((cursor, false)));
+        let brings = self.brings;
         let room = if self.first { dimension::SPACE_8 } else { 0. };
         let follow = self.scroll.clone().map(|scroll| {
             // Once for each row the keys come to, so that somebody who
@@ -1104,11 +1131,17 @@ impl RenderOnce for PlaceZone {
                 move |bounds, window, cx| {
                     let height = bounds.size.height;
                     let now = follows.map(|row| (row, height));
-                    if *shown.read(cx) == now {
-                        return;
+                    let is_another = *shown.read(cx) != now;
+                    if is_another {
+                        shown.update(cx, |shown, _| *shown = now);
                     }
-                    shown.update(cx, |shown, _| *shown = now);
-                    let Some(((to, with_head), _)) = now else {
+                    let brought = brings.filter(|(_, once)| once.take());
+                    let to = match (follows, brought) {
+                        (Some(follows), _) => is_another.then_some(follows),
+                        (None, Some((row, _))) if !focused => Some((row, false)),
+                        (None, _) => None,
+                    };
+                    let Some((to, with_head)) = to else {
                         return;
                     };
                     let (row, head) = heights(window);
@@ -1805,6 +1838,63 @@ mod tests {
         assert_eq!(shown.spoken_name(), "Personal, shown");
         let asked = shown.attention("needs you");
         assert_eq!(asked.spoken_name(), "Personal, shown, needs you");
+    }
+
+    /// The place of a match is not the one the list shows: it is not raised,
+    /// and VoiceOver does not call it selected but hears what it is.
+    #[gpui::test]
+    fn the_place_of_a_match_is_marked_but_not_shown(cx: &mut TestAppContext) {
+        let row = |id: &'static str| PlaceRow::new(id, id);
+        assert_eq!(row("a").style_of_the_name(), TextStyle::Body);
+        let marked = row("a").has_match("has it");
+        assert_eq!(marked.style_of_the_name(), TextStyle::Headline);
+
+        let zone = focus(cx);
+        let said = heard::of(cx, move |_, _| {
+            let rows = [
+                row("Hafen").current(true),
+                row("Reisen").has_match("has it"),
+                row("Familie").has_match("has it").sign(div(), "folded"),
+            ];
+            let zone = PlaceZone::new("zone", "Folders", zone.clone()).rows(rows);
+            div().size(px(224.)).child(zone).into_any_element()
+        });
+        let rows: Vec<_> = said
+            .iter()
+            .filter(|node| node.role == Role::TreeItem)
+            .map(|node| (node.name.as_str(), node.selected))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Hafen", Some(true)),
+                ("Reisen, has it", Some(false)),
+                ("Familie, has it, folded", Some(false)),
+            ]
+        );
+    }
+
+    /// It has the surface of a row under the pointer, and a long name fades
+    /// into that.
+    #[gpui::test]
+    fn the_place_of_a_match_has_a_quiet_surface(cx: &mut TestAppContext) {
+        use crate::ui::ds::tokens::LIGHT;
+        let cx = probe::window(cx, |_, _| {
+            let name = "Musterhandel Verwaltungsgesellschaft mbH und Co. KG";
+            let row = PlaceRow::new("folder", name).has_match("has it");
+            // Not under the pointer, which is in the corner of the window.
+            let row = div().w(px(224.)).child(row);
+            div().p(px(40.)).child(row).into_any_element()
+        });
+        let painted = cx.update(|window, _| {
+            let quads = window.painted_quads();
+            quads.iter().map(|quad| quad.background).collect::<Vec<_>>()
+        });
+        let quiet = LIGHT.ground_hover.hsla;
+        for want in [gpui::Background::from(quiet), fade_right(quiet)] {
+            assert!(painted.contains(&want), "{want:?}");
+        }
+        assert!(!painted.contains(&LIGHT.ground_selected.hsla.into()));
     }
 
     #[test]
@@ -2547,6 +2637,61 @@ mod tests {
             window.focus(&zone, cx);
         });
         free(cx, "back in the zone");
+    }
+
+    /// A row that is marked anew comes into view once, no further than it
+    /// takes, and not while the keys are in the zone.
+    #[gpui::test]
+    fn a_marked_row_comes_into_view_once(cx: &mut TestAppContext) {
+        let zone = focus(cx);
+        let scroll = ScrollHandle::new();
+        let (marked, once) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(false)));
+        let (handle, scrolled) = (zone.clone(), scroll.clone());
+        let (at, still) = (marked.clone(), once.clone());
+        let cx = probe::window(cx, move |_, _| {
+            let place = |n: usize| PlaceRow::new(("place", n), format!("Folder {n}"));
+            let middle = PlaceZone::new("middle", "Folders", handle.clone())
+                .scrolls(&scrolled)
+                .rows((0..40).map(place))
+                .brings(at.get(), &still);
+            div()
+                .w(px(224.))
+                .h(px(400.))
+                .child(Sidebar::new("side", "Places").middle(middle))
+                .into_any_element()
+        });
+        let goes_to = |cx: &mut VisualTestContext, row: usize| {
+            marked.set(row);
+            once.set(true);
+            draw(cx);
+            assert!(!once.get(), "it is done");
+            -scroll.offset().y
+        };
+        assert_eq!(goes_to(cx, 3), px(0.), "it is in view");
+        let down = goes_to(cx, 30);
+        assert!(down > px(0.));
+        assert_eq!(goes_to(cx, 29), down, "so is the one above");
+        let up = goes_to(cx, 5);
+        assert!(px(0.) < up && up < down);
+
+        // Somebody scrolls on.
+        let away = point(px(0.), px(-300.));
+        scroll.set_offset(away);
+        draw(cx);
+        assert_eq!(scroll.offset(), away);
+
+        cx.simulate_keystrokes("tab");
+        cx.update(|window, cx| window.focus(&zone, cx));
+        draw(cx);
+        let keys = -scroll.offset().y;
+        assert_eq!(goes_to(cx, 35), keys, "the keys are on the first row");
+        let beside = point(px(300.), px(450.));
+        cx.simulate_mouse_move(beside, None, Modifiers::default());
+        cx.update(|window, _| assert!(!window.last_input_was_keyboard()));
+        assert_eq!(goes_to(cx, 35), keys, "also without the ring");
+        cx.update(|window, cx| window.blur(cx));
+        draw(cx);
+        assert_eq!(-scroll.offset().y, keys, "and it does not come later");
     }
 
     /// The fixed zones and the foot keep their height in a low window, and
