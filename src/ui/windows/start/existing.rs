@@ -282,9 +282,14 @@ impl StartView {
             service.allow_cost(cx);
             service.unlock(password, key_file, cx)
         });
+        let visit = self.visit;
         cx.spawn(async move |view, cx| {
             if opening.await {
                 let _ = view.update(cx, |view, cx| {
+                    // Another file may have come since the answer was there.
+                    if view.visit != visit {
+                        return;
+                    }
                     view.lock.wrong_passwords += 1;
                     view.lock.no = Some(No::begin(cx));
                     cx.notify();
