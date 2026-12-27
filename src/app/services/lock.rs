@@ -295,11 +295,15 @@ impl LockService {
         self.leave_word_of_a_failed_save(cx);
         let vault = state.read(cx).vault_on_screen();
         if self.vault_seen != vault {
-            self.vault_seen = vault;
+            let (_, is_open) = vault;
+            let (_, was_open) = std::mem::replace(&mut self.vault_seen, vault);
             // Another vault may ask for its password in the same window.
             shortcuts::cancel(cx);
             wipe(cx);
-            last_picture::renew(cx);
+            // An open vault is not for a window nobody can see.
+            if was_open && !is_open {
+                last_picture::renew(cx);
+            }
         }
     }
 

@@ -95,7 +95,9 @@ What stays is under Limits.
 
 GPUI draws a window when the display asks for a frame. The display asks for none while other windows cover all of it, or it is in the Dock or on another Space. macOS goes on showing the picture from before that, in Mission Control, in the Dock, to a program that records the screen, and for a moment when the window comes back. On a Mac a vault had locked by itself after a minute in the Dock, and a capture of the window still showed its entries.
 
-So FerrisPass asks for that frame itself (`src/platform/last_picture.rs`): when something locks, when another vault comes to the front, when a shown password has had its time, and when a window goes out of sight or is no longer the active one, because a shown password goes then too. It asks at once, after a tenth of a second and after another second, for a frame that GPUI put off. A window that can be seen is left alone.
+So FerrisPass asks for that frame itself (`src/platform/last_picture.rs`): when something locks, when an open vault leaves the screen in another way, when a shown password has had its time, and when a window goes out of sight or is no longer the active one, because a shown password goes then too. It asks at once, after a tenth of a second and after another second, for a frame that GPUI put off. A window that can be seen is left alone, and an unlock asks for nothing: a vault is not drawn on a window nobody can see.
+
+A capture of such a window shows the lock screen now. The Dock keeps small pictures of its own; whether they follow has to be looked at, see the end of this page.
 
 ### A save that fails after the lock
 
@@ -146,7 +148,7 @@ The view hears `Locked` and clears the password and key file fields, the editor,
 | `a_change_made_right_before_quitting_is_on_disk`, `a_change_made_right_before_a_restart_is_on_disk`, `quitting_tries_a_failed_write_once_more`, `a_write_with_nothing_left_waits_for_the_one_under_way` | nor at the end of the app |
 | `a_file_that_cannot_be_read_is_not_replaced`, `a_file_that_can_be_read_again_keeps_the_users_settings`, `quitting_leaves_a_settings_file_nobody_could_read` | the defaults never replace a file nobody could read |
 | `the_panel_goes_by_the_settings_without_a_main_window` | the panel's clear time and the Mac password choice |
-| `a_window_out_of_sight_gets_a_new_picture`, `a_window_out_of_sight_keeps_no_picture_of_what_went`, `a_password_that_went_with_another_app_leaves_no_picture`, `a_secret_that_had_its_time_leaves_no_picture` | a window nobody can see is asked for a new picture, by every lock, by another vault, and by the end of a shown password in the main window and in its editor, and one that can be seen is not |
+| `a_window_out_of_sight_gets_a_new_picture`, `a_window_out_of_sight_keeps_no_picture_of_what_went`, `a_password_that_went_with_another_app_leaves_no_picture`, `a_secret_that_had_its_time_leaves_no_picture` | a window nobody can see is asked for a new picture, by every lock, by an open vault that leaves the screen, and by the end of a shown password in the main window and in its editor, and one that can be seen is not. An unlock asks none |
 | `a_lock_and_its_wipe_have_one_place` in `tests/architecture.rs` | every call that locks, closes the vaults, clears the clipboard or deletes the launch files is on a list, and every line on it has its call |
 
 Each was seen to fail with the rule it names taken out.
