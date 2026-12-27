@@ -172,6 +172,9 @@ impl StartView {
             // Whatever fills or empties it: the idle lock takes it away.
             cx.observe(&lock.password, |view, password, cx| {
                 let is_typed = !password.read(cx).value().is_empty();
+                if is_typed && view.lock.stops_saying_no() {
+                    cx.notify();
+                }
                 view.state.update(cx, |state, cx| {
                     state.set_held(Held::Typed, is_typed, cx);
                 });

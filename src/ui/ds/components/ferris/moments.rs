@@ -1,18 +1,42 @@
-//! The moments Ferris has in the main window, four pages that would be empty
-//! without him, and in the first start, each with one thing he does.
+//! The moments Ferris has: pages that would be empty without him, and pages
+//! about something that is missing or did not work, each with one thing he
+//! does.
 //!
 //! | Page | He | What sets him off |
 //! |---|---|---|
 //! | nothing is selected | sits on his chest and holds the kind of thing used last | his eyes follow the pointer, a click makes him wave |
 //! | the same, late in the evening | sleeps | the pointer near him: one eye has a look |
 //! | a search without a result | holds the empty chest upside down over his head | the pointer on him: he shakes it, and a moth flies its loop |
+//! | the same beside a locked vault | sleeps on a chest that is shut | the pointer near him |
+//! | "Security" has nothing to do | sits on his chest with the key | his eyes follow the pointer, a click makes him wave |
 //! | a new, empty vault | has put his things outside and holds the key | once by himself, then the pointer on him: he waves |
 //! | no favorites | balances a starfish on his head | the pointer on him: it wobbles |
 //! | the welcome | sits on his chest with the key | once by himself, then the pointer on him: he waves |
 //! | a vault was made or opened | laughs, both claws up | once by himself: he hops twice |
-//! | a version that has moved things | carries his chest over his head | a click: he lifts it |
-//! | a version with small corrections | holds a broom | a click: he sweeps |
+//! | a version that has moved things, or an app that has to move | carries his chest over his head | a click: he lifts it |
+//! | a version with small corrections, or one that was not installed | holds a broom | a click: he sweeps |
 //! | "About FerrisPass" | sits on his chest with the key | his eyes follow the pointer, a click turns the key |
+//! | nothing is there, [`Snag::Nothing`] | as after a search without a result | the pointer on him |
+//! | nobody answers, [`Snag::NoConnection`] | looks at the end of a plug | the pointer on him: he tries it twice |
+//! | a file does not open, [`Snag::Shut`] | pulls at the lid of his chest | the pointer on him: he pulls, and it stays shut |
+//! | somebody may not, [`Snag::NoAccess`] | looks at a key that does not fit | the pointer on him: he turns it over |
+//!
+//! Where he may stand beside something that went wrong, and where never, is in
+//! the [module above](super).
+//!
+//! A new moment takes these steps:
+//!
+//! 1. Write the words. The page has to say all of it without him.
+//! 2. Take the sprites that are there. A new one is one color, with its pivot
+//!    in the middle of a square `viewBox`, and has a line in `sprites!`.
+//! 3. Write the pose in `poses`, as a function of the time: zero and the last
+//!    millisecond are the still picture. Its time is a
+//!    [`figure_time`](motion::figure_time).
+//! 4. Add it to [`Scene`] and give it a constructor or a [`Snag`].
+//! 5. Add it to the lists in the tests of both files. They hold that it ends
+//!    where it began, that nothing jumps, and that it costs nothing at rest.
+//! 6. Look at it in the design gallery, at the smallest size there is a place
+//!    for, light and dark.
 //!
 //! Every moment has a still picture, and that is what stands there almost
 //! all the time. Nothing is drawn while nothing moves: he watches the
@@ -59,6 +83,41 @@ enum Scene {
     MovedHouse,
     Swept,
     AtHome,
+    TriesThePlug,
+    PullsAtTheLid,
+    LooksAtTheKey,
+}
+
+/// What is missing or did not work, as far as a picture can say it. Which page
+/// has which is decided beside its words, in `ui::vm`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Snag {
+    /// A file that is gone, a list without anything on it.
+    Nothing,
+    /// Nobody answers at the other end.
+    NoConnection,
+    /// A file that does not open, whoever tries.
+    Shut,
+    /// Somebody may not, or what they have does not fit.
+    NoAccess,
+}
+
+impl Snag {
+    pub const ALL: [Self; 4] = [
+        Self::Nothing,
+        Self::NoConnection,
+        Self::Shut,
+        Self::NoAccess,
+    ];
+
+    fn scene(self) -> Scene {
+        match self {
+            Self::Nothing => Scene::UpsideDown,
+            Self::NoConnection => Scene::TriesThePlug,
+            Self::Shut => Scene::PullsAtTheLid,
+            Self::NoAccess => Scene::LooksAtTheKey,
+        }
+    }
 }
 
 impl Scene {
@@ -74,7 +133,11 @@ impl Scene {
     fn width(self) -> f32 {
         match self {
             Self::Waiting | Self::Sleeping => 90.0,
-            Self::UpsideDown | Self::MovedHouse => 108.0,
+            Self::UpsideDown
+            | Self::MovedHouse
+            | Self::TriesThePlug
+            | Self::PullsAtTheLid
+            | Self::LooksAtTheKey => 108.0,
             Self::Swept => 116.0,
             Self::MadeRoom => 286.0,
             Self::StarIsTaken => 140.0,
@@ -94,6 +157,9 @@ impl Scene {
             Self::MovedHouse => poses::LIFT,
             Self::Swept => poses::SWEEP,
             Self::AtHome => poses::TURN,
+            Self::TriesThePlug => poses::TRY,
+            Self::PullsAtTheLid => poses::HEAVE,
+            Self::LooksAtTheKey => poses::TURN_OVER,
         }
     }
 
@@ -128,6 +194,9 @@ impl Scene {
             Self::MovedHouse => poses::moved_house(at),
             Self::Swept => poses::sweeps(at),
             Self::AtHome => poses::turns_the_key(look, at),
+            Self::TriesThePlug => poses::tries_the_plug(at),
+            Self::PullsAtTheLid => poses::pulls_at_the_lid(at),
+            Self::LooksAtTheKey => poses::looks_at_the_key(at),
         }
     }
 
@@ -164,6 +233,7 @@ pub struct FerrisMoment {
     scene: Scene,
     holds: Holds,
     width: f32,
+    before: Before,
     covered: bool,
     /// A picture that stays as it is: how far into the motion, and where he
     /// looks.
@@ -177,6 +247,7 @@ impl FerrisMoment {
             scene,
             holds: Holds::Key,
             width: scene.width(),
+            before: scene.before(),
             covered: false,
             frame: None,
         }
@@ -196,12 +267,14 @@ impl FerrisMoment {
     }
 
     /// The same page while it is late, see [`is_late`](super::evening::is_late).
+    /// And a search without a match while a vault is locked.
     pub fn turned_in(id: impl Into<ElementId>) -> Self {
         Self::new(id, Scene::Sleeping)
     }
 
     /// A search found nothing, and every vault is open. With a locked one he
-    /// has not looked everywhere and stays away.
+    /// has not looked everywhere: then he is [asleep](Self::turned_in) on a
+    /// chest that is shut.
     pub fn upside_down(id: impl Into<ElementId>) -> Self {
         Self::new(id, Scene::UpsideDown)
     }
@@ -244,6 +317,18 @@ impl FerrisMoment {
     /// himself.
     pub fn at_home(id: impl Into<ElementId>) -> Self {
         Self::new(id, Scene::AtHome)
+    }
+
+    /// A page about something that is missing or did not work. Where he may
+    /// stand beside that is in the [module above](super).
+    pub fn beside(id: impl Into<ElementId>, snag: Snag) -> Self {
+        Self::new(id, snag.scene())
+    }
+
+    /// On the ground of a window of the first start.
+    pub fn on_the_ground(mut self) -> Self {
+        self.before = Before::Ground;
+        self
     }
 
     /// Whether he was drawn last as this moment has him at rest.
@@ -506,7 +591,13 @@ impl Play {
                     cx.notify();
                 }
             }
-            Scene::UpsideDown | Scene::MadeRoom | Scene::StarIsTaken | Scene::Welcome => {
+            Scene::UpsideDown
+            | Scene::MadeRoom
+            | Scene::StarIsTaken
+            | Scene::Welcome
+            | Scene::TriesThePlug
+            | Scene::PullsAtTheLid
+            | Scene::LooksAtTheKey => {
                 if over && !was_over {
                     self.set_off(now, cx);
                 }
@@ -629,7 +720,7 @@ impl RenderOnce for FerrisMoment {
                 .filter(|open| *open > 0.0)
                 .map(|open| looks_out(look.unwrap_or(poses::PEEKS_AT), open));
             let picture = scene.picture(holds, look.unwrap_or(scene.looks()), peek, elapsed);
-            return super::figure(picture, view, scene.before(), self.width);
+            return super::figure(picture, view, self.before, self.width);
         }
 
         let play = window.use_keyed_state(id.clone(), cx, |_, cx| Play::new(&id, scene, holds, cx));
@@ -653,7 +744,7 @@ impl RenderOnce for FerrisMoment {
             window.request_animation_frame();
         }
         let covered = self.covered;
-        super::figure(picture, view, scene.before(), self.width).child(
+        super::figure(picture, view, self.before, self.width).child(
             canvas(
                 |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
                 move |_, him, window, _| listen(&play, him, covered, window),
@@ -869,9 +960,21 @@ mod tests {
         FerrisMoment::at_home("him")
     }
 
+    fn no_connection() -> FerrisMoment {
+        FerrisMoment::beside("him", Snag::NoConnection)
+    }
+
+    fn shut() -> FerrisMoment {
+        FerrisMoment::beside("him", Snag::Shut)
+    }
+
+    fn no_access() -> FerrisMoment {
+        FerrisMoment::beside("him", Snag::NoAccess)
+    }
+
     /// Every moment with a motion, how it is set off, and its still picture.
     type SetOff = (fn() -> FerrisMoment, fn(&mut Stage), Scene);
-    const SET_OFF: [SetOff; 8] = [
+    const SET_OFF: [SetOff; 11] = [
         (waiting, |stage| stage.click_him(), Scene::Waiting),
         (moved_house, |stage| stage.click_him(), Scene::MovedHouse),
         (swept, |stage| stage.click_him(), Scene::Swept),
@@ -884,6 +987,17 @@ mod tests {
             Scene::StarIsTaken,
         ),
         (welcome, |stage| stage.point_at_him(), Scene::Welcome),
+        (
+            no_connection,
+            |stage| stage.point_at_him(),
+            Scene::TriesThePlug,
+        ),
+        (shut, |stage| stage.point_at_him(), Scene::PullsAtTheLid),
+        (
+            no_access,
+            |stage| stage.point_at_him(),
+            Scene::LooksAtTheKey,
+        ),
     ];
 
     fn still(scene: Scene) -> Vec<Part> {
@@ -892,6 +1006,20 @@ mod tests {
 
     fn at(scene: Scene, look: Look, ms: u64) -> Vec<Part> {
         scene.picture(Holds::Plug, look, None, Duration::from_millis(ms))
+    }
+
+    /// Each snag has a picture of its own, and none is one that means that all
+    /// is well.
+    #[test]
+    fn a_snag_is_told_from_the_others_and_from_a_good_day() {
+        let good = [Scene::Waiting, Scene::Welcome, Scene::Glad].map(still);
+        for (at, snag) in Snag::ALL.into_iter().enumerate() {
+            let picture = still(snag.scene());
+            assert!(!good.contains(&picture), "{snag:?}");
+            for other in &Snag::ALL[at + 1..] {
+                assert_ne!(picture, still(other.scene()), "{snag:?}, {other:?}");
+            }
+        }
     }
 
     /// "About FerrisPass" has the Ferris of the first start.
@@ -1247,7 +1375,8 @@ mod tests {
     fn no_moment_has_a_node(cx: &mut TestAppContext) {
         let window = [waiting, turned_in, upside_down, made_room, star_is_taken];
         let others = [welcome, glad, moved_house, swept, at_home];
-        for moment in window.into_iter().chain(others) {
+        let snags = [no_connection, shut, no_access];
+        for moment in window.into_iter().chain(others).chain(snags) {
             let (id, role) = probe::in_frame(cx, move |window, cx| {
                 let figure = RenderOnce::render(moment(), window, cx).into_element();
                 (gpui::Element::id(&figure), probe::node_of(&figure).0)

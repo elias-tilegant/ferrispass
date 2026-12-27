@@ -299,12 +299,40 @@ fn every_page_to_choose_a_file_is_whole() {
         for is_in_browser in [false, true] {
             let page = || to_choose(&join, is_in_browser);
             whole(&[STRANGE_SHOWN], || texts(&page()));
-            holds(&page(), false);
+            is_whole(&page(), false);
         }
         seen.insert(join.page() as u8);
     }
     // One that a link leads to is looked into at once.
     assert_eq!(seen.len(), 8, "a page that no test sees");
+}
+
+/// Ferris stands beside an empty list, an account that may not, and Microsoft
+/// that does not answer. The other pages have a field, a list, the letter to the
+/// IT or a trouble nobody knows more about, and are without him.
+#[test]
+fn ferris_stands_where_the_search_ends() {
+    use crate::sync::shared_vault::Stop;
+    let mut seen = BTreeSet::new();
+    for join in join_steps::every_page_to_choose("Haus") {
+        let snag = match (join.page(), join.trouble()) {
+            (JoinPage::Nothing, _) => Some(Snag::Nothing),
+            (JoinPage::NoAccess, _) => Some(Snag::NoAccess),
+            (JoinPage::Looking, Some(Stop::Offline | Stop::Busy)) => Some(Snag::NoConnection),
+            _ => None,
+        };
+        let page = to_choose(&join, false);
+        let shows = match page.stage {
+            Stage::Beside(snag) => Some(snag),
+            _ => None,
+        };
+        assert_eq!(shows, snag, "{:?}", page.title);
+        if let Some(snag) = snag {
+            assert!(!page.acts().is_empty(), "the way on is beside him");
+            seen.insert(format!("{snag:?}"));
+        }
+    }
+    assert_eq!(seen.len(), 3);
 }
 
 /// FerrisPass looks what the file is, and does not only take it.

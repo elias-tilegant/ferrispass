@@ -25,6 +25,7 @@ use super::super::main_window::control::{Press, outside_ring};
 use super::super::main_window::mark::MarkOn;
 use super::super::main_window::nodes::spoken;
 use super::super::main_window::{GROUND_MARGIN, VaultMark};
+use super::super::{FerrisMoment, Snag};
 use super::air::{SOONER, air};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -89,7 +90,17 @@ pub enum Stage {
     Rest,
     /// Ferris on his chest in the smaller window "About FerrisPass".
     About,
+    /// Ferris beside something that is missing or did not work, see
+    /// [`Self::beside`]. The page is the same without him: a low window is as
+    /// [`Low`](Self::Low), and a page that needs his room gets it.
+    Beside,
 }
+
+/// The least height of a window with room for [`Stage::Beside`], in points. A
+/// lower one needs all of it for the page.
+const ROOM_FOR_HIM: f32 = 540.;
+/// How wide he is there, in points at text size 13.
+const BESIDE_WIDTH: f32 = 130.;
 
 /// The air above and below a picture on the ground, in points: what it has, and
 /// what is left of it for a sheet that needs the room. What is free beyond that
@@ -107,7 +118,7 @@ impl Stage {
             Self::Welcome | Self::Slip | Self::High | Self::Keys | Self::Code => 212.,
             Self::Asleep => 264.,
             Self::Glad => 268.,
-            Self::Way | Self::Rest => 156.,
+            Self::Way | Self::Rest | Self::Beside => 156.,
             Self::About => 196.,
         }
     }
@@ -130,6 +141,8 @@ impl Stage {
             Self::Glad => 28.,
             // The way has 18 below it and what the first line leaves above.
             Self::Way | Self::Rest => 12.,
+            // What is above him.
+            Self::Beside => 10.,
             Self::About => 8.,
         }
     }
@@ -168,12 +181,16 @@ impl Stage {
             // of it stays where there is room for that.
             Self::Slip if window < VERY_LOW => self.height_in(window) - 52.,
             Self::Slip => self.height_in(window) - 22.,
+            Self::Beside => BAR,
             _ => self.height_in(window),
         }
     }
 
     /// The height in a window that is `window` points high.
     pub(super) fn height_in(self, window: f32) -> f32 {
+        if self == Self::Beside && window < ROOM_FOR_HIM {
+            return BAR;
+        }
         self.height() - (self.window() - window).clamp(0., self.air() + self.hides())
     }
 
@@ -374,6 +391,20 @@ impl StartFrame {
 }
 
 impl Stage {
+    /// The frame for a page about `snag`, with its picture on the ground. Which
+    /// pages have one is decided in `ui::vm`.
+    pub fn beside(id: &'static str, snag: Snag, sheet: impl IntoElement) -> StartFrame {
+        let him = div()
+            .debug_selector(|| "fp-start-beside".into())
+            .flex_none()
+            .child(
+                FerrisMoment::beside(id, snag)
+                    .on_the_ground()
+                    .width(BESIDE_WIDTH),
+            );
+        StartFrame::new(Self::Beside, sheet).scene(him)
+    }
+
     /// The `scene` on the ground, with its feet on the edge of the sheet or with
     /// air around it, in a window that is `window` points high. The edge would
     /// be at `edge` if the sheet did not need more room.
@@ -387,6 +418,20 @@ impl Stage {
             .flex()
             .flex_col()
             .items_center();
+        if self == Self::Beside {
+            // Whole or not at all. The column has a line as wide as the window
+            // and then him. Where both do not fit below each other, he wraps into
+            // a second column, which begins at the edge of the window.
+            let line = div().flex_none().w_full().h(px(1.));
+            return ground
+                .bottom_0()
+                .pt(u(BAR))
+                .overflow_hidden()
+                .flex_wrap()
+                .justify_end()
+                .child(line)
+                .child(scene);
+        }
         let Some(Around { above, below }) = self.around() else {
             let ground = match self {
                 // It stays, and the sheet goes up over it.

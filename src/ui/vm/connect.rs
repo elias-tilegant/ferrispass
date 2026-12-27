@@ -31,6 +31,7 @@ use crate::app::start::join::{Code, Refusal};
 use crate::app::{AppState, VaultSync};
 use crate::sync::config::{CloudPlace, SyncConfig, SyncProvider};
 use crate::sync::link::FileLink;
+use crate::ui::ds::components::Snag;
 use crate::ui::ds::components::start::Leg;
 use crate::ui::vm::join::{self, LinkSays, WayOn, minutes_left, page_name};
 use crate::ui::vm::panel::{display_untrusted, web_url};
@@ -65,6 +66,8 @@ pub enum Stage {
     /// good for nothing any more.
     Code(SharedString),
     Asleep,
+    /// Ferris over what is missing or did not work.
+    Beside(Snag),
 }
 
 /// The way of the file, from this Mac over the place in between to the others.

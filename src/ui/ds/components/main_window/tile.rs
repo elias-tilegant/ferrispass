@@ -15,10 +15,11 @@
 
 use gpui::{
     AnyElement, App, Hsla, Img, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    RenderOnce, SharedString, Size as Extent, Styled as _, Window, div, img,
+    RenderOnce, SharedString, Size as Extent, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 
+use super::super::custom_icon::{CORNERS, rounded};
 use super::EntryShape;
 use super::name::joins;
 use crate::app::kinds::Sid;
@@ -156,14 +157,9 @@ impl EntryTile {
     }
 }
 
-/// `icon`, `extent` large with round corners.
-fn rounded(icon: &FaviconImage, extent: Extent<Pixels>, radius: f32) -> Img {
-    img(icon.image().clone())
-        .debug_selector(|| "fp-entry-tile-icon".into())
-        .flex_none()
-        .w(extent.width)
-        .h(extent.height)
-        .rounded(px(radius))
+/// `icon`, `extent` large, as every window draws one.
+fn picture(icon: &FaviconImage, extent: Extent<Pixels>, corners: f32) -> Img {
+    rounded(icon, extent, corners).debug_selector(|| "fp-entry-tile-icon".into())
 }
 
 impl RenderOnce for EntryTile {
@@ -191,7 +187,7 @@ impl RenderOnce for EntryTile {
             && extent.width == extent.height
             && extent.width >= u(side * FILLS).to_pixels(window.rem_size())
         {
-            return tile.child(rounded(icon, extent, radius)).into_any_element();
+            return tile.child(picture(icon, extent, radius)).into_any_element();
         }
 
         let (surface, edge, ink): (Hsla, Hsla, Hsla) = if self.production {
@@ -251,13 +247,13 @@ impl RenderOnce for EntryTile {
             ),
             Face::Letter(first) => letter(Some(first)),
             Face::Website(icon, first) => {
-                let (room, radius) = match self.size {
+                let (room, corners) = match self.size {
                     Size::Large(_) => (ICON_ROOM.1, dimension::RADIUS_MD),
-                    Size::Row => (ICON_ROOM.0, dimension::RADIUS_XS),
-                    Size::Bare => (side, dimension::RADIUS_XS),
+                    Size::Row => (ICON_ROOM.0, CORNERS),
+                    Size::Bare => (side, CORNERS),
                 };
                 match fitted(&icon, room) {
-                    Some(extent) => rounded(&icon, extent, radius).into_any_element(),
+                    Some(extent) => picture(&icon, extent, corners).into_any_element(),
                     // Too small to show anything.
                     None => letter(first),
                 }

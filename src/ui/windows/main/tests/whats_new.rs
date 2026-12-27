@@ -9,7 +9,7 @@ use crate::keepass::SaveTrouble;
 use crate::news::{About, Act, Found, RUNS, ThingId, VAULTS_ASKED};
 use crate::platform::finder::shown;
 use crate::ui::ds::components::main_window::heard;
-use crate::ui::ds::components::{FerrisMoment, Holds};
+use crate::ui::ds::components::{FerrisMoment, Holds, Snag};
 use crate::ui::vm::main::{Does as VmDoes, Place, Zone};
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::windows::news::{Does, NewsPane};
@@ -1306,6 +1306,51 @@ fn ferris_is_there_when_all_is_well(cx: &mut TestAppContext) {
         assert_eq!(is_there, moment.is_some(), "{at}");
         assert!(moment.is_none_or(|moment| moment().rests_there()), "{at}");
         app.keys(cx, "escape");
+    }
+}
+
+/// Beside an update that did not go through for a harmless reason he is there
+/// as well, whole and below the first line of the window. Not where the release
+/// was not the one that was signed, or where nobody knows which one is there.
+#[gpui::test]
+fn ferris_stands_beside_a_harmless_reason(cx: &mut TestAppContext) {
+    RUNS.set(Some((1, 0, 0)));
+    fake::reset();
+    let app = open(cx, consultant());
+    let kept = || Trouble::Unresolved {
+        kept: "/Applications/.ferrispass-update-Ab12Cd/FerrisPass.app".into(),
+    };
+    let tries_the_plug = || FerrisMoment::beside("", Snag::NoConnection);
+    type Told = (Trouble, Option<fn() -> FerrisMoment>);
+    let told: [Told; 5] = [
+        (Trouble::NotReached, Some(tries_the_plug)),
+        (Trouble::WrongPlace, Some(|| FerrisMoment::moved_house(""))),
+        (Trouble::NotReplaced, Some(|| FerrisMoment::swept(""))),
+        (Trouble::NotVerified, None),
+        (kept(), None),
+    ];
+    for (trouble, moment) in told {
+        let failed = UpdateStatus::InstallFailed {
+            info: fake::info("1.0.1"),
+            trouble: trouble.clone(),
+            reason: String::new(),
+            release_changed: false,
+        };
+        app.update_is(cx, failed);
+        if !app.shows_news(cx) {
+            app.click_on(cx, "fp-hint-line");
+        }
+        let him = app.at(cx, "fp-ferris");
+        assert_eq!(him.is_some(), moment.is_some(), "{trouble:?}");
+        assert!(moment.is_none_or(|moment| moment().rests_there()));
+        if let Some(him) = him.filter(|_| trouble == Trouble::NotReached) {
+            // The letters of the tests are wide, and the title takes two lines.
+            // In the app it has one, and he has to fit beside that.
+            let [head, title] = ["fp-news-head", "fp-news-title"]
+                .map(|part| app.at(cx, part).expect("the head").size.height);
+            let least = px(8.) + head - title / 2.;
+            assert!(him.size.height <= least, "{him:?} in {least:?}");
+        }
     }
 }
 

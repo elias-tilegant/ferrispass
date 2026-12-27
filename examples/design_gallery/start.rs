@@ -15,7 +15,7 @@ use ferrispass::ui::ds::components::start::{
     VaultRows, WaitingLine, Way, Ways, WordSlots, WordTiles, WrittenPassword,
 };
 use ferrispass::ui::ds::components::{
-    Button, CapsuleField, Ferris, FerrisMoment, NoteTone, Switch, TextField, field_note,
+    Button, CapsuleField, Ferris, FerrisMoment, NoteTone, Snag, Switch, TextField, field_note,
 };
 use ferrispass::ui::ds::icons::FpIcon;
 use ferrispass::ui::ds::typography::u;
@@ -870,7 +870,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 .action(main_action(tr!("join.which.paste_link")))
                 .other(verb("start-again", tr!("join.which.none.again")))
                 .other(verb("start-account", tr!("join.no_access.use_another")));
-            StartFrame::new(Stage::Low, page)
+            Stage::beside("start-ferris", Snag::Nothing, page)
         }
         Moment::Blocked => {
             let letter = Letter::new(
@@ -936,7 +936,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 .facts(facts)
                 .action(main_action(tr!("join.no_access.again")))
                 .other(verb("start-account", tr!("join.no_access.use_another")));
-            StartFrame::new(Stage::Low, page)
+            Stage::beside("start-ferris", Snag::NoAccess, page)
         }
     };
     let without_a_way_back = matches!(

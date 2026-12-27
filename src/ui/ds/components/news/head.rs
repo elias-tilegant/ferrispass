@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use super::super::main_window::EntryShape;
-use super::super::main_window::axis::{Hairline, line};
+use super::super::main_window::axis::{Hairline, beside_the_labels, line};
 use super::super::main_window::control::outside_ring;
 use super::super::main_window::{prose, spoken};
 use super::path::WithPath;
@@ -71,9 +71,8 @@ impl NewsHead {
         self
     }
 
-    /// Somebody who stands on the line under the head and ends where the
-    /// labels end. The words stay where they are without him, and where the
-    /// labels stand over their values there is no room for him.
+    /// Somebody who stands on the line under the head, see
+    /// [`beside_the_labels`].
     pub fn figure(mut self, figure: Option<impl IntoElement>) -> Self {
         self.figure = figure.map(IntoElement::into_any_element);
         self
@@ -129,41 +128,7 @@ impl RenderOnce for NewsHead {
             // The ring goes around the words and not around the line.
             .child(div().flex().child(title))
             .children(under);
-        let shape = self.shape;
-        let figure = self.figure.filter(|_| !shape.stacked());
-        line(shape, None, 0., value, Hairline::None, cx)
-            .relative()
-            .when_some(figure, |head, figure| {
-                // What follows draws its line from the axis on. Under him it
-                // begins where the labels begin, or before him if he takes
-                // more room than they do.
-                let floor = div()
-                    .debug_selector(|| "fp-news-floor".into())
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .h(px(1.))
-                    .bg(colors.entry_line.hsla);
-                let him = div()
-                    .relative()
-                    .flex()
-                    .flex_none()
-                    .justify_end()
-                    .min_w_full()
-                    .pl(u(dimension::SPACE_4))
-                    .pr(u(shape.gap()))
-                    .child(floor)
-                    .child(figure);
-                let before = div()
-                    .absolute()
-                    .left_0()
-                    .bottom(px(-1.))
-                    .w(u(shape.label() + shape.gap()))
-                    .flex()
-                    .justify_end()
-                    .child(him);
-                head.child(before)
-            })
+        let head = line(self.shape, None, 0., value, Hairline::None, cx);
+        beside_the_labels(head, self.shape, self.figure, cx)
     }
 }

@@ -12,6 +12,7 @@ use super::{
 use crate::app::start::join::{Code, Join, Page as At};
 use crate::sync::shared_vault::Stop;
 use crate::tr;
+use crate::ui::ds::components::Snag;
 use crate::ui::vm::join::{self, CodeIs};
 
 /// What the window knows beside the steps.
@@ -78,7 +79,8 @@ fn link(join: &Join) -> Page {
 
 fn looking(join: &Join) -> Page {
     let looking = join::looking_page(join);
-    let page = low(tr!("join.looking.title")).lead(looking.text);
+    let stage = looking.snag.map_or(Stage::Low, Stage::Beside);
+    let page = Page::new(stage, tr!("join.looking.title")).lead(looking.text);
     match looking.trouble {
         Some(_) => {
             try_again(says(page, join)).other(Act::OtherAccount, tr!("join.no_access.use_another"))
@@ -110,7 +112,7 @@ fn which(join: &Join, facts: &Facts) -> Page {
 }
 
 fn nothing(join: &Join) -> Page {
-    low(tr!("join.which.none.title"))
+    Page::new(Stage::Beside(Snag::Nothing), tr!("join.which.none.title"))
         .lead(join::list_text(join).unwrap_or_default())
         .block(Block::Small(tr!("connect.which.none")))
         .main(Act::PasteLink, tr!("join.which.paste_link"))
@@ -126,7 +128,7 @@ fn no_access(join: &Join) -> Page {
         .second(tr!("join.no_access.other_account"));
     let at = refused.organization;
     let at = at.map(|host| Fact::new(tr!("join.found.organization"), host));
-    let page = low(refused.title)
+    let page = Page::new(Stage::Beside(Snag::NoAccess), refused.title)
         .lead(refused.text)
         .block(Block::Facts([account].into_iter().chain(at).collect()))
         .wrong();

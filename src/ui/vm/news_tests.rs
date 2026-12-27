@@ -3,7 +3,7 @@ use semver::Version;
 use super::*;
 use crate::i18n::{Language, shown_in};
 use crate::news::{Before, Found, Reader, Release, VaultFacts, from_manifest, inside, page};
-use crate::update::fake;
+use crate::update::{UpdateError, fake};
 
 /// The versions the pictures of the page show. They are made up.
 const TO_COME: &str = include_str!("../../../examples/design_gallery/news_to_come.json");
@@ -387,6 +387,52 @@ fn the_head_of_an_update_says_how_it_stands() {
         (None, "Wird geladen …")
     );
     assert_eq!(offer(&UpdateStatus::Idle, &info), None, "withdrawn");
+}
+
+/// Ferris stands beside an update that did not go through for a harmless
+/// reason. A signature that does not fit and an app that may be either version
+/// are without him, and so is all of a release that closes a hole or says that
+/// something is left to do.
+#[test]
+fn ferris_stands_beside_a_harmless_reason_alone() {
+    let kept = || Trouble::Unresolved {
+        kept: "/Applications/.old/FerrisPass.app".into(),
+    };
+    let plain = fake::info("99.0.0");
+    for (trouble, ferris) in [
+        (Trouble::NotReached, Some(Ferris::TriesThePlug)),
+        (Trouble::WrongPlace, Some(Ferris::CarriesTheChest)),
+        (Trouble::NotReplaced, Some(Ferris::Sweeps)),
+        (Trouble::NotVerified, None),
+        (kept(), None),
+    ] {
+        let page = offer(&failed(&plain, trouble.clone()), &plain).expect("a page");
+        assert_eq!(page.ferris, ferris, "{trouble:?}");
+        let secure = offered();
+        let page = offer(&failed(&secure, trouble.clone()), &secure).expect("a page");
+        assert!(!page.notices.is_empty());
+        assert_eq!(page.ferris, None, "{trouble:?} of one that closes a hole");
+        let to_do = Brings {
+            to_do: vec!["Update all your Macs.".into()],
+            ..Brings::default()
+        };
+        let status = failed(&plain, trouble);
+        let page = NewsPage::about_an_update(&status, &plain, |_| true, |_| to_do);
+        assert_eq!(page.expect("a page").ferris, None);
+    }
+    for error in [
+        UpdateError::SignatureInvalid,
+        UpdateError::ManifestMismatch,
+        UpdateError::PlaceholderKey,
+    ] {
+        assert_eq!(Ferris::beside(&error.trouble()), None, "{error:?}");
+    }
+    for status in [
+        UpdateStatus::Available(plain.clone()),
+        UpdateStatus::ReadyToRestart(plain.clone()),
+    ] {
+        assert_eq!(offer(&status, &plain).expect("a page").ferris, None);
+    }
 }
 
 /// Nothing of the English notes, and no hole nobody has signed.

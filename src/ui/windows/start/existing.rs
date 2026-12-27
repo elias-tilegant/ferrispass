@@ -26,10 +26,12 @@ use crate::ui::ds::components::main_window::{Announcement, VerbTone};
 use crate::ui::ds::components::start::{
     DropArea, Hint, Stage as FrameStage, StartFacts, StartFrame, StartPage, WaitingLine,
 };
-use crate::ui::ds::components::{Button, CapsuleField, Ferris, NoteTone, field_note};
+use crate::ui::ds::components::{
+    Button, CapsuleField, Ferris, FerrisMoment, No, NoteTone, field_note,
+};
 use crate::ui::ds::motion::{self, Input};
 use crate::ui::ds::typography::u;
-use crate::ui::vm::lock::{Ask, CostOnScreen, Facts, Progress, Sensor, Stage, Way};
+use crate::ui::vm::lock::{Ask, CostOnScreen, Facts, Figure, Progress, Sensor, Stage, Way};
 use crate::ui::vm::panel::{display_untrusted, vault_name};
 use crate::ui::vm::start as vm;
 use crate::ui::widgets::secret_input::{Secret, SecretInput};
@@ -38,6 +40,8 @@ use crate::ui::widgets::secret_input::{Secret, SecretInput};
 pub(super) struct Lock {
     pub password: Entity<InputState>,
     pub wrong_passwords: u32,
+    /// What Ferris says to the last one, until somebody types again.
+    no: Option<No>,
     cost: Option<CostOnScreen>,
     /// The cost the page has asked about. No other one is allowed.
     asked: Option<KdfCost>,
@@ -55,6 +59,7 @@ impl Lock {
         Self {
             password,
             wrong_passwords: 0,
+            no: None,
             cost: None,
             asked: None,
             checked: None,
@@ -68,6 +73,11 @@ impl Lock {
         if let Some(cost) = &mut self.cost {
             cost.back_in_front(cx.background_executor().now());
         }
+    }
+
+    /// Somebody types again: he sleeps on. Whether he had said anything.
+    pub fn stops_saying_no(&mut self) -> bool {
+        self.no.take().is_some()
     }
 
     /// Another page came. The next file begins anew.
@@ -198,7 +208,7 @@ impl StartView {
     fn wants_a_password(&self, window: &Window, cx: &App) -> bool {
         self.page == Page::Step(Step::Unlock)
             && self.service.read(cx).is_here(cx)
-            && matches!(self.lock_stage(window, cx), Stage::Ask(_))
+            && matches!(self.lock_facts(window, cx).stage(), Stage::Ask(_))
     }
 
     /// Whether the field for it can be seen as well. It cannot under another
@@ -267,6 +277,7 @@ impl StartView {
             return;
         }
         SecretInput::empty(&self.lock.password, window, cx);
+        self.lock.no = None;
         let opening = self.service.update(cx, |service, cx| {
             service.allow_cost(cx);
             service.unlock(password, key_file, cx)
@@ -275,6 +286,7 @@ impl StartView {
             if opening.await {
                 let _ = view.update(cx, |view, cx| {
                     view.lock.wrong_passwords += 1;
+                    view.lock.no = Some(No::begin(cx));
                     cx.notify();
                 });
             }
@@ -318,7 +330,7 @@ impl StartView {
         self.lock.key_file.clone().unwrap_or_else(beside_the_vault)
     }
 
-    fn lock_stage(&self, window: &Window, cx: &App) -> Stage {
+    fn lock_facts(&self, window: &Window, cx: &App) -> Facts {
         let service = self.service.read(cx);
         let prompt = service.prompt(cx);
         let focused = Self::is_focused(&self.lock.password, window, cx);
@@ -349,8 +361,8 @@ impl StartView {
             password_focused: focused,
             caps_lock: window.capslock().on,
             shield_refused: false,
+            holds_changes: false,
         }
-        .stage()
     }
 
     pub(super) fn locked(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
@@ -373,8 +385,14 @@ impl StartView {
         let prompt = service.prompt(cx);
         let is_here = service.is_here(cx);
         self.lock.asked = prompt.and_then(|prompt| prompt.kdf_confirmation);
+        let facts = self.lock_facts(window, cx);
+        let figure = if is_here {
+            facts.figure()
+        } else {
+            Figure::Asleep
+        };
         let page = if is_here {
-            match self.lock_stage(window, cx) {
+            match facts.stage() {
                 Stage::Opening | Stage::Confirm(_) => page.child(waits(tr!("lock.opening"))),
                 Stage::Unusable { why, .. } => {
                     // Beside the main window a file is for that one.
@@ -394,8 +412,24 @@ impl StartView {
         } else {
             page.child(waits(tr!("start.existing.on_its_way")))
         };
-        StartFrame::new(FrameStage::Asleep, page)
-            .scene(Ferris::asleep().on_the_ground().width(200.))
+        StartFrame::new(FrameStage::Asleep, page).scene(self.on_the_chest(figure))
+    }
+
+    /// Ferris above the page, always in the same place.
+    fn on_the_chest(&self, figure: Figure) -> Div {
+        const WIDTH: f32 = 200.0;
+        let place = div().flex_none().w(u(WIDTH)).h(u(WIDTH * 0.8));
+        let sleeping = Ferris::asleep().on_the_ground().width(WIDTH);
+        match figure {
+            Figure::Asleep => place.child(sleeping),
+            Figure::SaysNo => place.child(sleeping.saying(self.lock.no)),
+            Figure::Beside(snag) => place.child(
+                FerrisMoment::beside("start-lock-ferris", snag)
+                    .on_the_ground()
+                    .width(WIDTH),
+            ),
+            Figure::Away => place,
+        }
     }
 
     fn password_way(

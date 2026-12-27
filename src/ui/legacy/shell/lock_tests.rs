@@ -709,6 +709,60 @@ fn a_waiting_lock_over_one_vault_says_its_name_once(cx: &mut TestAppContext) {
     assert_eq!(screen.whose("No room.".into()), "No room.");
 }
 
+/// Something can still be lost here, so Ferris is not on the screen: neither
+/// while it saves, nor once that has failed, nor while it asks, nor on the
+/// lock screen that leads back to the changes. What stands below his place
+/// stands where it does with him.
+#[gpui::test]
+fn ferris_is_not_beside_changes_that_can_be_lost(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    let at = |cx: &mut TestAppContext, id: &'static str| {
+        gpui::VisualTestContext::from_window(main, cx).debug_bounds(id)
+    };
+    app.unlock(cx);
+    lock_over_a_save_that_fails(&app, cx);
+    let place = at(cx, "lock-figure").expect("his place");
+    let nobody = |cx: &mut TestAppContext, when: &str| {
+        assert_eq!(at(cx, "fp-ferris"), None, "{when}");
+        assert_eq!(at(cx, "lock-figure"), Some(place), "{when}");
+    };
+    nobody(cx, "the save has failed");
+    app.state.update(cx, |state, cx| state.save_on_request(cx));
+    let facts = shell(main, cx, |shell, _, cx| shell.waiting_lock(cx));
+    assert!(facts.is_some());
+    nobody(cx, "it tries again");
+    app.state
+        .update(cx, |state, cx| state.arm_discard_deferred(true, cx));
+    cx.run_until_parked();
+    nobody(cx, "it asks whether they are to go");
+    app.state.update(cx, |state, cx| {
+        state.arm_discard_deferred(false, cx);
+        state.pretend_the_reason_is(SaveTrouble::BothChanged, cx);
+        state.unlock_unsaved_vault(cx);
+    });
+    cx.run_until_parked();
+    assert!(shell(main, cx, |shell, window, cx| shell.lock_screen(window, cx)).is_some());
+    nobody(cx, "the way back to them");
+    // Its file does not exist in this test, and so neither does the field.
+    shell(main, cx, |shell, window, cx| {
+        shell.show_password_field(window, cx);
+    });
+    cx.simulate_input(main, "pw");
+    // A press on the button is what wakes him over any other vault.
+    let button = at(cx, "unlock-submit").expect("the field");
+    let button = gpui::point(button.right() - px(30.), button.center().y);
+    gpui::VisualTestContext::from_window(main, cx).simulate_click(button, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(app.state.read_with(cx, |state, _| state.has_any_unlocked()));
+    assert!(shell(main, cx, |shell, _, _| shell.leaving.is_none()));
+    // Another vault has nothing to do with it.
+    app.state
+        .update(cx, |state, cx| state.request_password(vault("Second"), cx));
+    cx.run_until_parked();
+    assert!(at(cx, "fp-ferris").is_some());
+}
+
 /// Both sides have changed the same thing, and a save looks at it once more.
 /// Perhaps nothing is left to choose, so the screen only says that it saves.
 /// What was changed can still be given up: this is no save that takes long.

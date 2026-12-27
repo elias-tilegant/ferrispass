@@ -2,8 +2,9 @@
 //! becomes of the change where the password would be.
 //!
 //! What shows is decided in `ui::vm::lock_waits`; this file only draws it. The
-//! figure, the title, the name and the button stand where they do on the lock
-//! screen, and a sentence grows downwards from there. The other way out is in
+//! title, the name and the button stand where they do on the lock screen, and a
+//! sentence grows downwards from there. The place of the figure above them is
+//! empty: something can still be lost here, and Ferris is not where that is. The other way out is in
 //! the strip at the bottom, so neither a try nor a longer reason moves it.
 
 use gpui::{
@@ -12,13 +13,13 @@ use gpui::{
 };
 
 use super::unlock::{
-    BUTTON_WIDTH, action, content, frame, pending, place, said_below, scrolls, spoken_heading,
-    strip,
+    BUTTON_WIDTH, action, content, frame, nobody, pending, place, said_below, scrolls,
+    spoken_heading, strip,
 };
 use crate::tr;
 use crate::ui::app_shell::{AppShell, WaitingLock};
 use crate::ui::ds::ActiveTokens as _;
-use crate::ui::ds::components::{Button, ButtonSize, Ferris, NoteTone};
+use crate::ui::ds::components::{Button, ButtonSize, NoteTone};
 use crate::ui::ds::typography::u;
 use crate::ui::vm::lock::title;
 use crate::ui::vm::lock_waits::{Stage, Way};
@@ -30,7 +31,8 @@ pub fn render(
     cx: &mut Context<AppShell>,
 ) -> AnyElement {
     let place = place(None, window);
-    let figure = Ferris::asleep().after(shell.ride()).width(place.figure);
+    // The next lock screen begins with him asleep.
+    shell.ride().end();
     let names = screen.names();
     let names = names.as_ref().map(|(names, paths)| (names, paths));
     let heading = spoken_heading(title(false), names, screen.waits_for_several(), cx);
@@ -70,7 +72,7 @@ pub fn render(
         let said = ("locked-answer", NoteTone::Attention, words);
         said_below([said], cx)
     });
-    let content = content(&place, figure, heading)
+    let content = content(&place, nobody(&place), heading)
         .child(action)
         .children(answer)
         .id("locked-content");

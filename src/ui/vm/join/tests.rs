@@ -445,6 +445,17 @@ const STOPS: [Stop; 8] = [
     Stop::Other,
 ];
 
+/// Only that nobody answers can be told by a picture. The other troubles of a
+/// search are none of a connection, or nobody knows what they are.
+#[test]
+fn ferris_holds_the_plug_only_if_nobody_answers() {
+    for stop in STOPS {
+        let is_quiet = matches!(stop, Stop::Offline | Stop::Busy);
+        let snag = is_quiet.then_some(Snag::NoConnection);
+        assert_eq!(nobody_answers(stop), snag, "{stop:?}");
+    }
+}
+
 /// Everything the page of `join` says.
 fn texts(join: &Join, now: DateTime<Local>) -> Texts {
     let mut texts = Texts::default();
