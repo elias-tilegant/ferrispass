@@ -312,7 +312,7 @@ mod tests {
         let app = facts().lock();
         assert_eq!(
             read(&app.sentence),
-            "After [4 minutes] without input [in FerrisPass]"
+            "After [4 minutes] of inactivity [in FerrisPass]"
         );
         assert_eq!(
             labels(&app.times),
@@ -350,14 +350,17 @@ mod tests {
             ..facts()
         };
         let lock = never.lock();
-        assert_eq!(read(&lock.sentence), "After a time without input: [Never]");
+        assert_eq!(
+            read(&lock.sentence),
+            "After a period of inactivity: [Never]"
+        );
         assert_eq!(
             lock.about,
             "Your vaults stay open while the Mac and its screen are awake, even when nobody is there."
         );
         // What locks at once is all there is, and not something on top.
-        assert!(lock.at_once.starts_with("They lock at once"));
-        assert!(facts().lock().at_once.starts_with("Also at once"));
+        assert!(lock.at_once.starts_with("They still lock right away"));
+        assert!(facts().lock().at_once.starts_with("FerrisPass also locks"));
         german(|| {
             assert_eq!(
                 read(&never.lock().sentence),

@@ -313,7 +313,7 @@ enum Part {
     Pick(Pick),
 }
 
-/// A sentence with words to choose in it: "After 4 minutes without input in
+/// A sentence with words to choose in it: "After 4 minutes of inactivity in
 /// FerrisPass". It goes to the next line where it has to.
 #[derive(IntoElement, Default)]
 pub struct PickSentence {
