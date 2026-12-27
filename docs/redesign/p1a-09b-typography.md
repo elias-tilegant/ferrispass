@@ -38,7 +38,7 @@ The GPUI Kit theme set (`assets/theme/ferrispass.theme.json`) now names Atkinson
 
 Sizes are points at text size 13. `u(points)` turns a size into rems (`points / 13`), and the Kit sets the rem size from the text size, so the larger text size (15) scales text, heights and spacing together. `.text_style(TextStyle::Body)` on any element sets family, size, line height and weight, and for `Code` the `tnum` feature. A number that changes in another style, such as a counter in `Caption`, adds `typography::tabular_figures()` itself. Nothing is smaller than 11 points, and `nothing_below_11_points` checks the code and the JSON.
 
-A family set by hand comes from the same module. `font_families_come_from_typography` reads every `font_family` call in `src/ui/ds` and `src/ui/windows`, with its whole argument, and accepts only `typography::UI_FAMILY`, `typography::Family::Ui.name()`, `typography::Family::Mono.name()` or `typography::mono_family(cx)`. `MONO_FAMILY` and `MONO_FALLBACK` on their own are not accepted, since they would skip the startup check below.
+A family set by hand comes from the same module. `font_families_come_from_typography` reads every `font_family` call in `src/ui`, with its whole argument, and accepts only `typography::UI_FAMILY`, `typography::Family::Ui.name()`, `typography::Family::Mono.name()` or `typography::mono_family(cx)`. `MONO_FAMILY` and `MONO_FALLBACK` on their own are not accepted, since they would skip the startup check below.
 
 ## The weight that is really Medium
 
