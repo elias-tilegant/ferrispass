@@ -478,7 +478,11 @@ impl AppShell {
         }
         let holds_changes = (self.visit.vault.as_deref())
             .is_some_and(|vault| self.state.read(cx).holds_unsaved_changes_of(vault));
-        self.visit.holds_changes = holds_changes;
+        if std::mem::replace(&mut self.visit.holds_changes, holds_changes) && !holds_changes {
+            // They were saved, so the file is back in its place.
+            self.visit.file = None;
+            self.look_for_vault_file(window, cx);
+        }
         self.sync_key_file_placeholder(window, cx);
         self.sync_cost_question(cx);
 
@@ -618,8 +622,12 @@ impl AppShell {
     }
 
     /// The file is gone, so the fields are of no use, unless something is
-    /// typed into one: sending that finds out about the file as well.
+    /// typed into one: sending that finds out about the file as well. The
+    /// vault may also open without its file.
     fn take_empty_fields_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.visit.holds_changes {
+            return;
+        }
         let typed = !self.password_input.read(cx).value().is_empty()
             || !self.keyfile_input.read(cx).value().is_empty() && !self.key_file_was_found(cx);
         if typed {

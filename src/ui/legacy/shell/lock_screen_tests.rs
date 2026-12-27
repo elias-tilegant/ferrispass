@@ -34,6 +34,8 @@ use keepass::config::{DatabaseConfig, KdfConfig};
 use keepass::{Database, DatabaseKey};
 use std::sync::Arc;
 
+mod unsaved;
+
 /// The sentence about the file of this vault.
 fn missing(lock: &Lock) -> SharedString {
     crate::tr!(

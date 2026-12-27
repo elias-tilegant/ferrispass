@@ -8,6 +8,9 @@
 //! - Once it has failed, one button does the one thing that can help: save
 //!   again, or unlock the vault where somebody has to look at it. The reason
 //!   stands below the button.
+//! - Where that is saving again, unlocking is the quiet second way, whatever
+//!   the reason is. A file that is gone for good never takes a save, and
+//!   without a way in nobody would see these changes again.
 //! - FerrisPass tries again by itself while somebody looks at this. A try
 //!   changes no button and moves none, it only dims what cannot be pressed
 //!   for the moment.
@@ -54,6 +57,8 @@ pub enum Stage {
         way: Way,
         /// A dimmed button keeps its place.
         can_press: bool,
+        /// The other way, as a quiet button. It can always be pressed.
+        second: Option<Way>,
         why: SharedString,
     },
     /// Whether the changes really are to go.
@@ -104,6 +109,7 @@ impl Facts {
         Stage::Failed {
             way,
             can_press: way == Way::Unlock || !self.saving,
+            second: (way == Way::SaveAgain).then_some(Way::Unlock),
             why: save::not_saved(trouble, true).in_full(),
         }
     }
@@ -169,6 +175,32 @@ mod tests {
             };
             assert_eq!(way, helps, "{trouble:?}");
             assert_eq!(why, save::not_saved(trouble, true).in_full());
+        }
+    }
+
+    /// Whatever the reason, and also while a try runs, which can take minutes
+    /// on a share that is gone.
+    #[test]
+    fn there_is_always_a_way_to_the_vault() {
+        for trouble in save::tests::ALL {
+            for saving in [false, true] {
+                let facts = Facts {
+                    saving,
+                    ..failed(trouble)
+                };
+                let Stage::Failed {
+                    way,
+                    can_press,
+                    second,
+                    ..
+                } = facts.stage()
+                else {
+                    panic!("{trouble:?}");
+                };
+                let ways = [can_press.then_some(way), second];
+                let unlocks = ways.iter().filter(|way| **way == Some(Way::Unlock));
+                assert_eq!(unlocks.count(), 1, "{trouble:?}, saving: {saving}");
+            }
         }
     }
 

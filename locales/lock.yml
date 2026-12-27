@@ -169,6 +169,11 @@ lock:
   saved_meanwhile:
     en: Your changes are saved now. Unlock the vault once more.
     de: Deine Änderungen sind jetzt gesichert. Entsperre den Tresor noch einmal.
+  # The file is gone, and the vault opens from memory, with changes that are
+  # nowhere else. A hint, not an error.
+  changes_without_file:
+    en: This vault is still in FerrisPass with your changes, but its file is gone.
+    de: Dieser Tresor ist mit deinen Änderungen noch in FerrisPass, aber seine Datei ist nicht mehr da.
   # One sentence each, next to the field or the button it is about.
   error:
     nothing_entered:
@@ -177,6 +182,10 @@ lock:
     with_key_file:
       en: The password or the key file doesn’t match. If you are sure both are right, the vault file may be damaged.
       de: Das Passwort oder die Schlüsseldatei passt nicht. Bist du sicher, dass beides stimmt, ist vielleicht die Tresor-Datei beschädigt.
+    # The vault opens from memory, so a damaged file cannot be the reason.
+    held_with_key_file:
+      en: The password or the key file doesn’t match.
+      de: Das Passwort oder die Schlüsseldatei passt nicht.
     saved_password:
       en: The password saved for Touch ID no longer matches. Enter the master password.
       de: Das für Touch ID gespeicherte Passwort passt nicht mehr. Gib das Master-Passwort ein.

@@ -437,7 +437,12 @@ fn the_buttons_behind_the_lock_stay_in_place_while_a_try_runs(cx: &mut TestAppCo
     lock_over_a_save_that_fails(&app, cx);
     let buttons = |cx: &mut TestAppContext| {
         let mut window = gpui::VisualTestContext::from_window(main, cx);
-        ["locked-retry-save", "locked-discard-arm"].map(|id| window.debug_bounds(id))
+        let buttons = [
+            "locked-retry-save",
+            "locked-unlock-unsaved",
+            "locked-discard-arm",
+        ];
+        buttons.map(|id| window.debug_bounds(id))
     };
     let before = buttons(cx);
     assert!(before.iter().all(Option::is_some), "{before:?}");
@@ -457,8 +462,9 @@ fn the_buttons_behind_the_lock_stay_in_place_while_a_try_runs(cx: &mut TestAppCo
     app.state.update(cx, |state, cx| {
         state.pretend_the_reason_is(crate::keepass::SaveTrouble::ChangedElsewhere, cx);
     });
-    let [again, discard] = buttons(cx);
+    let [again, unlock, discard] = buttons(cx);
     assert_eq!(again, None, "a button that can't help");
+    assert_eq!(unlock, before[0], "the one that does stands in its place");
     assert!(discard.is_some(), "and no way out");
 }
 
@@ -744,10 +750,7 @@ fn ferris_is_not_beside_changes_that_can_be_lost(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(shell(main, cx, |shell, window, cx| shell.lock_screen(window, cx)).is_some());
     nobody(cx, "the way back to them");
-    // Its file does not exist in this test, and so neither does the field.
-    shell(main, cx, |shell, window, cx| {
-        shell.show_password_field(window, cx);
-    });
+    // Its file does not exist in this test, and the field is there.
     cx.simulate_input(main, "pw");
     // A press on the button is what wakes him over any other vault.
     let button = at(cx, "unlock-submit").expect("the field");
@@ -833,11 +836,15 @@ fn a_held_return_presses_no_button_of_a_waiting_lock(cx: &mut TestAppContext) {
         "a button that cannot be pressed for a while keeps the keyboard"
     );
 
-    tap(cx, "tab");
-    key_repeat::fake::set_held(true);
-    tap(cx, "enter");
-    key_repeat::fake::set_held(false);
-    assert!(!armed(cx), "it was held");
+    for stop in ["Unlock…", "Discard changes…"] {
+        tap(cx, "tab");
+        key_repeat::fake::set_held(true);
+        tap(cx, "enter");
+        key_repeat::fake::set_held(false);
+        assert!(!armed(cx), "it was held on {stop}");
+        let waits = shell(main, cx, |shell, _, cx| shell.waiting_lock(cx).is_some());
+        assert!(waits, "it was held on {stop}");
+    }
     tap(cx, "enter");
     assert!(armed(cx), "a press of its own");
 }

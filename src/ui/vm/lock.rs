@@ -16,7 +16,9 @@
 //!   vault without one, the way with a key file.
 //! - When no password and no finger can open the vault, because its file is
 //!   gone or FerrisPass does not read it, there is neither a field nor a way
-//!   in, only the button that chooses another vault.
+//!   in, only the button that chooses another vault. A vault that waits in
+//!   memory with its changes is not one of them: it opens from there. When
+//!   its file is gone, the screen says both ([`Ask::note`]).
 //! - A vault that takes long to unlock is asked about first. Every button
 //!   that unlocks it then says that it allows it as well. The question comes
 //!   up by itself, so a key pressed before anyone could read it is no answer
@@ -165,8 +167,9 @@ pub struct Ask {
     pub sensor_out_of_reach: bool,
     /// What went wrong, next to the button or the field.
     pub error: Option<SharedString>,
-    /// Why the vault is still locked although nothing went wrong. It stands
-    /// where the error would, and gives way to one.
+    /// Something to know before the next try, although no try went wrong:
+    /// that the changes were saved meanwhile, or that they are still here and
+    /// the file is not. It stands where the error would, and gives way to one.
     pub note: Option<SharedString>,
 }
 
@@ -311,12 +314,23 @@ impl Facts {
             (Some(UnlockFailure::FileMissing), _) if self.file_missing => {
                 Some(self.file_missing_sentence())
             }
+            // The vault opens from memory, so no file can be damaged.
+            (Some(UnlockFailure::WrongPassword { key_file }), _) if self.holds_changes => {
+                Some(match key_file {
+                    false => tr!("vault_settings.touch_id.wrong"),
+                    true => tr!("lock.error.held_with_key_file"),
+                })
+            }
             (Some(failure), _) => failure_sentence(*failure),
             (None, Some(failure)) => touch_id_sentence(failure),
             (None, None) => None,
         });
-        let note = (error.is_none() && self.failure == Some(UnlockFailure::SavedMeanwhile))
-            .then(|| tr!("lock.saved_meanwhile"));
+        let note = match self.failure {
+            _ if error.is_some() => None,
+            Some(UnlockFailure::SavedMeanwhile) => Some(tr!("lock.saved_meanwhile")),
+            _ if self.holds_changes && self.file_missing => Some(tr!("lock.changes_without_file")),
+            _ => None,
+        };
         let second = match (password, way) {
             (true, Way::MasterPassword) => None,
             (true, way) => Some(way),
@@ -356,6 +370,10 @@ impl Facts {
 
     /// Why this vault cannot be opened, whatever is typed or touched.
     fn unusable(&self) -> Option<SharedString> {
+        // It opens from memory, whatever became of its file.
+        if self.holds_changes {
+            return None;
+        }
         if let Some(failure) = self.failure.filter(|failure| failure.is_about_the_vault()) {
             return failure_sentence(failure);
         }
@@ -1401,6 +1419,68 @@ pub(crate) mod tests {
             ..facts()
         };
         assert_eq!(only_the_file.figure(), Figure::Away);
+    }
+
+    /// The vault opens from memory, so the field and Touch ID stay, whatever
+    /// is wrong with the file. That it is gone is a hint, and an error of the
+    /// person comes before it.
+    #[test]
+    fn a_vault_with_unsaved_changes_opens_without_its_file() {
+        for failure in [
+            None,
+            Some(UnlockFailure::FileMissing),
+            Some(UnlockFailure::NotAVault),
+            Some(UnlockFailure::Format),
+        ] {
+            for file_missing in [false, true] {
+                let holds = Facts {
+                    holds_changes: true,
+                    file_missing,
+                    failure,
+                    ..facts()
+                };
+                let by_finger = ask(&holds);
+                assert_eq!(by_finger.way, Way::TouchId, "{failure:?}");
+                let typed = ask(&Facts {
+                    enrolled: false,
+                    ..holds
+                });
+                assert!(typed.password.is_some(), "{failure:?}");
+            }
+        }
+        let gone = Facts {
+            holds_changes: true,
+            file_missing: true,
+            sensor: Sensor::OutOfReach,
+            ..facts()
+        };
+        let calm = ask(&gone);
+        assert_eq!(calm.note, Some(tr!("lock.changes_without_file")));
+        assert_eq!(calm.error, None);
+        assert!(!calm.sensor_out_of_reach, "one sentence at a time");
+        // Nobody is told that a file may be damaged which nobody has read.
+        for (key_file, says) in [
+            (false, tr!("vault_settings.touch_id.wrong")),
+            (true, tr!("lock.error.held_with_key_file")),
+        ] {
+            let wrong = ask(&Facts {
+                failure: Some(UnlockFailure::WrongPassword { key_file }),
+                ..gone.clone()
+            });
+            assert_eq!(wrong.error, Some(says));
+            assert_eq!(wrong.note, None);
+            assert!(wrong.password.is_some_and(|field| field.wrong));
+        }
+        let saved = ask(&Facts {
+            failure: Some(UnlockFailure::SavedMeanwhile),
+            ..gone.clone()
+        });
+        assert_eq!(saved.note, Some(tr!("lock.saved_meanwhile")));
+        let is_there = ask(&Facts {
+            file_missing: false,
+            ..gone
+        });
+        assert_eq!(is_there.note, None);
     }
 
     /// The limits stand in the sentences as text; this holds them to the

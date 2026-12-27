@@ -5,7 +5,9 @@
 //! memory. A key that opens only the file belongs to somebody who has changed
 //! the password in another program: that would be a second copy of the vault
 //! next to the unsaved one, so the state throws it away and the screen says
-//! why. Any other key is a wrong one, and costs the key derivation as always.
+//! why. Any other key is a wrong one, and costs the key derivation as always
+//! where there is a file to try it on. What is wrong with that file is no answer
+//! to somebody who has mistyped: the vault that waits here opens without it.
 //!
 //! The unsaved vault itself costs nothing to open. The save that follows reads
 //! the file, though, so a cost nobody has allowed yet is asked about here too.
@@ -42,22 +44,33 @@ pub(crate) fn open(
     keyfile: Option<&Path>,
     held: Option<impl Borrow<DatabaseKey>>,
 ) -> Result<Unlocked, Refusal> {
-    let opens_what_is_held = held.is_some_and(|held| {
-        key_from_sources(&password, keyfile).is_ok_and(|key| key == *held.borrow())
-    });
-    if opens_what_is_held {
-        return match KeePassRepository::pending_kdf_confirmation(path) {
-            Some(cost) => Err(Refusal {
-                failure: UnlockFailure::CostQuestion,
-                cost: Some(cost),
-            }),
-            None => Ok(Unlocked::Held),
+    let is_held = held.is_some();
+    if let Some(held) = held {
+        // Without the key file nobody can tell whether the key is the right
+        // one.
+        let Ok(key) = key_from_sources(&password, keyfile) else {
+            return Err(UnlockFailure::KeyFile.into());
         };
+        if key == *held.borrow() {
+            return match KeePassRepository::pending_kdf_confirmation(path) {
+                Some(cost) => Err(Refusal {
+                    failure: UnlockFailure::CostQuestion,
+                    cost: Some(cost),
+                }),
+                None => Ok(Unlocked::Held),
+            };
+        }
     }
     let document = KeePassRepository::open(path, password, keyfile);
-    document
-        .map(Unlocked::from)
-        .map_err(|error| Refusal::of(&error, path, keyfile))
+    document.map(Unlocked::from).map_err(|error| {
+        let refusal = Refusal::of(&error, path, keyfile);
+        match refusal.failure {
+            failure if !is_held || failure.is_about_the_key() => refusal,
+            _ => Refusal::from(UnlockFailure::WrongPassword {
+                key_file: keyfile.is_some(),
+            }),
+        }
+    })
 }
 
 #[cfg(test)]
@@ -114,5 +127,38 @@ mod tests {
             "{:?}",
             opened.err().map(|refusal| refusal.failure)
         );
+    }
+
+    /// A typing mistake is one, whatever became of the file. The file only
+    /// counts for a vault that has to be read from it.
+    #[test]
+    fn a_wrong_key_is_not_answered_with_the_state_of_the_file() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("vault.kdbx");
+        let key_file = folder.path().join("vault.keyx");
+        fs::write(&key_file, [7; 32]).expect("the key file");
+        let held = || DatabaseKey::new().with_password("right");
+        let failure = |held: Option<DatabaseKey>, key_file: Option<&Path>| {
+            let password = Zeroizing::new("wrong".to_string());
+            let opened = open(&path, password, key_file, held);
+            opened.err().map(|refusal| refusal.failure)
+        };
+        let mistyped = |key_file| Some(UnlockFailure::WrongPassword { key_file });
+        assert_eq!(failure(Some(held()), None), mistyped(false));
+        assert_eq!(failure(Some(held()), Some(&key_file)), mistyped(true));
+        assert_eq!(failure(None, None), Some(UnlockFailure::FileMissing));
+        fs::write(&path, "no vault at all").expect("the file");
+        assert_eq!(failure(Some(held()), None), mistyped(false));
+        assert_eq!(failure(None, None), Some(UnlockFailure::NotAVault));
+
+        // Without the key file it is the key that is missing.
+        for gone in [false, true] {
+            if gone {
+                fs::remove_file(&path).expect("the file goes");
+            }
+            let nowhere = folder.path().join("nowhere.keyx");
+            let refused = failure(Some(held()), Some(&nowhere));
+            assert_eq!(refused, Some(UnlockFailure::KeyFile), "{gone}");
+        }
     }
 }

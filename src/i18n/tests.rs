@@ -1807,7 +1807,7 @@ const STANDARD_MESSAGES: [&str; 23] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 52] = [
+const MEANT_ALIKE: [&[&str]; 53] = [
     // Where a locked vault can be unlocked, and the same below a title that has
     // said where that is.
     &[
@@ -1876,6 +1876,8 @@ const MEANT_ALIKE: [&[&str]; 52] = [
         "vault_settings.remove.touch_id",
         "vault_settings.remove.touch_id_is_off",
     ],
+    // Once the file can be the reason too, and once it cannot.
+    &["lock.error.held_with_key_file", "lock.error.with_key_file"],
     // Where the password is, and that it is about to be another one.
     &[
         "vault_settings.touch_id.changing",
