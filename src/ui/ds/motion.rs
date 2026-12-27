@@ -5,8 +5,9 @@
 //! top of the tokens:
 //!
 //! - After a key press every duration is zero. Someone at the keyboard
-//!   waits for nothing. The one exception is [`Shake`], for a password that
-//!   does not fit.
+//!   waits for nothing. The exceptions answer the key itself: [`Shake`], for a
+//!   password that does not fit, the `No` that Ferris says to the same one, and
+//!   the very first star, see `FirstStar`.
 //! - With Reduce Motion on in macOS, a transition is at most a fade of
 //!   [`REDUCED_FADE`], and nothing changes place: no springs, no sliding.
 //!   [`springs_allowed`] says whether a spring or any move may run.
@@ -164,12 +165,15 @@ pub fn figure(time: Duration, input: Input, cx: &App) -> Option<Duration> {
 /// the last input was no key, and Reduce Motion is off. Asked in every frame,
 /// so that a motion under way ends with whatever comes in between.
 pub fn may_move(window: &mut Window, cx: &mut App) -> bool {
+    !window.last_input_was_keyboard() && may_answer(window, cx)
+}
+
+/// The same for what answers a key: that the last input was one is why it is
+/// there.
+pub fn may_answer(window: &mut Window, cx: &mut App) -> bool {
     let covered = window.root::<Root>().flatten().is_some()
         && (window.has_active_dialog(cx) || window.has_active_sheet(cx));
-    !covered
-        && window.is_window_active()
-        && !window.last_input_was_keyboard()
-        && springs_allowed(cx)
+    !covered && window.is_window_active() && springs_allowed(cx)
 }
 
 /// How far `at` is between `from` and `to`, from 0 to 1.
@@ -217,10 +221,10 @@ pub fn springs_allowed(cx: &App) -> bool {
 /// One shake of a field that did not take what was sent from it, the way
 /// macOS turns down a password.
 ///
-/// It answers a key, which otherwise only the very first star does, see
-/// `FirstStar`: Return sends the password, and the shake says "no" faster
-/// than the sentence below the field. With Reduce
-/// Motion there is none, and the sentence and the field's edge say it alone.
+/// It answers a key, as only Ferris's `No` above the field and the very first
+/// star do besides: Return sends the password, and the shake says "no" faster
+/// than the sentence below the field. With Reduce Motion there is none, and the
+/// sentence and the field's edge say it alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shake {
     began: Instant,

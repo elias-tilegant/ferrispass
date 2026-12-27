@@ -9,7 +9,7 @@
 //! its pivot in the middle of its `viewBox`. [`sprites`] holds them and
 //! draws a picture, [`poses`] says where each one stands at which time.
 //!
-//! The sleeping figure has two frames and three ways to move:
+//! The sleeping figure has two frames and four ways to move:
 //!
 //! - [`Ferris::asleep`], with closed eyes and the Zzz, and
 //!   [`Ferris::awake`], with open eyes, 24 units higher and the claws up.
@@ -28,12 +28,44 @@
 //!   starts, so a window that macOS does not draw, because it is hidden or
 //!   covered, asks for no further step. With Reduce Motion the figure is the
 //!   asleep frame.
+//! - [`Ferris::says_no`] is what a password that does not fit gets: he opens
+//!   one eye, shakes his head once and keeps the eye open until somebody types
+//!   again. A [`No`] plays it.
 //!
 //! Ferris is decoration. No figure has an element id, a role or a name, so
 //! GPUI writes no node for it, and every state it shows also stands on the
-//! screen as text. Where he may appear and where never is in
-//! `docs/redesign/p2-07c-ferris-moments.md`, and for the first start in
-//! `docs/redesign/start-pages.md`.
+//! screen as text, in words that need no picture and make no joke.
+//!
+//! # Where he may stand
+//!
+//! On a page with room for him: the lock screen, the start and the windows like
+//! it, the empty pages of the main window, the page about a version. Also where
+//! something is missing or did not work, if one sentence holds: nothing is
+//! lost, nobody is to blame, and the way on is right beside him. [`Snag`] has
+//! the pictures for that.
+//!
+//! He is not there
+//!
+//! - beside a save that failed and beside changes that are only in memory, the
+//!   lock screen that waits for a save included: something can be lost there;
+//! - beside a warning about security, such as an update whose signature does
+//!   not fit: a picture gets it clicked away;
+//! - where somebody decides what cannot be undone, such as deleting for good,
+//!   which of two passwords stays, or removing a vault;
+//! - where somebody signs in to a production system;
+//! - on a line, a slip or a row, which have no room for him.
+//!
+//! He never makes a page or a window larger, and he is there whole or not at
+//! all: where the words need the room, he goes. There is one of him on a page.
+//!
+//! # When he moves
+//!
+//! What he is about has happened before he moves, and nothing waits for him.
+//! He moves once and stands still again, one motion at a time and none longer
+//! than [`FIGURE_LIMIT`](motion::FIGURE_LIMIT). At rest nothing is drawn. The
+//! pointer sets him off, and three things that are no pointer: the breath, the
+//! very first star, and the password that does not fit. With Reduce Motion, in
+//! a window at the back and below a dialog there is the still picture.
 
 pub mod evening;
 pub mod moments;
@@ -50,7 +82,7 @@ use gpui::{
     ParentElement as _, RenderOnce, Styled as _, Task, Window, canvas, div,
 };
 
-use self::poses::RIDE;
+use self::poses::{NO, RIDE};
 use self::sprites::{Before, Part, Place, Sprite, View, paint};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::motion::{
@@ -58,7 +90,7 @@ use crate::ui::ds::motion::{
 };
 use crate::ui::ds::typography::u;
 
-pub use self::moments::FerrisMoment;
+pub use self::moments::{FerrisMoment, Snag};
 pub use self::poses::Holds;
 
 /// How wide the figure is on the lock screen, in points at text size 13.
@@ -152,6 +184,9 @@ enum Pose {
     /// `elapsed` into the ride on the lid; from [`RIDE`] on the asleep
     /// frame.
     Riding(Duration),
+    /// `elapsed` into his "no"; from [`NO`] on he lies there with one eye
+    /// open.
+    No(Duration),
 }
 
 /// From 0 to 1 along half a wave, as lungs fill.
@@ -203,6 +238,7 @@ impl Pose {
             }
             Self::Riding(elapsed) if elapsed >= RIDE => Self::Asleep.picture(),
             Self::Riding(elapsed) => poses::riding(elapsed.as_secs_f32() * 1000.0),
+            Self::No(elapsed) => poses::says_no(elapsed.as_secs_f32() * 1000.0),
         }
     }
 
@@ -415,6 +451,38 @@ impl Ride {
     }
 }
 
+/// What he answers to a password that does not fit: he opens one eye and shakes
+/// his head, and the eye stays open.
+///
+/// Whoever finds out that the password is wrong begins it, each time anew, and
+/// drops it as soon as somebody types again: then he is asleep at once. The
+/// answer is the same however often it comes. The sentence, the field and the
+/// caret are there before he moves and never look at this.
+///
+/// It answers Return, as the [`Shake`](motion::Shake) of the field does. Where
+/// nothing may move, the eye is open from the first frame on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct No {
+    began: Instant,
+}
+
+impl No {
+    pub fn begin(cx: &App) -> Self {
+        Self {
+            began: cx.background_executor().now(),
+        }
+    }
+
+    /// How far into it he is in the frame that is drawn now, [`NO`] at most.
+    fn elapsed(self, window: &mut Window, cx: &mut App) -> Duration {
+        if !motion::may_answer(window, cx) {
+            return NO;
+        }
+        let now = cx.background_executor().now();
+        now.saturating_duration_since(self.began).min(NO)
+    }
+}
+
 enum Show {
     Still(Pose),
     /// The breath, whose steps are kept under this id.
@@ -430,6 +498,7 @@ pub struct Ferris {
     before: Before,
     phase: BreathPhase,
     ride: Option<Ride>,
+    no: Option<No>,
 }
 
 impl Ferris {
@@ -444,6 +513,7 @@ impl Ferris {
             before: Before::Page,
             phase: BreathPhase::default(),
             ride: None,
+            no: None,
         }
     }
 
@@ -489,6 +559,19 @@ impl Ferris {
         Self::still(Pose::Riding(elapsed))
     }
 
+    /// Lets the sleeping figure answer a password that did not fit, for as long
+    /// as there is a `no`.
+    pub fn saying(mut self, no: Option<No>) -> Self {
+        self.no = no;
+        self
+    }
+
+    /// `elapsed` into his "no"; after its 320 ms he lies there with one eye
+    /// open.
+    pub fn says_no(elapsed: Duration) -> Self {
+        Self::still(Pose::No(elapsed))
+    }
+
     /// On the ground of the first start's window, where his Zzz takes the
     /// color of the quiet text there.
     pub fn on_the_ground(mut self) -> Self {
@@ -505,17 +588,25 @@ impl Ferris {
 
 impl RenderOnce for Ferris {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let no = self.no.map(|no| no.elapsed(window, cx));
+        if no.is_some_and(|elapsed| elapsed < NO) {
+            window.request_animation_frame();
+        }
         let pose = match self.show {
             Show::Still(pose) => {
                 if let Some(ride) = &self.ride {
                     ride.end();
                 }
-                pose
+                no.map_or(pose, Pose::No)
             }
             Show::Breathing(id) => {
                 let breath = window.use_keyed_state(id, cx, |_, _| Breath::default());
                 let riding = self.ride.and_then(|ride| ride.elapsed(window, cx));
-                if let Some(elapsed) = riding {
+                if let Some(elapsed) = no {
+                    // He sleeps on with a new breath, and none runs meanwhile.
+                    breath.update(cx, |breath, _| *breath = Breath::default());
+                    Pose::No(elapsed)
+                } else if let Some(elapsed) = riding {
                     breath.update(cx, |breath, _| *breath = Breath::just_asleep());
                     window.request_animation_frame();
                     Pose::Riding(elapsed)
@@ -529,7 +620,7 @@ impl RenderOnce for Ferris {
         };
         self.phase.0.set(match pose {
             Pose::Breath(phase) => phase,
-            Pose::Asleep | Pose::Waking { .. } | Pose::Riding(_) => 0.0,
+            Pose::Asleep | Pose::Waking { .. } | Pose::Riding(_) | Pose::No(_) => 0.0,
         });
         figure(pose.picture(), View::CANVAS, self.before, self.width)
     }
@@ -773,11 +864,17 @@ pub(crate) mod drawings {
         LAST.with_borrow(Clone::clone)
     }
 
-    /// Whether his eyes were open in it. On the lock screen that is the ride.
+    /// Whether his eyes were open in it, or the left one. On the lock screen
+    /// that is the ride or his "no".
     pub(crate) fn eyes_open() -> bool {
         last()
             .iter()
             .any(|(sprite, _)| *sprite == Sprite::EyeOpenLeft)
+    }
+
+    /// Whether he had just the one eye open in it, `NO` or later into his "no".
+    pub(crate) fn has_said_no() -> bool {
+        last() == Pose::No(super::NO).picture()
     }
 
     /// Whether it was the sleeping Ferris as he lies there without a breath.
@@ -1018,6 +1115,7 @@ mod tests {
 
     struct GoodNight {
         ride: Ride,
+        no: Option<No>,
         /// Whether a dialog lies over the lock screen.
         covered: bool,
     }
@@ -1030,6 +1128,7 @@ mod tests {
                 Ferris::breathing("breath")
             }
             .after(&self.ride)
+            .saying(self.no)
         }
     }
 
@@ -1047,6 +1146,7 @@ mod tests {
             window.activate_window();
             GoodNight {
                 ride: Ride::default(),
+                no: None,
                 covered: false,
             }
         });
@@ -1164,6 +1264,85 @@ mod tests {
             cx.run_until_parked();
             next_frame(cx, 1);
             assert!(!drawings::eyes_open(), "after {what} it goes on");
+            cx.deactivate_window();
+        }
+    }
+
+    /// The lock screen after a password that does not fit, sent with Return.
+    fn turned_down(cx: &mut TestAppContext) -> (gpui::Entity<GoodNight>, &mut VisualTestContext) {
+        let (_, view, cx) = good_night(cx, Input::System);
+        // In the middle of a breath.
+        next_frame(cx, 900);
+        cx.simulate_keystrokes("enter");
+        says(&view, true, cx);
+        (view, cx)
+    }
+
+    fn says(view: &gpui::Entity<GoodNight>, no: bool, cx: &mut VisualTestContext) {
+        view.update(cx, |view, cx| {
+            view.no = no.then(|| No::begin(cx));
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    /// Return is a key, and he answers it all the same. The eye that is open
+    /// then costs nothing, and he does not breathe with it.
+    #[gpui::test]
+    fn his_no_follows_the_clock_after_a_key(cx: &mut TestAppContext) {
+        let (view, cx) = turned_down(cx);
+        for _ in 0..3 {
+            for frame in 0..40 {
+                let at = Duration::from_millis(frame * 8);
+                assert_eq!(drawings::last(), shown(Pose::No(at)), "{at:?}");
+                assert!(next_frame(cx, 8) > 0, "{at:?}");
+            }
+            assert!(drawings::has_said_no());
+            assert_eq!(next_frame(cx, 1), 0, "nothing asks for another frame");
+            drawings::take();
+            assert_eq!(drawn_in(cx, 60), 0, "at rest nothing is drawn");
+            assert!(drawings::has_said_no(), "and the eye stays open");
+            // The next one gets the same answer.
+            says(&view, true, cx);
+        }
+    }
+
+    /// Somebody types: he is asleep in that frame, and goes on with a breath
+    /// from its beginning.
+    #[gpui::test]
+    fn his_no_ends_at_once_and_he_sleeps_on(cx: &mut TestAppContext) {
+        for after in [0, 40, 160, 5000] {
+            let (view, cx) = turned_down(cx);
+            next_frame(cx, after);
+            says(&view, false, cx);
+            assert_eq!(drawings::last(), shown(Pose::Asleep), "after {after} ms");
+            // The one that he had asked for before.
+            next_frame(cx, 1);
+            assert_eq!(drawings::last(), shown(Pose::Asleep), "after {after} ms");
+            assert_eq!(next_frame(cx, 1), 0, "after {after} ms");
+            drawings::take();
+            assert!(drawn_in(cx, 2) > 10, "he breathes");
+            cx.deactivate_window();
+        }
+    }
+
+    /// Where nothing may move the eye is open at once. The window at the back
+    /// and the one below a dialog show no motion that goes on later.
+    #[gpui::test]
+    fn his_no_is_a_picture_where_nothing_may_move(cx: &mut TestAppContext) {
+        for what in ["the background", "Reduce Motion"] {
+            let (view, cx) = turned_down(cx);
+            next_frame(cx, 40);
+            assert!(!drawings::has_said_no(), "{what}: he moves");
+            match what {
+                "the background" => cx.deactivate_window(),
+                _ => cx.update(|_, cx| cx.set_reduce_motion(true)),
+            }
+            next_frame(cx, 1);
+            assert!(drawings::has_said_no(), "{what}");
+            says(&view, true, cx);
+            assert!(drawings::has_said_no(), "{what}, from the first frame on");
+            assert_eq!(next_frame(cx, 8), 0, "{what}");
             cx.deactivate_window();
         }
     }
