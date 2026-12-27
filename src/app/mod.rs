@@ -91,6 +91,12 @@ pub(crate) fn with_shared_shell<R>(
     Some(shell.update(cx, f))
 }
 
+/// The same for whoever only wants to know something.
+pub(crate) fn read_shared_shell<R>(cx: &App, f: impl FnOnce(&AppShell) -> R) -> Option<R> {
+    let shell = cx.try_global::<SharedAppShell>()?.0.upgrade()?;
+    Some(f(shell.read(cx)))
+}
+
 /// Bring the window back after Cmd+W hid it. Also what a Dock click does, and
 /// what shows it for the first time after a login opened FerrisPass.
 /// The window survives the hide, so this only has to re-open one if something

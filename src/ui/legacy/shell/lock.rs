@@ -37,6 +37,12 @@ impl AppShell {
     /// in this view sees to both itself.
     pub(crate) fn before_lock(&mut self, cx: &App) -> bool {
         self.note_vault_on_screen(cx);
+        self.loses_at_a_lock(cx)
+    }
+
+    /// Whether a lock that asks nobody would throw away what somebody typed
+    /// into an entry.
+    pub(crate) fn loses_at_a_lock(&self, cx: &App) -> bool {
         self.main_view.read(cx).loses_at_a_lock(cx)
     }
 
