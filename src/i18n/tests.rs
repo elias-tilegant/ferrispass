@@ -1910,7 +1910,11 @@ const MEANT_ALIKE: [&[&str]; 53] = [
     // of the screen.
     &["action.type_elsewhere.label", "menu.edit.type_elsewhere"],
     // First that nothing gets lost, then what helps.
-    &["save.next.missing", "save.next.no_vault"],
+    &[
+        "save.next.missing",
+        "save.next.no_vault",
+        "save.next.only_the_file",
+    ],
     // One way out of both. Behind it another password waits in the second.
     &["save.next.changed_elsewhere", "save.next.other_key"],
     // The same news, with what follows from it.

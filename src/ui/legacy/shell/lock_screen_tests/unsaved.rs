@@ -531,3 +531,52 @@ fn quitting_warns_on_the_way_back_as_well(cx: &mut TestAppContext) {
         assert!(!cx.update(quit_waits_for_a_save), "asked twice, {unlocks}");
     }
 }
+
+/// All the way back, for a file that is gone for good: over "Unlock…" to the
+/// changes, over the sheet to a file in the old place, and from then on it is
+/// a vault like any other. Behind the lock nobody is offered the file.
+#[gpui::test]
+fn a_file_that_is_gone_for_good_is_made_again_after_the_lock(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("unsaved::a_file_that_is_gone_for_good_is_made_again_after_the_lock") {
+        return;
+    }
+    app(cx);
+    for has_key_file in [true, false] {
+        let case = &format!("key file {has_key_file}");
+        let held = Held::new(cx, TouchId::NoSensor, has_key_file, Gone::Deleted);
+        let lock = &held.lock;
+        let create_again = tr!("save.create_again");
+        held.change(cx);
+        held.lock_everything(By::Hand, cx);
+        held.assert_waits(case, cx);
+        assert!(lock.control(cx, &create_again).is_none(), "{case}");
+        lock.key(cx, "enter");
+        cx.executor().advance_clock(save_retry::LONGEST_PAUSE);
+        cx.run_until_parked();
+        assert!(!lock.path.exists(), "{case}: nobody has asked for it");
+
+        lock.press(cx, "Unlock…");
+        assert!(lock.control(cx, &create_again).is_none(), "{case}");
+        lock.type_and_return(cx, "pw");
+        held.assert_is_back(case, cx);
+        lock.in_window(cx, AppShell::show_save_advice);
+        cx.run_until_parked();
+        lock.press(cx, &create_again);
+        assert!(lock.path.exists(), "{case}");
+        assert!(!held.has_the_changes(cx), "{case}: they are saved");
+        cx.read(|cx| assert!(lock.state.read(cx).save_advice().is_none(), "{case}"));
+
+        if has_key_file {
+            // Next to the vault the lock screen finds it by itself.
+            let key_file = held.stays.path().join("nordhafen.keyx");
+            fs::copy(key_file, lock.path.with_extension("keyx")).expect("the key file");
+        }
+        held.lock_everything(By::Hand, cx);
+        assert!(held.waits(cx).is_none(), "{case}: the lock has to wait");
+        let ask = lock.ask(cx);
+        assert!(ask.password.is_some(), "{case}");
+        assert_eq!((ask.note, ask.error), (None, None), "{case}");
+        lock.type_and_return(cx, "pw");
+        held.assert_is_back(case, cx);
+    }
+}

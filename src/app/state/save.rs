@@ -121,18 +121,21 @@ impl AppState {
 
     /// The next save of the vault: its whole content, or only the question
     /// that is still open when the file has it already. A new master password
-    /// goes along with whatever is written. `over` as for
+    /// goes along with whatever is written, and so does the wish of somebody to
+    /// have a file again that is gone. `over` as for
     /// [`Self::request_save_over`].
     fn what_to_write(
-        &self,
+        &mut self,
         target: &Path,
         session_id: VaultSessionId,
         over: Option<&ChangedFile>,
     ) -> Option<Writing> {
+        let makes_the_file_again = self.take_the_wish_for_the_file(session_id);
         let document = self.document_for_session(target, session_id)?;
         let new_key = self.new_key_for(session_id);
         if over.is_none()
             && new_key.is_none()
+            && !makes_the_file_again
             && self.only_confirmation_is_missing(target, session_id)
         {
             return Some(Writing::OnlyConfirm(Box::new(
@@ -142,6 +145,10 @@ impl AppState {
         let payload = match over {
             Some(file) => document.save_payload_over(document.database().clone(), file),
             None => self.save_payload_for_session(target, session_id)?,
+        };
+        let payload = match makes_the_file_again {
+            true => payload.and_make_the_file_again(),
+            false => payload,
         };
         Some(Writing::All(Box::new(match new_key {
             Some(new) => payload.with_key(new),

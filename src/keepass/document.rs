@@ -578,6 +578,7 @@ impl VaultDocument {
             database_key: self.database_key.clone(),
             key_number: self.key_number,
             must_open: false,
+            makes_the_file_again: false,
             as_of: self.own_files.goes_on(),
             own_files: self.own_files.clone(),
             storage: Arc::clone(&self.storage),
@@ -599,6 +600,7 @@ impl VaultDocument {
             database_key: self.database_key.clone(),
             key_number: self.key_number,
             must_open: false,
+            makes_the_file_again: false,
             as_of: self.own_files.goes_on(),
             own_files: self.own_files.clone(),
             storage: Arc::clone(&self.storage),
@@ -1727,6 +1729,8 @@ pub struct SavePayload {
     key_number: KeyNumber,
     /// Whether the written file is opened once before it takes its place.
     must_open: bool,
+    /// See [`Self::and_make_the_file_again`].
+    makes_the_file_again: bool,
     /// When the vault was as `database` has it.
     as_of: own_files::AsOf,
     own_files: OwnFiles,
@@ -1778,6 +1782,22 @@ impl fmt::Debug for SaveReceipt {
 }
 
 impl SavePayload {
+    /// If the file is gone, this save makes it again in its old place, with
+    /// rights for nobody else, like that of a new vault. Its folder has to be
+    /// there. Where a file is there again, this is a save like any other. One
+    /// that comes while this writes is not touched. It counts as written by
+    /// another program, [`SaveError::ExternalModification`].
+    ///
+    /// Only for somebody who has asked for it. A file that is gone may just
+    /// have been moved, and then there are two.
+    #[must_use]
+    pub(crate) fn and_make_the_file_again(mut self) -> Self {
+        self.makes_the_file_again = true;
+        // Nothing but this file has the vault then.
+        self.must_open = true;
+        self
+    }
+
     /// Atomically write the database to `target_path`. Writes to a uniquely
     /// named `<target>.<pid>-<seq>.tmp` sibling, fsyncs, then renames over
     /// the target so a crash mid-write can never leave a half-written
@@ -1807,8 +1827,11 @@ impl SavePayload {
         }
         let (write_path, expected_revision) = match self.expected_storage.as_ref() {
             Some(state) => {
-                let current_target =
-                    fs::canonicalize(target_path).map_err(SaveError::ResolveTarget)?;
+                let makes_it = self.makes_the_file_again && !super::create::is_taken(target_path);
+                let current_target = match makes_it {
+                    true => canonical_target_path(target_path)?,
+                    false => fs::canonicalize(target_path).map_err(SaveError::ResolveTarget)?,
+                };
                 if current_target != state.path {
                     return Err(SaveError::TargetChanged {
                         expected: state.path.clone(),
@@ -1816,9 +1839,19 @@ impl SavePayload {
                     });
                 }
                 let revision = self.over.as_ref().unwrap_or(&state.revision);
-                (state.path.clone(), Some(revision.clone()))
+                let expected_revision = (!makes_it).then(|| revision.clone());
+                (state.path.clone(), expected_revision)
             }
             None => (canonical_target_path(target_path)?, None),
+        };
+
+        // Where this save expects no file. What is there anyway belongs to
+        // somebody else: for a new vault that is the end, and for one that had
+        // its file there it is a file to compare with.
+        let has_had_a_file = self.expected_storage.is_some();
+        let there_is_one = |path: PathBuf| match has_had_a_file {
+            true => SaveError::ExternalModification(path),
+            false => SaveError::UnboundTargetExists(path),
         };
 
         // A stable sidecar lock coordinates aliases and separate FerrisPass
@@ -1829,7 +1862,7 @@ impl SavePayload {
         match &expected_revision {
             Some(revision) => verify_disk_revision(&write_path, revision)?,
             None if write_path.exists() => {
-                return Err(SaveError::UnboundTargetExists(write_path));
+                return Err(there_is_one(write_path));
             }
             None => {}
         }
@@ -1893,7 +1926,7 @@ impl SavePayload {
             }
             None if write_path.exists() => {
                 let _ = fs::remove_file(&tmp_path);
-                return Err(SaveError::UnboundTargetExists(write_path));
+                return Err(there_is_one(write_path));
             }
             None => {}
         }
@@ -1926,7 +1959,7 @@ impl SavePayload {
                 Ok(()) => fs::remove_file(&tmp_path).err(),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                     let _ = fs::remove_file(&tmp_path);
-                    return Err(SaveError::UnboundTargetExists(write_path));
+                    return Err(there_is_one(write_path));
                 }
                 Err(error)
                     if matches!(
@@ -1941,7 +1974,7 @@ impl SavePayload {
                         Ok(()) => None,
                         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                             let _ = fs::remove_file(&tmp_path);
-                            return Err(SaveError::UnboundTargetExists(write_path));
+                            return Err(there_is_one(write_path));
                         }
                         Err(error) => {
                             let _ = fs::remove_file(&tmp_path);
@@ -2931,6 +2964,116 @@ mod tests {
             .expect_err("unbound save must not replace an existing file");
         assert!(matches!(error, SaveError::UnboundTargetExists(_)));
         assert_eq!(fs::read(path).expect("read target"), b"existing bytes");
+    }
+
+    /// A vault that was saved once and changed since, and its file is gone.
+    #[cfg(unix)]
+    fn vault_without_its_file(path: &Path) -> VaultDocument {
+        let document = VaultDocument::new(
+            Database::new(),
+            VaultSnapshot::new(VaultGroup::default()),
+            "vault-pw".into(),
+            None,
+        );
+        document.save_payload().save_to(path).expect("the file");
+        let mut document =
+            crate::keepass::KeePassRepository::open(path, "vault-pw", None).expect("it opens");
+        let top = document.database().root().id().to_string();
+        let draft = EntryDraft {
+            title: "Boat".into(),
+            ..EntryDraft::default()
+        };
+        document.create_entry(&top, &draft).expect("an entry");
+        fs::remove_file(path).expect("the file goes");
+        document
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_is_gone_is_made_again_only_on_request() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let tmp = TempDir::new().expect("tempdir");
+        let folder = tmp.path().join("vaults");
+        fs::create_dir(&folder).expect("the folder");
+        let path = folder.join("gone.kdbx");
+        let document = vault_without_its_file(&path);
+        let asked = || document.save_payload().and_make_the_file_again();
+
+        let error = document.save_payload().save_to(&path).expect_err("gone");
+        assert!(matches!(error, SaveError::ResolveTarget(_)), "{error}");
+        assert!(!path.exists());
+
+        // Without its folder there is nothing to put it into, and none is made.
+        let away = tmp.path().join("away");
+        fs::rename(&folder, &away).expect("the folder goes");
+        let error = asked().save_to(&path).expect_err("no folder");
+        assert_eq!(error.trouble(), SaveTrouble::Missing);
+        assert!(!folder.exists());
+        fs::rename(&away, &folder).expect("the folder comes back");
+
+        let receipt = asked().save_to(&path).expect("the file is made");
+        assert!(receipt.is_durable());
+        assert_eq!(*receipt.published().bytes, fs::read(&path).unwrap());
+        let rights = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(rights & 0o777, 0o600);
+        let opened =
+            crate::keepass::KeePassRepository::open(&path, "vault-pw", None).expect("it opens");
+        assert_eq!(opened.database().num_entries(), 1);
+        // It is the file of this vault from now on.
+        document.save_payload().save_to(&path).expect("a save");
+        let left: Vec<_> = fs::read_dir(&folder)
+            .unwrap()
+            .map(|file| file.unwrap().file_name())
+            .filter(|name| name.to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// Whatever has the name by now stays: a file that came while this one
+    /// was on its way, one that was there before, a link that leads nowhere,
+    /// and a file of iCloud Drive that is not on this Mac at the moment.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_is_made_again_replaces_nothing() {
+        let tmp = TempDir::new().expect("tempdir");
+        let path = tmp.path().join("gone.kdbx");
+        let document = vault_without_its_file(&path);
+        let asked = || document.save_payload().and_make_the_file_again();
+
+        // The save looks for a file, finds none and waits for its turn.
+        let lock = fs::File::create(lock_file_of(&path)).expect("the lock file");
+        lock.lock().expect("another save");
+        let (payload, target) = (asked(), path.clone());
+        let save = std::thread::spawn(move || payload.save_to(&target).map(|_| ()));
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        fs::write(&path, "somebody else's").expect("a file appears");
+        lock.unlock().expect("its turn");
+        let error = save.join().expect("the save").expect_err("a file is there");
+        assert!(
+            matches!(error, SaveError::ExternalModification(_)),
+            "{error}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"somebody else's");
+
+        let error = asked().save_to(&path).expect_err("a file is there");
+        assert!(
+            matches!(error, SaveError::ExternalModification(_)),
+            "{error}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"somebody else's");
+
+        fs::remove_file(&path).expect("it goes");
+        std::os::unix::fs::symlink(tmp.path().join("nowhere.kdbx"), &path).expect("a link");
+        let error = asked().save_to(&path).expect_err("a link is there");
+        assert_eq!(error.trouble(), SaveTrouble::Missing);
+        assert!(!path.exists() && !tmp.path().join("nowhere.kdbx").exists());
+
+        fs::remove_file(&path).expect("the link goes");
+        fs::write(tmp.path().join(".gone.kdbx.icloud"), "").expect("its stand-in");
+        let error = asked().save_to(&path).expect_err("it is in iCloud");
+        assert_eq!(error.trouble(), SaveTrouble::Missing);
+        assert!(!path.exists());
     }
 
     #[test]

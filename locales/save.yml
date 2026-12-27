@@ -166,6 +166,11 @@ save:
     missing:
       en: Don’t quit FerrisPass now. Put the file back or connect its disk, then save again.
       de: Beende FerrisPass jetzt nicht. Leg die Datei zurück oder schließ ihr Laufwerk an, dann sichere erneut.
+    # Its folder is there, and FerrisPass can write to it. Next to the button
+    # below, which would leave a file that was only moved as a second one.
+    only_the_file:
+      en: Don’t quit FerrisPass now. If you moved the file, put it back, then save again. If it is gone, FerrisPass can create it again in the same place, with everything in this vault.
+      de: Beende FerrisPass jetzt nicht. Hast du die Datei verschoben, leg sie zurück und sichere erneut. Gibt es sie nicht mehr, kann FerrisPass sie am selben Platz neu anlegen, mit allem, was in diesem Tresor ist.
     changed_elsewhere:
       en: FerrisPass doesn’t overwrite the file. Note what you changed and lock the vault. On the lock screen choose “Discard changes”, then unlock the vault again.
       de: FerrisPass überschreibt die Datei nicht. Notier dir, was du geändert hast, und sperr den Tresor. Wähl auf dem Sperrbildschirm „Änderungen verwerfen“ und entsperre den Tresor dann neu.
@@ -220,6 +225,10 @@ save:
   again:
     en: Save again
     de: Erneut sichern
+  # The file, in its old place.
+  create_again:
+    en: Create it again
+    de: Neu anlegen
   # Next to both_changed, instead of "Save again".
   choose:
     en: Choose…

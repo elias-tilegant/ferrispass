@@ -1,7 +1,9 @@
 //! The sheet about a vault that is not saved: what it says, and that the mouse,
 //! the keyboard and VoiceOver get to all of it.
 
+use std::cell::RefCell;
 use std::fs;
+use std::rc::Rc;
 
 use super::*;
 use crate::app::SaveStatus;
@@ -241,11 +243,18 @@ fn the_sheet_says_all_of_it(cx: &mut TestAppContext) {
 fn the_keyboard_stays_in_the_sheet(cx: &mut TestAppContext) {
     let app = bench(cx);
     app.press_help(cx);
-    for _ in 0..6 {
+    // From left to right, and round again.
+    let all = [
+        tr!("action.close.label"),
+        tr!("save.create_again"),
+        tr!("save.again"),
+    ];
+    for stop in all.iter().chain(&all) {
         app.key("tab", cx);
-        let [again, close] = [tr!("save.again"), tr!("action.close.label")]
-            .map(|name| app.button(&name, cx).expect("a button").focused() == Some(true));
-        assert!(again != close, "one of the two has the keyboard");
+        for name in &all {
+            let button = app.button(name, cx).expect("a button");
+            assert_eq!(button.focused() == Some(true), name == stop, "{name}");
+        }
     }
     app.key("escape", cx);
 
@@ -283,6 +292,206 @@ fn the_keyboard_stays_in_the_sheet(cx: &mut TestAppContext) {
     assert_eq!(failure(cx), before);
 }
 
+/// The titles and usernames in the file, as another program reads them.
+fn read(file: &std::path::Path) -> Vec<(String, String)> {
+    let bytes = fs::read(file).expect("the file");
+    let database =
+        Database::parse(&bytes, DatabaseKey::new().with_password("pw")).expect("it opens");
+    let mut all: Vec<_> = database
+        .iter_all_entries()
+        .map(|entry| {
+            let of = |field| entry.get(field).unwrap_or_default().to_string();
+            (of(fields::TITLE), of(fields::USERNAME))
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+fn one(title: &str, username: &str) -> (String, String) {
+    (title.to_string(), username.to_string())
+}
+
+/// A press makes the file again in its old place, with all of the vault and
+/// for nobody else to read. After that nothing is unsaved, and the next change
+/// goes into that file. Where the old file was moved to, it stays as it was.
+#[gpui::test]
+fn a_press_makes_the_file_again(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let app = bench(cx);
+    app.press_help(cx);
+    app.press(&tr!("save.create_again"), cx);
+    assert!(!app.is_open(cx));
+    assert_eq!(app.status(cx), SaveStatus::Saved);
+    assert_eq!(app.trouble(cx), None);
+    assert!(!app.offers_help(cx));
+    assert!(app.state.read_with(cx, |state, _| {
+        state.unsaved_vaults().is_empty() && state.save_advice().is_none()
+    }));
+    assert_eq!(read(&app.path), [one("Bank", "ours")]);
+    let rights = fs::metadata(&app.path).unwrap().permissions().mode();
+    assert_eq!(rights & 0o777, 0o600);
+    assert_eq!(read(&app.away), [one("Bank", "")]);
+
+    app.edit("again", cx);
+    app.key("cmd-s", cx);
+    assert_eq!(app.status(cx), SaveStatus::Saved);
+    assert_eq!(read(&app.path), [one("Bank", "again")]);
+}
+
+/// The file may only have been moved, so nothing but that button makes it
+/// again: no try by itself, no Return, no "Save again", and no save after a
+/// press that did not work.
+#[gpui::test]
+fn nothing_but_the_press_makes_the_file_again(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    for _ in 0..3 {
+        app.state
+            .update(cx, |state, cx| state.retry_unpersisted_vault_saves(cx));
+        cx.run_until_parked();
+        app.press_help(cx);
+        app.key("enter", cx);
+        app.press_help(cx);
+        app.press(&tr!("save.again"), cx);
+        app.edit("more", cx);
+        app.key("cmd-s", cx);
+        assert_eq!(app.trouble(cx), Some(SaveTrouble::Missing));
+        assert!(!app.path.exists());
+    }
+
+    // The folder goes while somebody reads.
+    app.press_help(cx);
+    let folder = app.path.parent().unwrap().to_path_buf();
+    let gone = folder.with_extension("gone");
+    fs::rename(&folder, &gone).expect("the folder goes");
+    app.press(&tr!("save.create_again"), cx);
+    assert_eq!(app.trouble(cx), Some(SaveTrouble::Missing));
+    assert!(!folder.exists(), "nobody makes the folder");
+    fs::rename(&gone, &folder).expect("the folder comes back");
+    app.key("cmd-s", cx);
+    assert!(!app.path.exists(), "the press was for one save");
+}
+
+/// Without its folder, or where nobody may write to it, the sheet says to put
+/// the file back or to connect the disk, and has no button that can't work.
+/// The next try finds out about it.
+#[gpui::test]
+fn there_is_no_button_where_the_file_cannot_be_made(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let app = bench(cx);
+    let folder = app.path.parent().unwrap().to_path_buf();
+    let gone = folder.with_extension("gone");
+    let allow = |mode| {
+        fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).expect("the rights");
+    };
+    let offers = |cx: &mut TestAppContext| {
+        app.key("cmd-s", cx);
+        assert_eq!(app.trouble(cx), Some(SaveTrouble::Missing));
+        app.press_help(cx);
+        let offers = app.button(&tr!("save.create_again"), cx).is_some();
+        let says = |words: SharedString, cx: &mut TestAppContext| {
+            app.snapshots(cx)
+                .iter()
+                .any(|node| node.value() == Some(&words))
+        };
+        assert_eq!(says(tr!("save.next.only_the_file"), cx), offers);
+        assert_eq!(says(tr!("save.next.missing"), cx), !offers);
+        app.key("escape", cx);
+        offers
+    };
+    assert!(offers(cx));
+    fs::rename(&folder, &gone).expect("the disk goes");
+    assert!(!offers(cx), "the folder is gone");
+    fs::rename(&gone, &folder).expect("the disk comes back");
+    assert!(offers(cx), "it came back without the file");
+    allow(0o500);
+    let locked = offers(cx);
+    allow(0o700);
+    assert!(!locked, "nobody may write there");
+    // A link to a file that is gone still has the name.
+    std::os::unix::fs::symlink(folder.join("nowhere"), &app.path).expect("a link");
+    assert!(!offers(cx), "the name is taken");
+}
+
+/// The file comes back between the look and the press, with something in it
+/// that the vault does not have. It is compared as always, and nothing of it
+/// goes.
+#[gpui::test]
+fn a_file_that_is_there_again_is_not_replaced(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.press_help(cx);
+    let mut theirs = Database::parse(
+        &fs::read(&app.away).unwrap(),
+        DatabaseKey::new().with_password("pw"),
+    )
+    .expect("it opens");
+    let mut root = theirs.root_mut();
+    root.add_entry().set_unprotected(fields::TITLE, "Boat");
+    let mut bytes = Vec::new();
+    theirs
+        .save(&mut bytes, DatabaseKey::new().with_password("pw"))
+        .expect("the bytes");
+    fs::write(&app.path, bytes).expect("a file appears");
+
+    app.press(&tr!("save.create_again"), cx);
+    assert_eq!(app.status(cx), SaveStatus::Saved);
+    assert_eq!(read(&app.path), [one("Bank", "ours"), one("Boat", "")]);
+}
+
+/// A try of its own is running when somebody presses the button. That one can
+/// only fail, and the save after it makes the file.
+#[gpui::test]
+fn a_press_while_a_try_runs_is_not_lost(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.state.update(cx, |state, cx| {
+        state.retry_unpersisted_vault_saves(cx);
+        assert_eq!(*state.save_status(), SaveStatus::Saving);
+        state.make_the_file_again(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(app.status(cx), SaveStatus::Saved);
+    assert_eq!(read(&app.path), [one("Bank", "ours")]);
+}
+
+/// Whether the folder takes a file is only known a moment after a try. Until
+/// then the button stays, or it would blink with every one.
+#[gpui::test]
+fn the_button_does_not_blink_with_every_try(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let sees = seen.clone();
+    let _watch = cx.update(|cx| {
+        cx.observe(&app.state, move |state, cx| {
+            let advice = state.read(cx).save_advice();
+            sees.borrow_mut()
+                .push(advice.is_some_and(crate::app::NotWritten::the_file_can_be_made_again));
+        })
+    });
+    app.state
+        .update(cx, |state, cx| state.retry_unpersisted_vault_saves(cx));
+    cx.run_until_parked();
+    let seen = seen.take();
+    assert!(seen.len() > 1 && seen.iter().all(|it| *it), "{seen:?}");
+}
+
+/// Nothing of the vault is unsaved, and its file is gone all the same. "Save"
+/// finds out, and the way to the file is the same.
+#[gpui::test]
+fn a_vault_without_changes_gets_its_file_again_too(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.file_is_back();
+    app.key("cmd-s", cx);
+    assert_eq!(app.status(cx), SaveStatus::Saved);
+    fs::remove_file(&app.path).expect("the file goes");
+    app.key("cmd-s", cx);
+    app.press_help(cx);
+    app.press(&tr!("save.create_again"), cx);
+    assert_eq!(app.status(cx), SaveStatus::Saved);
+    assert_eq!(read(&app.path), [one("Bank", "ours")]);
+}
+
 /// FerrisPass tries again while somebody reads, and that must not take the
 /// text away. Once the vault is saved the sheet goes by itself.
 #[gpui::test]
@@ -298,6 +507,8 @@ fn the_sheet_stays_until_the_vault_is_saved(cx: &mut TestAppContext) {
     let mut window = VisualTestContext::from_window(app.main, cx);
     window.update(|window, cx| window.draw(cx).clear(cx));
     assert!(app.is_open(cx), "it went while the save was tried");
+    let create_again = tr!("save.create_again");
+    assert!(app.button(&create_again, cx).is_some(), "a button went");
     cx.run_until_parked();
     assert!(app.is_open(cx));
 

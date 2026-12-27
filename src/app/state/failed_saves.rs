@@ -1,9 +1,15 @@
 //! Saves that did not reach their file: what went wrong, how often in a row,
 //! and what the next try has to bring along. When the next try comes is up to
 //! `services::save_retry`.
+//!
+//! A file that is gone is never made again by itself, whoever starts the save:
+//! it may only have been moved, and then there would be two. Where its folder
+//! still is, FerrisPass offers it, and [`AppState::make_the_file_again`] is the
+//! only way to it.
 
 use super::*;
 use crate::keepass::{SaveError, SaveTrouble};
+use crate::platform::finder;
 
 /// Why a save did not work.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -12,6 +18,8 @@ pub struct NotWritten {
     /// The error in its own words, which are English. Only where the trouble
     /// has no name of its own, since a window quotes them then.
     exactly: Option<String>,
+    /// See [`Self::the_file_can_be_made_again`].
+    can_make_the_file_again: bool,
 }
 
 impl NotWritten {
@@ -19,6 +27,22 @@ impl NotWritten {
         Self {
             trouble,
             exactly: (trouble == SaveTrouble::Other).then(|| error.to_string()),
+            can_make_the_file_again: false,
+        }
+    }
+
+    /// Whether the file is gone while its folder is there and takes a new one.
+    /// Nobody knows it before somebody has looked at the folder.
+    pub fn the_file_can_be_made_again(&self) -> bool {
+        self.trouble == SaveTrouble::Missing && self.can_make_the_file_again
+    }
+
+    /// The file is gone, and its folder is there.
+    #[cfg(test)]
+    pub(crate) fn only_the_file_is_missing() -> Self {
+        Self {
+            can_make_the_file_again: true,
+            ..SaveTrouble::Missing.into()
         }
     }
 
@@ -32,6 +56,7 @@ impl From<SaveTrouble> for NotWritten {
         Self {
             trouble,
             exactly: None,
+            can_make_the_file_again: false,
         }
     }
 }
@@ -65,6 +90,8 @@ pub(super) struct FailedSave {
     /// The question failed too, so everything is written again next time. What
     /// the file has still waits for that word.
     question_failed: bool,
+    /// Somebody has asked for the file to be made again. That goes for one save.
+    makes_the_file_again: bool,
 }
 
 /// A vault with changes that are not in its file, and nobody writing them.
@@ -89,6 +116,7 @@ impl AppState {
             failures: 1,
             unconfirmed: None,
             question_failed: false,
+            makes_the_file_again: false,
         };
         self.failed_saves.insert(session, failed);
         self.save_status = SaveStatus::Failed(why);
@@ -190,21 +218,32 @@ impl AppState {
         sync_after: bool,
         cx: &mut Context<Self>,
     ) {
-        let why = why.into();
+        let mut why = why.into();
         if self.unpersisted_vault_sessions.contains(&session_id) {
             let before = self.failed_saves.get(&session_id);
             let (tries, failures) = before.map_or((0, 0), |it| (it.tries, it.failures));
             // The file may still have an older state that waits for that word.
             let now = self.document_generation_for_session(target, session_id);
             let unconfirmed = before.and_then(|it| it.unconfirmed);
+            // Until the look at the folder is through, what is known stays, or
+            // a button would come and go with every try.
+            why.can_make_the_file_again =
+                before.is_some_and(|it| it.why.the_file_can_be_made_again());
             let failed = FailedSave {
                 why: why.clone(),
                 tries: tries.saturating_add(1),
                 failures: failures.wrapping_add(1),
                 unconfirmed,
                 question_failed: unconfirmed.is_some() && unconfirmed == now,
+                // A press during the save that has failed is for the next one,
+                // unless there is a file by now.
+                makes_the_file_again: why.trouble == SaveTrouble::Missing
+                    && before.is_some_and(|it| it.makes_the_file_again),
             };
             self.failed_saves.insert(session_id, failed);
+            if why.trouble == SaveTrouble::Missing {
+                Self::look_at_the_folder(target, session_id, cx);
+            }
             if sync_after {
                 self.owed_pushes.insert(session_id);
             }
@@ -227,6 +266,52 @@ impl AppState {
         }
         self.apply_save_status_for_session(target, session_id, SaveStatus::Failed(why), cx);
         cx.notify();
+    }
+
+    /// Finds out whether the file could be made again, in the background: a disk
+    /// that is gone can keep whoever asks for it waiting.
+    fn look_at_the_folder(target: &Path, session_id: VaultSessionId, cx: &mut Context<Self>) {
+        let file = target.to_path_buf();
+        let look = cx.background_spawn(async move {
+            !crate::keepass::create::is_taken(&file)
+                && file.parent().is_some_and(finder::takes_a_file)
+        });
+        cx.spawn(async move |this, cx| {
+            let takes_it = look.await;
+            let _ = this.update(cx, |state, cx| {
+                let failed = state.failed_saves.get_mut(&session_id);
+                if let Some(failed) = failed.filter(|it| it.why.trouble == SaveTrouble::Missing) {
+                    failed.why.can_make_the_file_again = takes_it;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Makes the file of the open vault again in its old place, with everything
+    /// in the vault. Only for somebody who has asked for this very thing.
+    pub fn make_the_file_again(&mut self, cx: &mut Context<Self>) {
+        let VaultStatus::Open { path, .. } = &self.vault else {
+            return;
+        };
+        let target = path.clone();
+        let Some(session_id) = self.active_vault_session_id else {
+            return;
+        };
+        let failed = self.failed_saves.get_mut(&session_id);
+        let Some(failed) = failed.filter(|it| it.why.the_file_can_be_made_again()) else {
+            return;
+        };
+        failed.makes_the_file_again = true;
+        self.start_save(target, session_id, true, cx);
+    }
+
+    /// Whether somebody has asked for that. The save that asks here does it,
+    /// and none after it.
+    pub(super) fn take_the_wish_for_the_file(&mut self, session_id: VaultSessionId) -> bool {
+        let failed = self.failed_saves.get_mut(&session_id);
+        failed.is_some_and(|failed| std::mem::take(&mut failed.makes_the_file_again))
     }
 
     /// Notes that the file has the vault as it was at `generation`, and that
