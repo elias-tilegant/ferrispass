@@ -12,6 +12,7 @@ use gpui::{App, Entity, SharedString};
 
 use super::{Choice, Part, change, choices, minutes, never, parts, seconds, with_current};
 use crate::app::AppState;
+use crate::app::services::activity::LONGEST_FOR_CHANGES;
 use crate::app::services::settings::SettingsStore;
 use crate::app::settings::AppSettings;
 use crate::tr;
@@ -77,7 +78,8 @@ pub struct Lock {
     /// In seconds, `None` for never.
     pub times: Vec<Choice<Option<u64>>>,
     pub places: Vec<Choice<Place>>,
-    /// What the place means, or that nothing locks because of the time.
+    /// What the place means, or that nothing locks because of the time. In
+    /// FerrisPass it also says what an entry that is not saved changes.
     pub about: SharedString,
     /// The events that lock whatever the sentence says.
     pub at_once: SharedString,
@@ -133,7 +135,16 @@ impl Facts {
                 },
             );
             let about = match place {
-                Place::InFerrisPass => tr!("app_settings.locking.in_ferrispass_about"),
+                Place::InFerrisPass => {
+                    let about = tr!("app_settings.locking.in_ferrispass_about");
+                    // After a longer time the lock does not wait for changes.
+                    if time < Some(LONGEST_FOR_CHANGES.as_secs()) {
+                        let changes = tr!("app_settings.locking.in_ferrispass_changes");
+                        format!("{about} {changes}").into()
+                    } else {
+                        about
+                    }
+                }
                 Place::OnTheMac => tr!("app_settings.locking.on_the_mac_about"),
             };
             (sentence, about, tr!("app_settings.locking.at_once"))
@@ -312,7 +323,7 @@ mod tests {
         let app = facts().lock();
         assert_eq!(
             read(&app.sentence),
-            "After [4 minutes] without input [in FerrisPass]"
+            "After [4 minutes] of inactivity [in FerrisPass]"
         );
         assert_eq!(
             labels(&app.times),
@@ -343,6 +354,39 @@ mod tests {
         assert_eq!(mac.at_once, app.at_once);
     }
 
+    /// Only where it is so: in FerrisPass, and with a time that ends before
+    /// changes stop to count.
+    #[test]
+    fn the_exception_for_changes_stands_where_it_counts() {
+        for language in Language::ALL {
+            shown_in::with(language, || {
+                let changes = tr!("app_settings.locking.in_ferrispass_changes");
+                for (in_ferrispass, on_the_mac, is_said) in [
+                    (Some(60), None, true),
+                    (Some(240), None, true),
+                    (Some(900), None, true),
+                    (Some(3600), None, false),
+                    (Some(7200), None, false),
+                    (Some(240), Some(900), false),
+                    (None, Some(900), false),
+                    (None, None, false),
+                ] {
+                    let facts = Facts {
+                        in_ferrispass,
+                        on_the_mac,
+                        ..facts()
+                    };
+                    let lock = facts.lock();
+                    let case = format!("{language:?}, {in_ferrispass:?}, {on_the_mac:?}");
+                    assert_eq!(lock.about.ends_with(&*changes), is_said, "{case}");
+                    // Never without the rule it is the exception to.
+                    let rule = tr!("app_settings.locking.in_ferrispass_about");
+                    assert!(!is_said || lock.about.starts_with(&*rule), "{case}");
+                }
+            });
+        }
+    }
+
     #[test]
     fn never_has_no_place_and_still_locks_at_once() {
         let never = Facts {
@@ -350,14 +394,17 @@ mod tests {
             ..facts()
         };
         let lock = never.lock();
-        assert_eq!(read(&lock.sentence), "After a time without input: [Never]");
+        assert_eq!(
+            read(&lock.sentence),
+            "After a period of inactivity: [Never]"
+        );
         assert_eq!(
             lock.about,
             "Your vaults stay open while the Mac and its screen are awake, even when nobody is there."
         );
         // What locks at once is all there is, and not something on top.
-        assert!(lock.at_once.starts_with("They lock at once"));
-        assert!(facts().lock().at_once.starts_with("Also at once"));
+        assert!(lock.at_once.starts_with("They still lock right away"));
+        assert!(facts().lock().at_once.starts_with("FerrisPass also locks"));
         german(|| {
             assert_eq!(
                 read(&never.lock().sentence),

@@ -949,8 +949,10 @@ fn it_asks_before_the_entry_as_it_is_gets_lost(cx: &mut TestAppContext) {
     let is = |cx: &mut TestAppContext, password: &str| {
         app.password_of_today(cx, &key).as_deref() == Some(password)
     };
+    assert_eq!(app.at(cx, "fp-action-edge"), None);
     press(cx);
     assert!(app.asks(cx) && is(cx, PASSWORDS[3]), "a question first");
+    assert!(app.at(cx, "fp-action-edge").is_some(), "it is an answer");
     press(cx);
     assert!(app.asks(cx) && is(cx, PASSWORDS[3]), "no answer yet");
     app.keys(cx, "enter");

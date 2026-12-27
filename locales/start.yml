@@ -94,8 +94,8 @@ start:
         en: On this Mac
         de: Auf diesem Mac
       text:
-        en: Only here. Backups are up to you.
-        de: Nur hier. Um ein Backup kümmerst du dich selbst.
+        en: Only here. Make backups in case this Mac breaks.
+        de: Nur hier. Mach Backups, falls der Mac kaputtgeht.
     icloud:
       title:
         en: In iCloud Drive
@@ -154,8 +154,8 @@ start:
       en: Your master password
       de: Dein Master-Passwort
     text:
-      en: These five words together are your password. It gets you to all the others. Make up a little story with the five words and they will stick.
-      de: Diese fünf Wörter zusammen sind dein Passwort. Damit kommst du an alle anderen. Denk dir aus den fünf Wörtern eine kleine Geschichte aus, dann bleiben sie hängen.
+      en: These five words are your master password. It gets you to all your other passwords. Make up a little story with them and they will stick.
+      de: Diese fünf Wörter sind dein Master-Passwort. Damit kommst du an alle anderen Passwörter. Mach eine kleine Geschichte daraus, dann bleiben sie hängen.
     roll:
       en: Roll again
       de: Neu würfeln
@@ -176,8 +176,8 @@ start:
       en: Your own master password
       de: Dein eigenes Master-Passwort
     text:
-      en: "Long beats complicated: a few words in a row are stronger than a short one with special characters."
-      de: "Lang schlägt kompliziert: Ein paar Wörter hintereinander sind stärker als ein kurzes mit Sonderzeichen."
+      en: "Long beats complicated: a few words in a row are stronger than a short password with special characters."
+      de: "Lang schlägt kompliziert: Ein paar Wörter hintereinander sind stärker als ein kurzes Passwort mit Sonderzeichen."
     good:
       en: That is hard to guess. Use it only for this vault.
       de: Das ist schwer zu erraten. Nimm es nur für diesen Tresor.
@@ -187,7 +187,7 @@ start:
     # Easy to guess: that it is, why, and what to do. Then why the button
     # can't be pressed.
     easy:
-      en: That would be guessed quickly.
+      en: That would not take long to guess.
       de: Das wäre schnell erraten.
     why:
       one_word:
@@ -307,14 +307,14 @@ start:
       en: Just in case
       de: Für den Fall der Fälle
     text:
-      en: If you forget your master password, nobody can reset it. Print the sheet, write the password on it by hand and keep it with your important papers.
-      de: Vergisst du dein Master-Passwort, kann es niemand zurücksetzen. Druck das Blatt aus, schreib das Passwort von Hand hinein und leg es zu deinen wichtigen Papieren.
+      en: If you forget your master password, nobody can reset it. Write it by hand on the sheet or on any piece of paper, and keep it with your important papers.
+      de: Vergisst du dein Master-Passwort, kann es niemand zurücksetzen. Schreib es von Hand auf das Blatt oder einen Zettel und leg das zu deinen wichtigen Papieren.
     text_icloud:
-      en: Nobody can reset your master password. On a new Mac you need it and the password of your Apple Account. Print the sheet, write both on it by hand and keep it with your important papers.
-      de: Dein Master-Passwort kann niemand zurücksetzen. Auf einem neuen Mac brauchst du es und das Passwort deines Apple-Accounts. Druck das Blatt aus, schreib beide von Hand hinein und leg es zu deinen wichtigen Papieren.
+      en: Nobody can reset your master password. On a new Mac you need it and the password of your Apple Account. Write both by hand on the sheet or on any piece of paper, and keep it with your important papers.
+      de: Dein Master-Passwort kann niemand zurücksetzen. Auf einem neuen Mac brauchst du es und das Passwort deines Apple Accounts. Schreib beides von Hand auf das Blatt oder einen Zettel und leg das zu deinen wichtigen Papieren.
     not_printed:
-      en: The password is neither on the sheet nor in the PDF. You can find the sheet later in Settings, under “Vaults”.
-      de: Das Passwort steht weder auf dem Blatt noch im PDF. Das Blatt findest du später in den Einstellungen unter „Tresore“.
+      en: The password is neither on the sheet nor in the PDF.
+      de: Das Passwort steht weder auf dem Blatt noch im PDF.
     words:
       en: The five words to copy down
       de: Die fünf Wörter zum Abschreiben
@@ -345,6 +345,10 @@ start:
     print:
       en: Print emergency sheet
       de: Notfallblatt drucken
+    # Beside it, and not "Later": what the page shows is not shown again.
+    go_without:
+      en: Go on without the sheet
+      de: Ohne Blatt weiter
     save_pdf:
       en: Save as PDF…
       de: Als PDF sichern …
@@ -411,7 +415,7 @@ start:
     apple:
       title:
         en: Apple Account, email and password
-        de: Apple-Account, E-Mail und Passwort
+        de: "Apple\u00a0Account, E-Mail und Passwort"
       how:
         en: For iCloud Drive. Apple usually wants a code from the phone as well.
         de: Für iCloud Drive. Apple will dazu meist noch einen Code vom Telefon.
@@ -432,7 +436,7 @@ start:
         de: Hol dir FerrisPass (%{address}) und kopier die Datei auf den neuen Mac. Öffne FerrisPass, wähl „%{button}“ und tipp das Master-Passwort ein.
       icloud:
         en: Sign in to the new Mac with the Apple Account and get FerrisPass (%{address}). Open it, choose “%{button}” and then the file in iCloud Drive.
-        de: Melde dich auf dem neuen Mac mit dem Apple-Account an und hol dir FerrisPass (%{address}). Öffne es, wähl „%{button}“ und dann die Datei in iCloud Drive.
+        de: "Melde dich auf dem neuen Mac mit dem Apple\u00a0Account an und hol dir FerrisPass (%{address}). Öffne es, wähl „%{button}“ und dann die Datei in iCloud Drive."
     without:
       title:
         en: No FerrisPass at hand?
@@ -445,7 +449,7 @@ start:
         en: Two things protect you
         de: Zwei Dinge schützen dich
       text:
-        en: This sheet in a safe place, and a copy of the file in a second one. Best not both together.
+        en: This sheet in a safe place, and a copy of the file in a second one. Don’t keep the two together.
         de: Dieses Blatt an einem sicheren Ort und eine Kopie der Datei an einem zweiten Ort. Am besten nicht beides zusammen.
     keep_safe:
       title:
@@ -513,7 +517,7 @@ start:
       en: Where is your file?
       de: Wo liegt deine Datei?
     text:
-      en: This is how you get at it from this Mac.
+      en: This is how you get to it from this Mac.
       de: So kommst du von diesem Mac aus an sie heran.
     other_mac:
       title:
@@ -524,7 +528,7 @@ start:
         de: Kopier sie hierher, zum Beispiel mit AirDrop oder einem USB-Stick.
     drive:
       text:
-        en: Once they are set up on this Mac, both are in the Finder like a folder. Choose the file there.
+        en: Once you have set them up on this Mac, both show up in Finder like a folder. Choose the file there.
         de: Wenn sie auf diesem Mac eingerichtet sind, stehen beide im Finder wie ein Ordner. Wähl die Datei dort aus.
     sharepoint:
       text:
@@ -542,8 +546,8 @@ start:
       de: Alles da
     vault:
       mac:
-        en: "Your vault “%{vault}” is on this Mac, encrypted.\nIt keeps the passwords you put into it."
-        de: "Dein Tresor „%{vault}“ liegt verschlüsselt auf diesem Mac.\nEr bewahrt die Passwörter auf, die du einträgst."
+        en: Your vault “%{vault}” is on this Mac, encrypted.
+        de: Dein Tresor „%{vault}“ liegt verschlüsselt auf diesem Mac.
       icloud:
         en: "Your vault “%{vault}” is in iCloud Drive, encrypted,\nwith a copy on this Mac."
         de: "Dein Tresor „%{vault}“ liegt verschlüsselt in iCloud Drive,\nmit einer Kopie auf diesem Mac."
@@ -553,8 +557,8 @@ start:
         de: Dein Tresor „%{vault}“ liegt verschlüsselt %{place}.
     # Below the others, if the vault was locked before this page came.
     locked:
-      en: "The vault is locked right now.\nIts master password unlocks it."
-      de: "Der Tresor ist gerade gesperrt.\nSein Master-Passwort entsperrt ihn."
+      en: The vault is locked right now.
+      de: Der Tresor ist gerade gesperrt.
     touch_id_later:
       en: "After you have unlocked it a few times,\nFerrisPass offers you Touch ID."
       de: "Nach ein paar Mal Entsperren\nbietet dir FerrisPass Touch ID an."
@@ -668,7 +672,7 @@ start:
   # The first page of one more vault, made or joined, with others there.
   another:
     beside:
-      en: It becomes a vault of its own next to “%{vault}”.
+      en: It will be a separate vault next to “%{vault}”.
       de: Er wird ein eigener Tresor neben „%{vault}“.
     place:
       en: You decide where it is kept.

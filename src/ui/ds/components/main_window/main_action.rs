@@ -207,7 +207,11 @@ impl RenderOnce for StateLine {
             .gap(u(dimension::SPACE_8))
             .text_style(TextStyle::Callout)
             .font_features(tabular_figures())
-            .text_color(colors.text_secondary.hsla)
+            .text_color(match self.kind {
+                // Somebody has to read it before the next press.
+                StateKind::Asks => colors.text_primary.hsla,
+                _ => colors.text_secondary.hsla,
+            })
             .when(signed, |this| this.child(sign(cx)))
             .child(
                 div()
@@ -308,6 +312,7 @@ pub struct MainAction {
     keys: &'static str,
     short: Option<SharedString>,
     calm: bool,
+    edged: bool,
     why_not: Option<SharedString>,
     alone: bool,
     last: bool,
@@ -328,6 +333,7 @@ impl MainAction {
             keys: "enter",
             short: None,
             calm: false,
+            edged: false,
             why_not: None,
             alone: false,
             last: false,
@@ -353,6 +359,15 @@ impl MainAction {
     /// has to say why.
     pub fn calm(mut self, calm: bool) -> Self {
         self.calm = calm;
+        self
+    }
+
+    /// It is the answer to a question, and calm because Return must not give it.
+    /// It has the edge of the two in [`Answers`](super::Answers), so that nobody
+    /// takes it for a button that waits. One that cannot run has none.
+    pub fn as_an_answer(mut self) -> Self {
+        self.calm = true;
+        self.edged = true;
         self
     }
 
@@ -438,7 +453,13 @@ impl RenderOnce for MainAction {
             )
         };
         // A neutral surface in the dark is close to the entry behind it.
-        let edged = self.calm && matches!(ds.mode, Mode::Dark | Mode::DarkHc);
+        let is_dark = matches!(ds.mode, Mode::Dark | Mode::DarkHc);
+        let answers = self.edged && self.why_not.is_none();
+        let edge = match (answers, self.calm && is_dark) {
+            (true, _) => Some(colors.border_control.hsla),
+            (false, true) => Some(colors.border_separator.hsla),
+            (false, false) => None,
+        };
         let keys = parse_keys(self.keys);
         let label = self.press.name.clone();
         let caps = || {
@@ -485,16 +506,17 @@ impl RenderOnce for MainAction {
                     this.child(Fitting::of(wordings, label, height).in_the_middle())
                 }
             })
-            .when(edged, |this| {
+            .when_some(edge, |this, edge| {
                 this.child(
                     div()
+                        .debug_selector(|| "fp-action-edge".into())
                         .absolute()
                         .top_0()
                         .left_0()
                         .size_full()
                         .rounded_full()
                         .border_1()
-                        .border_color(colors.border_separator.hsla),
+                        .border_color(edge),
                 )
             });
         let (capsule, ringed) = self.press.make(capsule, window, cx);
@@ -592,6 +614,7 @@ mod tests {
     use super::super::super::probe;
     use super::super::nodes::heard;
     use super::*;
+    use crate::ui::ds::tokens::LIGHT;
 
     fn action(calm: bool) -> MainAction {
         MainAction::new("act", EntryShape::default(), "Sign in to NHP 100")
@@ -645,6 +668,46 @@ mod tests {
                 action(false).state(state()).into_any_element()
             });
             assert_eq!(heard::read_out(&said), Vec::from_iter(read));
+        }
+    }
+
+    /// A question is read before the next press, so it has the ink of a text.
+    /// Its answer has an edge. A calm button without a question has none, and
+    /// neither has an answer that nobody can give now.
+    #[gpui::test]
+    fn a_question_and_its_answer_stand_out(cx: &mut TestAppContext) {
+        type State = fn() -> StateLine;
+        let quiet = LIGHT.text_secondary.hsla;
+        let lines: [(State, gpui::Hsla); 4] = [
+            (|| StateLine::asks("line", "?"), LIGHT.text_primary.hsla),
+            (|| StateLine::told("line", "?"), quiet),
+            (|| StateLine::needs("line", "?"), quiet),
+            (|| StateLine::plain("line", "?"), quiet),
+        ];
+        for (at, (state, ink)) in lines.into_iter().enumerate() {
+            let cx = probe::window(cx, move |_, _| {
+                div().underline().child(state()).into_any_element()
+            });
+            let lines = probe::painted_lines(cx);
+            assert!(!lines.is_empty(), "{at}");
+            assert!(lines.iter().all(|(_, color)| *color == ink), "{at}");
+        }
+        for (answers, waits) in [(false, false), (true, false), (true, true), (false, true)] {
+            let cx = probe::window(cx, move |_, _| {
+                let button = action(true).why_not(waits.then_some("Not yet."));
+                let button = match answers {
+                    true => button.as_an_answer(),
+                    false => button,
+                };
+                button.into_any_element()
+            });
+            let has_an_edge = answers && !waits;
+            let edge = cx.debug_bounds("fp-action-edge");
+            assert_eq!(edge.is_some(), has_an_edge);
+            let line = LIGHT.border_control.hsla;
+            let quads = cx.update(|window, _| window.painted_quads());
+            let drawn = quads.iter().any(|quad| quad.border_color == line);
+            assert_eq!(drawn, has_an_edge);
         }
     }
 

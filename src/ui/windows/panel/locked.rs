@@ -83,7 +83,7 @@ use crate::biometric::BiometricError;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::{
-    Announced, BarNotice, BarStatus, Button, Ferris, FerrisMoment, Snag, page_notice, search_frame,
+    Announced, BarNotice, BarStatus, Button, Ferris, FerrisMoment, page_notice, search_frame,
 };
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -290,12 +290,14 @@ pub(super) enum Sentence {
 }
 
 /// The title for `look`: that FerrisPass is locked, or only the vault in the
-/// main window, that a vault is being unlocked, or that there is none yet.
+/// main window, that a vault is being unlocked, or that there is none yet. Where
+/// its file is missing, that is the title: nobody can unlock it.
 pub(super) fn title(look: &Look) -> SharedString {
     match &look.kind {
         Kind::NotSetUp => tr!("quick.locked.not_set_up"),
         Kind::Unlocking => tr!("quick.locked.unlocking"),
-        Kind::TouchId { .. } | Kind::NeedsMainWindow | Kind::FileMissing(_) => {
+        Kind::FileMissing(_) => tr!("quick.locked.file_missing_title"),
+        Kind::TouchId { .. } | Kind::NeedsMainWindow => {
             if look.another_is_open {
                 tr!("quick.locked.title_of_one")
             } else {
@@ -528,20 +530,19 @@ fn assemble(
 
 /// What Ferris does above the title, by the rules of the lock screen. Nobody
 /// types a password here, so there is none that he could say no to, and what
-/// Touch ID did not recognize wakes nobody.
-fn figure(kind: &Kind, waits_for_a_save: bool) -> Figure {
-    match kind {
-        _ if waits_for_a_save => Figure::Away,
-        Kind::FileMissing(_) => Figure::Beside(Snag::Nothing),
-        Kind::TouchId { .. } | Kind::NeedsMainWindow | Kind::NotSetUp | Kind::Unlocking => {
-            Figure::Asleep
-        }
-    }
+/// Touch ID did not recognize wakes nobody. `holds_changes`: a vault waits behind
+/// the lock with changes that are in no file, whichever one the panel would
+/// open.
+fn figure(kind: &Kind, holds_changes: bool) -> Figure {
+    Figure::at_rest(holds_changes, matches!(kind, Kind::FileMissing(_)))
 }
 
 /// He, in a place that is as large for every picture.
 fn ferris(figure: Figure) -> gpui::Div {
-    let place = div().w(u(FERRIS_WIDTH)).h(u(FERRIS_WIDTH * 0.8));
+    let place = div()
+        .debug_selector(|| "fp-locked-figure".into())
+        .w(u(FERRIS_WIDTH))
+        .h(u(FERRIS_WIDTH * 0.8));
     match figure {
         Figure::Asleep | Figure::SaysNo => place.child(Ferris::asleep().width(FERRIS_WIDTH)),
         Figure::Beside(snag) => {
@@ -559,11 +560,10 @@ impl PanelView {
 
     /// What the locked panel shows now.
     pub(super) fn look(&self, cx: &App) -> Look {
-        let status = self.state.read(cx).vault_status();
-        let waits_for_a_save = matches!(status, VaultStatus::LockedPendingSave);
+        let holds_changes = self.state.read(cx).changes_wait_behind_the_lock();
         let kind = self.locked.kind();
         Look {
-            figure: figure(&kind, waits_for_a_save),
+            figure: figure(&kind, holds_changes),
             kind,
             dots: self.locked.dots,
             asks: self.locked.prompt_up,

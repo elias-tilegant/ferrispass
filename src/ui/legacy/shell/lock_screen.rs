@@ -200,7 +200,7 @@ impl AppShell {
             stage: facts.stage(),
             figure: facts.figure(),
             shake: self.visit.shake,
-            no: self.visit.no,
+            no: self.visit.no.clone(),
             password_focused: facts.password_focused,
             enrolled: facts.enrolled,
             enrolment_pending: state.pending_biometric_enrollment(),

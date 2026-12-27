@@ -529,6 +529,14 @@ impl AppState {
         (hopeless, session.0)
     }
 
+    /// Whether changes wait behind the lock and all of them are in their files
+    /// already, only macOS has not confirmed that yet.
+    pub fn changes_behind_the_lock_are_written(&self) -> bool {
+        let mut held = self.deferred_lock_sessions.keys().peekable();
+        held.peek().is_some()
+            && held.all(|session| self.trouble_of(*session) == Some(SaveTrouble::Unconfirmed))
+    }
+
     /// Whether saving again can do anything for the vault the screen behind
     /// the lock speaks of.
     pub fn saving_again_can_help(&self) -> bool {
@@ -620,6 +628,26 @@ mod tests {
             state.publish_stalled_save();
             let vaults: Vec<_> = (0..4).map(|index| format!("vault-{index}.kdbx")).collect();
             assert_eq!(stalled_save_vaults(), vaults);
+        });
+    }
+
+    /// Said only of changes that are there, and only if it is true for all.
+    #[gpui::test]
+    fn written_are_only_changes_that_wait(cx: &mut gpui::TestAppContext) {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            let are_written = AppState::changes_behind_the_lock_are_written;
+            assert!(!are_written(state), "nothing waits");
+            let mut waits = |name: &str, trouble: SaveTrouble| {
+                state.park_active();
+                let (path, session) = open(state, name);
+                state.mark_vault_session_unpersisted(session);
+                state.save_failed(&path, session, trouble, false, cx);
+                state.quarantine_sessions_for_deferred_lock();
+                are_written(state)
+            };
+            assert!(waits("work", SaveTrouble::Unconfirmed));
+            assert!(!waits("home", SaveTrouble::NoRoom), "one is in no file");
         });
     }
 

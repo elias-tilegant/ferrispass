@@ -90,6 +90,33 @@ fn a_lock_empties_the_lock_screen(cx: &mut TestAppContext) {
     app.begins_anew(cx, &file);
 }
 
+/// Another file comes while the first one still opens, or right after the answer
+/// for it was there. Nobody has typed a wrong password for that one.
+#[gpui::test]
+fn a_wrong_password_counts_for_its_own_file_alone(cx: &mut TestAppContext) {
+    use crate::ui::ds::components::ferris::drawings;
+    let app = start(cx);
+    fs::create_dir_all(home()).unwrap();
+    let file = home().join("Zuerst.kdbx");
+    create_vault(&file, "Zuerst", String::from(PASSWORD).into()).expect("a vault");
+    for answered in [false, true] {
+        app.opens(cx, &file);
+        app.type_text(cx, "not this one");
+        // Nothing goes on by itself after this.
+        let send = |_, window: &mut Window, cx: &mut App| {
+            app.view.update(cx, |view, cx| view.unlock(window, cx));
+        };
+        cx.update_window(app.window, send).expect("the window");
+        while answered && app.error(cx).is_none() {
+            assert!(cx.executor().tick(), "there is no answer");
+        }
+        let other = no_vault("Danach");
+        app.opens(cx, &other);
+        app.begins_anew(cx, &other);
+        assert!(drawings::asleep());
+    }
+}
+
 /// It is not called a wrong password. The field stays, because the page says
 /// to put a good copy back, and that one opens here.
 #[gpui::test]
@@ -155,6 +182,33 @@ fn ferris_answers_the_password_here_too(cx: &mut TestAppContext) {
     app.sends(cx, "regen tuba");
     assert!(!drawings::asleep());
     assert!(app.see(cx).debug_bounds("fp-ferris").is_some());
+}
+
+/// The field says what to type into it. A typing mistake is one, and only
+/// after some of them the file may be the reason.
+#[gpui::test]
+fn the_third_wrong_password_may_be_a_damaged_file(cx: &mut TestAppContext) {
+    let app = start(cx);
+    let file = home().join("Drei Versuche.kdbx");
+    fs::create_dir_all(home()).unwrap();
+    create_vault(&file, "Drei Versuche", String::from(PASSWORD).into()).expect("a vault");
+    app.opens(cx, &file);
+    let says = app.view.read_with(cx, |view, cx| {
+        let field = view.lock.password.read(cx);
+        field.presentation().placeholder().to_string()
+    });
+    assert_eq!(says.trim(), &*tr!("glossary.password.master"));
+    for tries in 1..=3 {
+        app.sends(cx, "regen tuba");
+        assert_eq!(
+            app.error(cx),
+            Some(UnlockFailure::WrongPassword { key_file: false })
+        );
+        let mut window = app.see(cx);
+        assert!(window.debug_bounds("start-error").is_some(), "{tries}");
+        let hint = window.debug_bounds("start-damaged");
+        assert_eq!(hint.is_some(), tries == 3, "{tries}");
+    }
 }
 
 /// The password of one vault does not get to another one, and choosing the

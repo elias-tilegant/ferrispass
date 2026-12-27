@@ -94,8 +94,8 @@ fn the_page_says_what_one_answer_is_about() {
     );
     assert_eq!(
         page.fate.join(" "),
-        "What you don’t take stays with its entry under “Earlier versions”. It is saved after the \
-         last answer. Until then you can change all of them."
+        "What you don’t take stays with its entry under “Earlier versions”. All answers \
+         are saved after the last one. Until then you can change all of them."
     );
 }
 

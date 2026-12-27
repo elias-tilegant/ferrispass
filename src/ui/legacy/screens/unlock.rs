@@ -21,7 +21,7 @@
 //! tree, and one line says what is going on.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Role, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
@@ -39,7 +39,7 @@ use crate::ui::ds::components::main_window::{
     Announcement, GONE, GROUND_MARGIN, fold, fold_above, gone_above,
 };
 use crate::ui::ds::components::{
-    Button, CapsuleField, Ferris, FerrisMoment, LOCK_SCREEN_WIDTH, No, NoteTone, Switch, TextField,
+    Button, CapsuleField, Ferris, FerrisMoment, LOCK_SCREEN_WIDTH, NoteTone, Switch, TextField,
     WakeUp, field_note, field_with_notes,
 };
 use crate::ui::ds::icons::FpIcon;
@@ -65,8 +65,10 @@ const FOOTER_HEIGHT: f32 = 64.0;
 const RESTING_HEIGHT: f32 = 294.0;
 /// The height of the largest state: the third wrong password with Caps Lock
 /// on, or with the key file field, and the space below it. Measured with the
-/// fonts of the app: 430, and 431 with large text, where lines are rounded.
-const TALLEST: f32 = 432.0;
+/// fonts of the app, in both languages and at both text sizes. Each note takes
+/// as few lines as it can: two points more, and the figure no longer stands in
+/// the middle of the window as it first opens.
+const TALLEST: f32 = 462.0;
 /// The least space between the figure and the edge of the window.
 const LEAST_ABOVE: f32 = dimension::SPACE_16;
 /// The space above the title and above what a state adds, and the least of
@@ -130,10 +132,12 @@ pub fn render(
 fn figure(screen: &LockScreen, shell: &AppShell, place: &Place) -> Div {
     let no = match screen.figure {
         Figure::Asleep => None,
-        Figure::SaysNo => screen.no,
+        Figure::SaysNo => screen.no.as_ref(),
         Figure::Beside(snag) => {
             shell.ride().end();
-            let him = FerrisMoment::beside("lock-ferris-beside", snag)
+            // What somebody set off here does not go on for another vault.
+            let id = (ElementId::from("lock-ferris-beside"), screen.path.clone());
+            let him = FerrisMoment::beside(id, snag)
                 .width(place.figure)
                 .covered(!screen.uncovered);
             return nobody(place).child(him);
@@ -143,15 +147,18 @@ fn figure(screen: &LockScreen, shell: &AppShell, place: &Place) -> Div {
             return nobody(place);
         }
     };
-    let (him, no) = if screen.uncovered {
-        (Ferris::breathing("lock-ferris"), no)
+    let him = if screen.uncovered {
+        Ferris::breathing("lock-ferris")
     } else {
-        (Ferris::asleep(), no.map(No::at_rest))
+        if let Some(no) = no {
+            no.end();
+        }
+        Ferris::asleep()
     };
     let him = him
         .noting(shell.breath())
         .after(shell.ride())
-        .saying(no)
+        .saying(no.cloned())
         .width(place.figure);
     nobody(place).child(him)
 }
@@ -328,7 +335,7 @@ fn title(words: SharedString, cx: &Context<AppShell>) -> Div {
 
 fn name(vault: &SharedString, several: bool, cx: &Context<AppShell>) -> Div {
     div()
-        .max_w_full()
+        .max_w(u(CONTENT_WIDTH))
         .when(several, |this| this.text_center())
         .when(!several, |this| this.truncate())
         .text_style(TextStyle::Body)
@@ -336,8 +343,16 @@ fn name(vault: &SharedString, several: bool, cx: &Context<AppShell>) -> Div {
         .child(vault.clone())
 }
 
+/// A title can be wider than what stands below it: in a second line it would
+/// push the button down.
 fn heading(title: impl IntoElement, name: Option<impl IntoElement>) -> Div {
-    column(CONTENT_WIDTH)
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .items_center()
+        .text_center()
+        .w_full()
         .gap(u(dimension::SPACE_8))
         .child(title)
         .children(name)
@@ -531,6 +546,8 @@ fn notes(
     let written_down = field.written_down.then(|| {
         field_note("lock-hint", NoteTone::Hint, tr!("lock.written_down"), cx).into_any_element()
     });
+    let maybe_damaged = (field.maybe_damaged())
+        .map(|says| field_note("lock-damaged", NoteTone::Hint, says, cx).into_any_element());
     let caps_lock = field.caps_lock.then(|| {
         field_note("lock-caps", NoteTone::Attention, tr!("lock.caps_lock"), cx).into_any_element()
     });
@@ -538,10 +555,15 @@ fn notes(
         let says = tr!("lock.secure_input_refused");
         field_note("lock-shield", NoteTone::Attention, says, cx).into_any_element()
     });
-    let notes: Vec<AnyElement> = [others_can_read, caps_lock, error, pasted, written_down]
-        .into_iter()
-        .flatten()
-        .collect();
+    let notes = [
+        others_can_read,
+        caps_lock,
+        error,
+        pasted,
+        written_down,
+        maybe_damaged,
+    ];
+    let notes: Vec<AnyElement> = notes.into_iter().flatten().collect();
     (!notes.is_empty()).then(|| {
         div()
             .flex()

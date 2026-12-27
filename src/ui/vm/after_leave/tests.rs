@@ -292,7 +292,10 @@ fn nothing_is_done_before_it_is_in_the_file(cx: &mut TestAppContext) {
         let saving = not_done("Still saving\u{2026}", "Still saving\u{2026}");
         assert_eq!(look(state), saving);
         shown_in::with(Language::German, || {
-            let saving = not_done("Sichert noch \u{2026}", "Sichert noch \u{2026}");
+            let saving = not_done(
+                "Wird noch gesichert \u{2026}",
+                "Wird noch gesichert \u{2026}",
+            );
             assert_eq!(look(state), saving);
         });
 

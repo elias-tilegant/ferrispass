@@ -37,11 +37,11 @@ save_file:
   # those below.
   not_saved:
     en: “%{file}” was not saved. %{why}
-    de: „%{file}“ ist nicht gesichert. %{why}
+    de: „%{file}“ wurde nicht gesichert. %{why}
   # Over the name in the panel of macOS.
   message:
-    en: The vault does not protect the saved file any more.
-    de: Die gesicherte Datei schützt der Tresor nicht mehr.
+    en: Outside the vault, the file is no longer protected.
+    de: Außerhalb des Tresors ist die Datei nicht mehr geschützt.
   # The name of a file whose own cannot be read.
   unnamed:
     en: File

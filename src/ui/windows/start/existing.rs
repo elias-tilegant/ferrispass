@@ -9,8 +9,8 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, IntoElement as _, ParentElement as _, PathPromptOptions,
-    SharedString, Styled as _, Window, div,
+    AnyElement, App, Context, Div, Entity, InteractiveElement as _, IntoElement as _,
+    ParentElement as _, PathPromptOptions, SharedString, Styled as _, Window, div,
 };
 use gpui_component::input::{InputContentType, InputState};
 use zeroize::Zeroizing;
@@ -282,9 +282,14 @@ impl StartView {
             service.allow_cost(cx);
             service.unlock(password, key_file, cx)
         });
+        let visit = self.visit;
         cx.spawn(async move |view, cx| {
             if opening.await {
                 let _ = view.update(cx, |view, cx| {
+                    // Another file may have come since the answer was there.
+                    if view.visit != visit {
+                        return;
+                    }
                     view.lock.wrong_passwords += 1;
                     view.lock.no = Some(No::begin(cx));
                     cx.notify();
@@ -422,7 +427,7 @@ impl StartView {
         let sleeping = Ferris::asleep().on_the_ground().width(WIDTH);
         match figure {
             Figure::Asleep => place.child(sleeping),
-            Figure::SaysNo => place.child(sleeping.saying(self.lock.no)),
+            Figure::SaysNo => place.child(sleeping.saying(self.lock.no.clone())),
             Figure::Beside(snag) => place.child(
                 FerrisMoment::beside("start-lock-ferris", snag)
                     .on_the_ground()
@@ -457,8 +462,10 @@ impl StartView {
             .and_then(|prompt| vm::may_be_a_yubikey(prompt.error.as_ref()?));
         let key_file = self.key_file(cx);
         let mut notes: Vec<AnyElement> = Vec::new();
-        let mut say = |id, tone, text: SharedString| {
-            notes.push(field_note(id, tone, text, cx).into_any_element());
+        let mut say = |id: &'static str, tone, text: SharedString| {
+            let note = field_note(id, tone, text, cx);
+            let note = div().debug_selector(move || id.into()).child(note);
+            notes.push(note.into_any_element());
         };
         if field.is_some_and(|field| field.caps_lock) {
             say("start-caps", NoteTone::Attention, tr!("lock.caps_lock"));
@@ -472,6 +479,9 @@ impl StartView {
         }
         if let Some(error) = ask.error.clone() {
             say("start-error", NoteTone::Error, error);
+        }
+        if let Some(says) = field.and_then(|field| field.maybe_damaged()) {
+            say("start-damaged", NoteTone::Hint, says);
         }
         let pasted = SecretInput::turned_away(&self.lock.password, Secret::Password, cx);
         if let Some(pasted) = pasted.clone() {

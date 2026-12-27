@@ -53,14 +53,14 @@ connect:
       en: On your other Macs too
       de: Auch auf deinen anderen Macs
     text:
-      en: For that, an encrypted copy is kept where all your Macs can reach it. FerrisPass keeps it and the file on this Mac the same.
+      en: FerrisPass puts an encrypted copy where all your Macs can reach it and keeps it in sync with the file on this Mac.
       de: Dafür liegt eine verschlüsselte Kopie an einem Ort, den alle deine Macs erreichen. FerrisPass hält sie und die Datei auf diesem Mac gleich.
     asks:
       en: Where should the copy be kept?
       de: Wo soll die Kopie liegen?
     icloud:
       en: With your Apple Account. Everything is ready here.
-      de: Mit deinem Apple-Account. Hier ist schon alles bereit.
+      de: "Mit deinem Apple\u00a0Account. Hier ist schon alles bereit."
     icloud_off:
       en: Turned off on this Mac. This is how to turn it on.
       de: Auf diesem Mac ausgeschaltet. So schaltest du es ein.
@@ -97,7 +97,7 @@ connect:
   # that still counts.
   known:
     title:
-      en: A look at your sign-in
+      en: Checking your sign-in
       de: Ein Blick auf deine Anmeldung
     text:
       en: FerrisPass already knows a Microsoft account of yours.
@@ -156,13 +156,13 @@ connect:
       icloud:
         password:
           en: Need the same Apple Account, FerrisPass and your master password.
-          de: Brauchen denselben Apple-Account, FerrisPass und dein Master-Passwort.
+          de: "Brauchen denselben Apple\u00a0Account, FerrisPass und dein Master-Passwort."
         both:
           en: Need the same Apple Account, FerrisPass, your master password and your key file. You take the key file there yourself.
-          de: Brauchen denselben Apple-Account, FerrisPass, dein Master-Passwort und deine Schlüsseldatei. Die bringst du selbst hin.
+          de: "Brauchen denselben Apple\u00a0Account, FerrisPass, dein Master-Passwort und deine Schlüsseldatei. Die bringst du selbst hin."
         key_file:
           en: Need the same Apple Account, FerrisPass and your key file. You take the key file there yourself.
-          de: Brauchen denselben Apple-Account, FerrisPass und deine Schlüsseldatei. Die bringst du selbst hin.
+          de: "Brauchen denselben Apple\u00a0Account, FerrisPass und deine Schlüsseldatei. Die bringst du selbst hin."
       onedrive:
         password:
           en: Need the same Microsoft account, FerrisPass and your master password.
@@ -188,11 +188,11 @@ connect:
       en: A second copy
       de: Eine zweite Kopie
     text:
-      en: The file that is there already stays as it is. FerrisPass only keeps the new one the same as this Mac.
+      en: The file that is already there stays as it is. FerrisPass keeps only the new one in sync with this Mac.
       de: Die Datei, die schon dort liegt, bleibt, wie sie ist. FerrisPass gleicht nur die neue mit diesem Mac ab.
     others:
       en: Choose this file there. Whatever is written to the other one does not arrive here.
-      de: Nehmen dort diese Datei. Was in die andere geschrieben wird, kommt hier nicht an.
+      de: Wähl dort diese Datei. Was in die andere geschrieben wird, kommt hier nicht an.
   taken:
     title:
       en: The name is taken
@@ -213,8 +213,8 @@ connect:
   already:
     # On the page of the new copy in OneDrive.
     is_there:
-      en: It is there already…
-      de: Liegt schon dort …
+      en: Use existing file…
+      de: Vorhandene Datei …
     look:
       title:
         en: There is a file already
@@ -224,7 +224,7 @@ connect:
         de: „%{file}“ gibt es in %{place} schon. FerrisPass sieht nach, ob es dieser Tresor ist.
       chosen:
         title:
-          en: A look at the file there
+          en: Checking the file there
           de: Ein Blick auf die Datei dort
         text:
           en: FerrisPass checks whether “%{file}” is this vault.
@@ -409,7 +409,7 @@ connect:
         en: If you cancel while it compares, everything stays as it is, here and there.
         de: Brichst du beim Vergleichen ab, bleibt alles, wie es ist, hier und dort.
       uploads:
-        en: You already have here what came from there. You can close the window, FerrisPass goes on uploading.
+        en: Everything from there is already here. You can close the window, and FerrisPass keeps uploading.
         de: Was von dort kam, hast du hier schon. Du kannst das Fenster schließen, FerrisPass lädt trotzdem weiter hoch.
     # Something was changed on both sides.
     decide:
@@ -448,10 +448,10 @@ connect:
     # The two are tied, and the first sync has stopped.
     late:
       read_only:
-        en: This account may only read the file there. You already have what came from there. Your changes get there once it is allowed to change the file too.
-        de: Dieses Konto darf die Datei dort nur lesen. Was von dort kam, hast du schon. Deine Änderungen kommen erst hin, wenn es sie auch ändern darf.
+        en: This account can only read the file there. You already have everything from there. Your own changes only go there once the account is allowed to change the file.
+        de: Dieses Konto darf die Datei dort nur lesen. Was von dort kam, hast du schon. Deine Änderungen kommen erst dorthin, wenn das Konto die Datei auch ändern darf.
       no_room:
-        en: There is no room left there. You already have what came from there. Your changes are still missing there.
+        en: There is no room left there. You already have everything from there, but your own changes are not there yet.
         de: Dort fehlt Platz. Was von dort kam, hast du schon. Deine Änderungen fehlen dort noch.
   # The pages to choose a file in OneDrive for a vault that is on this Mac. Most of
   # their words are from "join".
@@ -494,7 +494,7 @@ connect:
       en: If you cancel, FerrisPass removes the new copy again. The file on this Mac stays as it is.
       de: Brichst du ab, räumt FerrisPass die neue Kopie wieder weg. Die Datei auf diesem Mac bleibt, wie sie ist.
     goes_on:
-      en: You can close the window. FerrisPass finishes this all the same.
+      en: You can close the window. FerrisPass will finish this anyway.
       de: Du kannst das Fenster schließen. FerrisPass macht das trotzdem fertig.
   done:
     icloud:
@@ -502,8 +502,8 @@ connect:
         en: It is in iCloud Drive
         de: Liegt in iCloud Drive
       text:
-        en: macOS uploads the copy as soon as your Mac is online. From now on FerrisPass keeps both files the same, also when you delete something. So this is not a backup.
-        de: macOS lädt die Kopie hoch, sobald dein Mac online ist. Ab jetzt hält FerrisPass beide Dateien gleich, auch wenn du etwas löschst. Ein Backup ist das also nicht.
+        en: macOS uploads the copy as soon as your Mac is online. From now on FerrisPass keeps both files in sync. That includes deletions, so this is not a backup.
+        de: macOS lädt die Kopie hoch, sobald dein Mac online ist. Ab jetzt hält FerrisPass beide Dateien auf demselben Stand, auch wenn du etwas löschst. Ein Backup ist das also nicht.
     # OneDrive or SharePoint.
     microsoft:
       en: Synced at %{time}. From now on, what you save here goes to %{place} right away.
@@ -563,10 +563,10 @@ connect:
       de: Platz schaffen
     trash:
       en: Empty the trash in Finder, for example, and try again.
-      de: Leer zum Beispiel im Finder den Papierkorb und versuch es noch einmal.
+      de: Leere zum Beispiel im Finder den Papierkorb und versuch es noch einmal.
     trash_there:
       en: Empty the recycle bin of your OneDrive, for example, and try again.
-      de: Leer zum Beispiel den Papierkorb in deinem OneDrive und versuch es noch einmal.
+      de: Leere zum Beispiel den Papierkorb in deinem OneDrive und versuch es noch einmal.
   # Something else has the name of the folder: a file, or a shortcut to a
   # folder of somebody else.
   folder_taken:
@@ -594,7 +594,7 @@ connect:
       de: Angemeldet bist du, aber dieses Konto kommt an die Datei nicht heran. Die Anmeldung wurde nicht übernommen.
     ask:
       en: If it belongs to somebody else, ask them for access.
-      de: Gehört sie jemand anderem, bitte dort um Zugriff.
+      de: Wenn die Datei jemand anderem gehört, bitte diese Person um Zugriff.
     file:
       en: File
       de: Datei
@@ -652,8 +652,8 @@ connect:
       en: Sign in again
       de: Erneut anmelden
     text:
-      en: Microsoft asks now and then. Type this code in your browser and use the same account as before.
-      de: Microsoft fragt ab und zu nach. Tipp im Browser diesen Code ein und nimm dein Konto von bisher.
+      en: Microsoft asks for this now and then. Type this code in your browser and use the same account as before.
+      de: Microsoft fragt ab und zu nach. Tipp im Browser diesen Code ein und nimm dasselbe Konto wie bisher.
     account:
       en: Account
       de: Konto
@@ -684,7 +684,7 @@ connect:
         de: Das war ein anderes Konto
       text:
         en: "“%{vault}” belongs to the account you used before. Nothing has been synced, and the new sign-in has not been saved."
-        de: "„%{vault}“ hängt an deinem Konto von bisher. Abgeglichen wurde nichts, und die neue Anmeldung wurde nicht übernommen."
+        de: „%{vault}“ gehört zu deinem bisherigen Konto. Es wurde nichts abgeglichen, und die neue Anmeldung wurde nicht übernommen.
       before:
         en: Before
         de: Bisher
@@ -705,7 +705,7 @@ connect:
       en: Syncing
       de: Abgleichen
     goes_on:
-      en: It goes on in a moment.
+      en: This will continue in a moment.
       de: Gleich geht es weiter.
     up_to_date:
       title:
@@ -727,47 +727,47 @@ connect:
         en: The sync goes on with the next save. %{then}
         de: Der Abgleich geht beim nächsten Sichern weiter. %{then}
       offline:
-        en: For the sync, Microsoft cannot be reached right now.
+        en: The sync can’t reach Microsoft right now.
         de: Für den Abgleich ist Microsoft gerade nicht erreichbar.
       main_window:
         en: The sync needs a decision from you.
         de: Für den Abgleich braucht FerrisPass deine Entscheidung.
       # A password, a key file or both. The settings of the vault know which.
       other_password:
-        en: The copy has another password or key file than the vault here. The settings of the vault say what helps.
-        de: Die Kopie hat ein anderes Passwort oder eine andere Schlüsseldatei als der Tresor hier. Was hilft, steht in den Einstellungen des Tresors.
+        en: The copy has a different password or key file from the vault here.
+        de: Die Kopie hat ein anderes Passwort oder eine andere Schlüsseldatei als der Tresor hier.
       file_gone:
-        en: The copy is no longer there. The settings of the vault say what helps.
-        de: Die Kopie liegt nicht mehr dort. Was hilft, steht in den Einstellungen des Tresors.
+        en: The copy is no longer there.
+        de: Die Kopie liegt nicht mehr dort.
       no_access:
-        en: This account cannot get to the file. The settings of the vault say what helps.
-        de: Dieses Konto kommt an die Datei nicht heran. Was hilft, steht in den Einstellungen des Tresors.
+        en: This account cannot get to the file.
+        de: Dieses Konto kommt an die Datei nicht heran.
       may_not_change:
-        en: With this account you aren’t allowed to change the file. The settings of the vault say what helps.
-        de: Mit diesem Konto darfst du die Datei nicht ändern. Was hilft, steht in den Einstellungen des Tresors.
+        en: With this account you aren’t allowed to change the file.
+        de: Mit diesem Konto darfst du die Datei nicht ändern.
       no_room:
-        en: The storage with the copy is full. The settings of the vault say what helps.
-        de: Dort, wo die Kopie liegt, ist kein Platz mehr. Was hilft, steht in den Einstellungen des Tresors.
+        en: The storage with the copy is full.
+        de: Dort, wo die Kopie liegt, ist kein Platz mehr.
       copy_unreadable:
-        en: The copy cannot be read. The settings of the vault say what helps.
-        de: Die Kopie ist nicht lesbar. Was hilft, steht in den Einstellungen des Tresors.
+        en: The copy cannot be read.
+        de: Die Kopie ist nicht lesbar.
       cannot_merge:
-        en: The copy and your vault cannot be combined. The settings of the vault say what helps.
-        de: Kopie und Tresor lassen sich nicht zusammenführen. Was hilft, steht in den Einstellungen des Tresors.
+        en: The copy and your vault cannot be combined.
+        de: Kopie und Tresor lassen sich nicht zusammenführen.
       # Here the title is about the lock.
       locked:
         en: "The sign-in worked.\nUnlock the vault to go on here."
         de: "Die Anmeldung hat geklappt.\nEntsperr den Tresor, dann geht es hier weiter."
     # Their page for this vault, in a window of its own.
     settings:
-      en: Show settings…
-      de: Einstellungen zeigen …
+      en: See what to do…
+      de: Was du tun kannst …
     # The question of the sync is asked there.
     main_window:
       en: Decide in the main window
       de: Im Hauptfenster entscheiden
     refused:
-      en: Microsoft has turned the new sign-in down again.
+      en: Microsoft rejected the new sign-in right away.
       de: Microsoft hat die neue Anmeldung gleich wieder abgelehnt.
     locked:
       title:
@@ -798,26 +798,27 @@ connect:
       de: So kommt der Tresor auf einen anderen Mac
     apple_account:
       en: Sign in there with the same Apple Account.
-      de: Melde dich dort mit demselben Apple-Account an.
+      de: Melde dich dort mit demselben Apple Account an.
     key_file:
       en: Take your key file “%{file}” there.
       de: Bring deine Schlüsseldatei „%{file}“ dorthin.
     airdrop:
       en: AirDrop works well. Do not keep it next to the copy.
       de: Am besten mit AirDrop. Neben die Kopie gehört sie nicht.
+    # It may not be on that Mac yet.
     open:
-      en: Open FerrisPass and choose “%{title}”.
-      de: Öffne FerrisPass und wähl „%{title}“.
+      en: Get FerrisPass there (%{address}), open it and choose “%{title}”.
+      de: Hol dir dort FerrisPass (%{address}), öffne es und wähl „%{title}“.
     open_beside:
       en: Or “%{title}” if there already is a vault.
       de: Oder „%{title}“, wenn dort schon einer ist.
     take:
       in_a_folder:
         en: Choose the file “%{file}” in the folder “%{folder}” in iCloud Drive.
-        de: Nimm in iCloud Drive aus dem Ordner „%{folder}“ die Datei „%{file}“.
+        de: Wähl in iCloud Drive im Ordner „%{folder}“ die Datei „%{file}“.
       at_the_top:
         en: Choose the file “%{file}” in iCloud Drive.
-        de: Nimm in iCloud Drive die Datei „%{file}“.
+        de: Wähl in iCloud Drive die Datei „%{file}“.
     password:
       en: Type the same master password as here.
       de: Tipp dasselbe Master-Passwort ein wie hier.
@@ -844,9 +845,6 @@ connect:
     copy_link:
       en: Copy link
       de: Link kopieren
-    join:
-      en: Open FerrisPass there and choose “%{title}”.
-      de: Öffne dort FerrisPass und wähl „%{title}“.
     join_own:
       en: This is also right for a vault that is only yours.
       de: Das passt auch, wenn er nur dir gehört.

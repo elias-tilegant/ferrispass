@@ -6,13 +6,16 @@ use crate::app::services::clipboard::ClipboardService;
 use crate::app::services::lock::{IDLE_CHECK_SECS, fake_session_lock::FakeSessionLock};
 use crate::app::services::settings::change_in_memory;
 use crate::app::services::{activity, launches, menubar};
+use crate::app::settings::{TextSize, ThemeChoice};
 use crate::app::{SaveStatus, VaultStatus};
 use crate::clipboard::fake::FakePasteboard;
 use crate::domain::{VaultGroup, VaultSnapshot};
+use crate::i18n::{Language, shown_in};
 use crate::keepass::{SaveTrouble, VaultDocument};
 use crate::launch::{LaunchHandle, TempLaunchFile};
 use crate::platform::key_repeat;
 use crate::platform::secure_input::fake::{Fake, FakeApi};
+use crate::ui::ds::{self, typography::TextStyle};
 use crate::ui::vm::lock_waits::{Stage, Way};
 use crate::ui::vm::switcher::Stop;
 use crate::ui::windows::panel::{
@@ -466,6 +469,57 @@ fn the_buttons_behind_the_lock_stay_in_place_while_a_try_runs(cx: &mut TestAppCo
     assert_eq!(again, None, "a button that can't help");
     assert_eq!(unlock, before[0], "the one that does stands in its place");
     assert!(discard.is_some(), "and no way out");
+}
+
+/// That the changes are not saved is the title, and that FerrisPass is locked is
+/// none then. It is longer than the usual one and takes one line all the same, or
+/// the button under it would move once a save has failed.
+#[gpui::test]
+fn the_title_of_a_failed_save_takes_one_line(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    app.unlock(cx);
+    lock_over_a_save_that_fails(&app, cx);
+    for (language, title, usual) in [
+        (
+            Language::English,
+            "lock-title Your changes are not saved yet",
+            "lock-title FerrisPass is locked",
+        ),
+        (
+            Language::German,
+            "lock-title Deine Änderungen sind noch nicht gesichert",
+            "lock-title FerrisPass ist gesperrt",
+        ),
+    ] {
+        for text in [TextSize::Standard, TextSize::Large] {
+            shown_in::with(language, || {
+                cx.update(|cx| {
+                    ds::apply_choice(ThemeChoice::Light, text, None, cx);
+                    cx.refresh_windows();
+                });
+                let mut window = gpui::VisualTestContext::from_window(main, cx);
+                window.simulate_resize(gpui::size(gpui::px(900.), gpui::px(600.)));
+                window.run_until_parked();
+                let title = window.debug_bounds(title).expect("what is wrong");
+                let line = TextStyle::Display.line_height() * ds::text_size_points(text)
+                    / ds::text_size_points(TextSize::Standard);
+                assert!(
+                    (f32::from(title.size.height) - line).abs() < 1.5,
+                    "{language:?} {text:?}"
+                );
+                assert_eq!(window.debug_bounds(usual), None, "{language:?} {text:?}");
+            });
+        }
+    }
+    // What is in the file already is not called unsaved.
+    app.state.update(cx, |state, cx| {
+        state.pretend_the_reason_is(crate::keepass::SaveTrouble::Unconfirmed, cx);
+    });
+    cx.run_until_parked();
+    let mut window = gpui::VisualTestContext::from_window(main, cx);
+    let usual = window.debug_bounds("lock-title FerrisPass is locked");
+    assert!(usual.is_some());
 }
 
 /// The person is about to confirm the discard, and just then a try gets past

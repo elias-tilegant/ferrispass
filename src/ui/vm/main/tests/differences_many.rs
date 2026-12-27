@@ -92,8 +92,8 @@ fn many_begin_with_how_many_they_are() {
     assert_eq!(
         window.counts(),
         [
-            "4 Passwords: You notice a wrong one only when you sign in.",
-            "5008 other details: You answer these all at once afterwards.",
+            "4 Passwords: You only notice a wrong one when you sign in.",
+            "5008 other details: You can answer these all at once afterwards.",
         ]
     );
     assert_eq!(window.vm.selected(), None);
@@ -227,9 +227,9 @@ fn other_secrets_come_first_as_well() {
     assert_eq!(
         window.counts(),
         [
-            "1 Password: You notice a wrong one only when you sign in.",
+            "1 Password: You only notice a wrong one when you sign in.",
             "1 other secret: PIN.",
-            "98 other details: You answer these all at once afterwards.",
+            "98 other details: You can answer these all at once afterwards.",
         ]
     );
     for _ in 0..2 {

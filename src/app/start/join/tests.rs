@@ -16,7 +16,7 @@ fn code() -> Code {
     }
 }
 
-fn account() -> Account {
+pub(crate) fn account() -> Account {
     Account {
         address: "n.weiss@nordhafen.example".into(),
         is_guest: false,
@@ -138,6 +138,11 @@ pub(crate) fn every_page_to_choose(name: &str) -> Vec<Join> {
             at(&[before, &[sign_in, has_code, &|join| join.failed(ends)]].concat());
         }
         at(&[before, &[sign_in, has_code, &|join| join.browser_says_no()]].concat());
+    }
+    for stop in [Stop::NoAccess, Stop::Offline, Stop::Busy, Stop::Other] {
+        at(&[&|join| join.failed(stop), &|join| {
+            join.try_again();
+        }]);
     }
     all
 }
@@ -403,6 +408,21 @@ fn a_search_that_failed_can_be_tried_again() {
             (Page::Looking, Some(Stop::Offline))
         );
     }
+    // What went wrong is known until something else comes of it.
+    join.try_again();
+    assert_eq!(join.trouble(), None);
+    assert_eq!(join.trouble_so_far(), Some(Stop::Offline));
+    join.failed(Stop::Other);
+    assert_eq!(join.trouble_so_far(), Some(Stop::Other));
+    join.try_again();
+    join.listed(Vec::new());
+    assert_eq!(join.trouble_so_far(), None);
+    join.try_again();
+    assert_eq!(
+        join.trouble_so_far(),
+        None,
+        "nothing went wrong before that"
+    );
 }
 
 /// Whoever has no link after all does not wait until the one in the field was looked at.

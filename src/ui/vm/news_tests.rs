@@ -384,7 +384,7 @@ fn the_head_of_an_update_says_how_it_stands() {
     assert_eq!(words(0.42).words, "42 %");
     assert_eq!(
         (words(0.).percent, words(0.).words.as_ref()),
-        (None, "Lädt …")
+        (None, "Wird geladen …")
     );
     assert_eq!(offer(&UpdateStatus::Idle, &info), None, "withdrawn");
 }
@@ -392,7 +392,7 @@ fn the_head_of_an_update_says_how_it_stands() {
 /// Ferris stands beside an update that did not go through for a harmless
 /// reason. A signature that does not fit and an app that may be either version
 /// are without him, and so is all of a release that closes a hole or says that
-/// something is left to do.
+/// something is left to do, that has changed, or that may be gone.
 #[test]
 fn ferris_stands_beside_a_harmless_reason_alone() {
     let kept = || Trouble::Unresolved {
@@ -416,9 +416,25 @@ fn ferris_stands_beside_a_harmless_reason_alone() {
             to_do: vec!["Update all your Macs.".into()],
             ..Brings::default()
         };
-        let status = failed(&plain, trouble);
+        let status = failed(&plain, trouble.clone());
         let page = NewsPage::about_an_update(&status, &plain, |_| true, |_| to_do);
         assert_eq!(page.expect("a page").ferris, None);
+        let nobody_is_sure = [
+            UpdateStatus::InstallFailed {
+                info: plain.clone(),
+                trouble: trouble.clone(),
+                reason: String::new(),
+                release_changed: true,
+            },
+            UpdateStatus::LookFailed {
+                trouble,
+                reason: String::new(),
+            },
+        ];
+        for status in nobody_is_sure {
+            let page = offer(&status, &plain).expect("a page");
+            assert_eq!(page.ferris, None, "{status:?}");
+        }
     }
     for error in [
         UpdateError::SignatureInvalid,

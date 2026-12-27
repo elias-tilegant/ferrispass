@@ -737,7 +737,7 @@ pub(super) fn answers_for_good<F: Fn(&ClickEvent, &mut Window, &mut App) + 'stat
         shape,
         tr!("main.action.delete_forever_confirmed"),
     )
-    .calm(true)
+    .as_an_answer()
     .on_click(pressed(Button::DeleteForever))
     .second(QuietVerb::new("main-second", tr!("common.cancel")).on_click(pressed(Button::KeepIt)))
     .state(heard(this, StateLine::asks("main-asks", question)))

@@ -169,10 +169,10 @@ vault_settings:
       de: Noch nicht alles abgeglichen
     connecting:
       en: Connecting…
-      de: Verbindet …
+      de: Wird verbunden …
     running:
       en: Syncing…
-      de: Gleicht ab …
+      de: Abgleich läuft …
     # Unlocked a moment ago.
     ready:
       en: Not synced since you unlocked it
@@ -215,7 +215,7 @@ vault_settings:
     # the other one out of the trash.
     back_or_start_over:
       en: Your vault is still on this Mac. If the file is back, sync again. Otherwise disconnect, then set sync up again.
-      de: Dein Tresor ist noch auf diesem Mac. Ist die Datei wieder da, gleiche noch einmal ab. Sonst trenne den Abgleich und richte ihn neu ein.
+      de: Dein Tresor ist noch auf diesem Mac. Wenn die Datei wieder da ist, versuch es noch einmal. Sonst trenne den Abgleich und richte ihn neu ein.
     # Microsoft refuses it to this account. Trying again does not help before
     # somebody has changed that.
     no_access:
@@ -231,13 +231,13 @@ vault_settings:
     # After somebody was asked for the access.
     then_again:
       en: Then sync again.
-      de: Gleiche danach noch einmal ab.
+      de: Versuch es danach noch einmal.
     no_room:
       en: "%{place} is full."
       de: "%{place} ist voll."
     make_room:
       en: Free up space there, for example by emptying the recycle bin, and sync again.
-      de: Schaff dort Platz, leer zum Beispiel den Papierkorb, und gleiche dann noch einmal ab.
+      de: Schaff dort Platz, leere zum Beispiel den Papierkorb, und versuch es dann noch einmal.
     # Microsoft wants fewer requests for a while. Two or three of the sentences
     # up to `again_later` follow, or `connect.late.by_itself`.
     paused:
@@ -250,7 +250,7 @@ vault_settings:
     # never syncs by itself.
     again_later:
       en: Sync again later.
-      de: Gleiche später noch einmal ab.
+      de: Versuch es später noch einmal.
     # The copy is damaged, or it has more in it than FerrisPass reads.
     copy_unreadable:
       en: FerrisPass cannot read the copy in %{place}.
@@ -262,11 +262,11 @@ vault_settings:
     # Next. Only for OneDrive and SharePoint, where most files have some.
     earlier_version:
       en: "%{place} usually keeps earlier versions of a file. Restore one there that still worked, then sync again."
-      de: "%{place} hebt meist frühere Versionen einer Datei auf. Stell dort eine wieder her, die noch ging, und gleiche dann noch einmal ab."
+      de: "%{place} hebt meist frühere Versionen einer Datei auf. Stell dort eine wieder her, die noch ging, und starte dann den Abgleich noch einmal."
     # The same for iCloud Drive, which has none to restore.
     second_copy:
       en: Once the copy is all right again, sync again. Otherwise disconnect and set sync up again with a second copy. This one stays as it is.
-      de: Ist die Kopie wieder in Ordnung, gleiche noch einmal ab. Sonst trenne den Abgleich und richte ihn mit einer zweiten Kopie neu ein. Diese hier bleibt, wie sie ist.
+      de: Wenn die Kopie wieder in Ordnung ist, versuch es noch einmal. Sonst trenne den Abgleich und richte ihn mit einer zweiten Kopie neu ein. Diese hier bleibt, wie sie ist.
     # It opens, and it is not the same vault. `right_file` and `or_disconnect` go
     # on after it.
     cannot_merge:
@@ -274,7 +274,7 @@ vault_settings:
       de: Dein Tresor und die Kopie in %{place} lassen sich nicht zusammenführen. Vielleicht liegt dort jetzt ein anderer.
     right_file:
       en: Once the right file is there again, sync again.
-      de: Liegt dort wieder die richtige Datei, gleiche noch einmal ab.
+      de: Sobald dort wieder die richtige Datei liegt, versuch es noch einmal.
     # The copy does not open with what opens the vault here: a password, both,
     # or a key file alone.
     other_password:
@@ -290,15 +290,15 @@ vault_settings:
       en: If you changed the password on another device, change it to the same one here.
       de: Hast du das Passwort auf einem anderen Gerät geändert, ändere es hier auf dasselbe.
     or_disconnect:
-      en: If you know nothing about it, ask whoever shares the vault with you. If nobody does, disconnect.
-      de: Weißt du nichts davon, frag die Person, mit der du den Tresor teilst. Gibt es keine, trenne den Abgleich.
+      en: If you know nothing about it, ask whoever shares the vault with you. If you don’t share it with anyone, disconnect.
+      de: Wenn du nichts davon weißt, frag die Person, mit der du den Tresor teilst. Wenn du ihn mit niemandem teilst, trenne den Abgleich.
     # The same two for a vault that opens with its key file alone.
     change_it_back:
-      en: If you changed what unlocks it on another device, change it back there and sync again.
-      de: Hast du auf einem anderen Gerät geändert, was sie aufschließt, mach das dort rückgängig und gleiche noch einmal ab.
+      en: If you used another device to change how this vault is unlocked, change it back there and sync again.
+      de: Wenn du auf einem anderen Gerät geändert hast, womit der Tresor entsperrt wird, mach das dort rückgängig und starte den Abgleich noch einmal.
     else_disconnect:
-      en: Otherwise ask whoever shares the vault with you. If nobody does, disconnect.
-      de: Sonst frag die Person, mit der du den Tresor teilst. Gibt es keine, trenne den Abgleich.
+      en: Otherwise ask whoever shares the vault with you. If you don’t share it with anyone, disconnect.
+      de: Sonst frag die Person, mit der du den Tresor teilst. Wenn du ihn mit niemandem teilst, trenne den Abgleich.
     unreadable:
       en: The sync settings cannot be read. Disconnect and set sync up again.
       de: Die Angaben zum Abgleich sind nicht lesbar. Trenne ihn und richte ihn neu ein.
@@ -386,7 +386,7 @@ vault_settings:
       de: Hast du den Schutz selbst verstärkt, übernimm es. Das Entsperren dauert dann auch hier so lange.
     leave_it:
       en: If not, leave it. Sync then waits until you accept it or disconnect.
-      de: Wenn nicht, lass es. Der Abgleich ruht dann, bis du es übernimmst oder ihn trennst.
+      de: Wenn nicht, übernimm es nicht. Der Abgleich ruht dann, bis du es übernimmst oder ihn trennst.
     leave:
       en: Do not accept
       de: Nicht übernehmen
@@ -441,7 +441,7 @@ vault_settings:
       en: Open it on another Mac
       de: Auf einem anderen Mac öffnen
     how:
-      en: How to…
+      en: Show how…
       de: So geht es …
   file:
     show:
@@ -555,7 +555,7 @@ vault_settings:
       en: Touch ID is turned off for it.
       de: Touch ID ist dafür ausgeschaltet.
     again:
-      en: Remove Again
+      en: Remove again
       de: Erneut entfernen
     # A notice as well, with what is off.
     unlocked_again:
@@ -637,8 +637,8 @@ vault_settings:
       de: Die Datei bleibt, hier und in %{place}.
     # The file on this Mac is gone.
     copy_stays:
-      en: In %{place} the copy stays.
-      de: In %{place} bleibt die Kopie.
+      en: The copy stays in %{place}.
+      de: Die Kopie bleibt in %{place}.
     # The file itself can be in iCloud Drive, and macOS goes on with it.
     no_more:
       en: FerrisPass no longer syncs this vault.
@@ -671,7 +671,7 @@ vault_settings:
       en: Touch ID for %{vault}
       de: Touch ID für %{vault}
     off:
-      en: You then unlock with your finger. For that, FerrisPass puts the master password into your login keychain, where macOS keeps passwords on this Mac.
+      en: Turn it on to unlock with your finger. FerrisPass then keeps the master password in your login keychain, where macOS stores passwords on this Mac.
       de: Du entsperrst dann mit dem Finger. Dafür legt FerrisPass das Master-Passwort in deinen Anmelde-Schlüsselbund. Dort bewahrt macOS Passwörter auf diesem Mac auf.
     turned_on:
       en: The master password is in your login keychain. When you turn Touch ID off, it is deleted there.

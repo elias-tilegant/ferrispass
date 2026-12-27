@@ -27,6 +27,9 @@ const DOOR_HEIGHT: f32 = 126.;
 const DOOR_PADDING: f32 = 14.;
 const PICTURE: f32 = 40.;
 const PICTURE_RADIUS: f32 = 10.;
+/// What the line under the title has room for, whether it needs it or not: so
+/// the titles of two doors begin at the same height.
+const TEXT: f32 = 2. * TextStyle::Callout.line_height();
 
 /// What VoiceOver calls a way: its title, and the line under it.
 fn name(title: &SharedString, text: Option<&SharedString>) -> SharedString {
@@ -118,10 +121,12 @@ impl RenderOnce for Door {
                     .child(
                         div()
                             .text_style(TextStyle::Headline)
+                            .debug_selector(move || format!("fp-door-title-{key}"))
                             .child(self.title.clone()),
                     )
                     .child(
                         div()
+                            .min_h(u(TEXT))
                             .text_style(TextStyle::Callout)
                             .text_color(colors.text_secondary.hsla)
                             .child(self.text.clone()),

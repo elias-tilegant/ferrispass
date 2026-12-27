@@ -279,7 +279,7 @@ fn the_password_brings_the_changes_back_without_the_file(cx: &mut TestAppContext
             lock.type_and_return(cx, "wrong");
             let ask = lock.ask(cx);
             let mistyped = if has_key_file {
-                tr!("lock.error.held_with_key_file")
+                tr!("lock.error.with_key_file")
             } else {
                 tr!("vault_settings.touch_id.wrong")
             };

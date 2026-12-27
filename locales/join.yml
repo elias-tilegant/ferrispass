@@ -311,17 +311,17 @@ join:
       de: Eine andere als bei deinem Konto
     not_own_hint:
       en: "That is fine if somebody from there invited you.\nIf you are not sure, ask first."
-      de: "Das passt, wenn dich jemand von dort eingeladen hat.\nBist du nicht sicher, frag kurz nach."
+      de: "Das passt, wenn dich jemand von dort eingeladen hat.\nWenn du nicht sicher bist, frag kurz nach."
     # The account does not say which organization it belongs to.
     maybe_own_hint:
       en: FerrisPass cannot tell whether this is the organization of your account. If you are not sure, ask first.
-      de: Ob das die Organisation deines Kontos ist, weiß FerrisPass nicht. Bist du nicht sicher, frag kurz nach.
+      de: Ob das die Organisation deines Kontos ist, weiß FerrisPass nicht. Wenn du nicht sicher bist, frag kurz nach.
     private_hint:
       en: It is in a private OneDrive. If you are not sure whose it is, ask first.
-      de: Er liegt in einem privaten OneDrive. Bist du nicht sicher, wem er gehört, frag kurz nach.
+      de: Er liegt in einem privaten OneDrive. Wenn du nicht sicher bist, wem er gehört, frag kurz nach.
     unknown_hint:
       en: Microsoft does not say whose it is. If you are not sure, ask first.
-      de: Microsoft sagt nicht, wem er gehört. Bist du nicht sicher, frag kurz nach.
+      de: Microsoft sagt nicht, wem er gehört. Wenn du nicht sicher bist, frag kurz nach.
     saved:
       en: Last saved
       de: Gesichert

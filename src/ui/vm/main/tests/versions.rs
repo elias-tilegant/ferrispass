@@ -142,7 +142,8 @@ fn a_line_says_when_it_was_and_what_was_different_after_it() {
 }
 
 /// The first line says since when the entry is as it is. It is no version, so
-/// it has no number and is not counted.
+/// it has no number and is not counted. It stands under "Changed after that" and
+/// says nothing else there, and to VoiceOver, which reads no head, what it is.
 #[test]
 fn the_entry_as_it_is_stands_over_its_versions() {
     let mut window = open_shop();
@@ -150,7 +151,7 @@ fn the_entry_as_it_is_stands_over_its_versions() {
     let late = clock(at(23, 0, 1));
     assert_eq!(
         window.as_it_is(),
-        format!("today | {late} | Current version")
+        format!("today | {late} | Nothing, this is the entry now")
     );
     assert_eq!(
         window.versions().now.says,
@@ -164,7 +165,10 @@ fn the_entry_as_it_is_stands_over_its_versions() {
         window.refresh();
         (window.as_it_is(), window.versions().now.says.clone())
     });
-    assert_eq!(german.0, "ohne Datum | - | Jetziger Stand");
+    assert_eq!(
+        german.0,
+        "ohne Datum | - | Nichts, so ist der Eintrag jetzt"
+    );
     assert_eq!(german.1, "Jetziger Stand, ohne Datum");
 }
 

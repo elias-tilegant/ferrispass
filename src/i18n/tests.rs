@@ -1814,6 +1814,8 @@ const MEANT_ALIKE: [&[&str]; 53] = [
         "quick.locked.needs_main_window",
         "quick.locked.unlock_there",
     ],
+    // A file that is gone, of a vault or for its key. Each has its name above it.
+    &["quick.locked.file_missing", "vault_settings.key_file.gone"],
     // A vault that is locked, over its lock screen, and in the settings one that
     // was not a moment ago.
     &["lock.title_of_one", "vault_settings.new_password.locked"],
@@ -1876,8 +1878,6 @@ const MEANT_ALIKE: [&[&str]; 53] = [
         "vault_settings.remove.touch_id",
         "vault_settings.remove.touch_id_is_off",
     ],
-    // Once the file can be the reason too, and once it cannot.
-    &["lock.error.held_with_key_file", "lock.error.with_key_file"],
     // Where the password is, and that it is about to be another one.
     &[
         "vault_settings.touch_id.changing",

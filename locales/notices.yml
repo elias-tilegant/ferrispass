@@ -18,6 +18,12 @@ notice:
   lost_draft:
     en: You were still in an entry when FerrisPass locked. What was not saved in it is lost.
     de: Beim Sperren warst du noch in einem Eintrag. Was darin nicht gesichert war, ist verloren.
+  # The same after the idle time. Somebody can have been busy in another app all
+  # the while, so it speaks of FerrisPass alone. The entry may be an old one that
+  # is still there with its last state, so only the changes are gone.
+  lost_draft_idle:
+    en: FerrisPass locked because you had not used it for a while. What you had not saved in the entry is gone. You can change when it locks in Settings, under “%{page}”.
+    de: FerrisPass hat gesperrt, weil du es eine Weile nicht benutzt hast. Was du im Eintrag nicht gesichert hattest, ist weg. Wann es sperrt, änderst du in den Einstellungen unter „%{page}“.
   # The file with the settings could not be written. The settings say it as
   # well, see `app_settings.not_saved`.
   settings_not_saved:

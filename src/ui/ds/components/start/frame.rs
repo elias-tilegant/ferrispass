@@ -26,6 +26,7 @@ use super::super::main_window::mark::MarkOn;
 use super::super::main_window::nodes::spoken;
 use super::super::main_window::{GROUND_MARGIN, VaultMark};
 use super::super::{FerrisMoment, Snag};
+use super::StartPage;
 use super::air::{SOONER, air};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
@@ -192,6 +193,17 @@ impl Stage {
             return BAR;
         }
         self.height() - (self.window() - window).clamp(0., self.air() + self.hides())
+    }
+
+    /// Whether the picture can stay over `sheet` without that anything on it has
+    /// to scroll. Steps to follow are of more use than a picture, so a page that
+    /// has some goes on with [`Stage::Low`] where this says no.
+    pub fn has_room_over(self, sheet: StartPage, window: &mut Window, cx: &mut App) -> bool {
+        let margin = px(GROUND_MARGIN);
+        let room = window.viewport_size();
+        let ground = u(self.least_in(height_of(window))).to_pixels(window.rem_size());
+        let sheet = sheet.least_height(room.width - margin * 2., window, cx);
+        ground + sheet + margin <= room.height + px(0.5)
     }
 
     /// How far what stands on the sheet reaches behind it in such a window.

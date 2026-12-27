@@ -448,6 +448,7 @@ impl On<'_> {
             WayBack::Asks(question) => {
                 let asks = StateLine::asks("main-asks", question.clone());
                 button(tr!("versions.bring_back_anyway"))
+                    .as_an_answer()
                     .second(
                         QuietVerb::new("main-second", tr!("common.cancel"))
                             .on_click(on(self.this, |main, click, window, cx| {

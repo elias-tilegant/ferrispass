@@ -453,6 +453,20 @@ fn ferris_holds_the_plug_only_if_nobody_answers() {
         let is_quiet = matches!(stop, Stop::Offline | Stop::Busy);
         let snag = is_quiet.then_some(Snag::NoConnection);
         assert_eq!(nobody_answers(stop), snag, "{stop:?}");
+
+        // He stays while the same is tried once more, whose words are there at
+        // once.
+        let mut join = Join::with_account(account(false));
+        join.no_link();
+        let first = looking_page(&join);
+        assert_eq!(first.snag, None, "nothing has gone wrong yet");
+        join.failed(stop);
+        if join.page() == Page::Looking {
+            assert_eq!(looking_page(&join).snag, snag, "{stop:?}");
+            join.try_again();
+            let again = looking_page(&join);
+            assert_eq!(again, LookingPage { snag, ..first }, "{stop:?}");
+        }
     }
 }
 

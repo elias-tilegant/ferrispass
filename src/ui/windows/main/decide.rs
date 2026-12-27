@@ -414,7 +414,7 @@ impl MainView {
         answers.any(|answer| answer.side == side && answer.chosen)
     }
 
-    /// "Look at it" on the page of an entry leads to its question.
+    /// "Review" on the page of an entry leads to its question.
     pub(super) fn look_at_the_question(
         &mut self,
         click: &ClickEvent,

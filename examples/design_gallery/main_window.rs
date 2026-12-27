@@ -710,7 +710,7 @@ fn groups(samples: &Samples, open: bool) -> Vec<(SharedString, Vec<EntryRow>)> {
     let account = SharedString::from("n.weiss@nordhafen.example");
     vec![
         (
-            say("Weg ins Netz", "Way into the network"),
+            say("Weg ins Netz", "Remote access"),
             vec![other(
                 "Nordhafen GP".into(),
                 "GlobalProtect · n.weiss".into(),
@@ -1449,7 +1449,11 @@ fn place_parts(cx: &App) -> Div {
             "at work",
             foot(
                 "l5",
-                sync("s5", SyncState::Running, say("Gleicht ab …", "Syncing…")),
+                sync(
+                    "s5",
+                    SyncState::Running,
+                    say("Abgleich läuft …", "Syncing…"),
+                ),
             ),
         ),
         (

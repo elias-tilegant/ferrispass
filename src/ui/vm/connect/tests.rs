@@ -183,6 +183,9 @@ fn is_whole(page: &Page, is_over: bool) {
         if route.first == Leg::Connected {
             assert!(route.is_there, "{title:?}");
         }
+        // The window asks only a page with a button whether the picture of the
+        // way takes the room of its steps.
+        assert!(page.main.is_some() || !page.has_steps(), "{title:?}");
     }
     if let Some(strong) = &page.strong {
         let lead = page.lead.as_ref().expect("a lead");
@@ -462,7 +465,7 @@ fn a_pause_after_signing_in_says_who_goes_on() {
     let facts = syncs(SyncProvider::SharePoint, LIBRARY, paused);
     for (by_itself, then) in [
         (true, "FerrisPass versucht es von selbst wieder."),
-        (false, "Gleiche später noch einmal ab."),
+        (false, "Versuch es später noch einmal."),
     ] {
         let shown = again::Shown {
             by_itself,
@@ -677,8 +680,7 @@ fn a_vault_without_a_copy_is_not_in_icloud_drive_by_itself() {
     let page = || elsewhere::page(&facts());
     holds(&page(), true);
     whole(&[], || texts(&page()));
-    let has_steps = |page: Page| page.blocks.iter().any(|it| matches!(it, Block::Steps(_)));
-    assert!(!has_steps(page()));
+    assert!(!page().has_steps());
     assert!(!german(|| texts(&page())).has(ICLOUD));
     assert_eq!(page().acts(), [Act::Done]);
 }
@@ -746,6 +748,10 @@ fn another_mac_needs_what_opens_the_vault() {
             let says = german(|| texts(&elsewhere::page(&facts)));
             assert_eq!(says.has("Master-Passwort"), facts.has_password);
             assert_eq!(says.has(STRANGE_SHOWN), facts.key_file.is_some());
+            // The other Mac may be a new one.
+            let address = crate::app::start::sheet::address();
+            let get_it = format!("Hol dir dort FerrisPass ({address})");
+            assert!(says.has(&get_it), "{:?}", page.blocks.len());
         }
     }
 }

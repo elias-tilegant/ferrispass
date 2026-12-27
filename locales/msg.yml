@@ -6,8 +6,8 @@ _version: 2
 # message; it comes from the action registry or the screen.
 msg:
   wrong_master_password:
-    en: That password doesn’t match. Check upper and lower case and any spaces. If you are sure it is right, the file may be damaged.
-    de: Das Passwort passt nicht. Achte auf Groß- und Kleinschreibung und auf Leerzeichen. Bist du sicher, dass es stimmt, ist vielleicht die Datei beschädigt.
+    en: That password doesn’t match. Check upper and lower case and any spaces.
+    de: Das Passwort passt nicht. Achte auf Groß- und Kleinschreibung und auf Leerzeichen.
   file_incomplete:
     en: This file is incomplete, probably cut off while it was being copied. Copy it again, or put back a copy from a backup.
     de: Diese Datei ist unvollständig, vermutlich beim Kopieren abgebrochen. Kopier sie noch einmal oder leg eine Kopie aus einem Backup zurück.
@@ -50,7 +50,7 @@ msg:
       de: Entsperren dauert künftig etwa %{count} Sekunden. Weißt du nichts davon, frag kurz nach.
   protection_lowered:
     en: The team vault is now less well protected. That rarely happens on purpose. Ask before you keep working.
-    de: Der Team-Tresor ist jetzt schwächer gesichert. Das passiert selten absichtlich. Frag nach, bevor du weiterarbeitest.
+    de: Der Team-Tresor ist jetzt schwächer geschützt. Das passiert selten absichtlich. Frag nach, bevor du weiterarbeitest.
   sap_missing_sysnr:
     en: Signing in still needs the system number.
     de: Zum Anmelden fehlt noch die Systemnummer.
