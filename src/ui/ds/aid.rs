@@ -31,11 +31,62 @@ pub trait AidAction: StatefulInteractiveElement {
 impl<E: StatefulInteractiveElement> AidAction for E {}
 
 /// `act`, counted as input for the auto-lock.
-pub(crate) fn as_input(
+fn as_input(
     mut act: impl FnMut(&mut Window, &mut App) + 'static,
 ) -> impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static {
     move |_, window, cx| {
         activity::touch(ActivitySource::Aid);
         act(window, cx);
+    }
+}
+
+/// GPUI hands an action only to a window with accessibility on, which none in a
+/// test has.
+#[cfg(test)]
+pub(crate) mod fake {
+    use gpui::{InteractiveElement, Interactivity};
+
+    use super::*;
+
+    type Listener = Box<dyn FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App)>;
+
+    /// An element that keeps its listeners, for a test that presses it.
+    #[derive(Default)]
+    pub(crate) struct Heard {
+        node: Interactivity,
+        listeners: Vec<(accesskit::Action, Listener)>,
+    }
+
+    impl InteractiveElement for Heard {
+        fn interactivity(&mut self) -> &mut Interactivity {
+            &mut self.node
+        }
+    }
+
+    impl StatefulInteractiveElement for Heard {
+        fn on_a11y_action(
+            mut self,
+            action: accesskit::Action,
+            listener: impl FnMut(Option<&accesskit::ActionData>, &mut Window, &mut App) + 'static,
+        ) -> Self {
+            self.listeners.push((action, Box::new(listener)));
+            self
+        }
+    }
+
+    impl Heard {
+        /// What GPUI does when an accessibility aid asks for `action`.
+        pub(crate) fn does(
+            &mut self,
+            action: accesskit::Action,
+            window: &mut Window,
+            cx: &mut App,
+        ) {
+            for (its, listener) in &mut self.listeners {
+                if *its == action {
+                    listener(None, window, cx);
+                }
+            }
+        }
     }
 }

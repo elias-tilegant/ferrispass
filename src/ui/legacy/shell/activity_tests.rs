@@ -13,7 +13,7 @@ use crate::app::services::settings::change_in_memory;
 use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::keepass::VaultDocument;
 use crate::platform::system_idle;
-use crate::ui::ds::aid::as_input;
+use crate::ui::ds::aid::{AidAction as _, fake::Heard};
 use gpui::{
     Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
     VisualTestContext, WindowHandle, point,
@@ -208,19 +208,19 @@ fn auto_lock_locks_once_the_clock_passes_the_threshold(cx: &mut TestAppContext) 
 }
 
 /// Whoever presses with VoiceOver or Voice Control is there. GPUI calls the
-/// listener of the element for that, without a click or a key press. A test
-/// window cannot deliver such a press, so this calls the listener that
-/// `on_aid_action` gives to every element.
+/// listener of the element for that, without a click or a key press.
 #[gpui::test]
 fn a_press_with_an_accessibility_aid_holds_off_the_lock(cx: &mut TestAppContext) {
     let harness = open_vault(cx, Some(240));
     let presses = Rc::new(Cell::new(0));
     let counted = presses.clone();
-    let mut listener = as_input(move |_, _| counted.set(counted.get() + 1));
+    let press = gpui::accesskit::Action::Click;
+    let mut button =
+        Heard::default().on_aid_action(press, move |_, _| counted.set(counted.get() + 1));
 
     activity::reset(SystemTime::now() - Duration::from_secs(241));
     AnyWindowHandle::from(harness.window)
-        .update(cx, |_, window, cx| listener(None, window, cx))
+        .update(cx, |_, window, cx| button.does(press, window, cx))
         .unwrap();
     assert_eq!(presses.get(), 1);
     advance(cx, IDLE_CHECK_SECS);
