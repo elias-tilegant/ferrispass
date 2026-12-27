@@ -222,7 +222,7 @@ fn a_private_vault_reads_like_the_design() {
             (
                 "Notfallblatt",
                 "Vergisst du dein Master-Passwort, kann es niemand zurücksetzen. Schreib es \
-                 von Hand auf das Blatt oder einen Zettel und leg es zu deinen wichtigen \
+                 von Hand auf das Blatt oder einen Zettel und leg das zu deinen wichtigen \
                  Papieren.",
                 &[Act::PrintSheet]
             ),

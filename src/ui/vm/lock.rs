@@ -119,8 +119,9 @@ pub struct Facts {
     pub holds_changes: bool,
 }
 
-/// What Ferris does above the title. The sentences say all of it without him,
-/// and where he may stand is in `ui::ds::components::ferris`.
+/// What Ferris does above the title, here and on the locked panel. The sentences
+/// say all of it without him, and where he may stand is in
+/// `ui::ds::components::ferris`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Figure {
     /// Also below what is a question or has nothing to do with him.
@@ -131,6 +132,18 @@ pub enum Figure {
     Beside(Snag),
     /// Nowhere, and his place is empty: something can still be lost here.
     Away,
+}
+
+impl Figure {
+    /// Before anybody has tried to open anything. `holds_changes`: something
+    /// waits in memory with changes that are in no file.
+    pub fn at_rest(holds_changes: bool, file_missing: bool) -> Self {
+        match (holds_changes, file_missing) {
+            (true, _) => Self::Away,
+            (false, true) => Self::Beside(Snag::Nothing),
+            (false, false) => Self::Asleep,
+        }
+    }
 }
 
 /// What the screen shows below the vault's name.
@@ -181,14 +194,28 @@ pub struct PasswordField {
     pub caps_lock: bool,
     /// Other programs could read what is typed here.
     pub others_can_read: bool,
-    /// Several wrong passwords in a row.
+    /// Several wrong passwords in a row, and the last answer is about one.
     pub written_down: bool,
-    /// The same, and the sentence about the last one does not say yet that the
-    /// file may be damaged.
-    pub maybe_damaged: bool,
+    /// The same, for the sentence of [`PasswordField::maybe_damaged`].
+    maybe_damaged: Option<WithKeyFile>,
     pub key_file: KeyFile,
     /// The switch that stores the password for Touch ID.
     pub offers_touch_id: bool,
+}
+
+/// Whether a key file was part of the last try.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct WithKeyFile(bool);
+
+impl PasswordField {
+    /// That the file may be damaged, for somebody who is sure of what they
+    /// typed.
+    pub fn maybe_damaged(&self) -> Option<SharedString> {
+        self.maybe_damaged.map(|WithKeyFile(both)| match both {
+            true => tr!("lock.maybe_damaged_with_key_file"),
+            false => tr!("lock.maybe_damaged"),
+        })
+    }
 }
 
 /// How the key file shows.
@@ -318,8 +345,12 @@ impl Facts {
             (None, Some(failure)) => touch_id_sentence(failure),
             (None, None) => None,
         });
-        let several_wrong = self.wrong_passwords >= WRONG_PASSWORDS_BEFORE_HINT;
-        let password_only = Some(UnlockFailure::WrongPassword { key_file: false });
+        let several_wrong = match self.failure {
+            Some(UnlockFailure::WrongPassword { key_file }) => (!answers
+                && self.wrong_passwords >= WRONG_PASSWORDS_BEFORE_HINT)
+                .then_some(WithKeyFile(key_file)),
+            _ => None,
+        };
         let note = (error.is_none() && self.failure == Some(UnlockFailure::SavedMeanwhile))
             .then(|| tr!("lock.saved_meanwhile"));
         let second = match (password, way) {
@@ -335,9 +366,9 @@ impl Facts {
                 key_file_wrong: about_key_file && !answers,
                 caps_lock: self.caps_lock && self.password_focused,
                 others_can_read: self.shield_refused && self.password_focused,
-                written_down: several_wrong
-                    && self.failure.is_some_and(UnlockFailure::is_wrong_password),
-                maybe_damaged: several_wrong && self.failure == password_only,
+                written_down: several_wrong.is_some(),
+                // One with changes that are in no file opens from memory.
+                maybe_damaged: several_wrong.filter(|_| !self.holds_changes),
                 key_file: if self.key_file_known || self.key_file_wanted || about_key_file {
                     KeyFile::Field
                 } else if second.is_some() {
@@ -371,22 +402,24 @@ impl Facts {
             .then(|| self.file_missing_sentence())
     }
 
+    /// The picture for what [`Facts::stage`] says, by the same order: what makes
+    /// the vault unusable, then an answer to something else, then the last try.
     pub fn figure(&self) -> Figure {
         use UnlockFailure as Failure;
-        if self.holds_changes || self.failure == Some(Failure::OnlyTheFile) {
-            return Figure::Away;
+        let waits = self.progress == Progress::Idle;
+        let about_the_vault = (self.failure).filter(|failure| failure.is_about_the_vault());
+        let is_gone = waits && about_the_vault.is_none() && self.unusable().is_some();
+        let only_in_memory = self.holds_changes || self.failure == Some(Failure::OnlyTheFile);
+        let at_rest = Figure::at_rest(only_in_memory, is_gone);
+        if !waits || at_rest != Figure::Asleep {
+            return at_rest;
         }
-        if self.progress != Progress::Idle {
-            return Figure::Asleep;
-        }
-        let Some(failure) = self.failure else {
-            return match self.unusable() {
-                Some(_) => Figure::Beside(Snag::Nothing),
-                None => Figure::Asleep,
-            };
+        let last_try = self.failure.filter(|_| self.answer.is_none());
+        let Some(failure) = about_the_vault.or(last_try) else {
+            return at_rest;
         };
         match failure {
-            Failure::WrongPassword { .. } if self.answer.is_none() => Figure::SaysNo,
+            Failure::WrongPassword { .. } => Figure::SaysNo,
             Failure::FileMissing if self.file_missing => Figure::Beside(Snag::Nothing),
             Failure::NotAllowed | Failure::KeyFile => Figure::Beside(Snag::NoAccess),
             Failure::Incomplete
@@ -396,7 +429,6 @@ impl Facts {
             | Failure::Unreadable
             | Failure::Limit(_) => Figure::Beside(Snag::Shut),
             Failure::NothingEntered
-            | Failure::WrongPassword { .. }
             | Failure::SavedPassword
             | Failure::SavedMeanwhile
             | Failure::CostQuestion
@@ -996,24 +1028,38 @@ pub(crate) mod tests {
             );
             // A typing mistake does not frighten anybody, and a file that is
             // damaged is still spoken of.
-            assert_eq!(field(&wrong).maybe_damaged, typed >= 3, "{typed}");
-            for language in i18n::Language::ALL {
-                i18n::shown_in::with(language, || {
-                    let damaged = match language {
-                        i18n::Language::English => "damaged",
-                        i18n::Language::German => "beschädigt",
-                    };
-                    assert!(!tr!("msg.wrong_master_password").contains(damaged));
-                    assert!(tr!("lock.maybe_damaged").contains(damaged));
-                });
+            for key_file in [false, true] {
+                let wrong = Facts {
+                    failure: Some(UnlockFailure::WrongPassword { key_file }),
+                    ..wrong.clone()
+                };
+                for language in i18n::Language::ALL {
+                    i18n::shown_in::with(language, || {
+                        let damaged = match language {
+                            i18n::Language::English => "damaged",
+                            i18n::Language::German => "beschädigt",
+                        };
+                        let says = ask(&wrong).error.expect("a sentence");
+                        assert!(!says.contains(damaged), "{says}");
+                        let hint = field(&wrong).maybe_damaged();
+                        assert_eq!(hint.is_some(), typed >= 3, "{typed}");
+                        assert!(hint.is_none_or(|hint| hint.contains(damaged)));
+                    });
+                }
+                // It opens from memory, and its file has no part in that.
+                let from_memory = Facts {
+                    holds_changes: true,
+                    ..wrong.clone()
+                };
+                assert_eq!(field(&from_memory).maybe_damaged(), None);
+                // Neither hint stands below an answer to something else.
+                let something_else = Facts {
+                    answer: Some(tr!("lock.error.touch_id_kept")),
+                    ..wrong
+                };
+                let below = field(&something_else);
+                assert!(!below.written_down && below.maybe_damaged().is_none());
             }
-            // With a key file the first sentence says it.
-            let either = Facts {
-                failure: Some(UnlockFailure::WrongPassword { key_file: true }),
-                ..wrong
-            };
-            assert!(ask(&either).error.expect("a sentence").contains("damaged"));
-            assert!(!field(&either).maybe_damaged);
         }
         // The hint is about the password, not about a file that is damaged.
         let other = Facts {
@@ -1022,7 +1068,7 @@ pub(crate) mod tests {
             password_wanted: true,
             ..facts()
         };
-        assert!(!field(&other).written_down && !field(&other).maybe_damaged);
+        assert!(!field(&other).written_down && field(&other).maybe_damaged().is_none());
         assert!(!field(&other).wrong, "nothing typed is wrong");
         assert_eq!(ask(&other).error, Some(tr!("msg.file_incomplete")));
     }
@@ -1392,11 +1438,69 @@ pub(crate) mod tests {
             };
             assert_eq!(tries_again.figure(), Figure::Asleep);
         }
-        let something_else = Facts {
-            answer: Some(tr!("lock.error.touch_id_kept")),
-            ..wrong()
+        // An answer takes the sentence of the last try away, and its picture
+        // with it. Only a file that opens for nobody is still spoken of.
+        for (failure, figure) in [
+            (Failure::WrongPassword { key_file: false }, Figure::Asleep),
+            (Failure::NotAllowed, Figure::Asleep),
+            (Failure::KeyFile, Figure::Asleep),
+            (Failure::Damaged, Figure::Asleep),
+            (Failure::Unreadable, Figure::Asleep),
+            (Failure::NotAVault, Figure::Beside(Snag::Shut)),
+        ] {
+            let something_else = Facts {
+                failure: Some(failure),
+                answer: Some(tr!("lock.error.touch_id_kept")),
+                ..facts()
+            };
+            assert_eq!(something_else.figure(), figure, "{failure:?}");
+        }
+    }
+
+    /// A file that has gone since the last try is what the screen speaks of, and
+    /// nothing of him tells that somebody typed a wrong password before.
+    #[test]
+    fn a_file_that_is_gone_now_takes_the_picture_of_the_last_try() {
+        use UnlockFailure as Failure;
+        for failure in [
+            Failure::NothingEntered,
+            Failure::WrongPassword { key_file: false },
+            Failure::WrongPassword { key_file: true },
+            Failure::SavedPassword,
+            Failure::SavedMeanwhile,
+            Failure::CostQuestion,
+            Failure::FileMissing,
+            Failure::KeyFile,
+            Failure::NotAllowed,
+            Failure::Damaged,
+        ] {
+            let gone = Facts {
+                failure: Some(failure),
+                file_missing: true,
+                ..facts()
+            };
+            let why = tr!("lock.error.file_missing", vault = "Team");
+            assert_eq!(
+                gone.stage(),
+                Stage::Unusable { why, error: None },
+                "{failure:?}"
+            );
+            assert_eq!(gone.figure(), Figure::Beside(Snag::Nothing), "{failure:?}");
+        }
+        // While somebody types, the page still says what became of the try.
+        let typing = Facts {
+            failure: Some(Failure::WrongPassword { key_file: false }),
+            file_missing: true,
+            password_wanted: true,
+            ..facts()
         };
-        assert_eq!(something_else.figure(), Figure::Asleep);
+        assert_eq!(typing.figure(), Figure::SaysNo);
+        let found_none = Facts {
+            failure: Some(Failure::FileMissing),
+            ..typing
+        };
+        assert!(ask(&found_none).error.is_some());
+        assert_eq!(found_none.figure(), Figure::Beside(Snag::Nothing));
     }
 
     /// Changes that are in no file can be lost, so he is not there, whatever

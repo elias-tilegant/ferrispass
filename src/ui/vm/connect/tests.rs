@@ -183,6 +183,9 @@ fn is_whole(page: &Page, is_over: bool) {
         if route.first == Leg::Connected {
             assert!(route.is_there, "{title:?}");
         }
+        // The window asks only a page with a button whether the picture of the
+        // way takes the room of its steps.
+        assert!(page.main.is_some() || !page.has_steps(), "{title:?}");
     }
     if let Some(strong) = &page.strong {
         let lead = page.lead.as_ref().expect("a lead");

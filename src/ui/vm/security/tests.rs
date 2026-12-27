@@ -375,7 +375,7 @@ fn the_overview_says_what_comes_first() {
                 "„Attic“ ist gesperrt. Die Einträge darin sind nicht geprüft. > Entsperren …",
                 "2 Abgelaufen. Das Datum im Eintrag ist vorbei.",
                 "1 Läuft bald ab. In den nächsten 14 Tagen.",
-                "3 Mehrfach benutzt. Wer eins davon kennt, kommt auch in die anderen.",
+                "3 Mehrfach benutzt. Wer eins davon kennt, kommt auch in die anderen Zugänge.",
                 "1 Leicht zu erraten. Ein Programm hätte es schnell erraten.",
             ]
         );

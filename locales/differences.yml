@@ -624,10 +624,10 @@ differences:
   saved:
     at_once:
       en: Your answer will be saved right away.
-      de: Mit dem Klick wird gesichert.
+      de: Deine Antwort wird sofort gesichert.
     at_once_for:
       en: Your answer will be saved right away, for everyone in “%{vault}”.
-      de: Mit dem Klick wird gesichert, für alle in „%{vault}“.
+      de: Deine Antwort wird sofort gesichert, für alle in „%{vault}“.
     after_the_last:
       en: All answers are saved after the last one.
       de: Gesichert wird nach der letzten Antwort.

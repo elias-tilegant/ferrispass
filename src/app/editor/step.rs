@@ -33,7 +33,8 @@ pub enum AfterRoll {
     /// The vault keeps no earlier versions. This has a consequence, so it is
     /// said instead of everything else.
     Lost(String),
-    /// The entry is new, and there may be an account on its website already.
+    /// The entry had no password until now, and there may be an account on its
+    /// website already.
     New(String),
 }
 
@@ -84,7 +85,8 @@ impl EditSession {
     /// `keeps_versions` is [`crate::app::AppState::keeps_earlier_versions`].
     /// `None` if there is nothing to change anywhere else.
     pub fn after_roll(&self, keeps_versions: bool) -> Option<AfterRoll> {
-        let is_first = self.is_new() && self.rolled().is_some();
+        let had_none = self.is_new() || self.fields_in_file().password.is_empty();
+        let is_first = had_none && self.rolled().is_some();
         if !is_first && !self.replaces_password() {
             return None;
         }

@@ -29,6 +29,7 @@ use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::i18n::{Language, shown_in};
 use crate::platform::secure_input::fake::{self as secure, Fake, FakeApi};
 use crate::platform::secure_input::{HoldError, OsStatus};
+use crate::ui::ds::components::Snag;
 use crate::ui::ds::components::probe;
 use crate::ui::windows::panel;
 
@@ -1027,6 +1028,56 @@ fn the_bar_of_the_locked_panel_opens_ferrispass(cx: &mut TestAppContext) {
     }
 }
 
+/// He is not there while any vault behind the lock holds changes that are in no
+/// file: not over a lock that waits for a save, not once somebody unlocks that
+/// vault, and not over another one either. His place stays.
+#[gpui::test]
+fn ferris_stays_away_while_changes_are_only_in_memory(cx: &mut TestAppContext) {
+    // The folder of the vault does not exist.
+    let app = crate::ui::windows::panel::tests::open_app(cx, &[]);
+    let is_there = |cx: &mut TestAppContext| {
+        in_large_text(cx);
+        let panel = app.open_panel(cx);
+        activate(cx, panel);
+        assert_he_has_his_place(cx, panel);
+        let is_there = bounds_of(cx, panel, "fp-ferris").is_some();
+        cx.update(panel::close_and_forget);
+        cx.run_until_parked();
+        is_there
+    };
+    app.state.update(cx, |state, cx| state.save_async(cx));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        crate::app::services::lock::lock_all(crate::app::services::lock::LockReason::Menu, cx);
+    });
+    cx.run_until_parked();
+    let status = |cx: &mut TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| match state.vault_status() {
+                VaultStatus::LockedPendingSave => "waits for a save",
+                VaultStatus::AwaitingPassword { .. } => "asks for a password",
+                _ => "something else",
+            })
+    };
+    assert_eq!(status(cx), "waits for a save");
+    assert!(!is_there(cx), "over a lock that waits for a save");
+
+    app.state.update(cx, |state, cx| {
+        state.pretend_the_reason_is(crate::keepass::SaveTrouble::BothChanged, cx);
+        state.unlock_unsaved_vault(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(status(cx), "asks for a password");
+    assert!(!is_there(cx), "while somebody unlocks it");
+
+    app.state.update(cx, |state, cx| {
+        state.request_password("/nowhere/Other.kdbx".into(), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(status(cx), "asks for a password");
+    assert!(!is_there(cx), "over another vault");
+}
+
 /// Over a file that is gone Ferris holds the empty chest, and nobody is there
 /// while the lock waits for a save: something can still be lost then.
 #[gpui::test]
@@ -1052,6 +1103,47 @@ fn the_figure_goes_with_the_sentence(cx: &mut TestAppContext) {
     let mut window = gpui::VisualTestContext::from_window(panel, cx);
     assert!(window.debug_bounds("fp-ferris").is_some());
     assert!(!crate::ui::ds::components::ferris::drawings::asleep());
+}
+
+fn in_large_text(cx: &mut TestAppContext) {
+    use crate::app::settings::{TextSize, ThemeChoice};
+    cx.update(|cx| crate::ui::ds::apply_choice(ThemeChoice::Light, TextSize::Large, None, cx));
+}
+
+/// His place has its whole size in large text, with the title below it and the
+/// button below that.
+fn assert_he_has_his_place(cx: &mut TestAppContext, panel: AnyWindowHandle) {
+    use crate::app::settings::TextSize;
+    let [large, usual] = [TextSize::Large, TextSize::Standard].map(crate::ui::ds::text_size_points);
+    let mut part = |name| bounds_of(cx, panel, name).unwrap_or_else(|| panic!("{name}"));
+    let place = part("fp-locked-figure");
+    let whole = [1., 0.8].map(|side| FERRIS_WIDTH * side * large / usual);
+    for (side, whole) in [place.size.width, place.size.height].into_iter().zip(whole) {
+        assert!((side - px(whole)).abs() < px(0.1), "{place:?}");
+    }
+    let title = part("fp-panel-page-title");
+    assert!(title.top() >= place.bottom(), "{place:?}, {title:?}");
+    assert!(part("fp-panel-page-buttons").top() > title.bottom());
+}
+
+/// The panel says all it can at once: what went wrong, a hint in the bar and
+/// the button.
+#[gpui::test]
+fn he_keeps_his_place_in_large_text(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("he_keeps_his_place_in_large_text") {
+        return;
+    }
+    let app = locked_app(cx, Setup::TouchId);
+    in_large_text(cx);
+    let panel = panel::tests::open_with_overflow_hint(cx, app.state.clone());
+    activate(cx, panel);
+    view(cx).update(cx, |view, cx| {
+        view.locked.notice = Some(Notice::Failed);
+        cx.notify();
+    });
+    assert_eq!(said(cx), tr!("quick.locked.failed"));
+    assert!(view(cx).read_with(cx, |view, cx| view.look(cx).hint.is_some()));
+    assert_he_has_his_place(cx, panel);
 }
 
 /// When the vault's file goes away under typed text, the field goes, and so

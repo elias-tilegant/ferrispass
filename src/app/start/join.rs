@@ -123,6 +123,8 @@ pub struct Join {
     held_up: Option<(DriveItemHit, u64)>,
     is_waiting: bool,
     trouble: Option<Stop>,
+    /// What went wrong the last time, while the same is tried once more.
+    trouble_before: Option<Stop>,
     refusal: Option<Refusal>,
 }
 
@@ -171,6 +173,11 @@ impl Join {
         self.trouble
     }
 
+    /// The same, or what went wrong before the try that is running now.
+    pub fn trouble_so_far(&self) -> Option<Stop> {
+        self.trouble.or(self.trouble_before)
+    }
+
     /// Why this is [`Page::Blocked`] or [`Page::NoAccess`].
     pub fn refusal(&self) -> Option<Refusal> {
         self.refusal
@@ -183,6 +190,7 @@ impl Join {
     fn go(&mut self, page: Page) {
         self.page = Some(page);
         self.trouble = None;
+        self.trouble_before = None;
         self.refusal = None;
         self.is_waiting = false;
         self.question += 1;
@@ -472,7 +480,9 @@ impl Join {
         if self.is_waiting || !can_look {
             return None;
         }
+        let before = self.trouble;
         self.go(Page::Looking);
+        self.trouble_before = before;
         self.look()
     }
 

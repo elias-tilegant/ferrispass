@@ -108,7 +108,11 @@ lock:
   # tries do not say it.
   maybe_damaged:
     en: If you are sure it is right, the file may be damaged.
-    de: Stimmt es sicher, ist vielleicht die Datei beschädigt.
+    de: Wenn es sicher stimmt, ist vielleicht die Datei beschädigt.
+  # The same where a key file belongs to the vault.
+  maybe_damaged_with_key_file:
+    en: If both are right, the vault file may be damaged.
+    de: Wenn beides sicher stimmt, ist vielleicht die Tresor-Datei beschädigt.
   touch_id:
     enable:
       en: Enable Touch ID for this vault
@@ -185,8 +189,8 @@ lock:
       en: Enter the master password.
       de: Gib das Master-Passwort ein.
     with_key_file:
-      en: The password or the key file doesn’t match. If you are sure both are right, the vault file may be damaged.
-      de: Das Passwort oder die Schlüsseldatei passt nicht. Wenn du sicher bist, dass beides stimmt, ist vielleicht die Tresor-Datei beschädigt.
+      en: The password or the key file doesn’t match.
+      de: Das Passwort oder die Schlüsseldatei passt nicht.
     saved_password:
       en: The password saved for Touch ID no longer matches. Enter the master password.
       de: Das für Touch ID gespeicherte Passwort passt nicht mehr. Gib das Master-Passwort ein.

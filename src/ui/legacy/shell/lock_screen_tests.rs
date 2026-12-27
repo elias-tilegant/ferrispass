@@ -832,6 +832,29 @@ fn ferris_says_no_about_this_password_alone(cx: &mut TestAppContext) {
     assert!(drawings::asleep());
 }
 
+/// Whether the file is there is answered so fast that no frame may lie between
+/// two vaults whose files are gone. What the pointer set off is for one of them.
+#[gpui::test]
+fn ferris_moves_for_one_vault_alone(cx: &mut TestAppContext) {
+    use crate::ui::ds::components::{FerrisMoment, Snag};
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, false);
+    let is_still = || FerrisMoment::beside("", Snag::Nothing).rests_there();
+    assert!(is_still());
+    let him = lock.bounds(cx, "fp-ferris").expect("him").center();
+    let mut view = lock.view(cx);
+    view.simulate_mouse_move(him, None, Modifiers::default());
+    view.run_until_parked();
+    lock.next_frame(cx, Duration::from_millis(200));
+    assert!(!is_still(), "the pointer sets him off");
+    let other = lock.path.with_file_name("gone as well.kdbx");
+    lock.state.update(cx, |state, cx| {
+        state.request_password(other, cx);
+        state.set_unlock_error(UnlockFailure::FileMissing, cx);
+    });
+    assert!(is_still(), "he goes on for another vault");
+}
+
 /// A file that is gone and one that is no vault have a picture of their own,
 /// where he slept, and nothing below it moves for that.
 #[gpui::test]

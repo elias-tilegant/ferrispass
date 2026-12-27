@@ -738,8 +738,8 @@ main:
       de: Noch keine Favoriten
     # The same without Ferris.
     text:
-      en: Press ⌘D to add the entry you’re looking at.
-      de: ⌘D gibt dem Eintrag, den du gerade siehst, einen Stern.
+      en: Open an entry and press ⌘D to add it here.
+      de: Öffne einen Eintrag und drück ⌘D, dann steht er hier.
     playful:
       text:
         en: "This star belongs to Ferris.\nPress ⌘D to give an entry its own."

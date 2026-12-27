@@ -21,7 +21,7 @@
 //! tree, and one line says what is going on.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, InteractiveElement as _, IntoElement,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Role, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
@@ -39,7 +39,7 @@ use crate::ui::ds::components::main_window::{
     Announcement, GONE, GROUND_MARGIN, fold, fold_above, gone_above,
 };
 use crate::ui::ds::components::{
-    Button, CapsuleField, Ferris, FerrisMoment, LOCK_SCREEN_WIDTH, No, NoteTone, Switch, TextField,
+    Button, CapsuleField, Ferris, FerrisMoment, LOCK_SCREEN_WIDTH, NoteTone, Switch, TextField,
     WakeUp, field_note, field_with_notes,
 };
 use crate::ui::ds::icons::FpIcon;
@@ -132,10 +132,12 @@ pub fn render(
 fn figure(screen: &LockScreen, shell: &AppShell, place: &Place) -> Div {
     let no = match screen.figure {
         Figure::Asleep => None,
-        Figure::SaysNo => screen.no,
+        Figure::SaysNo => screen.no.as_ref(),
         Figure::Beside(snag) => {
             shell.ride().end();
-            let him = FerrisMoment::beside("lock-ferris-beside", snag)
+            // What somebody set off here does not go on for another vault.
+            let id = (ElementId::from("lock-ferris-beside"), screen.path.clone());
+            let him = FerrisMoment::beside(id, snag)
                 .width(place.figure)
                 .covered(!screen.uncovered);
             return nobody(place).child(him);
@@ -145,15 +147,18 @@ fn figure(screen: &LockScreen, shell: &AppShell, place: &Place) -> Div {
             return nobody(place);
         }
     };
-    let (him, no) = if screen.uncovered {
-        (Ferris::breathing("lock-ferris"), no)
+    let him = if screen.uncovered {
+        Ferris::breathing("lock-ferris")
     } else {
-        (Ferris::asleep(), no.map(No::at_rest))
+        if let Some(no) = no {
+            no.end();
+        }
+        Ferris::asleep()
     };
     let him = him
         .noting(shell.breath())
         .after(shell.ride())
-        .saying(no)
+        .saying(no.cloned())
         .width(place.figure);
     nobody(place).child(him)
 }
@@ -541,10 +546,8 @@ fn notes(
     let written_down = field.written_down.then(|| {
         field_note("lock-hint", NoteTone::Hint, tr!("lock.written_down"), cx).into_any_element()
     });
-    let maybe_damaged = field.maybe_damaged.then(|| {
-        let says = tr!("lock.maybe_damaged");
-        field_note("lock-damaged", NoteTone::Hint, says, cx).into_any_element()
-    });
+    let maybe_damaged = (field.maybe_damaged())
+        .map(|says| field_note("lock-damaged", NoteTone::Hint, says, cx).into_any_element());
     let caps_lock = field.caps_lock.then(|| {
         field_note("lock-caps", NoteTone::Attention, tr!("lock.caps_lock"), cx).into_any_element()
     });

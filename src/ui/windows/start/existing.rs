@@ -282,9 +282,14 @@ impl StartView {
             service.allow_cost(cx);
             service.unlock(password, key_file, cx)
         });
+        let visit = self.visit;
         cx.spawn(async move |view, cx| {
             if opening.await {
                 let _ = view.update(cx, |view, cx| {
+                    // Another file may have come since the answer was there.
+                    if view.visit != visit {
+                        return;
+                    }
                     view.lock.wrong_passwords += 1;
                     view.lock.no = Some(No::begin(cx));
                     cx.notify();
@@ -422,7 +427,7 @@ impl StartView {
         let sleeping = Ferris::asleep().on_the_ground().width(WIDTH);
         match figure {
             Figure::Asleep => place.child(sleeping),
-            Figure::SaysNo => place.child(sleeping.saying(self.lock.no)),
+            Figure::SaysNo => place.child(sleeping.saying(self.lock.no.clone())),
             Figure::Beside(snag) => place.child(
                 FerrisMoment::beside("start-lock-ferris", snag)
                     .on_the_ground()
@@ -475,8 +480,8 @@ impl StartView {
         if let Some(error) = ask.error.clone() {
             say("start-error", NoteTone::Error, error);
         }
-        if field.is_some_and(|field| field.maybe_damaged) {
-            say("start-damaged", NoteTone::Hint, tr!("lock.maybe_damaged"));
+        if let Some(says) = field.and_then(|field| field.maybe_damaged()) {
+            say("start-damaged", NoteTone::Hint, says);
         }
         let pasted = SecretInput::turned_away(&self.lock.password, Secret::Password, cx);
         if let Some(pasted) = pasted.clone() {
