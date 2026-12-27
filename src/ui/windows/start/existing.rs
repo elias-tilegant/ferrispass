@@ -29,10 +29,10 @@ use crate::ui::ds::components::start::{
 use crate::ui::ds::components::{Button, CapsuleField, Ferris, NoteTone, field_note};
 use crate::ui::ds::motion::{self, Input};
 use crate::ui::ds::typography::u;
+use crate::ui::secret_input::{Secret, SecretInput};
 use crate::ui::vm::lock::{Ask, CostOnScreen, Facts, Progress, Sensor, Stage, Way};
 use crate::ui::vm::panel::{display_untrusted, vault_name};
 use crate::ui::vm::start as vm;
-use crate::ui::widgets::secret_input::{Secret, SecretInput};
 
 /// What the lock screen of the chosen file keeps.
 pub(super) struct Lock {

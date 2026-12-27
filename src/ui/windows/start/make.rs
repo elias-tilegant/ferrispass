@@ -21,8 +21,8 @@ use crate::ui::ds::components::start::{
 use crate::ui::ds::components::{FerrisMoment, TextField};
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::typography::u;
+use crate::ui::secret_input::{Secret, SecretInput};
 use crate::ui::vm::start::{self as vm, ChoiceOf, Verdict};
-use crate::ui::widgets::secret_input::{Secret, SecretInput};
 
 impl StartView {
     pub(super) fn welcome(&mut self, cx: &mut Context<Self>) -> StartFrame {

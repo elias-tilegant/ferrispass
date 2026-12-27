@@ -14,7 +14,7 @@ use crate::platform::secure_input::{self, HoldError, SecureInputGuard};
 use crate::platform::{key_repeat, minimized};
 use crate::tr;
 use crate::ui::ds::components::start::show_vault;
-use crate::ui::widgets::secret_input::SecretInput;
+use crate::ui::secret_input::SecretInput;
 
 pub(super) struct Fields {
     pub password: Entity<InputState>,

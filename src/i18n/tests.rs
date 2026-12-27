@@ -2274,9 +2274,9 @@ fn the_panel_names_what_it_searches_and_where_vaults_are_switched() {
 const RENDER_CODE: &[&str] = &[
     "src/ui/ds",
     "src/ui/windows",
-    "src/ui/legacy/screens/not_saved.rs",
-    "src/ui/legacy/screens/unlock.rs",
-    "src/ui/widgets/secret_input.rs",
+    "src/ui/screens/not_saved.rs",
+    "src/ui/screens/unlock.rs",
+    "src/ui/secret_input.rs",
     // The menus at the top of the screen.
     "src/app/actions.rs",
 ];

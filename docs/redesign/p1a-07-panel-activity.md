@@ -22,7 +22,7 @@ Started from `p1a-08-secure-input` at `5031d12` on 2026-11-02.
 
 | Source | Input | Called from |
 |---|---|---|
-| `WindowInput` | a key press, a click or a scroll in a FerrisPass window, or the pointer moving over one while it is in front | `src/ui/legacy/shell/render.rs`: a keystroke interceptor for the window and three pointer listeners on it |
+| `WindowInput` | a key press, a click or a scroll in a FerrisPass window, or the pointer moving over one while it is in front | `src/ui/shell/render.rs`: a keystroke interceptor for the window and three pointer listeners on it |
 | `Panel` | a key press or a click in the quick access panel | not yet; the panel doesn't exist |
 | `Hotkey` | a global shortcut, at the moment it is pressed | not yet; the Auto-Type shortcut leaves the clock alone, as it did before |
 | `StatusItem` | a click on the menu bar item | not yet; the menu bar item doesn't exist |
@@ -60,7 +60,7 @@ It fails, with the file and line where there is one, on:
 - a `touch` that doesn't name its source as `ActivitySource::<name>`, for example one that passes a variable along,
 - `touch` or `reset` imported or used as a value, a glob import from the module, or the module renamed with `as`, since calls through another name would go unseen.
 
-Today `ACTIVITY_CALL_SITES` has `src/ui/legacy/shell/render.rs` with `WindowInput`, and `tests/idle_clock.rs` with `Hotkey`. `RESET_CALL_SITES` has `sync_idle_check` in `src/app/services/lock.rs`, and the two resets in `tests/idle_clock.rs`. The scan reads the files under `tests/` as well, and that test touches and resets the clock from a second thread. A step that adds a source adds its call and one line to the first list, and the line is what review looks at. A new reset would need a line of its own and a reason for it.
+Today `ACTIVITY_CALL_SITES` has `src/ui/shell/render.rs` with `WindowInput`, and `tests/idle_clock.rs` with `Hotkey`. `RESET_CALL_SITES` has `sync_idle_check` in `src/app/services/lock.rs`, and the two resets in `tests/idle_clock.rs`. The scan reads the files under `tests/` as well, and that test touches and resets the clock from a second thread. A step that adds a source adds its call and one line to the first list, and the line is what review looks at. A new reset would need a line of its own and a reason for it.
 
 `only_listed_sources_exist` in the module has a `match` over `ActivitySource` without a `_` arm, so a fifth source does not compile until it has an arm there. The arm does not put it in `ALL_SOURCES`, the list `touch_resets_idle` goes through. That is a second edit, which the comments in the test module ask for and nothing checks: Rust can't go through an enum's variants without naming them.
 

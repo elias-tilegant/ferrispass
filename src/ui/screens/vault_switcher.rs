@@ -21,13 +21,13 @@ use crate::app::read::VaultStanding;
 use crate::app::{AppState, Overlay};
 use crate::platform::key_repeat;
 use crate::tr;
-use crate::ui::app_shell::AppShell;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::VaultMark;
 use crate::ui::ds::components::{SearchLine, box_shadows};
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
+use crate::ui::shell::AppShell;
 use crate::ui::vm::switcher::{Row, Stop, Switcher, WAYS};
 
 const WIDTH: f32 = 440.;

@@ -38,7 +38,7 @@ The GPUI Kit theme set (`assets/theme/ferrispass.theme.json`) now names Atkinson
 
 Sizes are points at text size 13. `u(points)` turns a size into rems (`points / 13`), and the Kit sets the rem size from the text size, so the larger text size (15) scales text, heights and spacing together. `.text_style(TextStyle::Body)` on any element sets family, size, line height and weight, and for `Code` the `tnum` feature. A number that changes in another style, such as a counter in `Caption`, adds `typography::tabular_figures()` itself. Nothing is smaller than 11 points, and `nothing_below_11_points` checks the code and the JSON.
 
-A family set by hand comes from the same module. `font_families_in_new_modules_come_from_typography` reads every `font_family` call in `src/ui/ds` and `src/ui/windows`, with its whole argument, and accepts only `typography::UI_FAMILY`, `typography::Family::Ui.name()`, `typography::Family::Mono.name()` or `typography::mono_family(cx)`. `MONO_FAMILY` and `MONO_FALLBACK` on their own are not accepted, since they would skip the startup check below.
+A family set by hand comes from the same module. `font_families_come_from_typography` reads every `font_family` call in `src/ui/ds` and `src/ui/windows`, with its whole argument, and accepts only `typography::UI_FAMILY`, `typography::Family::Ui.name()`, `typography::Family::Mono.name()` or `typography::mono_family(cx)`. `MONO_FAMILY` and `MONO_FALLBACK` on their own are not accepted, since they would skip the startup check below.
 
 ## The weight that is really Medium
 
@@ -94,10 +94,10 @@ Each probe broke one thing on purpose and ran the tests that should notice:
 | The Medium file of the mono font left out of `font_bytes` | `atkinson_loads_and_digits_are_tabular` (`Medium of the mono font is Regular again`) |
 | `Code` without tabular figures | `typography_matches_tokens` |
 | `Caption` at 10 points | `nothing_below_11_points`, `typography_matches_tokens` |
-| A `"JetBrains Mono"` constant in `kit_theme.rs` | `no_mono_literal_in_new_modules`, naming the line |
-| A `to_uppercase()` call in `kit_theme.rs` | `no_uppercase_in_new_modules`, naming the line |
+| A `"JetBrains Mono"` constant in `kit_theme.rs` | `no_mono_literal_outside_typography`, naming the line |
+| A `to_uppercase()` call in `kit_theme.rs` | `nothing_is_set_in_capitals`, naming the line |
 | The Kit theme given `.SystemUIFont` instead of the fallback, only when the startup check fell back | `without_the_mono_font_the_kit_gets_menlo` (`the Kit theme's mono font, Light`, `.SystemUIFont` where `Menlo` was expected); the unit test `a_missing_mono_font_never_reaches_the_kit` stays green, see above |
-| A `.font_family(gpui::SharedString::from("Helvetica"))` call in `kit_theme.rs` | `font_families_in_new_modules_come_from_typography`, naming the line |
+| A `.font_family(gpui::SharedString::from("Helvetica"))` call in `kit_theme.rs` | `font_families_come_from_typography`, naming the line |
 | `Family::name` for mono naming the bundled font without reading the startup check | `text_style_sets_family_size_line_weight_and_figures` (`Secret`) |
 | `ui::ds::init` moved ahead of `add_fonts` in `app::run` | `the_app_adds_its_fonts_before_the_design_system_starts` (`src/app/mod.rs:94 reaches ui::ds before src/app/mod.rs:97 adds the fonts`); the checks on the real text system stay green |
 

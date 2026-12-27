@@ -50,8 +50,8 @@ use crate::ui::ds::components::forget_refused_paste;
 use crate::ui::ds::components::main_window::{EntryShape, MainAction, QuietVerb};
 use crate::ui::ds::components::start::{DropArea, StartFrame};
 use crate::ui::ds::{ActiveTokens as _, DsTokens};
+use crate::ui::secret_input::SecretInput;
 use crate::ui::vm::panel::vault_name;
-use crate::ui::widgets::secret_input::SecretInput;
 use crate::ui::windows::held_file::HeldFile;
 use crate::ui::windows::{input, main};
 

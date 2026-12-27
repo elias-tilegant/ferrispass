@@ -26,7 +26,7 @@ use crate::{
     platform::secure_input::{self, HoldError, SecureInputGuard},
     ui::{
         ds::{components::after_the_caret, motion::Moment},
-        widgets::secret_input::SecretInput,
+        secret_input::SecretInput,
         windows::main::MainView,
     },
 };
@@ -55,7 +55,7 @@ mod inputs;
 mod lock;
 mod lock_screen;
 mod lock_waits;
-mod new_window;
+mod main_view;
 mod news;
 mod notices;
 mod render;
@@ -385,7 +385,7 @@ mod lock_screen_tests;
 #[cfg(test)]
 mod lock_tests;
 #[cfg(test)]
-mod new_window_tests;
+mod main_view_tests;
 #[cfg(test)]
 mod news_tests;
 #[cfg(test)]

@@ -40,7 +40,7 @@ use ferrispass::ui::ds::icons::{self, FpIcon, IconSize, glyph};
 use ferrispass::ui::ds::motion::{HOLD_COPY_CHECK, HOLD_COPY_FLASH, Moment, input_of, note_input};
 use ferrispass::ui::ds::tokens::{ColorSet, dimension};
 use ferrispass::ui::ds::typography::{TextStyle, TextStyled as _, u};
-use ferrispass::ui::widgets::secret_input::SecretInput;
+use ferrispass::ui::secret_input::SecretInput;
 use ferrispass::{tp, tr};
 use gpui::{
     AnyElement, App, AppContext as _, AssetSource as _, ClickEvent, Div, ElementId, Entity,

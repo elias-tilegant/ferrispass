@@ -33,7 +33,6 @@ use crate::app::actions::{
     ToggleBiometricEnrollment,
 };
 use crate::tr;
-use crate::ui::app_shell::{AppShell, LockScreen};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
     Announcement, GONE, GROUND_MARGIN, fold, fold_above, gone_above,
@@ -45,8 +44,9 @@ use crate::ui::ds::components::{
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
+use crate::ui::secret_input::{Secret, SecretInput};
+use crate::ui::shell::{AppShell, LockScreen};
 use crate::ui::vm::lock::{Ask, CostQuestion, KeyFile, PasswordField, Stage, Way};
-use crate::ui::widgets::secret_input::{Secret, SecretInput};
 use crate::ui::windows::main::{Laid, STRIP};
 
 /// How wide the content is, in points at text size 13.

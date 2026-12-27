@@ -1863,7 +1863,7 @@ const TOUCH_ID_CALL_SITES: &[(&str, &str, &str)] = &[
     ("src/app/unlock/touch_id.rs", "run", "retrieve"),
     // The unlock screen: the Touch ID button and its automatic prompt.
     (
-        "src/ui/legacy/shell/unlock.rs",
+        "src/ui/shell/unlock.rs",
         "start_biometric_unlock",
         "unlock_from_lock_screen",
     ),
@@ -1937,16 +1937,12 @@ const LOCK_CALL_SITES: &[(&str, &str, &str)] = &[
     // The main window: Cmd+L, the lock button, and Escape on the unlock
     // screen with no vault to go back to.
     (
-        "src/ui/legacy/shell/handlers.rs",
+        "src/ui/shell/handlers.rs",
         "on_action_lock_vault",
         "lock_all",
     ),
-    (
-        "src/ui/legacy/shell/secrets.rs",
-        "click_lock_vault",
-        "lock_all",
-    ),
-    ("src/ui/legacy/shell/lock.rs", "cancel_unlock", "lock_all"),
+    ("src/ui/shell/secrets.rs", "click_lock_vault", "lock_all"),
+    ("src/ui/shell/lock.rs", "cancel_unlock", "lock_all"),
     // Lock everything in the menu bar item. The quick access panel's key and
     // its row in the action list call the panel's function of the same name,
     // and that one calls the menu bar item's.
@@ -2793,7 +2789,7 @@ fn raw_flow_entries_are_found() {
 }
 
 /// The shell file with the lock screen's Touch ID.
-const LOCK_SCREEN_SOURCE: &str = "src/ui/legacy/shell/unlock.rs";
+const LOCK_SCREEN_SOURCE: &str = "src/ui/shell/unlock.rs";
 
 /// The functions there that raise the automatic prompt or run an attempt on
 /// their own. None of them may be visible beyond the shell: the lock screen's

@@ -4,7 +4,7 @@ The unlock screen of the main window is new: Ferris asleep on the treasure chest
 
 ## What shows when
 
-`ui::vm::lock` decides it from plain facts (`Facts`), so the rules are tested without a window. `src/ui/legacy/screens/unlock.rs` draws the result, and `src/ui/legacy/shell/lock_screen.rs` gathers the facts and moves the caret.
+`ui::vm::lock` decides it from plain facts (`Facts`), so the rules are tested without a window. `src/ui/screens/unlock.rs` draws the result, and `src/ui/shell/lock_screen.rs` gathers the facts and moves the caret.
 
 | State | What stands below the vault's name |
 |---|---|
@@ -82,7 +82,7 @@ When the keychain refuses to store or to delete the password, the reason goes to
 ## What the tests show
 
 - `ui::vm::lock`: which way is the one button for every mix of enrollment, sensor and setting; that nothing is offered while macOS asks; that each failure has its own sentence or a place on the screen; that the limits named are the limits enforced.
-- `src/ui/legacy/shell/lock_screen_tests.rs` runs the real shell in a window: caret and focus after every way on and off the screen, Return, a cost question that comes up while someone types, wrong passwords, a file that goes missing and comes back, a file that is no vault, the key file next to the vault, Caps Lock, and the exit.
+- `src/ui/shell/lock_screen_tests.rs` runs the real shell in a window: caret and focus after every way on and off the screen, Return, a cost question that comes up while someone types, wrong passwords, a file that goes missing and comes back, a file that is no vault, the key file next to the vault, Caps Lock, and the exit.
 - `the_figure_keeps_its_place_in_every_state_and_window` in the same file goes through 13 states in 1120 by 760, 960 by 700 and 860 by 560 points, in both languages and at both text sizes. The font of the tests is wider than the app's, so the test allows 32 to 64 points for three cases with a third wrong password and nothing for the others. In the app's fonts the pictures show the figure in one place per window and text size, and no state that scrolls.
 - `ui::ds::components::ferris`: colors in all four modes, the frames, the timeline, at most twelve drawings a second, none in the background, none with Reduce Motion, no accessibility node.
 

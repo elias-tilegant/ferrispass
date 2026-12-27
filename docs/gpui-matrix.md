@@ -55,7 +55,7 @@ Do headless UI tests run on the `macos-latest` runner? Going by the source, Ferr
 - Windows then get a `HeadlessAtlas` instead of a Metal atlas (`gpui-0.3.0/src/platform/test/window.rs:118-121`).
 - Only `HeadlessAppContext` with `gpui_platform::current_headless_renderer` needs Metal (`gpui-0.3.0/src/app/headless_app_context.rs:82`, `gpui_platform-0.3.0/src/gpui_platform.rs:109`). FerrisPass doesn't use it. Pixel comparisons in later UI tests would need it, and only then does it matter whether the runner has Metal.
 
-The P0.01 tests (`tests/keymap.rs` and the tests in `src/ui/widgets/secret_input.rs`) already pass locally on this test platform. The first CI run on the branch (PR #2, 2026-10-15, image `macos-26-arm64`) confirms it: every test passes there, the headless UI tests included.
+The P0.01 tests (`tests/keymap.rs` and the tests in `src/ui/secret_input.rs`) already pass locally on this test platform. The first CI run on the branch (PR #2, 2026-10-15, image `macos-26-arm64`) confirms it: every test passes there, the headless UI tests included.
 
 SP09 used the Metal path locally. `HeadlessAppContext::with_platform`, with the text system of a headless macOS platform and `gpui_platform::current_headless_renderer()` (feature `test-support` of `gpui_platform`), renders a view into an image without a window. That works for pixel comparisons on a Mac. Whether the runner has Metal is still open.
 

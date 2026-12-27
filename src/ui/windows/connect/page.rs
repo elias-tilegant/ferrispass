@@ -17,9 +17,9 @@ use crate::ui::ds::components::start::{
     StartPage, Steps, VaultRow, VaultRows, WaitingLine, Way, Ways,
 };
 use crate::ui::ds::typography::u;
+use crate::ui::secret_input::{Secret, SecretInput};
 use crate::ui::vm::connect::{self as vm, Act, Block, Main, Page, WayOut};
 use crate::ui::vm::join::{LinkSays, Row};
-use crate::ui::widgets::secret_input::{Secret, SecretInput};
 
 /// Between a line and what stands above it. Facts have room of their own below
 /// the last one.

@@ -128,7 +128,7 @@ fn no_command_acts_on_an_entry_under_a_dialog(cx: &mut TestAppContext) {
 /// what it is about.
 #[test]
 fn the_root_gets_its_commands_in_one_place() {
-    let shell = concat!(env!("CARGO_MANIFEST_DIR"), "/src/ui/legacy/shell");
+    let shell = concat!(env!("CARGO_MANIFEST_DIR"), "/src/ui/shell");
     let mut handling = Vec::new();
     let mut folders = vec![std::path::PathBuf::from(shell)];
     while let Some(folder) = folders.pop() {

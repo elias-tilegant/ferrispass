@@ -698,7 +698,7 @@ mod tests {
     const TEXT_STYLE_ARGUMENT: &str = "style.family().name()";
 
     #[test]
-    fn no_mono_literal_in_new_modules() {
+    fn no_mono_literal_outside_typography() {
         let found = lines_with(
             &["\"Atkinson Hyperlegible Mono\""],
             &["src/ui/ds/typography.rs"],
@@ -715,7 +715,7 @@ mod tests {
     /// constant of another module or a variable could each name a family the
     /// text system does not have, and GPUI draws that in Helvetica.
     #[test]
-    fn font_families_in_new_modules_come_from_typography() {
+    fn font_families_come_from_typography() {
         let this_file = repo_file("src/ui/ds/typography.rs");
         let calls = font_family_calls();
         assert!(
@@ -740,7 +740,7 @@ mod tests {
     }
 
     #[test]
-    fn no_uppercase_in_new_modules() {
+    fn nothing_is_set_in_capitals() {
         // Built from pieces so this file does not match its own pattern.
         const UPPERCASE: &str = concat!("to_upper", "case()");
         // The one letter on the tile of a website is a capital, as at the

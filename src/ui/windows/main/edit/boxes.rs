@@ -19,8 +19,8 @@ use crate::launch::sap::KEY_HOST;
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::ds::components::{OneLine, fits_one_line, forget_refused_paste};
+use crate::ui::secret_input::SecretInput;
 use crate::ui::vm::question::QUESTION_RESTS;
-use crate::ui::widgets::secret_input::SecretInput;
 
 /// The room a field keeps from the edges of the entry when it is brought into
 /// view.

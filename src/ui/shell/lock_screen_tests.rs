@@ -22,10 +22,10 @@ use crate::ui::ds::components::ferris::drawings;
 use crate::ui::ds::components::main_window::heard::{self, Heard};
 use crate::ui::ds::motion::{self, Input};
 use crate::ui::ds::typography::u;
+use crate::ui::secret_input::Secret;
 use crate::ui::vm::lock::{Ask, KeyFile, Stage, Way};
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::start::no_vault;
-use crate::ui::widgets::secret_input::Secret;
 use crate::ui::windows::main::STRIP;
 use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, WindowHandle};
 use gpui_base::test_support::ElementSnapshot;
@@ -1154,8 +1154,8 @@ fn a_copy_runs(cx: &mut TestAppContext) -> bool {
 /// The list has the keyboard from the first frame on, whichever way the vault
 /// was unlocked, and keeps it when the lock screen is gone.
 #[gpui::test]
-fn the_new_window_takes_keys_at_once_and_uses_no_entry(cx: &mut TestAppContext) {
-    if !in_a_home_of_its_own("the_new_window_takes_keys_at_once_and_uses_no_entry") {
+fn the_window_takes_keys_at_once_and_uses_no_entry(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("the_window_takes_keys_at_once_and_uses_no_entry") {
         return;
     }
     app(cx);

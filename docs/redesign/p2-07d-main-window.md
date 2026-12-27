@@ -32,7 +32,7 @@ AppShell                 the root of the window: the lock screen, the two sheets
 | `on_screen.rs` | What a press can mean: what the last frame showed, and for how long |
 | `title.rs` | The title bar that is not drawn, the smallest size |
 
-`src/ui/legacy/shell/new_window.rs` puts the view into the window. `MainView` never asks the shell for anything. What it needs of it, the lock, another vault and the dialog that chooses files, comes in as functions when it is made.
+`src/ui/shell/main_view.rs` puts the view into the window. `MainView` never asks the shell for anything. What it needs of it, the lock, another vault and the dialog that chooses files, comes in as functions when it is made.
 
 ### One selection
 
@@ -42,7 +42,7 @@ The model has the only selection there is. The state of the app holds the vault 
 - Typing into another window is the shell's, since it goes on when this window is behind. It asks the view for the entry (`entry_to_type`), which names none in the trash.
 - A request from outside, "Show in FerrisPass" or an entry that was just made, waits in the state until the window can show it (`take_show_request`). It goes with its vault: after a lock, or when another vault comes to the front, nothing is left of it. An entry that is gone by then is not looked for.
 
-`src/ui/legacy/shell/commands.rs` puts every command on the root and says for each whether it is about an entry. Under a dialog or the lock screen those that are end there with a word about it. `no_command_acts_on_an_entry_under_a_dialog` runs whatever command the root has, so a new one has to follow the rule or give a reason in the test. `every_command_means_the_entry_that_is_shown` runs each command with the focus in five places.
+`src/ui/shell/commands.rs` puts every command on the root and says for each whether it is about an entry. Under a dialog or the lock screen those that are end there with a word about it. `no_command_acts_on_an_entry_under_a_dialog` runs whatever command the root has, so a new one has to follow the rule or give a reason in the test. `every_command_means_the_entry_that_is_shown` runs each command with the focus in five places.
 
 ### A question is about the entry that is shown
 

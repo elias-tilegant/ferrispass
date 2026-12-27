@@ -1,4 +1,4 @@
-//! The components the new screens are built from.
+//! The components the windows are built from.
 //!
 //! Each one draws its look from the tokens and the text styles and gives
 //! VoiceOver what it needs: a role, a name that the caller passes in or that

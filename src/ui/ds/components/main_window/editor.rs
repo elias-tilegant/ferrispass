@@ -50,7 +50,7 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, tabular_figures, u};
-use crate::ui::widgets::secret_input::protected_context_menu;
+use crate::ui::secret_input::protected_context_menu;
 
 /// The text in a field starts this far from its edge, in pixels, and so the
 /// field starts this far before the axis.

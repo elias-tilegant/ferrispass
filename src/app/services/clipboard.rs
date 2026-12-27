@@ -49,7 +49,7 @@
 //!    place that calls it for a lock is `wipe` in `services::lock`, which
 //!    also runs whenever the open vault closes in another way or another one
 //!    takes its place (`lock_clears_clipboard_ownership` in
-//!    `src/ui/legacy/shell/clipboard_tests.rs`, and
+//!    `src/ui/shell/clipboard_tests.rs`, and
 //!    `a_change_of_the_open_vault_wipes_without_a_window` in
 //!    `src/app/services/lock/tests.rs`).
 //!
