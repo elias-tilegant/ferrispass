@@ -5,9 +5,10 @@
 //! Every picture is a list of one-colored sprites under
 //! `assets/brand/ferris/`, bottom to top, each a mask that GPUI fills with a
 //! color token, one of `brand.ferris.*`. No sprite and no line here names a
-//! color, so the figure follows all four modes. Everything that moves on its own is a sprite of its own, with
-//! its pivot in the middle of its `viewBox`. [`sprites`] holds them and
-//! draws a picture, [`poses`] says where each one stands at which time.
+//! color, so the figure follows all four modes. Everything that moves on its
+//! own is a sprite of its own, with its pivot in the middle of its `viewBox`.
+//! [`sprites`] holds them and draws a picture, [`poses`] says where each one
+//! stands at which time.
 //!
 //! The sleeping figure has two frames and four ways to move:
 //!
