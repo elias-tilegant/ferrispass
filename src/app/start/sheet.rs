@@ -181,8 +181,9 @@ impl EmergencySheet {
     }
 }
 
-/// Where FerrisPass comes from, as somebody types it off the paper.
-fn address() -> &'static str {
+/// Where FerrisPass comes from, as somebody types it off the paper, or off this
+/// Mac on another one.
+pub fn address() -> &'static str {
     let address = env!("CARGO_PKG_REPOSITORY");
     address.strip_prefix("https://").unwrap_or(address)
 }

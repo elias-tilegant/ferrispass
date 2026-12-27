@@ -668,8 +668,7 @@ fn a_vault_without_a_copy_is_not_in_icloud_drive_by_itself() {
     let page = || elsewhere::page(&facts());
     holds(&page(), true);
     whole(&[], || texts(&page()));
-    let has_steps = |page: Page| page.blocks.iter().any(|it| matches!(it, Block::Steps(_)));
-    assert!(!has_steps(page()));
+    assert!(!page().has_steps());
     assert!(!german(|| texts(&page())).has(ICLOUD));
     assert_eq!(page().acts(), [Act::Done]);
 }
@@ -737,6 +736,10 @@ fn another_mac_needs_what_opens_the_vault() {
             let says = german(|| texts(&elsewhere::page(&facts)));
             assert_eq!(says.has("Master-Passwort"), facts.has_password);
             assert_eq!(says.has(STRANGE_SHOWN), facts.key_file.is_some());
+            // The other Mac may be a new one.
+            let address = crate::app::start::sheet::address();
+            let get_it = format!("Hol dir dort FerrisPass ({address})");
+            assert!(says.has(&get_it), "{:?}", page.blocks.len());
         }
     }
 }

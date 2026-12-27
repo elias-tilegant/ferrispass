@@ -298,6 +298,11 @@ impl Page {
         ways.flatten().map(|way| way.act).collect()
     }
 
+    /// Whether it says what somebody does, one after the other.
+    pub fn has_steps(&self) -> bool {
+        (self.blocks.iter()).any(|block| matches!(block, Block::Steps(_)))
+    }
+
     fn new(stage: Stage, title: SharedString) -> Self {
         Self {
             stage,

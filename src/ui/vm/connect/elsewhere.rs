@@ -10,6 +10,7 @@ use gpui::SharedString;
 
 use super::copy::folder_in_icloud;
 use super::{Act, Block, Facts, ICLOUD, Leg, Needs, Page, Route, Stage, Step, file_name};
+use crate::app::start::sheet;
 use crate::app::{SyncQuestion, SyncStage};
 use crate::sync::config::{CloudPlace, SyncConfig};
 use crate::tr;
@@ -97,8 +98,7 @@ pub(super) fn steps(place: &Place, facts: &Facts) -> Vec<Step> {
             let first = tr!("start.welcome.existing.title");
             let beside = command(tr!("action.open_vault_file.label"));
             steps.push(
-                Step::new(tr!("connect.elsewhere.open", title = first))
-                    .second(tr!("connect.elsewhere.open_beside", title = beside)),
+                open_there(first).second(tr!("connect.elsewhere.open_beside", title = beside)),
             );
             let name = file_name(file);
             let says = match file.parent().and_then(folder_in_icloud) {
@@ -113,7 +113,7 @@ pub(super) fn steps(place: &Place, facts: &Facts) -> Vec<Step> {
         }
         Place::Microsoft { is_own } => {
             let join = tr!("join.link.title");
-            let step = Step::new(tr!("connect.elsewhere.join", title = join));
+            let step = open_there(join);
             steps.push(match is_own {
                 true => step.second(tr!("connect.elsewhere.join_own")),
                 false => step,
@@ -138,6 +138,15 @@ pub(super) fn steps(place: &Place, facts: &Facts) -> Vec<Step> {
         Needs::KeyFile => Step::new(tr!("connect.elsewhere.key_file_alone", verb = verb)),
     });
     steps
+}
+
+/// Where FerrisPass comes from, and what to choose in it.
+fn open_there(title: SharedString) -> Step {
+    Step::new(tr!(
+        "connect.elsewhere.open",
+        address = sheet::address(),
+        title = title
+    ))
 }
 
 /// The master password, and which one it is.
