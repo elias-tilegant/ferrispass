@@ -39,7 +39,7 @@ use crate::ui::ds::components::main_window::{
     Announcement, GONE, GROUND_MARGIN, fold, fold_above, gone_above,
 };
 use crate::ui::ds::components::{
-    Button, CapsuleField, Ferris, FerrisMoment, LOCK_SCREEN_WIDTH, No, NoteTone, Switch, TextField,
+    Button, CapsuleField, Ferris, FerrisMoment, LOCK_SCREEN_WIDTH, NoteTone, Switch, TextField,
     WakeUp, field_note, field_with_notes,
 };
 use crate::ui::ds::icons::FpIcon;
@@ -132,7 +132,7 @@ pub fn render(
 fn figure(screen: &LockScreen, shell: &AppShell, place: &Place) -> Div {
     let no = match screen.figure {
         Figure::Asleep => None,
-        Figure::SaysNo => screen.no,
+        Figure::SaysNo => screen.no.as_ref(),
         Figure::Beside(snag) => {
             shell.ride().end();
             let him = FerrisMoment::beside("lock-ferris-beside", snag)
@@ -145,15 +145,18 @@ fn figure(screen: &LockScreen, shell: &AppShell, place: &Place) -> Div {
             return nobody(place);
         }
     };
-    let (him, no) = if screen.uncovered {
-        (Ferris::breathing("lock-ferris"), no)
+    let him = if screen.uncovered {
+        Ferris::breathing("lock-ferris")
     } else {
-        (Ferris::asleep(), no.map(No::at_rest))
+        if let Some(no) = no {
+            no.end();
+        }
+        Ferris::asleep()
     };
     let him = him
         .noting(shell.breath())
         .after(shell.ride())
-        .saying(no)
+        .saying(no.cloned())
         .width(place.figure);
     nobody(place).child(him)
 }

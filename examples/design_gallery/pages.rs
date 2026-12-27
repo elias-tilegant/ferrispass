@@ -1815,20 +1815,20 @@ struct Night {
     ride: Ride,
     breath: BreathPhase,
     wakes: Rc<Cell<Option<WakeUp>>>,
-    no: Rc<Cell<Option<No>>>,
+    no: Rc<RefCell<Option<No>>>,
 }
 
 impl Night {
     /// A wrong password, or somebody who types again.
     fn answer(&self, no: Option<No>, window: &mut Window) {
-        self.no.set(no);
+        self.no.replace(no);
         window.refresh();
     }
 
     fn lock(&self, click: &ClickEvent, window: &mut Window, cx: &mut App) {
         self.open.set(false);
         self.wakes.set(None);
-        self.no.set(None);
+        self.no.replace(None);
         self.ride.begin(input_of(click), cx);
         window.refresh();
     }
@@ -1864,7 +1864,7 @@ impl RenderOnce for Stage {
             let figure = Ferris::breathing("ferris-night")
                 .noting(&night.breath)
                 .after(&night.ride)
-                .saying(night.no.get());
+                .saying(night.no.borrow().clone());
             return sheet.child(middle(figure.into_any_element()));
         }
         sheet

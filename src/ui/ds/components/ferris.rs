@@ -418,7 +418,8 @@ pub struct BreathPhase(Rc<Cell<f32>>);
 /// locked before it begins, and nothing on the screen waits for it. A key, a
 /// window that goes to the back and Reduce Motion end it, and the figure is
 /// asleep at once; so does a dialog, over which the caller shows the still
-/// [`Ferris::asleep`]. What has ended does not come back.
+/// [`Ferris::asleep`]. A [`No`] ends it as well. What has ended does not come
+/// back.
 #[derive(Clone, Debug, Default)]
 pub struct Ride(Rc<Cell<Option<Instant>>>);
 
@@ -461,32 +462,37 @@ impl Ride {
 /// caret are there before he moves and never look at this.
 ///
 /// It answers Return, as the [`Shake`](motion::Shake) of the field does. Where
-/// nothing may move, the eye is open from the first frame on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct No {
+/// nothing may move, the eye is open from the first frame on. What was cut off
+/// does not go on later: all clones are the same one.
+#[derive(Clone, Debug)]
+pub struct No(
     /// `None` once he only keeps the eye open.
-    began: Option<Instant>,
-}
+    Rc<Cell<Option<Instant>>>,
+);
 
 impl No {
     pub fn begin(cx: &App) -> Self {
-        Self {
-            began: Some(cx.background_executor().now()),
-        }
+        Self(Rc::new(Cell::new(Some(cx.background_executor().now()))))
     }
 
-    /// The open eye alone, for the caller that lays something over the figure.
-    pub fn at_rest(self) -> Self {
-        Self { began: None }
+    /// The open eye alone from here on, for the caller that lays something over
+    /// the figure.
+    pub fn end(&self) {
+        self.0.set(None);
     }
 
     /// How far into it he is in the frame that is drawn now, [`NO`] at most.
-    fn elapsed(self, window: &mut Window, cx: &mut App) -> Duration {
-        let Some(began) = self.began.filter(|_| motion::may_answer(window, cx)) else {
+    fn elapsed(&self, window: &mut Window, cx: &mut App) -> Duration {
+        let Some(began) = self.0.get() else {
             return NO;
         };
         let now = cx.background_executor().now();
-        now.saturating_duration_since(began).min(NO)
+        let elapsed = now.saturating_duration_since(began);
+        if elapsed >= NO || !motion::may_answer(window, cx) {
+            self.end();
+            return NO;
+        }
+        elapsed
     }
 }
 
@@ -608,6 +614,9 @@ impl RenderOnce for Ferris {
             }
             Show::Breathing(id) => {
                 let breath = window.use_keyed_state(id, cx, |_, _| Breath::default());
+                if let (Some(ride), true) = (&self.ride, no.is_some()) {
+                    ride.end();
+                }
                 let riding = self.ride.and_then(|ride| ride.elapsed(window, cx));
                 if let Some(elapsed) = no {
                     // He sleeps on with a new breath, and none runs meanwhile.
@@ -1135,7 +1144,7 @@ mod tests {
                 Ferris::breathing("breath")
             }
             .after(&self.ride)
-            .saying(self.no)
+            .saying(self.no.clone())
         }
     }
 
@@ -1338,7 +1347,7 @@ mod tests {
     #[gpui::test]
     fn his_no_is_a_picture_where_nothing_may_move(cx: &mut TestAppContext) {
         for what in ["the background", "Reduce Motion"] {
-            let (view, cx) = turned_down(cx);
+            let (_, cx) = turned_down(cx);
             next_frame(cx, 40);
             assert!(!drawings::has_said_no(), "{what}: he moves");
             match what {
@@ -1347,20 +1356,66 @@ mod tests {
             }
             next_frame(cx, 1);
             assert!(drawings::has_said_no(), "{what}");
+            // Before it would have been over.
+            is_gone_again(what, cx);
+            assert!(drawings::has_said_no(), "after {what} it goes on");
+            assert_eq!(next_frame(cx, 8), 0, "after {what}");
+            cx.deactivate_window();
+        }
+        // One that begins there is over as well.
+        for what in ["the background", "Reduce Motion"] {
+            let (view, cx) = turned_down(cx);
+            next_frame(cx, 400);
+            match what {
+                "the background" => cx.deactivate_window(),
+                _ => cx.update(|_, cx| cx.set_reduce_motion(true)),
+            }
             says(&view, true, cx);
             assert!(drawings::has_said_no(), "{what}, from the first frame on");
-            assert_eq!(next_frame(cx, 8), 0, "{what}");
+            is_gone_again(what, cx);
+            assert!(drawings::has_said_no(), "after {what} it begins");
+            assert_eq!(next_frame(cx, 8), 0, "after {what}");
             cx.deactivate_window();
         }
 
         // Below something of the app, which the caller knows of.
         let (view, cx) = turned_down(cx);
         view.update(cx, |view, cx| {
-            view.no = view.no.map(No::at_rest);
+            view.no.as_ref().expect("his no").end();
             cx.notify();
         });
         cx.run_until_parked();
         assert!(drawings::has_said_no());
+        // The one that he had asked for before.
+        next_frame(cx, 1);
+        assert_eq!(next_frame(cx, 1), 0);
+        assert!(drawings::has_said_no());
+    }
+
+    fn is_gone_again(what: &str, cx: &mut VisualTestContext) {
+        match what {
+            "the background" => cx.update(|window, _| window.activate_window()),
+            _ => cx.update(|_, cx| cx.set_reduce_motion(false)),
+        }
+        cx.run_until_parked();
+        next_frame(cx, 1);
+    }
+
+    /// The first password after a click on a lock button can be wrong before he
+    /// has sat down. Somebody types again, and he is asleep and not back on the
+    /// lid.
+    #[gpui::test]
+    fn his_no_ends_the_ride(cx: &mut TestAppContext) {
+        let (ride, view, cx) = good_night(cx, Input::Pointer);
+        next_frame(cx, 100);
+        assert!(ride.0.get().is_some());
+        says(&view, true, cx);
+        assert_eq!(drawings::last(), shown(Pose::No(Duration::ZERO)));
+        next_frame(cx, 100);
+        says(&view, false, cx);
+        assert_eq!(drawings::last(), shown(Pose::Asleep));
+        next_frame(cx, 1);
+        assert!(!drawings::eyes_open(), "he rides on");
     }
 
     #[gpui::test]

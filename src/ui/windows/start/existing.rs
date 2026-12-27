@@ -422,7 +422,7 @@ impl StartView {
         let sleeping = Ferris::asleep().on_the_ground().width(WIDTH);
         match figure {
             Figure::Asleep => place.child(sleeping),
-            Figure::SaysNo => place.child(sleeping.saying(self.lock.no)),
+            Figure::SaysNo => place.child(sleeping.saying(self.lock.no.clone())),
             Figure::Beside(snag) => place.child(
                 FerrisMoment::beside("start-lock-ferris", snag)
                     .on_the_ground()
