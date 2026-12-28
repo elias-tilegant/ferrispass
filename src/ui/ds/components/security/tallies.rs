@@ -6,8 +6,8 @@ use gpui::{
     div,
 };
 
-use super::super::main_window::EntryShape;
 use super::super::main_window::axis::Hairline;
+use super::super::main_window::{Edge, EntryShape};
 use super::hang::{Room, hang, number, sentence, title};
 use crate::i18n::fmt;
 use crate::ui::ds::tokens::dimension;
@@ -44,6 +44,7 @@ pub struct Tallies {
     id: ElementId,
     shape: EntryShape,
     tallies: Vec<Tally>,
+    edge: Option<Edge>,
 }
 
 impl Tallies {
@@ -56,7 +57,15 @@ impl Tallies {
             id: id.into(),
             shape,
             tallies: tallies.into_iter().collect(),
+            edge: None,
         }
+    }
+
+    /// They have to be read before somebody answers. The room under a line
+    /// does not count.
+    pub fn edge(mut self, edge: &Edge) -> Self {
+        self.edge = Some(edge.clone());
+        self
     }
 }
 
@@ -91,10 +100,14 @@ impl RenderOnce for Tallies {
                     let line = line.child(name.flex_none().w(u(NAME)));
                     (Some(number), line.child(why.flex_1().min_w(u(0.))))
                 };
-                let edge = |outer: bool| LINE + if outer { GROUP } else { 0. };
+                let words = match &self.edge {
+                    Some(edge) => edge.watches(words),
+                    None => words,
+                };
+                let beyond = |outer: bool| LINE + if outer { GROUP } else { 0. };
                 let room = Room {
-                    over: edge(at == 0),
-                    under: edge(at == last),
+                    over: beyond(at == 0),
+                    under: beyond(at == last),
                     mark: 0.,
                 };
                 let hairline = if at == 0 {

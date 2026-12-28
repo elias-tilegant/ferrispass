@@ -180,6 +180,15 @@ pub(super) struct Stops {
     pub first_answer: FocusHandle,
 }
 
+impl Stops {
+    pub fn new(cx: &App) -> Self {
+        Self {
+            more: cx.focus_handle(),
+            first_answer: cx.focus_handle(),
+        }
+    }
+}
+
 /// An element by what it stands for. An own field can have any name, so the
 /// name itself is not in it.
 pub(super) fn id_of(kind: &'static str, what: &What, side: Side) -> ElementId {

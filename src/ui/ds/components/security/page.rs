@@ -9,7 +9,7 @@ use gpui::{
 use super::super::main_window::axis::{Hairline, beside_the_labels, label, line};
 use super::super::main_window::nodes::spoken;
 use super::super::main_window::prose;
-use super::super::main_window::{BlankTitle, EntryShape};
+use super::super::main_window::{BlankTitle, Edge, EntryShape};
 use super::hang::sentence;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
@@ -93,6 +93,7 @@ pub struct SideNote {
     shape: EntryShape,
     label: SharedString,
     text: SharedString,
+    edge: Option<Edge>,
 }
 
 impl SideNote {
@@ -107,7 +108,15 @@ impl SideNote {
             shape,
             label: label.into(),
             text: text.into(),
+            edge: None,
         }
+    }
+
+    /// It has to be read before somebody answers. The room under its last line
+    /// does not count.
+    pub fn edge(mut self, edge: &Edge) -> Self {
+        self.edge = Some(edge.clone());
+        self
     }
 }
 
@@ -123,10 +132,14 @@ impl RenderOnce for SideNote {
                 .aria_value(says),
         )
         .child(sentence(self.text, cx));
+        let read = div().child(text);
         let value = div()
             .pt(u(if stacked { dimension::SPACE_2 } else { NOTE }))
             .pb(u(NOTE))
-            .child(text);
+            .child(match &self.edge {
+                Some(edge) => edge.watches(read),
+                None => read,
+            });
         line(
             self.shape,
             Some(label(self.shape, self.label)),
