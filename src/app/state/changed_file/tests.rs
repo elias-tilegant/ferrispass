@@ -25,6 +25,7 @@ use crate::ui::windows::panel::tests::run_in_own_home;
 
 mod answer;
 mod given_up;
+mod gone_again;
 mod icons;
 mod in_the_window;
 #[cfg(target_os = "macos")]

@@ -18,7 +18,7 @@
 //!   gone or FerrisPass does not read it, there is neither a field nor a way
 //!   in, only the button that chooses another vault. A vault that waits in
 //!   memory with its changes is not one of them: it opens from there. When
-//!   its file is gone, the screen says both ([`Ask::note`]).
+//!   its file is not to be found, the screen says both ([`Ask::note`]).
 //! - A vault that takes long to unlock is asked about first. Every button
 //!   that unlocks it then says that it allows it as well. The question comes
 //!   up by itself, so a key pressed before anyone could read it is no answer
@@ -1586,6 +1586,16 @@ pub(crate) mod tests {
         };
         let calm = ask(&gone);
         assert_eq!(calm.note, Some(tr!("lock.changes_without_file")));
+        // Only its disk may be away.
+        for (language, missing) in [
+            (i18n::Language::English, "can’t be found"),
+            (i18n::Language::German, "ist nicht zu finden"),
+        ] {
+            i18n::shown_in::with(language, || {
+                let says = tr!("lock.changes_without_file");
+                assert!(says.contains(missing), "{says}");
+            });
+        }
         assert_eq!(calm.error, None);
         assert!(!calm.sensor_out_of_reach, "one sentence at a time");
         // Nobody is told that a file may be damaged which nobody has read.

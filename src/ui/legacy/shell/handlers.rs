@@ -393,6 +393,7 @@ impl AppShell {
             let failed = state.save_advice().is_some();
             if failed {
                 state.open_overlay(Overlay::NotSaved, cx);
+                state.look_for_the_old_place(cx);
             }
             failed
         });

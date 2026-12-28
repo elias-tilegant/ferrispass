@@ -2,11 +2,14 @@
 //! file is gone. It is in memory and nowhere else, so every way to the lock
 //! has to have a way back to it that does without the file.
 
+use std::cell::RefCell;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
+use std::rc::Rc;
 use std::time::SystemTime;
 
 use super::*;
+use crate::app::SaveStatus;
 use crate::app::actions::quit_waits_for_a_save;
 use crate::app::services::activity;
 use crate::app::services::lock::fake_session_lock::FakeSessionLock;
@@ -458,6 +461,118 @@ fn a_file_that_comes_back_under_the_lock_screen_is_noticed(cx: &mut TestAppConte
     assert!(lock.password_has_focus(cx));
     lock.type_and_return(cx, "pw");
     held.assert_is_back("from the file", cx);
+}
+
+/// Every way from the page that asks for the password back to the one that
+/// waits, and FerrisPass tries by itself on some of them. "Save again" is dimmed
+/// for as long as a save runs, and can be pressed after that.
+#[gpui::test]
+fn save_again_can_be_pressed_after_every_way_back(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("unsaved::save_again_can_be_pressed_after_every_way_back") {
+        return;
+    }
+    #[derive(Clone, Copy, Debug)]
+    enum Back {
+        Escape,
+        Lock,
+        ItLocksItself,
+        TheScreenLocks,
+        OverAnotherVault,
+        OverTheVault,
+    }
+    #[derive(Clone, Copy, Debug)]
+    enum Try {
+        None,
+        /// It failed while the page asked for the password.
+        IsOver,
+        /// It is under way when somebody goes back.
+        Runs,
+    }
+    app(cx);
+    let macos = cx.update(FakeSessionLock::install);
+    for back in [
+        Back::Escape,
+        Back::Lock,
+        Back::ItLocksItself,
+        Back::TheScreenLocks,
+        Back::OverAnotherVault,
+        Back::OverTheVault,
+    ] {
+        for tries in [Try::None, Try::IsOver, Try::Runs] {
+            let case = &format!("{back:?}, a try: {tries:?}");
+            let held = Held::new(cx, TouchId::NoSensor, false, Gone::Deleted);
+            let lock = &held.lock;
+            held.change(cx);
+            held.lock_everything(By::Hand, cx);
+            let seen = Rc::new(RefCell::new(Vec::new()));
+            let sees = seen.clone();
+            let _watch = cx.update(|cx| {
+                cx.observe(&lock.state, move |state, cx| {
+                    let state = state.read(cx);
+                    let waits = matches!(state.vault_status(), VaultStatus::LockedPendingSave);
+                    let is_dimmed = !matches!(state.save_status(), SaveStatus::Failed(_));
+                    if waits && is_dimmed {
+                        // Those that nobody writes.
+                        sees.borrow_mut().push(state.unsaved_vaults().len());
+                    }
+                })
+            });
+            lock.press(cx, "Unlock…");
+            assert!(lock.password_has_focus(cx), "{case}");
+            match tries {
+                Try::None => {}
+                Try::IsOver => {
+                    cx.executor().advance_clock(save_retry::LONGEST_PAUSE);
+                    cx.run_until_parked();
+                }
+                Try::Runs => cx.update(save_retry::try_now),
+            }
+            match back {
+                Back::Escape => lock.key(cx, "escape"),
+                Back::Lock => held.lock_everything(By::Hand, cx),
+                Back::ItLocksItself => {
+                    cx.simulate_input(lock.handle(), "half");
+                    held.lock_everything(By::Itself, cx);
+                }
+                Back::TheScreenLocks => {
+                    macos.lock();
+                    cx.run_until_parked();
+                }
+                Back::OverAnotherVault => {
+                    held.show_the_other(cx);
+                    held.lock_everything(By::Hand, cx);
+                }
+                Back::OverTheVault => {
+                    lock.type_and_return(cx, "pw");
+                    held.assert_is_back(case, cx);
+                    held.lock_everything(By::Hand, cx);
+                }
+            }
+            let stage = held.waits(cx);
+            assert!(
+                matches!(
+                    stage,
+                    Some(lock_waits::Stage::Failed {
+                        way: lock_waits::Way::SaveAgain,
+                        can_press: true,
+                        second: Some(lock_waits::Way::Unlock),
+                        ..
+                    })
+                ),
+                "{case}: {stage:?}"
+            );
+            assert!(!seen.borrow().is_empty(), "{case}: the lock tries as well");
+            assert!(
+                seen.borrow().iter().all(|idle| *idle == 0),
+                "{case}: {seen:?}"
+            );
+
+            held.give_the_file_back();
+            lock.press(cx, "Save again");
+            assert!(held.waits(cx).is_none(), "{case}");
+            assert!(!held.has_the_changes(cx), "{case}: they are saved");
+        }
+    }
 }
 
 /// Another vault can be unlocked first. The list of vaults leads back.
