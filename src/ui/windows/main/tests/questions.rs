@@ -1,11 +1,15 @@
 //! What a question is about is the entry that is shown, or the question goes.
 
+use gpui::size;
+
 use super::folders::{folders_without_a_trash, with_folders};
 use super::sign_in::Button;
 use super::*;
 use crate::app::actions::MainPrimary;
 use crate::app::services::one_time_code::test_clock;
+use crate::app::settings::{TextSize, ThemeChoice};
 use crate::platform::key_repeat;
+use crate::ui::ds::{self, A11yPrefs, Appearance};
 
 impl App {
     fn asks_to_delete(&self, cx: &mut TestAppContext) -> bool {
@@ -46,7 +50,7 @@ fn another_entry_ends_the_question_whether_to_delete_one(cx: &mut TestAppContext
     let second = app.to_the_trash(cx, "Ticket portal");
 
     app.ask_to_delete(cx, &first);
-    let button = app.at(cx, "fp-main-action").expect("the button").center();
+    let button = app.at(cx, "fp-for-good").expect("the button").center();
     app.request(cx, &second);
     assert_eq!(app.shown(cx).as_ref(), Some(&second));
     assert!(!app.asks_to_delete(cx), "the question went with its entry");
@@ -178,17 +182,54 @@ fn taking_an_entry_back_ends_the_question_about_another(cx: &mut TestAppContext)
     assert_eq!(app.in_trash(cx, &first), Some(true), "the first is there");
 }
 
-/// The answer that cannot be taken back is a button with an edge, as the two
-/// answers in "Differences" are.
+/// Whoever presses "Delete for good" again and again in the same place is
+/// asked and gets out of it, however long they wait in between. The same goes
+/// for Space, and for every room the page can have.
 #[gpui::test]
-fn the_answer_that_deletes_for_good_has_an_edge(cx: &mut TestAppContext) {
+fn the_same_press_again_deletes_nothing(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
     let key = app.to_the_trash(cx, "NHD 200");
-    assert_eq!(app.at(cx, "fp-action-edge"), None);
-    app.ask_to_delete(cx, &key);
-    let [button, edge] = ["fp-main-action", "fp-action-edge"].map(|it| app.at(cx, it));
-    assert!(edge.is_some());
-    assert_eq!(edge, button);
+    let least = (LEAST_SIZE.0, LEAST_SIZE.1);
+    for (window, text) in [
+        ((1180., 760.), TextSize::Standard),
+        (least, TextSize::Standard),
+        (least, TextSize::Large),
+    ] {
+        app.see(cx)
+            .simulate_resize(size(px(window.0), px(window.1)));
+        let look = Appearance {
+            choice: ThemeChoice::Light,
+            prefs: A11yPrefs::default(),
+            text_size: ds::text_size_points(text),
+        };
+        cx.update(|cx| ds::apply(cx, look));
+        for by_key in [false, true] {
+            let says = format!("{window:?}, {text:?}, by key: {by_key}");
+            app.with(cx, |view, window, cx| {
+                view.go_to(Place::Trash, window, cx);
+                view.pick(&key, window, cx);
+            });
+            app.wait(cx, Duration::from_secs(1));
+            for at in [0.1, 0.5, 0.9] {
+                // A page without room for the question has moved for it.
+                let verb = app.at(cx, "fp-second-verb").expect("the verb");
+                let place = verb.origin + point(verb.size.width * at, verb.size.height * at);
+                let mut asked = 0;
+                for press in 0..4 {
+                    match (by_key, press) {
+                        (true, 1..) => app.tap(cx, "space"),
+                        _ => app.click(cx, place),
+                    }
+                    asked += usize::from(app.asks_to_delete(cx));
+                    app.wait(cx, Duration::from_secs(1));
+                    assert_eq!(app.in_trash(cx, &key), Some(true), "{says}, {press}");
+                }
+                assert!(asked > 0, "{says}: it asks at {place:?}, {verb:?}");
+                app.keys(cx, "escape");
+                assert!(!app.asks_to_delete(cx), "{says}");
+            }
+        }
+    }
 }
 
 /// The answer deletes the entry it was about, once somebody clicks it.
@@ -323,11 +364,11 @@ fn a_question_is_about_what_was_in_the_folder(cx: &mut TestAppContext) {
         app.keys(cx, "cmd-backspace");
         app.wait(cx, Duration::from_millis(400));
         app.the_sync_does(cx, sync);
-        app.click_on(cx, "fp-main-action");
+        app.click_on(cx, "fp-for-good");
         assert!(is_there(cx), "{name}: nobody has read that");
         assert!(app.asks_to_delete(cx), "{name}: it is asked anew");
         app.wait(cx, Duration::from_millis(400));
-        app.click_on(cx, "fp-main-action");
+        app.click_on(cx, "fp-for-good");
         assert!(!is_there(cx), "{name}");
         app.lock(cx);
     }
@@ -351,7 +392,7 @@ fn a_question_goes_when_the_folder_is_somewhere_else(cx: &mut TestAppContext) {
     app.click_on(cx, "fp-quiet-verb");
     assert!(app.asks_to_delete(cx));
     app.wait(cx, Duration::from_millis(400));
-    let button = app.at(cx, "fp-main-action").expect("the button").center();
+    let button = app.at(cx, "fp-for-good").expect("the button").center();
     app.the_sync_does(cx, |database| {
         let root = database.root().id();
         change_folder(database, "Work", |mut group| {

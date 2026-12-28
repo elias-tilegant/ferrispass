@@ -488,7 +488,10 @@ impl On<'_> {
             } else {
                 format!("{} {question}", tr!("main.action.trash_is_off")).into()
             };
-            return Some(answers_for_good(self.this, self.shape, question, pressed));
+            let shape = self.shape;
+            return Some(answers_for_good(
+                self.main, self.this, shape, question, pressed,
+            ));
         }
         // A note has no button.
         let action = page.action.as_ref()?;
@@ -505,6 +508,7 @@ impl On<'_> {
         if let Some(second) = &page.second {
             drawn = drawn.second(
                 QuietVerb::new("main-second", second.label.clone())
+                    .focus_handle(self.main.second_focus.clone())
                     .on_click(pressed(Button::Second)),
             );
         }
@@ -723,24 +727,26 @@ pub(super) fn heard(this: &WeakEntity<MainView>, question: StateLine) -> StateLi
     })
 }
 
-/// The answers to the question whether to delete something for good, in the
-/// place of the buttons of its page. Return in the list never does, so that
-/// answer is calm.
+/// The question whether to delete something for good, in the place of the
+/// buttons of its page, with its answers below. A second press where "Delete
+/// for good" was hits the question or "Cancel". The keyboard goes from the verb
+/// that asked to "Cancel", so a second Space cancels as well. Return in the list
+/// never deletes.
 pub(super) fn answers_for_good<F: Fn(&ClickEvent, &mut Window, &mut App) + 'static>(
+    main: &MainView,
     this: &WeakEntity<MainView>,
     shape: EntryShape,
     question: SharedString,
     pressed: impl Fn(Button) -> F,
 ) -> MainAction {
-    MainAction::new(
-        "main-action",
-        shape,
-        tr!("main.action.delete_forever_confirmed"),
-    )
-    .as_an_answer()
-    .on_click(pressed(Button::DeleteForever))
-    .second(QuietVerb::new("main-second", tr!("common.cancel")).on_click(pressed(Button::KeepIt)))
-    .state(heard(this, StateLine::asks("main-asks", question)))
+    let for_good = tr!("main.action.delete_forever_confirmed");
+    MainAction::new("main-keep", shape, tr!("common.cancel"))
+        .focus_handle(main.second_focus.clone())
+        .on_click(pressed(Button::KeepIt))
+        .asks_first(
+            heard(this, StateLine::asks("main-asks", question)),
+            QuietVerb::new("main-for-good", for_good).on_click(pressed(Button::DeleteForever)),
+        )
 }
 
 /// `line` with what it says of a copy of its value, which is called `label`.

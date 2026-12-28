@@ -484,6 +484,9 @@ pub enum VerbTone {
     Secondary,
     /// The one thing to do about the sentence before it.
     Primary,
+    /// The answer nothing takes back. It is never the only way on: what
+    /// stands before it loses nothing.
+    Danger,
 }
 
 /// The height and the text of a quiet verb.
@@ -768,6 +771,7 @@ impl QuietVerb {
             _ if self.busy => colors.button_disabled_text.hsla,
             VerbTone::Secondary => secondary,
             VerbTone::Primary => primary,
+            VerbTone::Danger => colors.status_danger_text.hsla,
         };
         let (busy, chosen) = (self.busy, self.chosen);
         if busy {

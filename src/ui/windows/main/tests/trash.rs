@@ -197,10 +197,10 @@ fn without_a_trash_the_page_asks_first(cx: &mut TestAppContext) {
         assert!(!app.asks_for_good(cx, &key), "Escape takes it back");
 
         app.keys(cx, "cmd-backspace");
-        app.click_on(cx, "fp-main-action");
+        app.click_on(cx, "fp-for-good");
         assert_eq!(app.in_trash(cx, &key), Some(false), "nobody has read it");
         app.wait(cx, Duration::from_millis(300));
-        app.click_on(cx, "fp-main-action");
+        app.click_on(cx, "fp-for-good");
         assert_eq!(app.in_trash(cx, &key), None, "{title} is gone for good");
         assert!(!app.offers_undo(cx));
     }

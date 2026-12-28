@@ -199,7 +199,7 @@ Tab stays in a dialog that lies over the window, whatever has the focus when it 
 
 ⌘⌫ again takes the entry that is shown next, and ⌘Z brings them back one after another, the last one first. A press on an entry counts only when that entry was there as it began. When a sync took another one away and put it there, a press counts after 300 ms.
 
-A vault can have its trash switched off. FerrisPass leaves that setting alone: ⌘⌫ asks on the page whether to delete the entry for good and says why, and the answer is a button, as in the trash.
+A vault can have its trash switched off. FerrisPass leaves that setting alone: ⌘⌫ asks on the page whether to delete the entry for good and says why, as in the trash. The question stands where the buttons were and the answers below it, "Cancel" first and the one that deletes in red beside it. Whoever presses twice in the same place hits the question or "Cancel".
 
 ⌘⌫ in the search field deletes what was typed and never an entry, as in every text field of macOS. "To the trash" in the menu works from there as well. ⌘Z after that takes the entry back, unless something was typed since: then it is the undo of the field. Held down it does one of the two and not the other after it.
 

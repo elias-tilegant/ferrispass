@@ -190,6 +190,9 @@ pub struct MainView {
     edit_focus: FocusHandle,
     step_focus: FocusHandle,
     action_focus: FocusHandle,
+    /// The verb beside the button. When it asks whether to delete something for
+    /// good, the way out of that question has it.
+    second_focus: FocusHandle,
 
     /// Which row of each zone the keys are on, once they have moved.
     cursors: [Option<usize>; 3],
@@ -416,6 +419,7 @@ impl MainView {
             edit_focus: cx.focus_handle(),
             step_focus: cx.focus_handle(),
             action_focus: cx.focus_handle(),
+            second_focus: cx.focus_handle(),
             cursors: [None; 3],
             sidebar_shown: true,
             buttons: None,
@@ -585,6 +589,7 @@ impl MainView {
             edit_focus: _,
             step_focus: _,
             action_focus: _,
+            second_focus: _,
             cursors,
             sidebar_shown: _,
             buttons: _,

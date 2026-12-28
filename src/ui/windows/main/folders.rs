@@ -456,12 +456,13 @@ pub(super) fn page(
     .what(page.what());
     let pressed = |button| pressed(this, &page.key, button);
     let action = if main.asks_to_delete(&page.key) {
-        answers_for_good(this, shape, page.question(), pressed)
+        answers_for_good(main, this, shape, page.question(), pressed)
     } else {
         MainAction::new("main-action", shape, tr!("main.action.restore"))
             .on_click(pressed(Button::Main))
             .second(
                 QuietVerb::new("main-second", tr!("main.action.delete_forever"))
+                    .focus_handle(main.second_focus.clone())
                     .on_click(pressed(Button::Second)),
             )
     };
