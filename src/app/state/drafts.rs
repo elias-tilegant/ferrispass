@@ -8,7 +8,9 @@
 //!   ([`AppState::readies_a_draft_key`]), and again whenever the state has
 //!   changed. There is one for each vault that is unlocked. It is made in the
 //!   background, and anew once the vault has another key or costs something else
-//!   to open.
+//!   to open. The one before goes then, whether or not a new one is needed. If
+//!   none could be made, the next try comes by itself after a while, for as long
+//!   as an editor or a draft needs one.
 //! - Right before a lock the main window hands over what is in its editor
 //!   ([`AppState::keep_draft`]). If the key is not there yet, in the first moment
 //!   of an editor, the draft is lost and somebody is told. No lock waits for it.
@@ -32,7 +34,7 @@
 //! There can be more than one for a vault, if the first one was not back yet when
 //! somebody began another entry. The newest one comes back first.
 
-use std::time::Instant;
+use std::rc::Weak;
 
 use gpui::Task;
 use keepass::config::KdfConfig;
@@ -45,8 +47,8 @@ use crate::keepass::packed::{Packed, Packer, Unpacker};
 #[cfg(test)]
 mod tests;
 
-/// How long after a failure a change of the state makes another try for a key.
-/// Whoever opens an editor gets one at once.
+/// How long after a failure the next try for a key comes. Whoever opens an
+/// editor gets one at once.
 const TRY_AGAIN_AFTER: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Default)]
@@ -55,11 +57,20 @@ pub(super) struct Drafts {
     keys: HashMap<VaultSessionId, KeyOfAVault>,
     /// The vaults whose drafts are being opened, and the key that does it.
     openings: HashMap<VaultSessionId, Opening>,
+    /// The vault of the editor that is open, for as long as that is there.
+    editor: Weak<VaultSessionId>,
     /// The newest one last.
     waiting: Vec<Waiting>,
     /// Somebody wanted to quit and was told that this loses what waits here.
     warned_before_quitting: bool,
 }
+
+/// An editor has it for as long as it is open. That is how a key which is not
+/// ready yet knows whether anybody still needs it.
+#[derive(Debug)]
+pub(crate) struct NeedsAKey(
+    #[expect(dead_code, reason = "held for as long as the editor is open")] Rc<VaultSessionId>,
+);
 
 /// What it takes to get at a draft: the key of its vault, by the number it has
 /// for as long as the vault is unlocked, and what each guess at it costs.
@@ -81,8 +92,8 @@ enum Making {
     /// Dropped, it does not begin any more.
     UnderWay(#[expect(dead_code, reason = "held for as long as it is wanted")] Task<()>),
     Done(Rc<DraftKey>),
-    /// At this time.
-    Failed(Instant),
+    /// The next try, which begins once it is time for that.
+    Failed(#[expect(dead_code, reason = "dropped, it does not come")] Task<()>),
 }
 
 #[derive(Debug)]
@@ -108,9 +119,11 @@ enum Lost {
     NotSealed,
     /// It waited, and a lock came before it was sealed for the vault as it is.
     LockedTooSoon,
-    /// The vault has another master password or key file than at the lock.
+    /// What is in its place opens with another master password or key file than
+    /// before the lock. It is the vault itself or another one, and nobody can
+    /// tell which.
     AnotherKey,
-    /// Another vault is where its own was.
+    /// Another vault is where its own was, and opens with the same key.
     AnotherVault,
     /// Nobody knows more than that it did not work.
     Damaged,
@@ -202,10 +215,13 @@ impl AppState {
     /// An editor opens: the key that seals what is typed there is made, unless
     /// it is there. It is ready about as long after this as the vault takes to
     /// unlock.
-    pub(crate) fn readies_a_draft_key(&mut self, cx: &mut Context<Self>) {
-        if let Some(vault) = self.vault_in_front() {
-            self.makes_a_draft_key(vault, true, cx);
-        }
+    #[must_use = "the editor has to keep it"]
+    pub(crate) fn readies_a_draft_key(&mut self, cx: &mut Context<Self>) -> Option<NeedsAKey> {
+        let vault = self.vault_in_front()?;
+        let editor = Rc::new(vault);
+        self.drafts.editor = Rc::downgrade(&editor);
+        self.makes_a_draft_key(vault, true, cx);
+        Some(NeedsAKey(editor))
     }
 
     /// The same whenever the state has changed while an editor is open. The
@@ -221,6 +237,14 @@ impl AppState {
             .filter(|_| matches!(self.vault, VaultStatus::Open { .. }))
     }
 
+    /// Whether an editor of `vault` is open, or a draft waits for it.
+    fn needs_a_draft_key(&self, vault: VaultSessionId) -> bool {
+        let editor = self.drafts.editor.upgrade();
+        editor.is_some_and(|of| *of == vault)
+            || (self.open_document(OpenVaultId(vault)))
+                .is_some_and(|(path, _)| self.has_a_draft_of(path))
+    }
+
     /// `at_once`: also right after it did not work.
     fn makes_a_draft_key(&mut self, vault: VaultSessionId, at_once: bool, cx: &mut Context<Self>) {
         let Some((_, document)) = self.open_document(OpenVaultId(vault)) else {
@@ -228,34 +252,56 @@ impl AppState {
         };
         let door = Door::of(vault, document);
         let known = self.drafts.keys.get(&vault);
-        if let Some(known) = known.filter(|known| known.door == door) {
-            let is_early = match &known.key {
-                Making::UnderWay(_) | Making::Done(_) => true,
-                Making::Failed(at) => {
-                    let since = cx.background_executor().now().duration_since(*at);
-                    !at_once && since < TRY_AGAIN_AFTER
-                }
-            };
-            if is_early {
-                return;
-            }
+        if let Some(known) = known.filter(|known| known.door == door)
+            && !(at_once && matches!(known.key, Making::Failed(_)))
+        {
+            return;
         }
         let (cost, key) = (door.cost.clone(), document.database_key());
         let made = cx.background_spawn(async move { DraftKey::make(cost, key) });
         let task = cx.spawn(async move |this, cx| {
             let made = made.await;
-            let _ = this.update(cx, |state, cx| {
-                // A lock or a newer one has dropped this task, so it is about the
-                // one that is there.
-                if let Some(known) = state.drafts.keys.get_mut(&vault) {
-                    let now = cx.background_executor().now();
-                    known.key = made.map_or(Making::Failed(now), |key| Making::Done(Rc::new(key)));
-                }
-                state.looks_after_the_drafts(cx);
-            });
+            let _ = this.update(cx, |state, cx| state.a_draft_key_is_made(vault, made, cx));
         });
         let key = Making::UnderWay(task);
         self.drafts.keys.insert(vault, KeyOfAVault { door, key });
+    }
+
+    /// The background is done with the key of `vault`. A lock or a newer one has
+    /// dropped the task, so it is about the one that is there.
+    fn a_draft_key_is_made(
+        &mut self,
+        vault: VaultSessionId,
+        made: Option<DraftKey>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.needs_a_draft_key(vault) {
+            let key = match made {
+                Some(key) => Making::Done(Rc::new(key)),
+                None => Making::Failed(Self::tries_again(vault, cx)),
+            };
+            if let Some(known) = self.drafts.keys.get_mut(&vault) {
+                known.key = key;
+            }
+            // Only if the vault has got another key meanwhile.
+            self.makes_a_draft_key(vault, false, cx);
+        } else {
+            self.drafts.keys.remove(&vault);
+        }
+        self.looks_after_the_drafts(cx);
+    }
+
+    /// The only clock there is for it. It begins once for a failure.
+    fn tries_again(vault: VaultSessionId, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(TRY_AGAIN_AFTER).await;
+            let _ = this.update(cx, |state, cx| {
+                state.drafts.keys.remove(&vault);
+                if state.needs_a_draft_key(vault) {
+                    state.makes_a_draft_key(vault, false, cx);
+                }
+            });
+        })
     }
 
     /// Seals what is in an editor, right before a lock. The editor goes with the
@@ -328,6 +374,7 @@ impl AppState {
     /// where a vault is not as it was. For whenever the state has changed. It
     /// only begins what is not under way.
     pub(crate) fn looks_after_the_drafts(&mut self, cx: &mut Context<Self>) {
+        self.drops_the_former_keys();
         if self.drafts.waiting.is_empty() {
             return;
         }
@@ -341,6 +388,19 @@ impl AppState {
             self.opens_the_drafts_of(&path, &door, cx);
             self.seals_anew(&path, &door, cx);
         }
+    }
+
+    /// Lets every key go that is not for its vault as it is now. Nothing is
+    /// sealed with it any more, and the former master password still opens the
+    /// file it is in.
+    fn drops_the_former_keys(&mut self) {
+        if self.drafts.keys.is_empty() {
+            return;
+        }
+        let doors: Vec<_> = (self.open_documents().iter())
+            .map(|(id, _, document)| Door::of(id.0, document))
+            .collect();
+        (self.drafts.keys).retain(|_, known| doors.contains(&known.door));
     }
 
     /// One after the other, the newest one first: a key derivation can take a
@@ -449,16 +509,16 @@ impl AppState {
             let Some((_, former)) = waiting.opened.as_ref().filter(|_| is_old(waiting)) else {
                 continue;
             };
-            let Some(text) = former.open(&waiting.draft) else {
+            let text = former.open(&waiting.draft);
+            let Some(draft) = text.and_then(|text| key.seal(text)) else {
+                // It does not stay as it was, for the former master password.
                 self.drafts.take(at);
                 self.says_that_a_draft_is(Lost::Damaged);
                 cx.notify();
                 continue;
             };
-            if let Some(draft) = key.seal(text) {
-                waiting.draft = draft;
-                waiting.opened = Some((door.clone(), Rc::clone(&key)));
-            }
+            waiting.draft = draft;
+            waiting.opened = Some((door.clone(), Rc::clone(&key)));
         }
     }
 

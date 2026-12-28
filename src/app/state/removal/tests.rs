@@ -58,11 +58,11 @@ impl Bench {
     /// Somebody types into an entry of it, and it is locked.
     fn leaves_a_draft(&self, name: &str, cx: &mut TestAppContext) {
         self.open(name, cx);
-        self.state.update(cx, |state, cx| {
+        let _is_edited = self.state.update(cx, |state, cx| {
             let cheap = keepass::config::KdfConfig::Aes { rounds: 1_000 };
             let document = state.document_for_test();
             document.synced_for_test(|database| database.config.kdf_config = cheap);
-            state.readies_a_draft_key(cx);
+            state.readies_a_draft_key(cx)
         });
         cx.run_until_parked();
         self.state.update(cx, |state, cx| {

@@ -2,6 +2,7 @@
 //! does: the draft is kept, then the state locks. As there, whatever waits is
 //! looked after whenever the state has changed.
 
+use std::cell::RefCell;
 use std::fs;
 
 use gpui::{Entity, TestAppContext};
@@ -12,7 +13,7 @@ use super::*;
 use crate::app::editor::{EditKind, FormField};
 use crate::app::state::characterization_tests::WipeWitness;
 use crate::app::unlock::held;
-use crate::keepass::draft_key::tests::keys_there;
+use crate::keepass::draft_key::tests::{keys_there, refused, rolls_left};
 use crate::keepass::{EntryField, KeePassRepository, key_from_sources};
 
 const PW: &str = "SENTINEL-MASTER";
@@ -22,6 +23,8 @@ const CHEAP: KdfConfig = KdfConfig::Aes { rounds: 1_000 };
 
 struct Bench {
     state: Entity<AppState>,
+    /// What the window has while an entry is edited there.
+    editor: RefCell<Option<NeedsAKey>>,
     folder: tempfile::TempDir,
     _service: gpui::Subscription,
 }
@@ -72,6 +75,7 @@ fn bench(cx: &mut TestAppContext) -> Bench {
     });
     Bench {
         state,
+        editor: RefCell::default(),
         folder: tempfile::tempdir().expect("a folder for the vaults"),
         _service: service,
     }
@@ -120,13 +124,41 @@ impl Bench {
     /// An editor of the entry with something typed into it, which has been open
     /// for a while.
     fn edit(&self, file: &File, cx: &mut TestAppContext) -> EditSession {
+        let editor = self.begin_to_edit(file, cx);
+        cx.run_until_parked();
+        editor
+    }
+
+    /// The same, and the key is not there yet.
+    fn begin_to_edit(&self, file: &File, cx: &mut TestAppContext) -> EditSession {
         let mut editor = self.state.update(cx, |state, cx| {
-            state.readies_a_draft_key(cx);
+            *self.editor.borrow_mut() = state.readies_a_draft_key(cx);
             state.open_editor(&file.entry).expect("the entry")
         });
-        cx.run_until_parked();
         editor.set_text(EntryField::Password, TYPED);
         editor
+    }
+
+    fn close_the_editor(&self) {
+        *self.editor.borrow_mut() = None;
+    }
+
+    /// The state has changed, and the window with the editor hears of it.
+    fn the_editor_hears(&self, cx: &mut TestAppContext) {
+        self.state.update(cx, |state, cx| {
+            state.keeps_a_draft_key_ready(cx);
+            cx.notify();
+        });
+        cx.run_until_parked();
+    }
+
+    /// Whether the vault in front has a key that seals for it as it is now.
+    fn seals(&self, cx: &mut TestAppContext) -> bool {
+        self.state.update(cx, |state, _| {
+            let vault = state.vault_in_front().expect("it is open");
+            let door = Door::of(vault, state.document_for_test());
+            state.drafts.key_for(&door).is_some()
+        })
     }
 
     /// Whether the draft was lost with the lock.
@@ -138,6 +170,7 @@ impl Bench {
             let _ = state.lock_vault(cx);
             lost
         });
+        self.close_the_editor();
         cx.run_until_parked();
         lost
     }
@@ -354,11 +387,7 @@ fn nothing_that_is_printed_tells_of_it(cx: &mut TestAppContext) {
 fn a_lock_right_after_the_editor_opened_loses_it(cx: &mut TestAppContext) {
     let bench = bench(cx);
     let file = bench.open("Home.kdbx", cx);
-    let mut editor = bench.state.update(cx, |state, cx| {
-        state.readies_a_draft_key(cx);
-        state.open_editor(&file.entry).expect("the entry")
-    });
-    editor.set_text(EntryField::Password, TYPED);
+    let editor = bench.begin_to_edit(&file, cx);
     assert!(bench.lock_with(editor, cx), "it is lost");
     assert!(!bench.waits(&file, cx));
     // The key that came too late is for nobody.
@@ -413,6 +442,57 @@ fn a_new_master_password_brings_a_new_key(cx: &mut TestAppContext) {
     assert!(bench.unlock_with(&file, new, cx));
     let editor = bench.comes_back(cx).expect("the draft");
     assert_eq!(password_in(&editor), TYPED);
+}
+
+/// Nobody edits anything any more when the vault gets another master password or
+/// costs something else to open. The key for the one before goes, and no other
+/// one is made.
+#[gpui::test]
+fn the_key_for_the_vault_as_it_was_does_not_stay(cx: &mut TestAppContext) {
+    for other_password in [true, false] {
+        let bench = bench(cx);
+        let file = bench.open("Home.kdbx", cx);
+        bench.edit(&file, cx);
+        bench.close_the_editor();
+        bench.state.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(keys_there(), 1, "the next editor needs it again");
+        if other_password {
+            bench.new_password(&file, PW, "SENTINEL-NEW", cx);
+        } else {
+            bench.costs_now(&KdfConfig::Aes { rounds: 9_000 }, cx);
+        }
+        cx.run_until_parked();
+        assert_eq!(keys_there(), 0, "{other_password}");
+        let keys = |state: &AppState, _: &gpui::App| state.drafts.keys.len();
+        assert_eq!(bench.state.read_with(cx, keys), 0, "{other_password}");
+    }
+}
+
+/// The vault got harder to open, or the editor was closed, in the moment it
+/// took to make the key. Only what fits and is needed is kept.
+#[gpui::test]
+fn a_key_that_comes_too_late_is_not_kept(cx: &mut TestAppContext) {
+    for (is_open, is_harder) in [(true, true), (false, true), (false, false)] {
+        let name = format!("open {is_open}, harder {is_harder}");
+        let bench = bench(cx);
+        let file = bench.open("Home.kdbx", cx);
+        bench.begin_to_edit(&file, cx);
+        if !is_open {
+            bench.close_the_editor();
+        }
+        if is_harder {
+            // Nobody has heard of it yet.
+            bench.state.update(cx, |state, _| {
+                let harder = KdfConfig::Aes { rounds: 9_000 };
+                let document = state.document_for_test();
+                document.synced_for_test(|database| database.config.kdf_config = harder);
+            });
+        }
+        cx.run_until_parked();
+        assert_eq!(keys_there(), usize::from(is_open), "{name}");
+        assert_eq!(bench.seals(cx), is_open, "{name}");
+    }
 }
 
 /// The moment before that key is made: the old one would seal it for nobody, so
@@ -1122,45 +1202,128 @@ fn another_vault_in_its_place_does_not_get_it(cx: &mut TestAppContext) {
     assert!(!bench.waits(&file, cx));
 }
 
-/// There was no memory for a key once. The next editor gets another try at
-/// once, and one that stays open after a while. Nothing tries on its own.
+/// The same, and that vault has another master password as well. The small file
+/// does not open then, and nobody can tell why. So what is said is true of both.
+#[gpui::test]
+fn another_vault_with_another_password_does_not_get_it(cx: &mut TestAppContext) {
+    let bench = bench(cx);
+    let work = bench.open("Work.kdbx", cx);
+    let file = bench.open("Home.kdbx", cx);
+    let editor = bench.edit(&file, cx);
+    bench.lock_with(editor, cx);
+    work.written_elsewhere("SENTINEL-OTHER", |_| {});
+    fs::copy(&work.path, &file.path).expect("another vault");
+    assert!(bench.unlock_with(&file, "SENTINEL-OTHER", cx));
+    assert!(bench.comes_back(cx).is_none());
+    let says = "This vault unlocks with another master password or key file than before the lock. \
+                That is why the unsaved changes to your entry are lost.";
+    assert_eq!(bench.says(cx), [says]);
+    assert!(!bench.waits(&file, cx));
+}
+
+/// There was no memory for a key once. The next editor gets another try at once.
+/// In one that stays open somebody types on, and nothing else happens: the next
+/// try comes by itself, one for each failure, and the lock loses nothing.
 #[gpui::test]
 fn a_key_that_failed_is_tried_again(cx: &mut TestAppContext) {
     let bench = bench(cx);
-    bench.open("Home.kdbx", cx);
-    let fails = |cx: &mut TestAppContext| {
-        bench.state.update(cx, |state, cx| {
-            state.readies_a_draft_key(cx);
-            let vault = state.vault_in_front().expect("it is open");
-            let known = state.drafts.keys.get_mut(&vault).expect("under way");
-            known.key = Making::Failed(cx.background_executor().now());
-        });
-    };
-    let is_there = |cx: &mut TestAppContext| {
+    let file = bench.open("Home.kdbx", cx);
+    rolls_left(0);
+    bench.edit(&file, cx);
+    assert_eq!(refused(), 1);
+    bench.the_editor_hears(cx);
+    cx.executor().advance_clock(TRY_AGAIN_AFTER / 2);
+    bench.the_editor_hears(cx);
+    assert_eq!(refused(), 1, "not with every change");
+    let editor = bench.edit(&file, cx);
+    assert_eq!(refused(), 2, "an editor opens");
+    // That began anew, so what was left of the first wait is over.
+    cx.executor().advance_clock(TRY_AGAIN_AFTER / 2);
+    cx.run_until_parked();
+    assert_eq!(refused(), 2);
+    for tries in 3..6 {
+        cx.executor().advance_clock(TRY_AGAIN_AFTER);
         cx.run_until_parked();
-        bench.state.read_with(cx, |state, _| {
-            let mut keys = state.drafts.keys.values();
-            keys.any(|known| matches!(known.key, Making::Done(_)))
-        })
-    };
-    fails(cx);
-    bench
-        .state
-        .update(cx, |state, cx| state.keeps_a_draft_key_ready(cx));
-    assert!(!is_there(cx), "not with every change");
-    bench
-        .state
-        .update(cx, |state, cx| state.readies_a_draft_key(cx));
-    assert!(is_there(cx), "an editor opens");
-
-    bench.state.update(cx, |state, _| state.drafts.keys.clear());
-    fails(cx);
+        assert_eq!(refused(), tries);
+    }
+    assert!(!bench.seals(cx));
+    rolls_left(usize::MAX);
     cx.executor().advance_clock(TRY_AGAIN_AFTER);
-    assert!(!is_there(cx), "nobody asked");
-    bench
-        .state
-        .update(cx, |state, cx| state.keeps_a_draft_key_ready(cx));
-    assert!(is_there(cx), "a while later");
+    cx.run_until_parked();
+    assert!(bench.seals(cx));
+    assert!(!bench.lock_with(editor, cx));
+    bench.unlock(&file, cx);
+    let editor = bench.comes_back(cx).expect("the draft");
+    assert_eq!(password_in(&editor), TYPED);
+}
+
+/// The next try is for somebody who needs it. It ends with the editor, and with
+/// a lock.
+#[gpui::test]
+fn no_try_is_made_for_nobody(cx: &mut TestAppContext) {
+    for is_locked in [false, true] {
+        let bench = bench(cx);
+        let file = bench.open("Home.kdbx", cx);
+        rolls_left(0);
+        let editor = bench.edit(&file, cx);
+        assert_eq!(refused(), 1);
+        if is_locked {
+            assert!(bench.lock_with(editor, cx));
+        } else {
+            bench.close_the_editor();
+        }
+        for _ in 0..3 {
+            cx.executor().advance_clock(TRY_AGAIN_AFTER);
+            cx.run_until_parked();
+        }
+        assert_eq!(refused(), 1, "{is_locked}");
+        rolls_left(usize::MAX);
+        let keys = |state: &AppState, _: &gpui::App| state.drafts.keys.len();
+        assert_eq!(bench.state.read_with(cx, keys), 0, "{is_locked}");
+    }
+}
+
+/// A draft waits, and there was no key for the vault as it is now. Nobody edits
+/// anything, and nothing else happens either.
+#[gpui::test]
+fn a_draft_that_waits_gets_another_try_too(cx: &mut TestAppContext) {
+    let bench = bench(cx);
+    let file = bench.open("Home.kdbx", cx);
+    let editor = bench.edit(&file, cx);
+    bench.lock_with(editor, cx);
+    bench.unlock(&file, cx);
+    cx.run_until_parked();
+    let harder = KdfConfig::Aes { rounds: 9_000 };
+    rolls_left(0);
+    bench.costs_now(&harder, cx);
+    cx.run_until_parked();
+    assert_eq!((refused(), bench.costs(cx)), (1, vec![CHEAP]));
+    rolls_left(usize::MAX);
+    cx.executor().advance_clock(TRY_AGAIN_AFTER);
+    cx.run_until_parked();
+    assert_eq!(bench.costs(cx), [harder]);
+    assert!(bench.says(cx).is_empty());
+}
+
+/// There is a key for the vault as it is now, and sealing with it does not work.
+/// The draft does not stay behind with the wrapping it had.
+#[gpui::test]
+fn a_draft_that_cannot_be_sealed_anew_is_let_go(cx: &mut TestAppContext) {
+    let bench = bench(cx);
+    let file = bench.open("Home.kdbx", cx);
+    let editor = bench.edit(&file, cx);
+    bench.lock_with(editor, cx);
+    bench.unlock(&file, cx);
+    cx.run_until_parked();
+    // One for the key.
+    rolls_left(1);
+    bench.costs_now(&KdfConfig::Aes { rounds: 9_000 }, cx);
+    cx.run_until_parked();
+    assert_eq!(refused(), 1);
+    rolls_left(usize::MAX);
+    assert!(!bench.waits(&file, cx));
+    assert_eq!(bench.says(cx), [crate::tr!("notice.draft_damaged")]);
+    assert!(bench.comes_back(cx).is_none());
 }
 
 /// The newest one is damaged. The one before it is there at once, somebody hears

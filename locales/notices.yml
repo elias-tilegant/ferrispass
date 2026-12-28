@@ -27,8 +27,8 @@ notice:
   # After an unlock. The entry had waited with its changes behind the lock, and
   # only the master password and the key file from before open it.
   draft_not_opened:
-    en: This vault got another master password or key file while it was locked. That is why the unsaved changes to your entry are lost.
-    de: Dieser Tresor hat ein anderes Master-Passwort oder eine andere Schlüsseldatei bekommen, während er gesperrt war. Darum sind die ungesicherten Änderungen an deinem Eintrag verloren.
+    en: This vault unlocks with another master password or key file than before the lock. That is why the unsaved changes to your entry are lost.
+    de: Diesen Tresor entsperrst du jetzt mit einem anderen Master-Passwort oder einer anderen Schlüsseldatei als vor dem Sperren. Darum sind die ungesicherten Änderungen an deinem Eintrag verloren.
   # After a lock that came right after an unlock, or right after the vault got
   # another master password, while an entry still waited to be edited again.
   draft_locked_too_soon:

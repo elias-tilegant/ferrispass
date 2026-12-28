@@ -45,7 +45,7 @@ use super::on_screen::Drawn;
 use crate::app::editor::{EditKind, EditSession, FormField, Slot};
 use crate::app::read::SnapshotId;
 use crate::app::services::settings::SettingsStore;
-use crate::app::{AppState, EditorState};
+use crate::app::{AppState, EditorState, NeedsAKey};
 use crate::domain::FaviconImage;
 use crate::i18n::{current_language, fmt::written_date};
 use crate::keepass::password_rule::PasswordRule;
@@ -195,6 +195,8 @@ pub(super) struct Editor {
     /// whether somebody works with servers and systems here.
     system_lines: Vec<SharedString>,
     works: bool,
+    /// The key that seals what is in here at a lock.
+    _needs_a_key: Option<NeedsAKey>,
     _hides: Option<Task<()>>,
     _searches: Subscription,
 }
@@ -293,6 +295,7 @@ impl Editor {
             narrow: None,
             system_lines: Vec::new(),
             works: false,
+            _needs_a_key: None,
             _hides: None,
             _searches: searches,
         }
@@ -494,6 +497,7 @@ impl Editor {
             narrow: _,
             system_lines: _,
             works: _,
+            _needs_a_key: _,
             _searches: _,
         } = self;
         *touched = false;
@@ -771,9 +775,9 @@ impl MainView {
         editor.told = editor.trouble();
         editor.learn(self.state.read(cx));
         editor.learn_the_icon(self.state.read(cx));
-        self.editor = Some(editor);
         // A lock can come at any time, and this takes a moment.
-        (self.state).update(cx, |state, cx| state.readies_a_draft_key(cx));
+        editor._needs_a_key = (self.state).update(cx, |state, cx| state.readies_a_draft_key(cx));
+        self.editor = Some(editor);
         self.lay_out_form(window, cx);
         self.go_to_field(&Editor::name(), window, cx);
         self.settle(window, cx);

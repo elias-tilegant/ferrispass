@@ -11,7 +11,7 @@ use crate::app::services::save_file::system::panel;
 use crate::app::unlock::failure::UnlockFailure;
 use crate::app::unlock::held::{self, Unlocked};
 use crate::app::{EditorState, with_shared_shell};
-use crate::keepass::draft_key::tests::keys_there;
+use crate::keepass::draft_key::tests::{keys_there, rolls_left};
 use crate::keepass::repository::snapshot_from_database;
 use crate::keepass::{EntryFile, SaveTrouble};
 use crate::ui::ds::components::main_window::KindPick;
@@ -639,6 +639,35 @@ fn a_lock_during_a_save_keeps_it_once(cx: &mut TestAppContext) {
     }
 }
 
+/// The Mac had no memory for the key that seals the entry. Somebody types on and
+/// does nothing else, and by the next lock the key is there. Once the editor is
+/// closed nobody tries for one.
+#[gpui::test]
+fn typing_on_is_enough_for_another_try(cx: &mut TestAppContext) {
+    for is_closed in [false, true] {
+        let cx = &mut cx.new_app();
+        let app = open(cx, family());
+        rolls_left(0);
+        app.edit_entry(cx, "Mailbox");
+        cx.run_until_parked();
+        rolls_left(usize::MAX);
+        if is_closed {
+            app.keys(cx, "escape");
+            assert!(!app.is_editing(cx));
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(30));
+        cx.run_until_parked();
+        assert_eq!(keys_there(), usize::from(!is_closed));
+        if !is_closed {
+            app.typed(cx, "X");
+            app.lock_and_unlock(cx);
+            assert_eq!(app.value(cx, NAME), "MailboxX");
+            assert_eq!(app.notice(cx), None);
+        }
+    }
+}
+
 /// The same, and all that was typed is in the save. If that one works nothing is
 /// left to keep.
 #[gpui::test]
@@ -662,7 +691,7 @@ fn a_lock_during_the_save_of_it_all_keeps_nothing(cx: &mut TestAppContext) {
 /// and an entry with what was typed after them. "Discard changes" is about the
 /// vault. The entry comes back to the vault as its file has it, with everything
 /// that stood in the form. If the file has another master password by now, or is
-/// another vault, there is no way back, and a notice says which it is.
+/// another vault, there is no way back, and a notice says why.
 #[gpui::test]
 fn discarding_behind_the_lock_is_about_the_vault(cx: &mut TestAppContext) {
     let gone = [

@@ -22,15 +22,22 @@
 //!    background, and the random key in it opens the draft.
 //!
 //! What it protects, and against whom: whoever gets a copy of the memory while
-//! the vault is locked has neither the draft nor a key to it. They can try
-//! master passwords on the tiny file, and each try costs exactly what it costs
-//! on the vault's file, which they would have as well. That is why the draft is
-//! never sealed with something that comes from the master password by a fast
-//! way: a guess on the draft would be the cheap one then, and what it finds is
-//! the master password of the whole vault.
+//! the vault is locked has neither the draft nor a key to it, but for the first
+//! two cases below. They can try master passwords on the tiny file, and each try
+//! costs exactly what it costs on the vault's file, which they would have as
+//! well. That is why the draft is never sealed with something that comes from
+//! the master password by a fast way: a guess on the draft would be the cheap
+//! one then, and what it finds is the master password of the whole vault.
 //!
 //! What it does not protect from:
 //!
+//! - Somebody who reads the memory while a vault waits behind the lock with
+//!   changes that are not in its file yet. That one stays decrypted there with
+//!   its key, and this key opens the tiny file and so the draft.
+//! - Somebody who reads it while the background still writes or reads the tiny
+//!   file. A lock cannot stop a key derivation in the middle. So both keys are
+//!   there, that of the vault and the random one, for up to as long as one
+//!   takes. An unlock leaves the key of the vault there in the same way.
 //! - Somebody who can read the memory while the vault is unlocked. The entry is
 //!   on the screen then, and the random key and the key of the vault are in
 //!   memory.
@@ -40,11 +47,16 @@
 //!   vault's own contents whenever it is opened or saved.
 //! - Traces of the draft in the text fields of the window. They are emptied at a
 //!   lock, and what they held is freed and not wiped. Nor was it before.
-//! - The key of the vault in the background task that writes or reads the tiny
-//!   file. A lock cannot stop a key derivation in the middle, so it is there for
-//!   up to as long as one takes. It is the same with an unlock.
 //! - Losing the draft. It is nowhere but in memory, so it ends with FerrisPass.
 //!   And a vault that has another key by the time it is unlocked cannot open it.
+//!
+//! What nobody can know:
+//!
+//! - Whether a file is a copy of the vault. A backup that was put back has the
+//!   same root group, so it counts as the same vault and gets the draft.
+//! - Whether the vault got another master password elsewhere, before the tiny
+//!   file was tried. If FerrisPass locks again until then, the draft stays as it
+//!   was, for the former one, up to the next unlock.
 //!
 //! No text of an entry and no key is in a log, an error or a `Debug` from here.
 
@@ -130,7 +142,7 @@ impl DraftKey {
     /// the memory that the key derivation asks for.
     pub(crate) fn make(cost: KdfConfig, vault: DatabaseKey) -> Option<Self> {
         let mut random = Random::default();
-        OsRng.try_fill_bytes(random.as_mut_slice()).ok()?;
+        roll(random.as_mut_slice())?;
         let mut database = Database::with_config(DatabaseConfig {
             kdf_config: cost.clone(),
             // Packed it would go through more buffers that nobody wipes.
@@ -156,7 +168,7 @@ impl DraftKey {
     /// the system has no random numbers.
     pub(crate) fn seal(&self, mut draft: Zeroizing<Vec<u8>>) -> Option<SealedDraft> {
         let mut nonce = XNonce::default();
-        OsRng.try_fill_bytes(&mut nonce).ok()?;
+        roll(&mut nonce)?;
         let text = InOutBuf::from(draft.as_mut_slice());
         let tag = self.cipher().encrypt_inout_detached(&nonce, &[], text);
         Some(SealedDraft {
@@ -224,6 +236,15 @@ impl Locked {
             _there: tests::There::new(),
         })
     }
+}
+
+/// Fills `bytes` from the system's random source, if that has any.
+fn roll(bytes: &mut [u8]) -> Option<()> {
+    #[cfg(test)]
+    if tests::is_refused() {
+        return None;
+    }
+    OsRng.try_fill_bytes(bytes).ok()
 }
 
 /// Two letters for each byte, for the file.

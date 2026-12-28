@@ -87,6 +87,7 @@ mod versions;
 
 pub(crate) use copies::CopyOf;
 pub use copies::SavedCopy;
+pub(crate) use drafts::NeedsAKey;
 pub use editor::{EditorDiscard, EditorSave, EditorState, PreviousCopy};
 pub use failed_saves::NotWritten;
 pub(crate) use failed_saves::UnsavedVault;

@@ -7,6 +7,8 @@ use crate::keepass::packed::tests::Dice;
 
 thread_local! {
     static KEYS: Cell<usize> = const { Cell::new(0) };
+    static ROLLS: Cell<usize> = const { Cell::new(usize::MAX) };
+    static REFUSED: Cell<usize> = const { Cell::new(0) };
 }
 
 /// How many keys for drafts there are on this thread, which is where a test of
@@ -14,6 +16,25 @@ thread_local! {
 /// a lock leaves none.
 pub(crate) fn keys_there() -> usize {
     KEYS.get()
+}
+
+/// From here on the system has random numbers only so many times. A key takes
+/// one of them, and so does each seal.
+pub(crate) fn rolls_left(count: usize) {
+    ROLLS.set(count);
+    REFUSED.set(0);
+}
+
+/// How often it had none since then.
+pub(crate) fn refused() -> usize {
+    REFUSED.get()
+}
+
+pub(super) fn is_refused() -> bool {
+    let left = ROLLS.get();
+    ROLLS.set(left.saturating_sub(1));
+    REFUSED.set(REFUSED.get() + usize::from(left == 0));
+    left == 0
 }
 
 /// Goes with its key, whoever has that.

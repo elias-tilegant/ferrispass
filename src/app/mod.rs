@@ -30,7 +30,7 @@ pub use state::{
     TouchIdAfterwards, TouchIdRefused, UnlockPrompt, UnlockedVault, VaultHealth, VaultIcons,
     VaultPasswords, VaultStatus, VaultSync, VaultToCheck, Version,
 };
-pub(crate) use state::{CopyOf, FileAt, Held};
+pub(crate) use state::{CopyOf, FileAt, Held, NeedsAKey};
 
 use crate::ui::AppShell;
 use crate::ui::ds::ActiveTokens as _;
