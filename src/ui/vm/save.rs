@@ -12,7 +12,9 @@
 //! - Nobody has to write a password down. Where no save can work, the way out
 //!   is an encrypted copy of the vault, and it is the button for Return. Where
 //!   one still may, the copy stands apart, as something to have.
-//! - A copy is no save. It changes what to do next and nothing else.
+//! - A copy is no save. It changes what to do next and nothing else. What is
+//!   typed into an open entry is not in it, and wherever the copy is named over
+//!   a form, that is said too.
 //! - Behind the lock nobody can copy the vault, delete an entry or choose
 //!   between two, so where that is needed the screen says to unlock the vault
 //!   first.
@@ -24,8 +26,8 @@ use gpui::SharedString;
 
 use crate::app::{NotWritten, SavedCopy};
 use crate::keepass::SaveTrouble;
-use crate::tr;
 use crate::ui::vm::panel::display_untrusted;
+use crate::{tp, tr};
 
 /// The sentences about a failed save, for a window to place.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +42,8 @@ pub struct NotSaved {
     pub said: SharedString,
     /// Where the changes are, unless they are in the file as well.
     pub still_here: Option<SharedString>,
+    /// What is not in the copy that has them.
+    pub left_out: Option<SharedString>,
     /// What FerrisPass does, or what the person can do.
     pub next: SharedString,
 }
@@ -47,19 +51,34 @@ pub struct NotSaved {
 impl NotSaved {
     /// All of it, for a place with room for it.
     pub fn in_full(&self) -> SharedString {
-        let sentences = [Some(&self.said), self.still_here.as_ref(), Some(&self.next)];
-        let sentences: Vec<&str> = sentences.into_iter().flatten().map(|it| &**it).collect();
-        sentences.join(" ").into()
+        self.after(&self.said)
     }
 
     /// The same once all of the changes are in an encrypted copy, too. Where a
-    /// save may still work that changes nothing.
-    pub fn once_copied(mut self, trouble: SaveTrouble, locked: bool) -> Self {
+    /// save may still work that changes nothing. `something_is_typed` into an
+    /// entry, and the vault does not have it.
+    pub fn once_copied(mut self, trouble: SaveTrouble, something_is_typed: bool) -> Self {
         if only_a_copy_helps(trouble) {
-            self.still_here = Some(tr!("save.copy.have_it"));
-            self.next = match locked {
-                true => tr!("save.next.discard_copied"),
-                false => after_the_copy(trouble),
+            self.still_here = Some(tp!("save.copy.have_it", 1));
+            self.left_out = something_is_typed.then(|| tr!("save.copy.without_the_form"));
+            self.next = after_the_copy(trouble);
+        }
+        self
+    }
+
+    /// The same behind the lock, where `vaults` wait and each has its copy. One
+    /// of them may have `another_key` in its file by now.
+    pub fn once_all_are_copied(
+        mut self,
+        trouble: SaveTrouble,
+        vaults: usize,
+        another_key: bool,
+    ) -> Self {
+        if only_a_copy_helps(trouble) {
+            self.still_here = Some(tp!("save.copy.have_it", vaults));
+            self.next = match another_key {
+                true => tp!("save.next.discard_copied_other_key", vaults),
+                false => tp!("save.next.discard_copied", vaults),
             };
         }
         self
@@ -67,7 +86,16 @@ impl NotSaved {
 
     /// The same under a title that says already that it is not saved.
     pub fn under_the_news(&self) -> SharedString {
-        let sentences = [Some(&self.why), self.still_here.as_ref(), Some(&self.next)];
+        self.after(&self.why)
+    }
+
+    fn after(&self, first: &SharedString) -> SharedString {
+        let sentences = [
+            Some(first),
+            self.still_here.as_ref(),
+            self.left_out.as_ref(),
+            Some(&self.next),
+        ];
         let sentences: Vec<&str> = sentences.into_iter().flatten().map(|it| &**it).collect();
         sentences.join(" ").into()
     }
@@ -83,6 +111,7 @@ pub fn not_saved(trouble: SaveTrouble, locked: bool) -> NotSaved {
                 why: tr!("save.unconfirmed"),
                 said: tr!("save.unconfirmed"),
                 still_here: None,
+                left_out: None,
                 next: tr!("save.next.keeps_trying"),
             };
         }
@@ -141,6 +170,7 @@ pub fn not_saved(trouble: SaveTrouble, locked: bool) -> NotSaved {
         said: tr!("save.not_saved", why = &why),
         why,
         still_here: Some(tr!("save.still_here")),
+        left_out: None,
         next,
     }
 }
@@ -222,6 +252,20 @@ fn after_the_copy(trouble: SaveTrouble) -> SharedString {
         SaveTrouble::OtherKey => tr!("save.next.copied_other_key"),
         _ => tr!("save.next.copied"),
     }
+}
+
+/// What opens a copy of a vault that is not saved because of `trouble`. It has
+/// the key the vault was opened with.
+fn opens(trouble: SaveTrouble) -> SharedString {
+    match trouble {
+        SaveTrouble::OtherKey => tr!("save.copy.opens_as_before"),
+        _ => tr!("save.copy.opens_like_this"),
+    }
+}
+
+/// What stands in the panel of macOS that asks for its place.
+pub fn over_the_name_of_a_copy(trouble: SaveTrouble) -> SharedString {
+    tr!("save.copy.message", opens = opens(trouble))
 }
 
 /// Where the copy at `place` went, for whoever has just asked for it. `folder`
@@ -320,7 +364,7 @@ pub fn sheet(why: &NotWritten, copy: &AboutTheCopy) -> Sheet {
         false if only_a_copy && has_all => after_the_copy(why.trouble),
         false => text.next,
     };
-    // Whatever is typed there is lost with the lock that comes next.
+    // Whatever is typed there, no copy has it.
     let leaves_out = copy.something_is_typed && (saved.is_some() || only_a_copy);
     let sentences = [
         Some(text.why),
@@ -346,10 +390,6 @@ pub fn sheet(why: &NotWritten, copy: &AboutTheCopy) -> Sheet {
 
 /// Where the copy is, what opens it, and what it is good for.
 fn about_the_copy(copy: &SavedCopy, trouble: SaveTrouble) -> SharedString {
-    let opens = match trouble {
-        SaveTrouble::OtherKey => tr!("save.copy.opens_as_before"),
-        _ => tr!("save.copy.opens_like_this"),
-    };
     let so = if !copy.is_current {
         Some(tr!("save.copy.changed_since"))
     } else if only_a_copy_helps(trouble) {
@@ -358,7 +398,7 @@ fn about_the_copy(copy: &SavedCopy, trouble: SaveTrouble) -> SharedString {
     } else {
         Some(tr!("save.copy.if_needed"))
     };
-    let sentences = [Some(the_copy_is(copy)), Some(opens), so];
+    let sentences = [Some(the_copy_is(copy)), Some(opens(trouble)), so];
     let sentences: Vec<SharedString> = sentences.into_iter().flatten().collect();
     sentences.join(" ").into()
 }
@@ -528,7 +568,11 @@ pub(crate) mod tests {
                 };
                 for (trouble, locked) in ALL.iter().flat_map(|it| [(*it, false), (*it, true)]) {
                     let text = not_saved(trouble, locked);
-                    let copied = text.clone().once_copied(trouble, locked).in_full();
+                    let copied = match locked {
+                        true => text.clone().once_all_are_copied(trouble, 1, false),
+                        false => text.clone().once_copied(trouble, false),
+                    };
+                    let copied = copied.in_full();
                     let said = text.in_full();
                     for said in [&said, &copied] {
                         let small = said.to_lowercase();
@@ -630,8 +674,33 @@ pub(crate) mod tests {
         });
     }
 
-    /// The vault does not have what somebody is typing, so no copy has it, and
-    /// the lock that comes next would throw it away.
+    /// The panel says before the copy is made what the sheet says after it. With
+    /// another password in the vault's file, the one that opens the vault next is
+    /// not the one that opens the copy.
+    #[test]
+    fn the_panel_and_the_sheet_name_the_same_key() {
+        for language in Language::ALL {
+            shown_in::with(language, || {
+                for trouble in ALL.into_iter().filter(|it| offers_a_copy(*it)) {
+                    let panel = over_the_name_of_a_copy(trouble);
+                    let sheet = super::sheet(&trouble.into(), &there(true));
+                    let opens = opens(trouble);
+                    assert!(panel.ends_with(&*opens), "{trouble:?}: {panel}");
+                    assert!(sheet.sentences[2].contains(&*opens), "{trouble:?}");
+                }
+            });
+        }
+        assert_eq!(
+            over_the_name_of_a_copy(SaveTrouble::OtherKey),
+            "The copy is encrypted. You still unlock it with the old password or key file."
+        );
+        assert_eq!(
+            over_the_name_of_a_copy(SaveTrouble::NoRoom),
+            "The copy is encrypted. You unlock it like this vault."
+        );
+    }
+
+    /// The vault does not have what somebody is typing, so no copy has it.
     #[test]
     fn the_sheet_says_what_does_not_go_into_the_copy() {
         let typing = |copy: AboutTheCopy| AboutTheCopy {

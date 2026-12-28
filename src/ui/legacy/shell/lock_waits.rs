@@ -59,6 +59,7 @@ impl AppShell {
                 .map(|copy| copy.file_name().unwrap_or_default().to_string_lossy())
                 .map(|name| display_untrusted(&name))
                 .collect(),
+            another_key: state.a_vault_behind_the_lock_has_another_key(),
         };
         let vaults = vaults
             .iter()

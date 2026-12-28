@@ -221,6 +221,12 @@ fn the_form_leads_to_the_copy(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(hears(tr!("save.next.copied"), cx));
     assert!(!hears(tr!("save.next.changed_elsewhere"), cx));
+    // What is typed there since is in no copy, and the line says so as long as
+    // it is there.
+    let left_out = || tr!("save.copy.without_the_form");
+    assert!(hears(left_out(), cx));
+    app.tap(cx, "backspace");
+    assert!(hears(tr!("save.next.copied"), cx) && !hears(left_out(), cx));
 }
 
 /// Two answers need a save whatever the file does: the one on leaving, and the

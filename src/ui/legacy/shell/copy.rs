@@ -8,7 +8,7 @@ use super::*;
 use crate::app::CopyOf;
 use crate::app::VaultStatus;
 use crate::app::services::save_file::{self, Ended, Step};
-use crate::ui::vm::save::{AboutTheCopy, the_copy_is};
+use crate::ui::vm::save::{AboutTheCopy, over_the_name_of_a_copy, the_copy_is};
 
 /// The copy somebody has asked for last.
 #[derive(Default)]
@@ -29,9 +29,12 @@ impl AppShell {
         if self.a_copy_is_on_its_way() || save_file::asks(cx) {
             return;
         }
-        let Some(copy) = self.state.read(cx).copy_of_the_open_vault() else {
+        let state = self.state.read(cx);
+        let trouble = state.save_advice().map(|why| why.trouble);
+        let (Some(copy), Some(trouble)) = (state.copy_of_the_open_vault(), trouble) else {
             return;
         };
+        let message = over_the_name_of_a_copy(trouble);
         let of = copy.of;
         self.copying = Copying::Runs;
         let shell = cx.weak_entity();
@@ -39,7 +42,8 @@ impl AppShell {
             let _ = shell.update(cx, |shell, cx| shell.hears_of_the_copy(of, step, cx));
         };
         let today = chrono::Local::now().date_naive();
-        save_file::save_a_copy(copy.copy, &copy.own, today, self.window_handle, hears, cx);
+        let window = self.window_handle;
+        save_file::save_a_copy(copy.copy, &copy.own, message, today, window, hears, cx);
         cx.notify();
     }
 

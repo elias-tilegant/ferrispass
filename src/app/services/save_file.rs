@@ -118,11 +118,13 @@ pub fn save_as(
 }
 
 /// The same for a copy of the vault whose file is at `own`. The panel suggests
-/// the name of that file with `today` behind it. The copy goes anywhere but
-/// there, and takes the place of no other vault.
+/// the name of that file with `today` behind it, and `message` says what opens
+/// the copy. The copy goes anywhere but there, and takes the place of no other
+/// vault.
 pub fn save_a_copy(
     copy: VaultCopy,
     own: &Path,
+    message: SharedString,
     today: NaiveDate,
     window: AnyWindowHandle,
     hears: impl FnMut(Step, &mut App) + 'static,
@@ -131,7 +133,7 @@ pub fn save_a_copy(
     let vault = own.file_stem().unwrap_or_default().to_string_lossy();
     let in_the_panel = InThePanel {
         name: name::file_name(&format!("{vault} {today}.kdbx")),
-        message: tr!("save.copy.message"),
+        message,
     };
     let what = What::Vault {
         copy: Box::new(copy),

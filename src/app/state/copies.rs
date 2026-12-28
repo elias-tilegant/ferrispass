@@ -9,7 +9,7 @@
 use gpui::SharedString;
 
 use super::*;
-use crate::keepass::VaultCopy;
+use crate::keepass::{SaveTrouble, VaultCopy};
 
 /// The last copy of a vault that is not saved.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,6 +126,13 @@ impl AppState {
             generation: self.generation_of(session).expect("a vault"),
         };
         self.copy_is_saved(of, PathBuf::from(place), cx);
+    }
+
+    /// Whether one of the vaults behind the lock has another password or key
+    /// file in its file by now. Whoever discards the changes there needs it.
+    pub fn a_vault_behind_the_lock_has_another_key(&self) -> bool {
+        let mut held = self.deferred_lock_sessions.keys();
+        held.any(|session| self.trouble_of(*session) == Some(SaveTrouble::OtherKey))
     }
 
     /// Where the changes are besides, if every vault that waits behind the lock

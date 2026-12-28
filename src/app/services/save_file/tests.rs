@@ -323,7 +323,8 @@ fn press_copy(app: &mut Bench<'_>, own: &Path) -> Heard {
             }
         };
         let window = window.window_handle();
-        save_a_copy(vault.copy(), own, today, window, hears, cx);
+        let message = "What opens it.".into();
+        save_a_copy(vault.copy(), own, message, today, window, hears, cx);
     });
     app.cx.run_until_parked();
     heard
@@ -340,10 +341,7 @@ fn a_copy_of_the_vault_is_a_vault(cx: &mut TestAppContext) {
     let heard = press_copy(&mut app, &own);
     let asks = panel().expect("the panel");
     assert_eq!(asks.name, "Haushalt 2026-12-28.kdbx");
-    assert_eq!(
-        asks.message,
-        "The copy is encrypted. You unlock it like this vault."
-    );
+    assert_eq!(asks.message, "What opens it.");
     let place = app.folder.path().join(&asks.name);
     asks.answer(Some(place.clone()));
     app.cx.run_until_parked();

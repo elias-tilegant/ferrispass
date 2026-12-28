@@ -51,6 +51,8 @@ pub struct Facts {
     /// The names of the copies, if every vault that waits has one with all of
     /// its changes in it.
     pub copies: Vec<SharedString>,
+    /// The file of one of the vaults has another password or key file by now.
+    pub another_key: bool,
 }
 
 /// What stands below the name of the vault.
@@ -133,7 +135,9 @@ impl Facts {
                 let text = save::not_saved(trouble, true);
                 let text = match self.copies.is_empty() {
                     true => text,
-                    false => text.once_copied(trouble, true),
+                    false => {
+                        text.once_all_are_copied(trouble, self.vaults.max(1), self.another_key)
+                    }
                 };
                 text.under_the_news()
             },
@@ -247,10 +251,40 @@ mod tests {
             discards: false,
             ..asks(1, &["Bank.kdbx"])
         };
-        let Stage::Failed { why, .. } = copied.stage() else {
-            panic!("it has failed");
+        let why = |facts: Facts| match facts.stage() {
+            Stage::Failed { why, .. } => why,
+            other => panic!("{other:?}"),
         };
-        assert!(why.ends_with("Discard the changes here, then unlock the vault again."));
+        assert!(why(copied.clone()).ends_with(
+            "Your changes are in an encrypted copy. Discard the changes here, then unlock the \
+             vault again."
+        ));
+
+        // Several vaults wait, and each has one of its own.
+        let several = Facts {
+            vaults: 2,
+            ..copied.clone()
+        };
+        assert!(why(several.clone()).ends_with(
+            "Your changes are in encrypted copies. Discard the changes here, then unlock the \
+             vaults again."
+        ));
+        // The password that opened the vault does not open its file any more.
+        let another_key = |facts: Facts| Facts {
+            another_key: true,
+            ..facts
+        };
+        let of_this_vault = Facts {
+            trouble: Some(SaveTrouble::OtherKey),
+            ..another_key(copied)
+        };
+        assert!(why(of_this_vault).ends_with(
+            "Discard the changes here, then unlock the vault with the new password or key file."
+        ));
+        assert!(why(another_key(several)).ends_with(
+            "Discard the changes here, then unlock the vaults again. Where the password or key \
+             file was changed, use the new one."
+        ));
     }
 
     /// That work can be lost is the news. A save that runs is none, and what is

@@ -233,20 +233,34 @@ save:
     unlock_to_copy:
       en: Unlock the vault and save your changes in an encrypted copy, or discard them.
       de: Entsperre den Tresor und sichere deine Änderungen in einer verschlüsselten Kopie, oder verwirf sie.
-    # After copy.have_it.
+    # After copy.have_it, for one vault or for several.
     discard_copied:
-      en: Discard the changes here, then unlock the vault again.
-      de: Verwirf hier die Änderungen und entsperre den Tresor dann neu.
+      one:
+        en: Discard the changes here, then unlock the vault again.
+        de: Verwirf hier die Änderungen und entsperre den Tresor dann neu.
+      other:
+        en: Discard the changes here, then unlock the vaults again.
+        de: Verwirf hier die Änderungen und entsperre die Tresore dann neu.
+    # The same where the file of the vault, or of one of them, has another
+    # password or key file by now.
+    discard_copied_other_key:
+      one:
+        en: Discard the changes here, then unlock the vault with the new password or key file.
+        de: Verwirf hier die Änderungen und entsperre den Tresor dann mit dem neuen Passwort oder der neuen Schlüsseldatei.
+      other:
+        en: Discard the changes here, then unlock the vaults again. Where the password or key file was changed, use the new one.
+        de: Verwirf hier die Änderungen und entsperre die Tresore dann neu. Wo Passwort oder Schlüsseldatei geändert wurden, brauchst du die neuen.
   # The whole vault in a file of its own, where its changes do not get into the
   # vault's file. The vault still counts as not saved after that.
   copy:
     button:
       en: Save an encrypted copy…
       de: Verschlüsselte Kopie sichern …
-    # Over the name in the panel of macOS.
+    # Over the name in the panel of macOS. What opens it is one of the two
+    # sentences below.
     message:
-      en: The copy is encrypted. You unlock it like this vault.
-      de: Die Kopie ist verschlüsselt. Du entsperrst sie wie diesen Tresor.
+      en: The copy is encrypted. %{opens}
+      de: Die Kopie ist verschlüsselt. %{opens}
     # place is one of start.where.
     saved:
       en: The copy “%{file}” is %{place}.
@@ -273,10 +287,15 @@ save:
     not_saved:
       en: The copy was not saved. %{why}
       de: Die Kopie wurde nicht gesichert. %{why}
-    # Instead of still_here, where the sheet is not open.
+    # Instead of still_here, where the sheet is not open. Behind the lock
+    # several vaults can wait, each with a copy.
     have_it:
-      en: Your changes are in an encrypted copy.
-      de: Deine Änderungen hast du in einer verschlüsselten Kopie.
+      one:
+        en: Your changes are in an encrypted copy.
+        de: Deine Änderungen hast du in einer verschlüsselten Kopie.
+      other:
+        en: Your changes are in encrypted copies.
+        de: Deine Änderungen hast du in verschlüsselten Kopien.
   again:
     en: Save again
     de: Erneut sichern

@@ -137,6 +137,9 @@ pub struct Unsaved {
     pub can_make_the_file_again: bool,
     /// All of the changes are in an encrypted copy too.
     pub copied: bool,
+    /// Something is typed into the entry that the vault does not have, and so
+    /// neither has the copy. Only the form of an entry knows.
+    pub something_is_typed: bool,
 }
 
 impl Unsaved {
@@ -150,7 +153,9 @@ impl Unsaved {
     pub fn in_full(self) -> SharedString {
         let text = save::not_saved(self.trouble, false);
         match self.copied {
-            true => text.once_copied(self.trouble, false).in_full(),
+            true => text
+                .once_copied(self.trouble, self.something_is_typed)
+                .in_full(),
             false => text.in_full(),
         }
     }

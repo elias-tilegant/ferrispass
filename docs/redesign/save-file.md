@@ -43,7 +43,7 @@ Every saved file gets the mark macOS puts on downloads (`com.apple.quarantine`),
 
 The sheet about a failed save has "Save an encrypted copy…" ([closing-and-copies.md](closing-and-copies.md)). `save_a_copy` uses the same panel, the same part on the disk and the same stop. What is different:
 
-- The panel suggests the name of the vault and the day, and says that the copy is encrypted.
+- The panel suggests the name of the vault and the day, and says that the copy is encrypted and what opens it.
 - FerrisPass has made this file, so it gets no mark of a download.
 - It is encrypted in the background, and opened once with the vault's key, before its first byte is written. A stop between the two ends it there.
 - The place of the vault's own file is refused, under any name that leads there, and also if nothing is there at the moment. Large and small letters count as the same then, and so do the two ways to write an umlaut.

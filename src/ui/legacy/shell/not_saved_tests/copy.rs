@@ -5,6 +5,7 @@ use std::path::Path;
 
 use super::*;
 use crate::app::services::save_file::system::{SavePanel, one_came_up, panel};
+use crate::tp;
 
 impl Bench {
     /// Another program has put something else in the place of the file, and
@@ -93,7 +94,7 @@ fn the_lock_screen_names_the_copy(cx: &mut TestAppContext) {
         let Stage::Failed { why, .. } = screen.facts.stage() else {
             panic!("it has failed");
         };
-        assert!(why.contains(&*tr!("save.next.discard_copied")), "{why}");
+        assert!(why.contains(&*tp!("save.next.discard_copied", 1)), "{why}");
     });
     app.state
         .update(cx, |state, cx| state.arm_discard_deferred(true, cx));
@@ -107,6 +108,31 @@ fn the_lock_screen_names_the_copy(cx: &mut TestAppContext) {
         .update(cx, |state, cx| state.discard_deferred_saves_and_lock(cx));
     cx.run_until_parked();
     assert_eq!(read(&place), [one("Bank", "ours")]);
+}
+
+/// Somebody has changed the password of the vault's file. The panel says that
+/// the copy still opens with the old one, and the lock screen that the vault
+/// does not.
+#[gpui::test]
+fn each_password_is_named_where_it_is_needed(cx: &mut TestAppContext) {
+    use crate::ui::vm::lock_waits::Stage;
+    let app = bench(cx);
+    app.pretend(SaveTrouble::OtherKey, cx);
+    app.press_help(cx);
+    let asks = app.asks_for_a_place(cx);
+    let opens = tr!("save.copy.opens_as_before");
+    assert!(asks.message.ends_with(&*opens), "{}", asks.message);
+    answers(&asks, Some(&app.place("Work copy.kdbx")), cx);
+    assert!(app.sheet_says(&opens, cx));
+    cx.update(|cx| lock_service::lock_all(LockReason::Idle, cx));
+    cx.run_until_parked();
+    app.lock_screen(cx, |screen| {
+        let Stage::Failed { why, .. } = screen.facts.stage() else {
+            panic!("it has failed");
+        };
+        let next = tp!("save.next.discard_copied_other_key", 1);
+        assert!(why.ends_with(&*next), "{why}");
+    });
 }
 
 /// Why there is no copy stands in the sheet, until it is opened again. Nothing
