@@ -128,7 +128,7 @@ fn a_window_that_comes_out_of_the_dock_shows_itself(cx: &mut TestAppContext) {
         app.unlock(cx, "Work", consultant());
     }
 
-    // Long after a lock it goes there, and gets the chest as well.
+    // Long after a lock it goes there, and is covered as well.
     app.lock(cx);
     app.wait(cx, Duration::from_secs(60));
     app.see(cx)

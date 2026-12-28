@@ -176,4 +176,4 @@ Each was seen to fail with the rule it names taken out.
 4. Sign in to SAP GUI and quit FerrisPass at once from the Dock. The folder `ferrispass-launch-` with your user id in `$TMPDIR` is gone.
 5. Change two settings one right after the other, press Command-Q at once and start again. Both are there, and the window is where it was. The same with Quit in the Dock: both settings are there.
 6. Open the quick access panel over a locked vault, type a few letters and put the Mac to sleep. Wake it up: the panel is gone or its field is empty.
-7. Set the auto-lock to one minute, unlock, and put the window in the Dock with the yellow button. After a minute its picture in the Dock is a closed chest, and the window as it comes back shows the lock screen. The same with the window covered by another one and a look at Mission Control.
+7. Set the auto-lock to one minute, unlock, and put the window in the Dock with the yellow button. After a minute the Dock shows a small window with Ferris asleep, and the window as it comes back shows the lock screen. The same with the window covered by another one and a look at Mission Control.

@@ -1494,6 +1494,7 @@ fn an_order_of_its_own_is_found() {
 /// stand where nothing is lost, nobody is to blame and the way on is right
 /// beside him.
 const FERRIS_PLACES: &[&str] = &[
+    "src/platform/dock_picture/drawing.rs",
     "src/ui/legacy/screens/unlock.rs",
     "src/ui/legacy/shell/lock_screen.rs",
     "src/ui/vm/connect.rs",

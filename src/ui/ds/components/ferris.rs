@@ -89,6 +89,7 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::motion::{
     self, Input, Moment, Occasion, between, ease_in, ease_in_out, ease_out,
 };
+use crate::ui::ds::tokens::ColorSet;
 use crate::ui::ds::typography::u;
 
 pub use self::moments::{FerrisMoment, Snag};
@@ -535,6 +536,13 @@ impl Ferris {
         Self::still(Pose::Asleep)
     }
 
+    /// The same figure as part of an SVG, `width` wide with its left and top
+    /// edge at `at`, for the picture of a locked window that macOS draws in the
+    /// Dock. It is on no page, so it has no size of its own.
+    pub fn asleep_as_svg(at: (f32, f32), width: f32, colors: &ColorSet) -> String {
+        sprites::svg(&Pose::Asleep.picture(), Before::Page, at, width, colors)
+    }
+
     /// Asleep and breathing, while the window is in front and Reduce Motion
     /// is off; the asleep frame otherwise. `id` keeps the breath between
     /// frames and reaches no node.
@@ -918,6 +926,23 @@ mod tests {
 
     fn near(a: f32, b: f32) -> bool {
         (a - b).abs() < 0.001
+    }
+
+    /// The picture for the Dock has every part that the lock screen has, in the
+    /// same order. A sprite that is not embedded would be missing in silence.
+    #[test]
+    fn the_svg_for_the_dock_is_the_figure_of_the_lock_screen() {
+        let colors = crate::ui::ds::Mode::Light.colors();
+        let svg = Ferris::asleep_as_svg((0.0, 0.0), 1000.0, colors);
+        let parts = shown(Pose::Asleep);
+        assert_eq!(svg.matches("<g opacity").count(), parts.len());
+        let mut rest = svg.as_str();
+        for (sprite, _) in parts {
+            let (left, top, ..) = sprite.frame();
+            let frame = format!("<svg x=\"{left}\" y=\"{top}\"");
+            let at = rest.find(&frame).unwrap_or_else(|| panic!("no {sprite:?}"));
+            rest = &rest[at + frame.len()..];
+        }
     }
 
     fn waking(ms: u64, from: f32) -> Pose {
