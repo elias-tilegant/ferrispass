@@ -244,7 +244,7 @@ impl Page {
             Page::Chip => &["chip"],
             Page::VaultBadge => &["vault_badge"],
             Page::Row => &["row"],
-            Page::ResultList => &["result_list", "search_group", "search_line"],
+            Page::ResultList => &["result_list", "search_group", "search_line", "page_rows"],
             Page::SecretField => &["secret_field"],
             Page::OneTimeCode => &["otp"],
             Page::FieldCard => &["field_card"],
