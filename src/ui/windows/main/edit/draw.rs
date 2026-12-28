@@ -574,7 +574,10 @@ impl Form<'_> {
             EditKind::Sap => SaysRoom::Kept,
             _ => SaysRoom::Open,
         };
-        let says = EditSays::new("edit-says", self.shape, room);
+        let mut says = EditSays::new("edit-says", self.shape, room);
+        if let Some(reaches) = &editor.reaches {
+            says = says.reaches(reaches.clone());
+        }
         let unsaved = self.main.vm.unsaved().map(|unsaved| Unsaved {
             something_is_typed: unsaved.copied && self.main.loses_at_a_lock(self.cx),
             ..unsaved

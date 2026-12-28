@@ -8,6 +8,8 @@ use super::*;
 use crate::app::editor::{Addition, Remark};
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::windows::main::edit::lists::OwnVerb;
+use crate::ui::windows::main::tests::path;
+use crate::ui::windows::panel::tests::run_in_own_home;
 
 impl App {
     pub(super) fn add(&self, cx: &mut TestAppContext, addition: Addition) {
@@ -403,6 +405,32 @@ fn files_are_added_and_removed(cx: &mut TestAppContext) {
     });
     assert_eq!(app.form(cx, |form| form.session.files().len()), 1);
     assert!(app.is_in_a_field(cx), "its arrow is gone");
+}
+
+/// A change in a shared vault is one for everybody who gets to it. The form says
+/// so before anybody saves, and says nothing of the kind about one's own vault.
+#[gpui::test]
+fn the_form_says_whom_a_change_reaches(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "the_form_says_whom_a_change_reaches") {
+        return;
+    }
+    let app = open(cx, family());
+    let shown = path("Work");
+    for (shared, title) in [(false, "Mailbox"), (true, "Savings"), (false, "Alarm")] {
+        match shared {
+            true => AppState::share_for_test(&shown),
+            false => AppState::share_no_more_for_test(&shown),
+        }
+        app.edit_entry(cx, title);
+        let words = tr!("main.edit.applies_to", vault = "Work");
+        let heard = heard::again(&mut app.see(cx));
+        let says = heard.iter().any(|node| node.value == words.as_ref());
+        assert_eq!(says, shared, "{title}");
+        let line = app.at(cx, "fp-edit-reaches");
+        assert_eq!(line.is_some(), shared, "{title}");
+        app.keys(cx, "escape");
+        assert!(!app.is_editing(cx));
+    }
 }
 
 /// What goes into the field for one-time codes is said below it while the

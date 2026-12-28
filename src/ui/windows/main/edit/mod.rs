@@ -198,6 +198,10 @@ pub(super) struct Editor {
     works: bool,
     /// The key that seals what is in here at a lock.
     _needs_a_key: Option<NeedsAKey>,
+    /// Whom the change reaches, in a vault that others get to for certain. It
+    /// was so when the editor opened: nothing comes in between while somebody
+    /// writes.
+    reaches: Option<SharedString>,
     _hides: Option<Task<()>>,
     _searches: Subscription,
 }
@@ -297,6 +301,7 @@ impl Editor {
             system_lines: Vec::new(),
             works: false,
             _needs_a_key: None,
+            reaches: None,
             _hides: None,
             _searches: searches,
         }
@@ -479,6 +484,8 @@ impl Editor {
             own: _,
             numbers: _,
             labels: _,
+            // Whom a change reaches is about the vault.
+            reaches: _,
             icon: _,
             cursor: _,
             last: _,
@@ -778,11 +785,19 @@ impl MainView {
         editor.learn_the_icon(self.state.read(cx));
         // A lock can come at any time, and this takes a moment.
         editor._needs_a_key = (self.state).update(cx, |state, cx| state.readies_a_draft_key(cx));
+        editor.reaches = self.whom_a_change_reaches(cx);
         self.editor = Some(editor);
         self.lay_out_form(window, cx);
         self.go_to_field(&Editor::name(), window, cx);
         self.settle(window, cx);
         self.draw_all(cx);
+    }
+
+    fn whom_a_change_reaches(&self, cx: &gpui::App) -> Option<SharedString> {
+        let state = self.state.read(cx);
+        let vault = state.open_vault()?;
+        let others = state.others_get_to_it(vault.path());
+        others.then(|| tr!("main.edit.applies_to", vault = self.vault_name()))
     }
 
     /// The rule for the next password of an entry of this kind.

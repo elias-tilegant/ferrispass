@@ -9,8 +9,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, SharedString, Styled as _, Window, accesskit::Live, div,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, accesskit::Live, div, prelude::FluentBuilder as _, px,
 };
 
 use super::EntryShape;
@@ -142,6 +142,7 @@ pub struct EditSays {
     room: SaysRoom,
     tone: Tone,
     parts: Vec<Part>,
+    reaches: Option<SharedString>,
 }
 
 /// A part of the sentence as it is written.
@@ -173,7 +174,16 @@ impl EditSays {
             room,
             tone: Tone::Soft,
             parts: Vec::new(),
+            reaches: None,
         }
+    }
+
+    /// Whom the change reaches: "Once saved, this applies to everyone in “Team
+    /// Beratung”." It is there as long as the editor is, on a line of its own below
+    /// the sentence, whatever that says.
+    pub fn reaches(mut self, words: impl Into<SharedString>) -> Self {
+        self.reaches = Some(words.into());
+        self
     }
 
     /// What there is to know about the entry as it is in the form.
@@ -229,7 +239,7 @@ impl EditSays {
         } else {
             0.
         };
-        if line > 0. {
+        if line > 0. || self.reaches.is_some() {
             (OVER_SAYS, UNDER_SAYS, line, 0.)
         } else {
             (0., 0., 0., NO_SAYS)
@@ -405,6 +415,18 @@ impl RenderOnce for EditSays {
             (sign, sentence)
         };
         let row = tells.then(|| edit_line(shape, sign, 0., sentence, cx));
+        let reaches = self.reaches.map(|words| {
+            let said = div()
+                .id("reaches")
+                .debug_selector(|| "fp-edit-reaches".into())
+                .role(Role::Label)
+                .aria_value(words.clone())
+                .mr(u(-dimension::SPACE_4))
+                .text_style(TextStyle::Callout)
+                .text_color(colors.text_secondary.hsla)
+                .child(prose(words).min_w(px(0.)));
+            edit_line(shape, None, 0., div().child(spoken(said)), cx)
+        });
         div()
             .debug_selector(|| "fp-edit-says-room".into())
             .flex()
@@ -420,6 +442,7 @@ impl RenderOnce for EditSays {
                     .min_h(u(line))
                     .children(row),
             )
+            .children(reaches)
     }
 }
 
@@ -623,5 +646,39 @@ mod tests {
         assert_eq!(height(cx, nothing).0, height(cx, one).0);
         // A narrow one has no line to spare.
         assert_eq!(height(cx, move || kept(EntryStep::Narrow)).0, px(18.));
+    }
+
+    /// Whom the change reaches stands there all the time, in the same place
+    /// whatever the sentence of an SAP system says, and VoiceOver finds it
+    /// without being told about it again and again.
+    #[gpui::test]
+    fn whom_it_reaches_has_a_line_of_its_own(cx: &mut TestAppContext) {
+        const REACHES: &str = "Once saved, this applies to everyone in “Team”.";
+        let mut at = |room: SaysRoom, tells: bool| {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(13.));
+                let says = EditSays::new("says", EntryShape::default(), room).reaches(REACHES);
+                let says = if tells {
+                    says.note("Fill in the server.")
+                } else {
+                    says
+                };
+                div().w(px(540.)).child(says).into_any_element()
+            });
+            let line = cx.debug_bounds("fp-edit-reaches").expect("the line");
+            let room = cx.debug_bounds("fp-edit-says-room").expect("the room");
+            (line.top() - room.top(), room.size.height)
+        };
+        assert_eq!(at(SaysRoom::Kept, false), at(SaysRoom::Kept, true));
+        assert_eq!(at(SaysRoom::Kept, true).1, px(48.));
+        assert_eq!(at(SaysRoom::Open, false).1, px(32.), "one line");
+
+        let said = heard::of(cx, |_, _| {
+            let says = EditSays::new("says", EntryShape::default(), SaysRoom::Open);
+            says.reaches(REACHES).into_any_element()
+        });
+        assert_eq!(heard::read_out(&said), []);
+        assert_eq!(said.len(), 1);
+        assert_eq!(said[0].value, REACHES);
     }
 }
