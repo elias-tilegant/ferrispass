@@ -28,7 +28,7 @@ use crate::platform::key_repeat;
 use crate::ui::ds::components::main_window::{
     AddLine, EditBar, EditField, EditLine, EditNote, EditSays, EditTitle, EntryColumn, EntryShape,
     EntryTile, Fact, Facts, KindChoice, KindWords, PlaceChoice, PlaceList, PlaceWord, QuietVerb,
-    RemovedField, SaveButton, SaysRoom, TileLetter, VaultMark,
+    RemovedField, SaveButton, SaysRoom, TileLetter,
 };
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::vm::main::{DetailVm, ListKind, Page, Unsaved, field_name, file_name, folder_name};
@@ -501,20 +501,26 @@ impl Form<'_> {
         let folder = editor.session.folder();
         let name = self.main.folder_name(folder, self.cx);
         let vault = self.main.vault_name();
-        let mut word = PlaceWord::new("edit-place", self.shape, VaultMark::own(), vault, name)
-            .open(self.places())
-            .hangs_in(&editor.room)
-            .focus_handle(editor.focus.place.clone())
-            .list_focus(editor.focus.place_list.clone())
-            .on_pick(with(self.this, MainView::pick_place))
-            .on_open(with(self.this, |main, open, window, cx| {
-                if open {
-                    main.open_places(window, cx);
-                } else {
-                    main.close_list(true, window, cx);
-                }
-            }))
-            .on_move(moves(self.this, MainView::move_in_places));
+        let mut word = PlaceWord::new(
+            "edit-place",
+            self.shape,
+            self.main.vault_mark(),
+            vault,
+            name,
+        )
+        .open(self.places())
+        .hangs_in(&editor.room)
+        .focus_handle(editor.focus.place.clone())
+        .list_focus(editor.focus.place_list.clone())
+        .on_pick(with(self.this, MainView::pick_place))
+        .on_open(with(self.this, |main, open, window, cx| {
+            if open {
+                main.open_places(window, cx);
+            } else {
+                main.close_list(true, window, cx);
+            }
+        }))
+        .on_move(moves(self.this, MainView::move_in_places));
         let field = FormField::from(EntryField::Folder);
         if self.is_changed(&field) {
             word = word.on_undo(self.takes_back(field));
@@ -534,7 +540,7 @@ impl Form<'_> {
         let searches = !names && !query.trim().is_empty();
         let current = editor.session.folder();
         let vault = (!searches && !names).then(|| {
-            PlaceChoice::vault(VaultMark::own(), self.main.vault_name())
+            PlaceChoice::vault(self.main.vault_mark(), self.main.vault_name())
                 .current(folders.top == current)
         });
         let of_folders = folders.folders.iter().filter(|_| !names).map(|folder| {

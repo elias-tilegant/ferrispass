@@ -94,7 +94,7 @@ fn an_entry_goes_to_the_folder_it_is_dropped_on(cx: &mut TestAppContext) {
     // Out of a folder again, onto the vault itself.
     let wiki = app.id(cx, "Wiki");
     let vault = app.view.read_with(cx, |view, _| view.vault_name());
-    let vault = app.place_row(cx, Zone::Middle, &vault);
+    let vault = app.place_row(cx, Zone::Top, &vault);
     app.drag(cx, &wiki, vault);
     assert_eq!(app.inside(cx, &wiki).as_deref(), Some("the vault"));
     assert_eq!(app.offers(cx).as_deref(), Some("Now in no folder: Wiki"));
@@ -190,7 +190,7 @@ fn a_production_system_goes_like_any_other_entry(cx: &mut TestAppContext) {
     let key = app.pick(cx, "NHP 100");
     let before = app.inside(cx, &key);
     let vault = app.view.read_with(cx, |view, _| view.vault_name());
-    let vault = app.place_row(cx, Zone::Middle, &vault);
+    let vault = app.place_row(cx, Zone::Top, &vault);
     app.drag(cx, &key, vault);
     assert_ne!(app.inside(cx, &key), before);
     assert!(!app.asks(cx));

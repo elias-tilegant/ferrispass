@@ -172,6 +172,14 @@ impl DropRow {
         self
     }
 
+    /// What VoiceOver reads for the label.
+    pub fn says(&self) -> SharedString {
+        match self.sign {
+            Sign::Vault(mark) => mark.says(&self.label),
+            _ => self.label.clone(),
+        }
+    }
+
     fn is_chosen(&self) -> bool {
         self.chosen == Some(true)
     }
@@ -451,7 +459,7 @@ pub(super) fn row(
         .id((list.clone(), SharedString::from(format!("row-{at}"))))
         .debug_selector(move || format!("fp-drop-row-{at}"))
         .role(role)
-        .aria_label(row.label.clone())
+        .aria_label(row.says())
         .when_some(row.description(), |this, words| {
             this.aria_description(words)
         })

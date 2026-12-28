@@ -1,9 +1,12 @@
 //! The sidebar: its places, its folders, its vaults and its foot.
 
+use std::path::Path;
+
 use super::*;
 use crate::app::{SyncFailure, SyncQuestion};
 
 use crate::keepass::limits::{Argon2Variant, KdfCost};
+use crate::ui::windows::panel::tests::run_in_own_home;
 
 /// The rows as they read: heads in brackets, folders set in, counts and
 /// signs behind the names, and three dots behind one that is written now.
@@ -37,12 +40,13 @@ pub(super) fn rows(window: &Window) -> Vec<String> {
 }
 
 #[test]
-fn folders_stand_in_the_middle_between_the_places_and_the_vaults() {
+fn folders_stand_in_the_middle_below_the_vault_and_its_places() {
     in_german(|| {
         let window = open(consultant());
         assert_eq!(
             rows(&window),
             [
+                "Beratung",
                 "Alle Einträge 11 *",
                 "Favoriten 1",
                 "Zuletzt benutzt",
@@ -50,16 +54,21 @@ fn folders_stand_in_the_middle_between_the_places_and_the_vaults() {
                 "Brenner GmbH 2",
                 "Nordhafen AG 8",
                 "[Tresore]",
-                "Beratung",
+                "Tresor hinzufügen",
                 "Sicherheit 9",
                 "Papierkorb 0",
             ]
         );
         let sidebar = window.vm.sidebar().expect("a sidebar");
         let zones: Vec<Zone> = sidebar.rows.iter().map(|row| row.zone).collect();
-        assert_eq!(zones[..3], [Zone::Top; 3]);
-        assert_eq!(zones[3..8], [Zone::Middle; 5]);
-        assert_eq!(zones[8..], [Zone::Foot; 2]);
+        assert_eq!(zones[..4], [Zone::Top; 4]);
+        assert_eq!(zones[4..9], [Zone::Middle; 5]);
+        assert_eq!(zones[9..], [Zone::Foot; 2]);
+        // The vault is no place in itself.
+        let top = sidebar.groups.iter().filter(|it| it.zone == Zone::Top);
+        let top: Vec<_> = top.map(|it| (it.head, it.rows.clone())).collect();
+        assert_eq!(top, [(None, 0..1), (None, 1..4)]);
+        assert_eq!(sidebar.rows[1].among, (0, 3));
     });
 }
 
@@ -71,20 +80,21 @@ fn a_vault_without_folders_offers_the_first_one() {
     assert_eq!(
         rows(&window),
         [
+            "Beratung",
             "All entries 1 *",
             "Favorites 0",
             "Recently used",
             "[Folders]",
             "New folder",
             "[Vaults]",
-            "Beratung",
+            "Add vault",
             "Security",
             "Trash 0",
         ]
     );
     // With nothing to put into one there is no talk of folders yet.
     let window = open(vault(|_| {}));
-    assert_eq!(rows(&window)[2..4], ["Recently used", "[Vaults]"]);
+    assert_eq!(rows(&window)[3..5], ["Recently used", "[Vaults]"]);
 }
 
 /// After a menu or a name the keyboard goes back to the part of the sidebar it
@@ -126,12 +136,12 @@ fn only_an_unfolded_folder_shows_what_is_in_it() {
         })
     };
     let mut window = open(nested(true));
-    assert_eq!(rows(&window)[4..6], ["Reisen 2 Unfolded", "  Alt 1"]);
+    assert_eq!(rows(&window)[5..7], ["Reisen 2 Unfolded", "  Alt 1"]);
     window.go_to_folder("Alt");
-    assert_eq!(rows(&window)[5], "  Alt 1 *");
+    assert_eq!(rows(&window)[6], "  Alt 1 *");
 
     let window = open(nested(false));
-    assert_eq!(rows(&window)[4..6], ["Reisen 2 Folded", "[Vaults]"]);
+    assert_eq!(rows(&window)[5..7], ["Reisen 2 Folded", "[Vaults]"]);
 }
 
 /// Customers are what somebody called that, and the head says their word for
@@ -158,7 +168,7 @@ fn customers_stand_under_their_own_head_only_when_a_folder_is_called_that() {
         for name in ["Kunden", "kunden", "Customers"] {
             let head = format!("[{name}]");
             assert_eq!(
-                rows(&with(name, false))[3..8],
+                rows(&with(name, false))[4..9],
                 [
                     head.as_str(),
                     "Nordhafen AG 1 Unfolded",
@@ -170,12 +180,12 @@ fn customers_stand_under_their_own_head_only_when_a_folder_is_called_that() {
             );
         }
         assert_eq!(
-            rows(&with("Kunden", true))[3..6],
+            rows(&with("Kunden", true))[4..7],
             ["[Kunden]", "Alle Kunden 2", "Nordhafen AG 1 Unfolded"],
             "the entry beside the customers can be reached"
         );
         assert_eq!(
-            rows(&with("Kunden alt", false))[3..7],
+            rows(&with("Kunden alt", false))[4..8],
             [
                 "[Ordner]",
                 "Familie 1",
@@ -200,17 +210,25 @@ fn a_locked_vault_carries_the_shut_chest() {
         let mut window = open(consultant());
         window.state = state;
         window.refresh();
+        assert_eq!(rows(&window)[0], "Beratung", "over all that is in it");
         assert_eq!(
-            rows(&window)[6..10],
-            ["[Tresore]", "Archiv ShutChest", "Beratung", "Privat"],
-            "by name, so that switching moves no row"
+            rows(&window)[7..11],
+            [
+                "[Weitere Tresore]",
+                "Archiv ShutChest",
+                "Privat",
+                "Sicherheit 15"
+            ],
+            "by name, and the shown one is not there once more"
         );
         let sidebar = window.vm.sidebar().expect("a sidebar");
-        let shown: Vec<bool> = sidebar.rows.iter().map(|row| row.shown).collect();
-        assert_eq!(shown[7..10], [false, true, false]);
-        assert_eq!(sidebar.rows[8].accessible_name(), "Beratung, angezeigt");
+        let shown: Vec<_> = (sidebar.rows.iter())
+            .filter(|row| row.shown)
+            .map(|row| (row.zone, row.accessible_name()))
+            .collect();
+        assert_eq!(shown, [(Zone::Top, "Beratung, angezeigt".into())]);
         assert_eq!(sidebar.rows[9].accessible_name(), "Privat");
-        assert_eq!(sidebar.rows[7].accessible_name(), "Archiv, gesperrt");
+        assert_eq!(sidebar.rows[8].accessible_name(), "Archiv, gesperrt");
         assert_eq!(
             sidebar.rows[9].item,
             SidebarItem::Vault {
@@ -218,6 +236,38 @@ fn a_locked_vault_carries_the_shut_chest() {
                 standing: crate::app::read::VaultStanding::Unlocked,
             }
         );
+    });
+}
+
+/// One that others get to says so, shown or not, and its page does.
+#[test]
+fn a_shared_vault_says_so() {
+    if !run_in_own_home(module_path!(), "a_shared_vault_says_so") {
+        return;
+    }
+    in_german(|| {
+        let mut window = open(consultant());
+        window.state = AppState::default();
+        (window.state).open_for_test(PathBuf::from(OTHER_VAULT), household());
+        window.state.park_for_test();
+        (window.state).open_for_test(PathBuf::from(VAULT), consultant());
+        for (shared, own) in [(VAULT, OTHER_VAULT), (OTHER_VAULT, VAULT)] {
+            AppState::share_no_more_for_test(Path::new(own));
+            AppState::share_for_test(Path::new(shared));
+            window.vm = MainWindowVm::default();
+            window.refresh();
+            let sidebar = window.vm.sidebar().expect("a sidebar");
+            assert_eq!(sidebar.shared, shared == VAULT);
+            let said: Vec<_> = (sidebar.rows.iter())
+                .filter(|row| row.shared)
+                .map(|row| row.accessible_name())
+                .collect();
+            let name = match shared {
+                VAULT => "Beratung, geteilt, angezeigt",
+                _ => "Privat, geteilt",
+            };
+            assert_eq!(said, [name]);
+        }
     });
 }
 
@@ -262,9 +312,9 @@ fn two_vaults_of_one_name_say_the_folder_they_are_in() {
     assert_eq!(
         names,
         [
+            "Beratung in ferrispass-window-tests",
             "Beratung in a ShutChest",
             "Beratung in b ShutChest",
-            "Beratung in ferrispass-window-tests",
         ]
     );
 }

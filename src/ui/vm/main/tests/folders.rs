@@ -39,7 +39,7 @@ impl Window {
     /// and "Security" and the trash below.
     fn middle(&self) -> Vec<String> {
         let rows = rows(self);
-        rows[3..rows.len() - 2].to_vec()
+        rows[4..rows.len() - 2].to_vec()
     }
 }
 
@@ -79,7 +79,7 @@ fn a_new_folder_is_named_where_it_comes() {
             "New folder ...",
             "Familie 1",
             "[Vaults]",
-            "Beratung",
+            "Add vault",
         ]
     );
 
@@ -138,7 +138,7 @@ fn the_first_folder_is_named_under_its_head() {
     window.name(Naming::New { inside: None });
     assert_eq!(
         window.middle(),
-        ["[Folders]", "New folder ...", "[Vaults]", "Beratung"]
+        ["[Folders]", "New folder ...", "[Vaults]", "Add vault"]
     );
 }
 

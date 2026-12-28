@@ -114,9 +114,13 @@ GPUI begins to drag after two points. A press that slips by up to six is still a
 
 ### Another vault
 
-The plus beside "Vaults" offers the three ways there are: a new vault, a file on this Mac and a shared vault, under the name the first start has for it. The first and the last open a window of their own in front of this one, see [start-pages.md](start-pages.md). The file asks for its password here.
+The first row of the sidebar is the vault that is shown. It stands above what scrolls, so its name is in sight however many folders there are. With other vaults the row opens the switcher and has a chevron at its end; without any there is nothing to choose and the row says the name. The other vaults stand below the folders, each with its marks for what is locked, unsaved or needs somebody. No vault is in the sidebar twice.
 
-Where the sidebar has more than one vault, the name of the shown one stands out and has a check at its end, as in the switcher. A sign that something needs somebody takes the place of the check. The row has no surface: that is for the place in the vault.
+A vault that others get to has two rings instead of one, and VoiceOver hears "shared". The sign and the sentence in the editor go by `others_get_to_it`: a vault in OneDrive has neither until Microsoft has said that somebody else has it. What FerrisPass writes into a vault goes by the careful `is_shared` as before.
+
+The plus beside the other vaults, or the row "Add vault" while there are none, offers the three ways there are: a new vault, a file on this Mac and a shared vault, under the name the first start has for it. The first and the last open a window of their own in front of this one, see [start-pages.md](start-pages.md). The file asks for its password here.
+
+In the switcher the name of the shown one stands out and has a check at its end. In the sidebar its row has no surface: that is for the place in the vault. A sign that something needs somebody stands before the chevron.
 
 ⌘O opens the vault switcher over the window or the lock screen: a field to search in, the vaults of the sidebar with the same names, and the same three ways. The mark begins on another vault, an unlocked one first, so ⌘O and Return go there and the same keys come back. `src/ui/vm/switcher.rs` decides all of it.
 

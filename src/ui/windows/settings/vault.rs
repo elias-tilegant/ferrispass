@@ -55,9 +55,10 @@ impl SettingsView {
     pub(super) fn vault_page(&mut self, window: &Window, cx: &mut Context<Self>) -> OptionPage {
         let facts = self.vault(cx).expect("the page of a vault");
         let page = facts.page();
+        let is_shared = self.state.read(cx).others_get_to_it(&facts.path);
         let mut drawn = self
             .page(page.name)
-            .under(Some(VaultMark::own()), page.state);
+            .under(Some(VaultMark::of_vault(is_shared)), page.state);
         let mut group = |id: &'static str, label, rows: Vec<OptionRow>| {
             if rows.is_empty() {
                 return;

@@ -11,6 +11,8 @@ use crate::i18n::{Language, shown_in};
 use crate::keepass::password_rule::RuleKind;
 use crate::ui::ds;
 use crate::ui::ds::components::main_window::{PlacePick, RuleKind as RuleRow, RulePick, heard};
+use crate::ui::windows::main::tests::path;
+use crate::ui::windows::panel::tests::run_in_own_home;
 
 impl App {
     fn list_is_open(&self, cx: &mut TestAppContext) -> bool {
@@ -32,6 +34,33 @@ impl App {
 
     fn kind(&self, cx: &mut TestAppContext) -> EditKind {
         self.form(cx, |form| form.session.kind())
+    }
+}
+
+/// Two rings say to the eye that others get to the vault. VoiceOver hears it at the
+/// place of the entry and in the list of the places.
+#[gpui::test]
+fn the_place_in_a_shared_vault_says_so(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "the_place_in_a_shared_vault_says_so") {
+        return;
+    }
+    let app = open(cx, family());
+    let shown = path("Work");
+    for (is_shared, vault) in [(true, "Work, shared"), (false, "Work")] {
+        match is_shared {
+            true => AppState::share_for_test(&shown),
+            false => AppState::share_no_more_for_test(&shown),
+        }
+        app.edit_entry(cx, "Mailbox");
+        app.open_places(cx);
+        let heard = heard::again(&mut app.see(cx));
+        let place = format!("{}, {vault}", tr!("main.edit.place_name"));
+        for name in [place.as_str(), vault] {
+            assert!(heard.iter().any(|node| node.name == name), "{name}");
+        }
+        app.keys(cx, "escape");
+        app.keys(cx, "escape");
+        assert!(!app.is_editing(cx));
     }
 }
 

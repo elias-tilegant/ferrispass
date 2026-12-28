@@ -1,17 +1,20 @@
-//! The mark of a vault: a dot in the color of a team, a ring for one's own.
+//! The mark of a vault: a dot in the color of a team, a ring for one's own, and
+//! two linked rings for one that others get to as well.
 //!
 //! It stands before the name of a vault, which says in words what the color
-//! says, so the mark writes no node. In the list it stands only at entries in
+//! says, so the mark writes no node. That others get to a vault is not in its
+//! name: a part that draws the mark reads out [`VaultMark::says`]. In the list it stands only at entries in
 //! another vault than the rest: a dot means an exception, not decoration.
 //!
 //! [`VaultBadge`](super::super::VaultBadge) is the same mark with the initial
 //! of the vault beside it, for places that do not have the name.
 
 use gpui::{
-    App, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    App, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, SharedString,
+    Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
 
+use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::ColorSet;
 use crate::ui::ds::typography::u;
@@ -21,6 +24,9 @@ const SIZE: f32 = 8.;
 
 /// Width of the ring of one's own vault, in pixels.
 const RING: f32 = 1.5;
+
+/// How far the second ring of a shared vault stands from the first, in points.
+const APART: f32 = 5.;
 
 /// Width of the edge a dot gets on the ground with increased contrast, in
 /// pixels.
@@ -41,11 +47,12 @@ pub(in crate::ui::ds::components) enum MarkOn {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
     Own,
+    Shared,
     Team(Hsla),
     Other,
 }
 
-/// The mark of a vault, 8 points wide.
+/// The mark of a vault, 8 points wide, and 13 for a shared one.
 #[derive(Clone, Copy, Debug, PartialEq, IntoElement)]
 pub struct VaultMark {
     kind: Kind,
@@ -58,6 +65,20 @@ impl VaultMark {
         Self::of(Kind::Own)
     }
 
+    /// A vault that others get to as well: two linked rings.
+    pub fn shared() -> Self {
+        Self::of(Kind::Shared)
+    }
+
+    /// The mark for a vault of which only this is known.
+    pub fn of_vault(is_shared: bool) -> Self {
+        if is_shared {
+            Self::shared()
+        } else {
+            Self::own()
+        }
+    }
+
     /// The vault of a team, in `color`, one of the team colors of the tokens.
     pub fn team(color: Hsla) -> Self {
         Self::of(Kind::Team(color))
@@ -66,6 +87,14 @@ impl VaultMark {
     /// Any other vault: a dashed ring.
     pub fn other() -> Self {
         Self::of(Kind::Other)
+    }
+
+    /// What VoiceOver reads for `words`, which stand beside the mark.
+    pub(in crate::ui::ds::components) fn says(self, words: &SharedString) -> SharedString {
+        match self.kind {
+            Kind::Shared => format!("{words}, {}", tr!("main.place.vault_shared")).into(),
+            Kind::Own | Kind::Team(_) | Kind::Other => words.clone(),
+        }
     }
 
     fn of(kind: Kind) -> Self {
@@ -102,6 +131,22 @@ impl RenderOnce for VaultMark {
             .rounded_full();
         match self.kind {
             Kind::Own => mark.border(px(RING)).border_color(self.ring(colors)),
+            Kind::Shared => {
+                let ring = self.ring(colors);
+                let ring = move || {
+                    div()
+                        .absolute()
+                        .top_0()
+                        .size(u(SIZE))
+                        .rounded_full()
+                        .border(px(RING))
+                        .border_color(ring)
+                };
+                mark.w(u(SIZE + APART))
+                    .rounded_none()
+                    .child(ring().left_0())
+                    .child(ring().right_0())
+            }
             Kind::Other => mark
                 .border(px(RING))
                 .border_dashed()
@@ -132,6 +177,7 @@ impl RenderOnce for VaultMark {
 mod tests {
     use gpui::TestAppContext;
 
+    use super::super::super::probe;
     use super::super::nodes::heard;
     use super::*;
 
@@ -142,9 +188,39 @@ mod tests {
         let said = heard::of(cx, |_, cx| {
             let teal = cx.ds().colors.team_teal.hsla;
             div()
-                .children([VaultMark::own(), VaultMark::team(teal), VaultMark::other()])
+                .children([
+                    VaultMark::own(),
+                    VaultMark::shared(),
+                    VaultMark::team(teal),
+                    VaultMark::other(),
+                ])
                 .into_any_element()
         });
         assert_eq!(said, []);
+    }
+
+    /// A shared vault is told from one's own by its form, in one color as
+    /// everything around it. Both stand in the same line.
+    #[gpui::test]
+    fn a_shared_vault_has_two_rings(cx: &mut TestAppContext) {
+        let mut drawn = |is_shared: bool| {
+            let cx = probe::window(cx, move |_, _| {
+                let mark = VaultMark::of_vault(is_shared);
+                div().flex().child(mark).into_any_element()
+            });
+            let mark = cx.debug_bounds("fp-vault-mark").expect("the mark");
+            let rings = cx.update(|window, _| {
+                let quads = window.painted_quads();
+                let round = quads.iter().filter(|quad| quad.border_widths.top.0 > 0.);
+                round.count()
+            });
+            (rings, mark.size)
+        };
+        let (own, shared) = (drawn(false), drawn(true));
+        // One ring is painted in parts.
+        assert!(own.0 > 0);
+        assert_eq!(shared.0, 2 * own.0);
+        assert_eq!(own.1.height, shared.1.height);
+        assert!(shared.1.width > own.1.width);
     }
 }

@@ -379,7 +379,8 @@ impl MainView {
         self.hang_row_menu(Subject::Accounts, accounts, hangs, first, window, cx);
     }
 
-    /// The plus over the vaults was pressed. Its menu hangs below it.
+    /// The plus over the vaults was pressed, or the row that adds the first
+    /// one to the only vault. Its menu hangs below it.
     pub(super) fn menu_of_a_new_vault(
         &mut self,
         click: &ClickEvent,

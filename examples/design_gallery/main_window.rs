@@ -591,10 +591,17 @@ fn sidebar_of(samples: &Samples, shown: Places, cx: &App) -> Sidebar {
     if !folders.is_empty() {
         places = places.group(say("Ordner", "Folders"), folders);
     }
-    let mut vaults = vec![place("own", personal()).vault(VaultMark::own())];
+    let mut own = place("own", personal()).vault(VaultMark::own());
+    let mut vaults = Vec::new();
     let mut security = place("security", say("Sicherheit", "Security")).glyph(FpIcon::Security);
     if shown.team {
-        vaults.push(place("team", team()).vault(team_mark(cx)));
+        own = own.shown(say("angezeigt", "shown")).chooses(say(
+            "öffnet die Liste der Tresore",
+            "opens the list of vaults",
+        ));
+        vaults.push(place("team", team()).shared_vault(say("geteilt", "shared")));
+    } else {
+        vaults.push(place("add", say("Tresor hinzufügen", "Add vault")).glyph(FpIcon::Plus));
     }
     if shown.notices {
         security = security.words(say("3 Hinweise", "3 notices"));
@@ -610,15 +617,23 @@ fn sidebar_of(samples: &Samples, shown: Places, cx: &App) -> Sidebar {
             .on_click(|_, _, _| {}),
         )
         .top(
-            PlaceZone::new("top", say("Übersicht", "Overview"), top.clone()).rows([
-                place("all", say("Alle Einträge", "All entries"))
-                    .glyph(FpIcon::AllEntries)
-                    .current(open.is_none() && !shown.elsewhere),
-                place("favorites", say("Favoriten", "Favorites")).glyph(FpIcon::Star),
-                place("recent", say("Zuletzt benutzt", "Recently used")).glyph(FpIcon::Clock),
-            ]),
+            PlaceZone::new("top", say("Übersicht", "Overview"), top.clone())
+                .rows([own])
+                .rows([
+                    place("all", say("Alle Einträge", "All entries"))
+                        .glyph(FpIcon::AllEntries)
+                        .current(open.is_none() && !shown.elsewhere),
+                    place("favorites", say("Favoriten", "Favorites")).glyph(FpIcon::Star),
+                    place("recent", say("Zuletzt benutzt", "Recently used")).glyph(FpIcon::Clock),
+                ]),
         )
-        .middle(places.group(say("Tresore", "Vaults"), vaults))
+        .middle(places.group(
+            match shown.team {
+                true => say("Weitere Tresore", "Other vaults"),
+                false => say("Tresore", "Vaults"),
+            },
+            vaults,
+        ))
         .bottom(
             PlaceZone::new(
                 "bottom",
@@ -1404,7 +1419,11 @@ fn place_parts(cx: &App) -> Div {
             "the vault that is shown",
             PlaceRow::new("p8b", personal())
                 .vault(VaultMark::own())
-                .shown(say("angezeigt", "shown")),
+                .shown(say("angezeigt", "shown"))
+                .chooses(say(
+                    "öffnet die Liste der Tresore",
+                    "opens the list of vaults",
+                )),
         ),
         (
             "any other vault, locked",

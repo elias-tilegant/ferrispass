@@ -63,7 +63,11 @@ impl SettingsView {
                 } else {
                     colors.ground_text_secondary
                 };
-                let row = row(id, name, place).vault(VaultMark::own());
+                let row = row(id, name, place);
+                let row = match vault.shared {
+                    true => row.shared_vault(tr!("main.place.vault_shared")),
+                    false => row.vault(VaultMark::own()),
+                };
                 if vault.standing != VaultStanding::Locked {
                     return row;
                 }

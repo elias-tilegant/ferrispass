@@ -1084,7 +1084,10 @@ pub(super) fn row_part(id: ElementId, row: &RowVm, vault: SharedString) -> Entry
     if let Some(apart) = &row.apart {
         drawn = drawn.done(apart.done);
         if apart.names_vault {
-            drawn = drawn.word(RowWord::Vault(VaultMark::own(), apart.vault.clone()));
+            drawn = drawn.word(RowWord::Vault(
+                VaultMark::of_vault(apart.shared),
+                apart.vault.clone(),
+            ));
         }
     }
     drawn

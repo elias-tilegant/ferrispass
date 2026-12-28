@@ -30,8 +30,8 @@ use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
     EntryColumn, EntryShape, EntryTitle, EntryTop, FOLD, Fact, Facts, FieldLine, FirstStep,
     LiveLine, MainAction, NoteText, Notice as NoticeLine, NoticeTone, QuietVerb, StateLine,
-    SystemLine, SystemRole as RoleColumn, SystemStop, Tool, VaultMark, WhyAsked, entry_width,
-    list_width, sidebar_width,
+    SystemLine, SystemRole as RoleColumn, SystemStop, Tool, WhyAsked, entry_width, list_width,
+    sidebar_width,
 };
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
@@ -324,8 +324,9 @@ impl On<'_> {
             page.letter.clone(),
             page.production,
         );
-        let mut title = EntryTitle::new("main-title", self.shape, tile, page.title.clone())
-            .who(VaultMark::own(), page.vault.clone());
+        let (mark, vault) = self.main.who_sees_it(&page.vault);
+        let mut title =
+            EntryTitle::new("main-title", self.shape, tile, page.title.clone()).who(mark, vault);
         if let Some(what) = &page.what {
             title = if page.production {
                 title.production(what.clone())

@@ -9,6 +9,7 @@ use super::*;
 use crate::app::OpenVaultId;
 use crate::ui::vm::after_leave::notices_looked_for;
 use crate::ui::vm::security::names;
+use crate::ui::windows::panel::tests::run_in_own_home;
 
 /// Long and not a word.
 const STRONG: &str = "kGx7#pQ!v2Lm9Rt";
@@ -511,6 +512,28 @@ fn entries_that_read_the_same_are_told_apart() {
     window.vm.go_to_leaving(vault);
     window.refresh();
     assert_eq!(under(&window), both);
+}
+
+/// Two rings say to the eye that others get to the vault of a row. VoiceOver hears
+/// it where the row draws them.
+#[test]
+fn a_row_of_a_shared_vault_says_so() {
+    if !run_in_own_home(module_path!(), "a_row_of_a_shared_vault_says_so") {
+        return;
+    }
+    AppState::share_for_test(&PathBuf::from(OTHER_VAULT));
+    let Two { mut window, .. } = two_vaults();
+    window.go_to_security();
+    let mut seen = [0, 0];
+    for row in window.list().rows() {
+        let apart = row.apart.as_ref().expect("a row of this page");
+        let is_shown = apart.names_vault && apart.shared;
+        let name = row.accessible_name(&"".into());
+        let says = name.contains(&*tr!("main.place.in_shared_vault", vault = apart.vault));
+        assert_eq!(says, is_shown, "{name}");
+        seen[usize::from(is_shown)] += 1;
+    }
+    assert!(seen.iter().all(|rows| *rows > 0), "{seen:?}");
 }
 
 /// The pages take the folders from the entry, since only the vault on screen

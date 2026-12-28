@@ -34,6 +34,8 @@ use crate::ui::vm::settings::quick::OrderChoice;
 use crate::ui::vm::settings::touch_id;
 use crate::ui::windows::connect;
 use crate::ui::windows::main::tests::unsaved;
+use crate::ui::windows::panel::tests::run_in_own_home;
+use crate::{tp, tr};
 
 const PASSWORD: &str = "SENTINEL-MASTER";
 
@@ -245,6 +247,43 @@ pub(crate) fn run(cx: &mut TestAppContext, act: vault_vm::Act, vault: &Path) {
 
 fn touch_id_of(name: &str) -> Stop {
     Stop::TouchId(path(name))
+}
+
+/// Two rings say to the eye that others get to a vault. VoiceOver hears it at its
+/// switch, on the row that asks for its password, and on its own page.
+#[gpui::test]
+fn a_shared_vault_says_so_on_every_page(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "a_shared_vault_says_so_on_every_page") {
+        return;
+    }
+    let app = bench(cx);
+    crate::app::AppState::share_for_test(&path("Choir"));
+    for name in ["Home", "Choir"] {
+        app.unlock(cx, name);
+    }
+    let shared = tr!("main.place.vault_shared");
+    app.open(cx, Place::App(Page::Locking));
+    let switch = |vault: &str| tr!("vault_settings.touch_id.switch", vault = vault);
+    let names: Vec<_> = said(cx).into_iter().map(|node| node.name).collect();
+    assert!(names.iter().any(|name| *name == switch("Home")));
+    let choir = switch(&format!("Choir, {shared}"));
+    assert!(names.iter().any(|name| *name == choir), "{names:?}");
+    press_on(cx, &touch_id_of("Choir"));
+    let choir = format!("Choir, {shared}");
+    let asks = said(cx)
+        .into_iter()
+        .any(|node| node.value.starts_with(&choir));
+    assert!(asks, "the row of the step");
+    for (name, says) in [("Choir", true), ("Home", false)] {
+        app.open(cx, vault(name));
+        let entries = tp!("vault_settings.entries", 0);
+        let expected = match says {
+            true => format!("{entries}, {shared}"),
+            false => entries.to_string(),
+        };
+        let found = said(cx).into_iter().any(|node| node.value == expected);
+        assert!(found, "{name}: {expected}");
+    }
 }
 
 // ----------------------------------------------------------- the window --

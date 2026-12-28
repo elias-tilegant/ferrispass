@@ -91,6 +91,8 @@ enum Readers {
     OnlyOwnerThen,
     /// Whoever gets to the file there.
     Others(CloudPlace),
+    /// The settings of its sync cannot be read. It counts as shared.
+    Unknown,
 }
 
 impl Readers {
@@ -108,7 +110,7 @@ impl Readers {
         match self {
             Self::Owner => true,
             Self::OnlyOwnerThen => notes.own_marks.contains(entry),
-            Self::Others(_) => false,
+            Self::Others(_) | Self::Unknown => false,
         }
     }
 }
@@ -160,6 +162,8 @@ pub struct VaultToCheck<'a> {
     pub shown: bool,
     /// Other people read it as well ([`AppState::is_shared`]).
     pub shared: bool,
+    /// The same for certain ([`AppState::others_get_to_it`]).
+    pub others_get_to_it: bool,
     document: &'a VaultDocument,
     notes: VaultNotes,
 }
@@ -401,7 +405,21 @@ impl AppState {
     pub fn shared_in(&self, path: &Path) -> Option<CloudPlace> {
         match self.readers(path) {
             Readers::Others(place) => Some(place),
+            Readers::Unknown => Some(CloudPlace::SharePoint),
             Readers::Owner | Readers::OnlyOwnerThen => None,
+        }
+    }
+
+    /// Whether others get to the vault at `path` for certain, for a sign or a
+    /// sentence that says so. [`Self::is_shared`] takes one in OneDrive for shared
+    /// until Microsoft has answered, which is the careful side for what is written
+    /// into it and not for what is said about it. A SharePoint site is there to be
+    /// shared.
+    pub fn others_get_to_it(&self, path: &Path) -> bool {
+        match self.readers(path) {
+            Readers::Others(CloudPlace::SharePoint) => true,
+            Readers::Others(_) => self.has_seen_others(path),
+            Readers::Owner | Readers::OnlyOwnerThen | Readers::Unknown => false,
         }
     }
 
@@ -411,7 +429,7 @@ impl AppState {
         match self.readers(path) {
             Readers::Owner => true,
             Readers::OnlyOwnerThen => self.knows_who_gets_to_it(path),
-            Readers::Others(_) => false,
+            Readers::Others(_) | Readers::Unknown => false,
         }
     }
 
@@ -441,7 +459,7 @@ impl AppState {
             match sync_config::load_unlocked(path) {
                 Ok(Some(config)) => Readers::of(&config),
                 Ok(None) => Readers::Owner,
-                Err(_) => Readers::Others(CloudPlace::SharePoint),
+                Err(_) => Readers::Unknown,
             }
         };
         read.readers.insert(path.to_path_buf(), (writes, readers));
@@ -594,6 +612,7 @@ impl AppState {
                 path,
                 shown: shown == Some(id),
                 shared: self.is_shared(path),
+                others_get_to_it: self.others_get_to_it(path),
                 document,
                 // Without the notes nothing is hidden, which is the side to
                 // err on.

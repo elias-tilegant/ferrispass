@@ -38,6 +38,8 @@ pub struct Row {
     /// Where its file is.
     pub folder: SharedString,
     pub standing: VaultStanding,
+    /// Others get to it as well.
+    pub shared: bool,
 }
 
 pub struct Switcher {
@@ -65,6 +67,7 @@ impl Switcher {
                 name,
                 folder: folder(&vault.path, home),
                 standing: vault.standing,
+                shared: vault.shared,
             })
             .filter(|row| fits(&row.name) || fits(&row.folder))
             .collect();
@@ -134,6 +137,7 @@ mod tests {
                 standing: *standing,
                 signed_out: false,
                 decides: false,
+                shared: false,
             })
             .collect()
     }

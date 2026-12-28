@@ -1,7 +1,7 @@
 //! The sidebar during a search and after it: which row is marked, that it is
 //! in view, and where the window is when the search is over.
 
-use gpui::Role;
+use gpui::{Role, size};
 
 use super::*;
 use crate::ui::ds::components::main_window::heard;
@@ -355,12 +355,33 @@ fn an_edit_that_is_kept_keeps_the_way_back(cx: &mut TestAppContext) {
     assert_eq!(app.folders_are_at(cx), px(-13.));
 }
 
+/// However far the folders are scrolled, the row of the shown vault stays over
+/// them, also in the smallest window.
+#[gpui::test]
+fn the_shown_vault_is_always_in_sight(cx: &mut TestAppContext) {
+    let app = opened(cx);
+    app.knows_another_vault(cx);
+    app.see(cx).simulate_resize(size(px(900.), px(600.)));
+    cx.run_until_parked();
+    let row = |cx: &mut TestAppContext| app.at(cx, "fp-place-chooses").expect("the row");
+    let before = row(cx);
+    app.folders_go_down(cx, 100_000.);
+    assert!(app.folders_are_at(cx) < px(-600.), "they are scrolled");
+    assert_eq!(row(cx), before);
+    let folders = (app.view).read_with(cx, |view, cx| view.sidebar_pane.read(cx).scroll_area());
+    assert!(
+        before.bottom() <= folders.top(),
+        "{before:?} over {folders:?}"
+    );
+}
+
 /// Before somebody has stopped typing the row is not in view yet. When they
 /// turn to the folders meanwhile, with the wheel or with the keys, nothing
 /// moves them any more.
 #[gpui::test]
 fn whoever_turns_to_the_folders_is_left_alone(cx: &mut TestAppContext) {
     let app = opened(cx);
+    app.knows_another_vault(cx);
     for way in ["the wheel", "a row", "a row, and back", "a button"] {
         app.go_to_folder(cx, "Folder 002");
         app.type_quickly(cx, "entry100");
@@ -440,6 +461,10 @@ fn the_folders_stay_where_the_keys_are(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_pressed_folder_stays_where_it_is_after_a_search(cx: &mut TestAppContext) {
     let app = opened(cx);
+    // So high that the edge goes through a row.
+    let window = app.with(cx, |_, window, _| window.viewport_size());
+    app.see(cx)
+        .simulate_resize(size(window.width, window.height + px(14.)));
     let mut at_the_edge: Option<String> = None;
     for by in ["the pointer", "voiceover"] {
         app.go_to_folder(cx, "Folder 002");

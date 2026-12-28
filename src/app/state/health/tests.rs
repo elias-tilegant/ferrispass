@@ -557,6 +557,44 @@ fn it_is_known_where_others_get_to_the_file() {
     assert_eq!(state.shared_in(&path), None);
 }
 
+/// What a sign or a sentence says about others has to be true. A vault in
+/// OneDrive counts as shared until Microsoft has answered, and nothing is said
+/// about it before that.
+#[test]
+fn others_are_named_once_they_are_known() {
+    use crate::app::state::only_mine::Access;
+    let path = vault("known-others");
+    let mut state = AppState::default();
+    open(&mut state, &path, &[]);
+    let says = |state: &AppState| (state.is_shared(&path), state.others_get_to_it(&path));
+    assert_eq!(says(&state), (false, false));
+    AppState::share_for_test(&path);
+    assert_eq!(says(&state), (true, true));
+    AppState::share_in_onedrive_for_test(&path);
+    assert_eq!(says(&state), (true, false));
+
+    connect(&mut state, &path, SyncProvider::SharePoint);
+    assert_eq!(says(&state), (true, true), "a site is there to be shared");
+    state.sync.as_mut().expect("connected").config = in_onedrive(&path);
+    assert_eq!(says(&state), (true, false), "nobody has answered");
+    let session = state.sync_session_for(&path).expect("open");
+    let marked = std::collections::BTreeSet::new();
+    for seen in [Access::SeenShared, Access::Known { marked }] {
+        state.who_gets_to_it.insert(path.clone(), (session, seen));
+        assert_eq!(says(&state), (true, true));
+    }
+    let binding = state.sync.as_mut().expect("connected");
+    binding.config.only_mine = true;
+    assert_eq!(says(&state), (false, false), "nobody else does");
+
+    let file = sync_config::config_path_for(&path).expect("a file");
+    std::fs::write(&file, "{ broken").expect("written");
+    let mut state = AppState::default();
+    open(&mut state, &path, &[]);
+    assert_eq!(says(&state), (true, false), "nobody knows");
+    std::fs::remove_file(&file).expect("removed");
+}
+
 /// The window asks for the stamp with every change of the state. What it needs
 /// from the disk is read once, and again when this app has written it.
 #[test]

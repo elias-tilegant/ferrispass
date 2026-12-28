@@ -177,6 +177,8 @@ pub struct KnownVault {
     pub signed_out: bool,
     /// It is open, and somebody has to decide which of two versions stays.
     pub decides: bool,
+    /// Others get to it as well, see [`AppState::others_get_to_it`].
+    pub shared: bool,
 }
 
 impl AppState {
@@ -230,13 +232,15 @@ impl AppState {
                 standing: standing(&path),
                 signed_out: matches!(self.sync_status_for(&path), Some(SyncStatus::Reconnect)),
                 decides: self.has_to_decide(&path),
+                shared: self.others_get_to_it(&path),
                 path,
             })
             .chain(locked.into_iter().map(|path| KnownVault {
-                path,
                 standing: VaultStanding::Locked,
                 signed_out: false,
                 decides: false,
+                shared: self.others_get_to_it(&path),
+                path,
             }))
             .collect()
     }

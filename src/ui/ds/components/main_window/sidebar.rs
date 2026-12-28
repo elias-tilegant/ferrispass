@@ -4,6 +4,11 @@
 //! there, then folders and vaults with a head each, then the rest. Below them
 //! stands one line with the state of the sync, the settings and the lock.
 //!
+//! The vault that all of this is about stands over everything, in the zone at
+//! the top, so that no folder scrolls it away. Where there are others its name
+//! stands out ([`PlaceRow::shown`]) and a press on it leads to them
+//! ([`PlaceRow::chooses`]).
+//!
 //! A place is one row of 28: a glyph or the mark of a vault, or neither, the
 //! name, and on the right one thing at most, a count, a few words, or a sign.
 //! Of words with a number the number stands alone before the name is cut.
@@ -90,6 +95,10 @@ const HEAD_ROOM: (f32, f32) = (dimension::SPACE_20, dimension::SPACE_6);
 const ADDS_EDGE: f32 = 10. + 6. - dimension::HEIGHT_CONTROL_SM / 2.;
 const ADDS_ROOM: f32 = ADDS_EDGE + dimension::HEIGHT_CONTROL_SM + dimension::SPACE_4;
 
+/// The room between two groups of a zone that does not scroll, in points. None
+/// of them has a head.
+const GROUP_ROOM: f32 = dimension::SPACE_8;
+
 /// Between the parts of a name VoiceOver reads.
 const SEPARATOR: &str = ", ";
 
@@ -149,7 +158,9 @@ pub struct PlaceRow {
     depth: usize,
     fold: Option<Fold>,
     current: bool,
+    shared: Option<SharedString>,
     shown: Option<SharedString>,
+    chooses: Option<SharedString>,
     has_match: Option<SharedString>,
     held: bool,
     dropping: bool,
@@ -161,7 +172,7 @@ pub struct PlaceRow {
     place: Option<(usize, usize)>,
     on_open: Option<ClickHandler>,
     on_menu: Option<MenuHandler>,
-    measured: Option<Measured>,
+    measured: Vec<Measured>,
     naming: Option<Entity<InputState>>,
     accessibility_id: Option<AccessibilityId>,
 }
@@ -180,7 +191,9 @@ impl PlaceRow {
             depth: 0,
             fold: None,
             current: false,
+            shared: None,
             shown: None,
+            chooses: None,
             has_match: None,
             held: false,
             dropping: false,
@@ -192,7 +205,7 @@ impl PlaceRow {
             place: None,
             on_open: None,
             on_menu: None,
-            measured: None,
+            measured: Vec::new(),
             naming: None,
             accessibility_id: None,
         }
@@ -214,6 +227,13 @@ impl PlaceRow {
     pub fn vault(mut self, mark: VaultMark) -> Self {
         self.lead = Lead::Vault(mark);
         self
+    }
+
+    /// A vault that others get to as well. `says` is what VoiceOver reads after
+    /// the name, since the mark says it to the eye alone.
+    pub fn shared_vault(mut self, says: impl Into<SharedString>) -> Self {
+        self.shared = Some(says.into());
+        self.vault(VaultMark::shared())
     }
 
     /// How many there are. Without a source for the number, leave it out.
@@ -280,11 +300,19 @@ impl PlaceRow {
         self
     }
 
-    /// The vault whose places the sidebar shows. Its name stands out, and a
-    /// check stands at the end unless a sign does. The surface is for the
-    /// place in it. `says` is what VoiceOver reads after the name.
+    /// The vault whose places the sidebar shows. Its name stands out. The
+    /// surface is for the place in it. `says` is what VoiceOver reads after the
+    /// name.
     pub fn shown(mut self, says: impl Into<SharedString>) -> Self {
         self.shown = Some(says.into());
+        self
+    }
+
+    /// A press leads to others that can stand here instead. The sign for that
+    /// is the last one of the row, behind what needs somebody. `says` is what
+    /// VoiceOver reads at the end.
+    pub fn chooses(mut self, says: impl Into<SharedString>) -> Self {
+        self.chooses = Some(says.into());
         self
     }
 
@@ -390,9 +418,10 @@ impl PlaceRow {
         self
     }
 
-    /// Writes into `at` where the row is drawn.
+    /// Writes into `at` where the row is drawn, as into every other one it was
+    /// given.
     pub fn measured(mut self, at: &Measured) -> Self {
-        self.measured = Some(at.clone());
+        self.measured.push(at.clone());
         self
     }
 
@@ -417,7 +446,13 @@ impl PlaceRow {
             End::Words(says, _) | End::Attention(says) | End::Drawn(_, says) => Some(says),
             End::Nothing => None,
         };
-        let says = [self.shown.as_ref(), self.has_match.as_ref(), end];
+        let says = [
+            self.shared.as_ref(),
+            self.shown.as_ref(),
+            self.has_match.as_ref(),
+            end,
+            self.chooses.as_ref(),
+        ];
         let says: Vec<&str> = std::iter::once(Some(&self.name))
             .chain(says)
             .flatten()
@@ -576,13 +611,7 @@ impl RenderOnce for PlaceRow {
             return naming_row(self.id, self.name, lead, field, window, cx);
         }
         let end = match self.end {
-            End::Nothing => self.shown.as_ref().map(|_| {
-                div()
-                    .debug_selector(|| "fp-place-shown".into())
-                    .flex_none()
-                    .child(glyph(FpIcon::Check, IconSize::Standard16).text_color(quiet))
-                    .into_any_element()
-            }),
+            End::Nothing => None,
             End::Words(words, short) => {
                 let words = match short {
                     Some(short) => {
@@ -629,6 +658,12 @@ impl RenderOnce for PlaceRow {
             ),
             End::Drawn(drawing, _) => Some(div().flex_none().child(drawing).into_any_element()),
         };
+        let chooses = self.chooses.map(|_| {
+            div()
+                .debug_selector(|| "fp-place-chooses".into())
+                .flex_none()
+                .child(glyph(FpIcon::ChevronDown, IconSize::Chip12).text_color(quiet))
+        });
         let unfolds = self.fold.as_ref().map(|(open, _)| *open);
         let toggle = self.fold.as_ref().map(|(_, toggle)| toggle.clone());
         let zone = self.zone;
@@ -709,7 +744,7 @@ impl RenderOnce for PlaceRow {
                     .on_click(move |event, window, cx| open(event, window, cx))
             })
             .map(|this| opens_menu(this, self.on_menu))
-            .children(self.measured.map(measure))
+            .children(self.measured.into_iter().map(measure))
             .child(lead)
             .child(
                 div()
@@ -726,6 +761,7 @@ impl RenderOnce for PlaceRow {
                     .child(name),
             )
             .children(end)
+            .children(chooses)
             .children(chevron)
             .when(self.dropping, |this| {
                 this.child(
@@ -1204,7 +1240,14 @@ impl RenderOnce for PlaceZone {
                     )
                     .into_any_element(),
                 ),
-                None => content.extend(group),
+                None => {
+                    // What scrolls has a head over every group but the first,
+                    // which `span` counts on.
+                    let apart = index > 0 && self.scroll.is_none();
+                    let room = div().flex_none().h(u(GROUP_ROOM));
+                    content.extend(apart.then(|| room.into_any_element()));
+                    content.extend(group);
+                }
             }
         }
         let on_move = self.on_move;
@@ -1856,6 +1899,34 @@ mod tests {
         assert_eq!(shown.spoken_name(), "Personal, shown");
         let asked = shown.attention("needs you");
         assert_eq!(asked.spoken_name(), "Personal, shown, needs you");
+        let all = asked.shared_vault("shared").chooses("opens the list");
+        assert_eq!(
+            all.spoken_name(),
+            "Personal, shared, shown, needs you, opens the list"
+        );
+    }
+
+    /// The way to the others is the last thing of the row, with what needs
+    /// somebody before it, and both stand in the row to the pixel.
+    #[gpui::test]
+    fn the_way_to_the_others_is_the_end_of_the_row(cx: &mut TestAppContext) {
+        let cx = probe::window(cx, |_, _| {
+            let sign = div().debug_selector(|| "sign".into()).size(px(16.));
+            let row = PlaceRow::new("own", "Musterhandel Verwaltungsgesellschaft mbH")
+                .vault(VaultMark::own())
+                .shown("shown")
+                .sign(sign, "needs you")
+                .chooses("opens the list");
+            div().w(px(224.)).child(row).into_any_element()
+        });
+        let [row, sign, chevron] =
+            ["fp-place", "sign", "fp-place-chooses"].map(|it| cx.debug_bounds(it).expect(it));
+        assert!(sign.right() <= chevron.left(), "{sign:?} {chevron:?}");
+        assert!(chevron.right() <= row.right());
+        for it in [sign, chevron] {
+            let off = it.center().y - row.center().y;
+            assert!(off.abs() <= px(0.5), "{off:?}");
+        }
     }
 
     /// The place of a match is not the one the list shows: it is not raised,

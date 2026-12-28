@@ -293,7 +293,10 @@ impl PlaceWord {
     }
 
     fn words(&self) -> SharedString {
-        let vault = self.vault.clone();
+        self.words_with(self.vault.clone())
+    }
+
+    fn words_with(&self, vault: SharedString) -> SharedString {
         match &self.folder {
             None => vault,
             Some(folder) if self.shape.narrow() => {
@@ -386,7 +389,8 @@ impl RenderOnce for PlaceWord {
     fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let is_open = self.open.is_some();
         let words = self.words();
-        let name = format!("{}, {words}", tr!("main.edit.place_name"));
+        let says = self.words_with(self.mark.says(&self.vault));
+        let name = format!("{}, {says}", tr!("main.edit.place_name"));
         let mut word = Word::new((self.id.clone(), "word"), name, words);
         word.mark = Some(self.mark);
         word.change = self.change.clone();
@@ -547,7 +551,7 @@ impl Tree {
 /// other, and nobody would hear that the mark has moved.
 fn says_where(places: &[DropRow], at: usize) -> Option<SharedString> {
     let row = places.get(at)?;
-    let mut said = vec![row.label.clone()];
+    let mut said = vec![row.says()];
     if let Some(within) = row.description() {
         said.push(within);
     } else {
