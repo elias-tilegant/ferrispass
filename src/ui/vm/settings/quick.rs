@@ -768,6 +768,13 @@ mod tests {
         ] {
             assert!(says.contains("⇧⌘T") && says.contains(list), "{says}");
         }
+        // No shortcut stands above while typing in is off, only its switch.
+        for (says, switch) in [
+            (offer().about, "you can turn on above"),
+            (german(offer).about, "das du darüber einschalten kannst"),
+        ] {
+            assert!(says.contains(switch), "{says}");
+        }
     }
 
     /// The row names the keys, which are fixed in the main window.
