@@ -235,8 +235,8 @@ fn tab_goes_on_from_a_secret_somebody_typed(cx: &mut TestAppContext) {
             app.eye(cx, EntryField::Password);
         }
         app.typed(cx, "7");
-        // The arrow, the eye, the die and its rule.
-        for tool in 0..4 {
+        // The arrow, the eye, the copy button, the die and its rule.
+        for tool in 0..5 {
             app.keys(cx, "tab");
             assert!(!app.is_in_a_field(cx), "{shows} {tool}");
         }

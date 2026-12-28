@@ -24,6 +24,7 @@
 mod answer;
 mod away;
 mod boxes;
+mod copy;
 mod dates;
 mod draw;
 mod fields;
@@ -58,6 +59,8 @@ use crate::ui::vm::main::{EntryKey, field_name};
 pub(super) use answer::Answer;
 use answer::Asked;
 use boxes::FieldBox;
+pub(super) use copy::InForm;
+use copy::NumberKey;
 use leave::Then;
 use lists::Open;
 use save::Saving;
@@ -152,6 +155,10 @@ pub(super) struct Editor {
     /// Nothing was typed since the last roll.
     rolled_last: bool,
     rule: PasswordRule,
+    /// The passwords that were copied from here before the file had them, each as a
+    /// number that says nothing about it (`copy.rs`).
+    copied_unsaved: Vec<u64>,
+    number_key: NumberKey,
 
     open: Option<Open>,
     /// The key that is down has closed a list. Its repeats are for nothing
@@ -278,6 +285,8 @@ impl Editor {
             before_roll: None,
             rolled_last: false,
             rule,
+            copied_unsaved: Vec::new(),
+            number_key: NumberKey::new(),
             open: None,
             key_is_spent: false,
             asks: None,
@@ -466,6 +475,9 @@ impl Editor {
             other_shown,
             made_in_the_list,
             _hides,
+            // One that was copied can be what was saved, and the file may never get it.
+            copied_unsaved: _,
+            number_key: _,
             // What was saved, and where that is.
             number: _,
             session: _,

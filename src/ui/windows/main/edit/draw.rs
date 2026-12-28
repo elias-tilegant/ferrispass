@@ -327,6 +327,7 @@ impl Form<'_> {
             QuietVerb::new("edit-discard", tr!("main.edit.discard"))
                 .on_click(self.answers(Answer::Discard))
         };
+        let copied = editor.discards_the_only_copy();
         if editor.asks.is_some() {
             // There is always one here, and for an entry that was deleted it
             // says what it does.
@@ -345,8 +346,12 @@ impl Form<'_> {
                     .focus_handle(editor.focus.keep.clone())
                     .on_click(self.answers(Answer::Keep)),
                 self.save_button(save),
-            );
+            )
+            .knowing(copied.then(|| tr!("main.edit.copied_unsaved")));
         }
+        // It may never get into the file, so this does not tell them to save it.
+        let copied = copied && editor.trouble_to_show().is_some();
+        let knowing = copied.then(|| tr!("main.edit.copied_not_in_file"));
         let changes = editor.how_many_changes();
         let (count, short) = if editor.session.is_new() && editor.trouble().is_none() {
             let words = tr!("main.tools.new_entry");
@@ -364,7 +369,8 @@ impl Form<'_> {
                 .focus_handle(editor.focus.close.clone())
                 .on_click(self.answers(Answer::Close));
             let save = editor.save_words().map(|words| self.save_button(words));
-            return EditBar::failed("edit-bar", shape, count, short, discard(), close, save);
+            return EditBar::failed("edit-bar", shape, count, short, discard(), close, save)
+                .knowing(knowing);
         }
         // A save that runs is not canceled any more.
         let (cancel, close) = (tr!("main.edit.cancel"), tr!("main.edit.close"));
@@ -388,6 +394,7 @@ impl Form<'_> {
             cancel,
             self.save_button(save),
         )
+        .knowing(knowing)
     }
 
     // -------------------------------------------------------------- head --

@@ -383,7 +383,7 @@ fn the_overview_says_what_comes_first() {
 }
 
 #[test]
-fn a_notice_has_its_two_steps() {
+fn a_notice_has_its_three_steps() {
     let state = full("steps");
     let mut page = page(&state);
     let mut shown = |title: &str| {
@@ -394,8 +394,9 @@ fn a_notice_has_its_two_steps() {
         shown("NHP 100"),
         [
             "Password expired 3 days ago",
-            "1. Change it in NHP 100 > Type in…",
-            "2. Enter the new one here / Wait until NHP 100 has accepted it, then save it here.",
+            "1. Roll a new one here and copy it",
+            "2. Change it in NHP 100 > Type in…",
+            "3. Save it here after that / Once NHP 100 has accepted it.",
             ">> Change password",
         ]
     );
@@ -404,8 +405,9 @@ fn a_notice_has_its_two_steps() {
         [
             "The same password in three places",
             "Also for Movie night and Shop.",
-            "1. Change it on the website > Open website",
-            "2. Enter the new one here / Wait until the website has accepted it, then save it here.",
+            "1. Roll a new one here and copy it",
+            "2. Change it on the website > Open website",
+            "3. Save it here after that / Once the website has accepted it.",
             ">> Change password",
         ]
     );
@@ -414,8 +416,9 @@ fn a_notice_has_its_two_steps() {
         [
             "Easy to guess",
             "A program could guess it quickly.",
-            "1. Change it where you sign in with it",
-            "2. Enter the new one here / Wait until it has been accepted there, then save it here.",
+            "1. Roll a new one here and copy it",
+            "2. Change it where you sign in with it",
+            "3. Save it here after that / Once it has been accepted there.",
             ">> Change password",
         ]
     );
@@ -424,8 +427,9 @@ fn a_notice_has_its_two_steps() {
         [
             "Password expires in 8 days",
             "This affects everyone in “Team Harbor”.",
-            "1. Change it where you sign in with it",
-            "2. Enter the new one here / Wait until it has been accepted there, then save it here.",
+            "1. Roll a new one here and copy it",
+            "2. Change it where you sign in with it",
+            "3. Save it here after that / Once it has been accepted there.",
             ">> Change password",
         ]
     );
@@ -451,14 +455,14 @@ fn the_steps_in_german() {
             [
                 "Dasselbe Passwort an drei Stellen",
                 "Auch bei Movie night und Shop.",
-                "1. Auf der Website ändern > Website öffnen",
-                "2. Das neue hier eintragen / \
-                 Sichere es erst, wenn die Website es angenommen hat.",
+                "1. Hier ein neues würfeln und kopieren",
+                "2. Auf der Website ändern > Website öffnen",
+                "3. Erst dann hier sichern / Wenn die Website es angenommen hat.",
                 ">> Passwort ändern",
             ]
         );
         let steps = &notice(&page).steps;
-        assert_eq!(&*steps[0].spoken, "Schritt 1 von 2, Auf der Website ändern");
+        assert_eq!(&*steps[1].spoken, "Schritt 2 von 3, Auf der Website ändern");
         select(&mut page, &state, "Parking");
         assert_eq!(
             beside_entry(&page)[1],
@@ -527,7 +531,7 @@ fn a_step_offers_only_what_works() {
         let key = row(&page, "NHP 100").key.clone();
         page.select(Some(key));
         page.refresh(&state, &around);
-        let verbs = notice(&page).steps[0].verbs.iter();
+        let verbs = notice(&page).steps[1].verbs.iter();
         let actions: Vec<StepAction> = verbs.map(|verb| verb.action).collect();
         assert_eq!(actions, expected);
     }
@@ -543,7 +547,7 @@ fn no_website_button_for_an_address_that_is_none() {
     let state = opened(&vault("address"), &[entry]);
     let mut page = page(&state);
     select(&mut page, &state, "Radio");
-    let step = &notice(&page).steps[0];
+    let step = &notice(&page).steps[1];
     assert_eq!(&*step.title, "Change it where you sign in with it");
     assert!(step.verbs.is_empty());
 }

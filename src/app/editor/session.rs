@@ -612,6 +612,24 @@ impl EditSession {
         self.editing.is_unsaved()
     }
 
+    /// The password in the form, if the file has another one or none.
+    pub fn password_not_in_file(&self) -> Option<&str> {
+        self.unless_the_file_has(&self.form.fields)
+    }
+
+    /// The password that was saved last, while it waits in the open vault for a
+    /// file that has another one or none.
+    pub fn password_that_waits(&self) -> Option<&str> {
+        let in_vault = self.editing.in_vault().filter(|_| self.is_unsaved())?;
+        self.unless_the_file_has(in_vault.fields())
+    }
+
+    fn unless_the_file_has<'a>(&self, fields: &'a EntryDraft) -> Option<&'a str> {
+        let password = fields.password.as_str();
+        let is_new = !password.is_empty() && password != self.fields_in_file().password.as_str();
+        is_new.then_some(password)
+    }
+
     /// Puts one place back to what the file has. An extra field that was only
     /// renamed gets its name back.
     pub fn take_back(&mut self, field: &FormField) {

@@ -23,6 +23,7 @@ use crate::tr;
 use crate::ui::ds::components::main_window::{
     KindPick, KindsOpen, PlacePick, RuleKind as RuleRow, RulePick,
 };
+use crate::ui::vm::panel::PanelError;
 use crate::ui::vm::question::QUESTION_RESTS;
 
 /// What `SAP_ROLE` can be, in the order a change goes through the systems.
@@ -154,7 +155,7 @@ impl Editor {
         slots.any(|shown| shown.slot.field == *field)
     }
 
-    fn find(&self, key: &Key) -> Option<&Shown> {
+    pub(super) fn find(&self, key: &Key) -> Option<&Shown> {
         self.lines.iter().flatten().find(|shown| match key {
             Key::Field(field) => shown.number.is_none() && shown.slot.field == *field,
             Key::OwnName(number) | Key::OwnValue(number) => shown.number == Some(*number),
@@ -797,6 +798,20 @@ impl MainView {
     /// Goes to the day the entry expired, to type another one over it.
     pub(super) fn ask_for_a_new_date(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.go_over_the_text_in(&EntryField::Expires.into(), window, cx);
+    }
+
+    /// Opens the address in the form, where the new password has to be changed
+    /// before it is saved here. Everything in the form stays as it is.
+    pub(super) fn open_website_in_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.draw_page(cx);
+        let Some(editor) = self.form_at_hand(window, cx) else {
+            return;
+        };
+        let address = editor.session.website().map(str::to_string);
+        let entry = editor.entry.clone();
+        if !self.opens_website(address.as_deref(), entry.as_ref(), cx) {
+            self.say(PanelError::WebsiteFailed.text(), cx);
+        }
     }
 
     /// Takes the day away that is over. The die has the keyboard then, since

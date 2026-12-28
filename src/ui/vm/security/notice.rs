@@ -325,7 +325,8 @@ fn also_for(health: &VaultHealth<'_>, names: &Names, shared: &Shared) -> Option<
     })
 }
 
-/// First the change where the password is used, then the entry.
+/// The new password is made and copied here, it is changed where it is used, and
+/// it is saved here last: until then the vault has the one that counts there.
 fn steps(health: &VaultHealth<'_>, at: usize, around: &Around) -> Vec<Step> {
     let entry = health.entry(at);
     let verb = |word, action| StepVerb { word, action };
@@ -375,7 +376,7 @@ fn steps(health: &VaultHealth<'_>, at: usize, around: &Around) -> Vec<Step> {
         spoken: tr!(
             "security.step.spoken",
             number = number,
-            steps = 2,
+            steps = 3,
             title = title
         ),
         title,
@@ -383,8 +384,9 @@ fn steps(health: &VaultHealth<'_>, at: usize, around: &Around) -> Vec<Step> {
         verbs,
     };
     vec![
-        step(1, change, None, verbs),
-        step(2, tr!("security.step.enter.title"), Some(enter), Vec::new()),
+        step(1, tr!("security.step.copy.title"), None, Vec::new()),
+        step(2, change, None, verbs),
+        step(3, tr!("security.step.enter.title"), Some(enter), Vec::new()),
     ]
 }
 

@@ -1,9 +1,11 @@
 //! After a new password was made: it is new only here, and has to be changed
 //! where somebody signs in with it, too.
 //!
-//! It is said twice, in the editor before saving and next to the entry
-//! afterwards. Only for a password FerrisPass made in place of another one:
-//! one that somebody typed or pasted may already be the one that counts there.
+//! There is one order that locks nobody out: copy the new one, change it there,
+//! and save it here last. Until then the vault has the one that counts there. So
+//! the editor says it before saving, and the entry asks afterwards. Only for a
+//! password FerrisPass made in place of another one: one that somebody typed or
+//! pasted may already be the one that counts there.
 //!
 //! A new entry has no other password, but there may be an account on its
 //! website that has one. So the editor asks, and nothing is left to be done
@@ -41,10 +43,10 @@ pub enum AfterRoll {
 /// A new password that was saved and is not marked as changed elsewhere.
 #[derive(Clone, PartialEq, Eq)]
 pub struct OpenStep {
-    /// What is still to be done, in one or two sentences.
+    /// Whether it is changed there too, in one or two sentences.
     pub text: String,
-    /// Why signing in to an SAP system is no good idea yet. `None` for every
-    /// other entry.
+    /// What signing in to an SAP system needs first. `None` for every other
+    /// entry.
     pub signing_in: Option<String>,
     /// Whether there is a button that copies the previous password.
     pub has_previous: bool,
@@ -81,6 +83,13 @@ impl EditSession {
         self.rolled().is_some() && !self.is_new() && !in_file.is_empty() && is_another
     }
 
+    /// The address in the form, if that is where the new password has to be changed
+    /// and it opens as a website. Then the form says "on the website".
+    pub fn website(&self) -> Option<&str> {
+        let is_there = matches!(Elsewhere::of(&self.to_save()), Elsewhere::Website);
+        is_there.then_some(self.fields().url.as_str())
+    }
+
     /// What to say under the password after a roll, below how strong it is.
     /// `keeps_versions` is [`crate::app::AppState::keeps_earlier_versions`].
     /// `None` if there is nothing to change anywhere else.
@@ -100,15 +109,10 @@ impl EditSession {
             let text = tr!("editor.step.lost", place = elsewhere.place());
             return Some(AfterRoll::Lost(text.to_string()));
         }
-        let reason = match elsewhere {
-            Elsewhere::System(_) => tr!("editor.step.or_it_fails").to_string(),
-            _ => String::new(),
-        };
-        let place = elsewhere.place();
         Some(AfterRoll::Kept {
             where_it_stays: tr!("editor.step.kept").to_string(),
             short: tr!("editor.step.kept_short").to_string(),
-            next: tr!("editor.step.before", place = place, reason = reason).to_string(),
+            next: tr!("editor.step.before", place = elsewhere.place()).to_string(),
         })
     }
 }
@@ -127,7 +131,11 @@ pub(in crate::app) fn open_step(entry: &EntryDraft, has_previous: bool) -> OpenS
             has_previous,
         },
         _ => OpenStep {
-            text: tr!("editor.step.after", place = elsewhere.place()).to_string(),
+            text: match &elsewhere {
+                Elsewhere::Unknown => tr!("editor.step.after_unknown"),
+                _ => tr!("editor.step.after", place = elsewhere.place()),
+            }
+            .to_string(),
             signing_in: None,
             has_previous,
         },
