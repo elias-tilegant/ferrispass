@@ -650,7 +650,7 @@ impl MainView {
         match &self.copied {
             Some(copied)
                 if copied.side.as_ref().is_some_and(is_of_it)
-                    && Some(&copied.key) == self.vm.selected()
+                    && copied.key.as_ref() == self.vm.selected()
                     && copied.side == self.line_of_side(what, side, cx) =>
             {
                 (self.face, copied.flash)

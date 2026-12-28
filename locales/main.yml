@@ -1066,6 +1066,14 @@ main:
     save_rest_first:
       en: Save the new changes too?
       de: Auch die neuen Änderungen sichern?
+    # Below that question, for whoever copied a new password out of the form. It
+    # may be on the website by now, and "Discard" would leave it nowhere.
+    copied_unsaved:
+      en: You copied the new password. If it is already in use, save it here.
+      de: Du hast das neue Passwort kopiert. Wenn es schon gilt, sichere es hier.
+    copied_not_in_file:
+      en: You copied the new password. If it is already in use, do not discard it.
+      de: Du hast das neue Passwort kopiert. Wenn es schon gilt, verwirf es nicht.
     discard:
       en: Discard
       de: Verwerfen

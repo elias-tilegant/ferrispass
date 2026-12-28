@@ -443,14 +443,15 @@ fn searching_leaves_the_form_open(cx: &mut TestAppContext) {
 }
 
 /// The commands that use the entry do nothing with a form over it: what is in
-/// the form is not what is saved.
+/// the form is not what is saved. Only the key for the password copies, and that
+/// is the one in the form (`copied.rs`).
 #[gpui::test]
 fn no_command_uses_the_entry_that_is_edited(cx: &mut TestAppContext) {
     let app = open(cx, family());
     app.edit_entry(cx, "Mailbox");
     for keys in [
-        "cmd-shift-c",
         "alt-cmd-c",
+        "cmd-shift-l",
         "cmd-y",
         "cmd-d",
         "cmd-backspace",

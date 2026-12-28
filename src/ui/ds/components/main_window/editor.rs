@@ -1561,7 +1561,7 @@ impl EditNote {
     }
 
     /// What is still to do once the entry is saved, in the color of the text,
-    /// on a line of its own: "After saving, change it on the website too."
+    /// on a line of its own: "Copy the new one and change it on the website."
     pub fn then(mut self, words: impl Into<SharedString>) -> Self {
         self.then = Some(words.into());
         self
@@ -1608,6 +1608,8 @@ impl RenderOnce for EditNote {
             .id(self.id)
             .debug_selector(|| "fp-edit-note".into())
             .flex()
+            // A long one goes on in its next line, also with a verb behind it.
+            .max_w_full()
             .gap(u(7.))
             .pt(u(UNDER))
             .pb(u(5.))
@@ -1626,12 +1628,14 @@ impl RenderOnce for EditNote {
                     .child(sign)
             }))
             .child(words);
-        if self.away {
-            return note.invisible().into_any_element();
-        }
-        let note = announced(note, says, Live::Polite);
-        if self.offers.is_empty() {
-            return note.into_any_element();
+        let note = match self.away {
+            true => note.invisible().into_any_element(),
+            false => announced(note, says, Live::Polite).into_any_element(),
+        };
+        let away = self.away;
+        let offers = self.offers.into_iter().map(|verb| verb.away(away));
+        if offers.len() == 0 {
+            return note;
         }
         div()
             .debug_selector(|| "fp-edit-offers".into())
@@ -1640,15 +1644,21 @@ impl RenderOnce for EditNote {
             .items_center()
             // As far as the verbs are from one another. The words reach
             // beyond their own end, see above.
-            .gap_x(u(dimension::SPACE_6 + dimension::SPACE_8))
+            .gap_x(u(dimension::SPACE_12))
             .child(note)
             .child(
+                // Below the words they begin where those do.
                 div()
-                    .flex()
-                    .flex_wrap()
                     .max_w_full()
                     .pt(u(dimension::SPACE_2))
-                    .children(self.offers),
+                    .pl(px(INSET))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .ml(u(-QuietVerb::PADDING))
+                            .children(offers),
+                    ),
             )
             .into_any_element()
     }
@@ -2363,6 +2373,7 @@ mod tests {
                 .child(
                     EditNote::new("strength", "Strong,\n20 characters.")
                         .then("Change it on the website too.")
+                        .offers([QuietVerb::new("open", "Open website").leads_out()])
                         .away(away),
                 )
         };
@@ -2386,6 +2397,7 @@ mod tests {
                 (Role::Label, "", "Two digits."),
                 (Role::Label, "", "The old one is gone."),
                 (Role::Label, "", strength),
+                (Role::Button, "Open website", ""),
             ]
         );
         assert_eq!(said[1].expanded, Some(true));
@@ -2403,9 +2415,46 @@ mod tests {
         );
         let heights = [false, true].map(|away| {
             let cx = probe::window(cx, move |_, _| notes(away).w(px(300.)).into_any_element());
-            cx.debug_bounds("fp-edit-note").expect("the last one").size
+            ["fp-edit-note", "fp-edit-offers"]
+                .map(|part| cx.debug_bounds(part).expect("the last one").size)
         });
         assert_eq!(heights[0], heights[1]);
+    }
+
+    /// A long hint goes on in its next line although a verb stands behind it. The
+    /// verb goes below it then and begins where the words do.
+    #[gpui::test]
+    fn a_hint_with_a_verb_stays_in_its_field(cx: &mut TestAppContext) {
+        const LONG: &str = "Schwer zu erraten, 20 Zeichen, gemischt. Das bisherige bleibt unter \
+                            „Frühere Versionen“.";
+        for (width, points, words, below) in [
+            (460., 13., LONG, true),
+            (320., 15., LONG, true),
+            (460., 13., "Gilt noch.", false),
+        ] {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(points));
+                let open = QuietVerb::new("open", "Website öffnen").leads_out();
+                let note = EditNote::new("note", words).then("Kopiere das neue.");
+                div()
+                    .debug_selector(|| "field".into())
+                    .w(px(width))
+                    .child(note.offers([open]))
+                    .into_any_element()
+            });
+            let mut of = |name: &'static str| cx.debug_bounds(name).expect(name);
+            let (field, note, verb) = (of("field"), of("fp-edit-note"), of("fp-quiet-verb"));
+            // The space behind the last word may stand out.
+            let end = field.right() + px(dimension::SPACE_8);
+            assert!(note.right() <= end, "{width}: {note:?}");
+            assert!(verb.right() <= field.right(), "{width}: {verb:?}");
+            assert_eq!(verb.top() >= note.bottom(), below, "{width}: {verb:?}");
+            if below {
+                let padding = px(QuietVerb::PADDING * points / 13.);
+                let word = verb.left() + padding - field.left();
+                assert!((word - px(INSET)).abs() < px(1.), "{width}: {word:?}");
+            }
+        }
     }
 
     /// The fields of the editor stand on the axis with their text: the edge is

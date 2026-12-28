@@ -48,30 +48,33 @@ fn said(entry: &EntryDraft) -> [String; 3] {
 
 #[test]
 fn it_says_where_else_the_password_has_to_change() {
-    let website = "After saving, change it on the website too.";
+    let website = "Copy the new one and change it on the website. Save it here after that.";
     for (entry, before) in [
         (entry("Mail", "https://mail.example"), website),
         (entry("Mail", "mail.example"), website),
         (
             entry("Mail", ""),
-            "After saving, change it where you sign in with it too.",
+            "Copy the new one and change it where you sign in with it. Save it here after that.",
         ),
-        (cabin(), "After saving, change it in the router too."),
+        (
+            cabin(),
+            "Copy the new one and change it in the router. Save it here after that.",
+        ),
         (
             entry("Database", "ssh://mw-db02.north.example:22"),
-            "After saving, change it on mw-db02 too.",
+            "Copy the new one and change it on mw-db02. Save it here after that.",
         ),
         (
             vpn("vpn.north.example"),
-            "After saving, change it on vpn.north.example too.",
+            "Copy the new one and change it on vpn.north.example. Save it here after that.",
         ),
         (
             vpn(""),
-            "After saving, change it where you sign in with it too.",
+            "Copy the new one and change it where you sign in with it. Save it here after that.",
         ),
         (
             system(),
-            "After saving, change it in NHP 100 too, or it won’t work there.",
+            "Copy the new one and change it in NHP 100. Save it here after that.",
         ),
         // A name nobody can see is none.
         (
@@ -82,7 +85,7 @@ fn it_says_where_else_the_password_has_to_change() {
                 ],
                 ..entry("\u{200b}", "")
             },
-            "After saving, change it in the SAP system too, or it won’t work there.",
+            "Copy the new one and change it in the SAP system. Save it here after that.",
         ),
     ] {
         assert_eq!(said(&entry)[0], before, "{} {}", entry.title, entry.url);
@@ -91,53 +94,34 @@ fn it_says_where_else_the_password_has_to_change() {
 
 #[test]
 fn every_kind_has_its_sentences_in_german() {
-    let kept = "Dieser Tresor hebt keine früheren Versionen auf. \
-                Nach dem Sichern ist das bisherige Passwort weg, und vielleicht brauchst du es noch";
-    let saved = "Das neue Passwort ist gesichert. Ändere es auch";
-    for (entry, expected) in [
-        (
-            entry("Mail", "https://mail.example"),
-            [
-                "Ändere es nach dem Sichern auch auf der Website.".to_string(),
-                format!("{kept} auf der Website."),
-                format!("{saved} auf der Website."),
-            ],
-        ),
-        (
-            cabin(),
-            [
-                "Ändere es nach dem Sichern auch im Router.".to_string(),
-                format!("{kept} im Router."),
-                format!("{saved} im Router."),
-            ],
-        ),
-        (
-            entry("Mail", ""),
-            [
-                "Ändere es nach dem Sichern auch dort, wo du dich damit anmeldest.".to_string(),
-                format!("{kept} dort, wo du dich damit anmeldest."),
-                format!("{saved} dort, wo du dich damit anmeldest."),
-            ],
-        ),
-        (
-            entry("Database", "ssh://mw-db02:22"),
-            [
-                "Ändere es nach dem Sichern auch auf mw-db02.".to_string(),
-                format!("{kept} auf mw-db02."),
-                format!("{saved} auf mw-db02."),
-            ],
-        ),
-        (
-            system(),
-            [
-                "Ändere es nach dem Sichern auch in NHP 100, sonst gilt es dort nicht.".to_string(),
-                format!("{kept} in NHP 100."),
-                "NHP 100 kennt das neue Passwort noch nicht. \
-                 Ändere es dort gleich, sonst scheitert das Anmelden."
-                    .to_string(),
-            ],
-        ),
+    let said_of = |place: &str| {
+        [
+            format!("Kopiere das neue und ändere es {place}. Sichere es erst dann hier."),
+            format!(
+                "Kopiere das neue Passwort und ändere es {place}. \
+                 Sichere es erst dann hier, denn dieser Tresor hebt das bisherige nicht auf."
+            ),
+        ]
+    };
+    let of_a_system = "NHP 100 braucht das neue Passwort auch. \
+                       Hast du es dort geändert? Sonst scheitert das Anmelden.";
+    for (entry, place) in [
+        (entry("Mail", "https://mail.example"), "auf der Website"),
+        (cabin(), "im Router"),
+        (entry("Mail", ""), "dort, wo du dich damit anmeldest"),
+        (entry("Database", "ssh://mw-db02:22"), "auf mw-db02"),
+        (system(), "in NHP 100"),
     ] {
+        let after = match place {
+            "in NHP 100" => of_a_system.to_string(),
+            "dort, wo du dich damit anmeldest" => {
+                let ends = "Hast du es dort auch geändert, wo du dich damit anmeldest?";
+                format!("Das neue Passwort ist gesichert. {ends}")
+            }
+            _ => format!("Das neue Passwort ist gesichert. Hast du es auch {place} geändert?"),
+        };
+        let [before, lost] = said_of(place);
+        let expected = [before, lost, after];
         assert_eq!(shown_in::with(Language::German, || said(&entry)), expected);
     }
 }
@@ -189,13 +173,13 @@ fn a_system_without_a_name_still_has_to_know_the_password() {
     let [before, lost, after] = said(&unnamed);
     assert_eq!(
         before,
-        "After saving, change it in the SAP system too, or it won’t work there."
+        "Copy the new one and change it in the SAP system. Save it here after that."
     );
-    assert!(lost.ends_with("you may still need it in the SAP system."));
-    assert!(after.starts_with("The SAP system does not know the new password yet."));
+    assert!(lost.starts_with("Copy the new password and change it in the SAP system."));
+    assert!(after.starts_with("The SAP system needs the new password too."));
     let german = shown_in::with(Language::German, || said(&unnamed));
-    assert!(german[0].contains("auch im SAP-System, sonst"));
-    assert!(german[2].starts_with("Das SAP-System kennt"));
+    assert!(german[0].contains("ändere es im SAP-System."));
+    assert!(german[2].starts_with("Das SAP-System braucht"));
 
     let mut as_login = editor(&system());
     as_login.set_kind(EditKind::Login);
@@ -229,11 +213,13 @@ fn a_first_password_asks_whether_there_is_an_account_already() {
     for (language, question) in [
         (
             Language::English,
-            "Do you already have an account there? Then change the password on the website too.",
+            "Do you already have an account there? \
+             Then copy the password and change it on the website. Save it here after that.",
         ),
         (
             Language::German,
-            "Hast du dort schon ein Konto? Dann ändere das Passwort auch auf der Website.",
+            "Hast du dort schon ein Konto? \
+             Dann kopiere das Passwort und ändere es auf der Website. Sichere es erst dann hier.",
         ),
     ] {
         shown_in::with(language, || {

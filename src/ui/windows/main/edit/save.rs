@@ -139,10 +139,7 @@ impl Editor {
         if let Some(words) = &self.refused {
             return Some(words.clone());
         }
-        // It stays while FerrisPass tries again by itself. The fields under it
-        // would jump up and down with every try.
-        let told = self.told.filter(|_| self.is_on_its_way());
-        let trouble = self.trouble().or(told)?;
+        let trouble = self.trouble_to_show()?;
         let unsaved = unsaved.filter(|unsaved| unsaved.trouble == trouble);
         Some(unsaved.map_or_else(
             || not_saved(trouble, false).in_full(),
@@ -156,6 +153,14 @@ impl Editor {
             EditorState::NotSaved(trouble) => Some(trouble),
             _ => None,
         }
+    }
+
+    /// The same, also while FerrisPass tries again by itself. What stands there
+    /// because of it would come and go with every try, and the fields under it would
+    /// jump up and down.
+    pub(super) fn trouble_to_show(&self) -> Option<SaveTrouble> {
+        let told = self.told.filter(|_| self.is_on_its_way());
+        self.trouble().or(told)
     }
 
     /// What the button in the bar says that saves, or that leads to what helps

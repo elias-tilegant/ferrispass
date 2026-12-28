@@ -218,21 +218,19 @@ editor:
       en: Remove date
       de: Datum entfernen
   # A new password was made for an entry that had one. It is new only in
-  # FerrisPass: the website or the system still has the old one.
+  # FerrisPass: the website or the system still has the old one. The order is the
+  # one that locks nobody out: copy it, change it there, and save it here last.
+  # The page about security says it in the same words, see `security.step`.
   step:
     # Under the first password of an entry with a website. Whether there is an
     # account there already, nobody here can know.
     new:
-      en: Do you already have an account there? Then change the password on the website too.
-      de: Hast du dort schon ein Konto? Dann ändere das Passwort auch auf der Website.
+      en: Do you already have an account there? Then copy the password and change it on the website. Save it here after that.
+      de: Hast du dort schon ein Konto? Dann kopiere das Passwort und ändere es auf der Website. Sichere es erst dann hier.
     # Under the password, before saving.
     before:
-      en: After saving, change it %{place} too%{reason}.
-      de: Ändere es nach dem Sichern auch %{place}%{reason}.
-    # The reason for an SAP system. Empty for every other entry.
-    or_it_fails:
-      en: ", or it won’t work there"
-      de: ", sonst gilt es dort nicht"
+      en: Copy the new one and change it %{place}. Save it here after that.
+      de: Kopiere das neue und ändere es %{place}. Sichere es erst dann hier.
     place:
       website:
         en: on the website
@@ -263,22 +261,26 @@ editor:
       en: The old one is kept.
       de: Das bisherige bleibt erhalten.
     lost:
-      en: This vault keeps no earlier versions. Once saved, the old password is gone, and you may still need it %{place}.
-      de: Dieser Tresor hebt keine früheren Versionen auf. Nach dem Sichern ist das bisherige Passwort weg, und vielleicht brauchst du es noch %{place}.
-    # Next to the entry, after saving, until somebody marks it as done.
+      en: Copy the new password and change it %{place}. Save it here after that, because this vault does not keep the old one.
+      de: Kopiere das neue Passwort und ändere es %{place}. Sichere es erst dann hier, denn dieser Tresor hebt das bisherige nicht auf.
+    # Next to the entry, after saving, until somebody marks it as done. Whether
+    # it was changed there before, nobody here can know.
     after:
-      en: The new password is saved. Now change it %{place} too.
-      de: Das neue Passwort ist gesichert. Ändere es auch %{place}.
+      en: The new password is saved. Did you change it %{place} too?
+      de: Das neue Passwort ist gesichert. Hast du es auch %{place} geändert?
+    after_unknown:
+      en: The new password is saved. Did you change it where you sign in with it too?
+      de: Das neue Passwort ist gesichert. Hast du es dort auch geändert, wo du dich damit anmeldest?
     after_system:
-      en: "%{system} does not know the new password yet. Change it there right away, or signing in fails."
-      de: "%{system} kennt das neue Passwort noch nicht. Ändere es dort gleich, sonst scheitert das Anmelden."
+      en: "%{system} needs the new password too. Did you change it there? Otherwise signing in fails."
+      de: "%{system} braucht das neue Passwort auch. Hast du es dort geändert? Sonst scheitert das Anmelden."
     after_system_unnamed:
-      en: The SAP system does not know the new password yet. Change it there right away, or signing in fails.
-      de: Das SAP-System kennt das neue Passwort noch nicht. Ändere es dort gleich, sonst scheitert das Anmelden.
+      en: The SAP system needs the new password too. Did you change it there? Otherwise signing in fails.
+      de: Das SAP-System braucht das neue Passwort auch. Hast du es dort geändert? Sonst scheitert das Anmelden.
     # Why the button that signs in to an SAP system has to wait.
     signing_in:
-      en: Uses the new password, which is not valid there yet.
-      de: Nimmt das neue Passwort, das dort noch nicht gilt.
+      en: Uses the new password. It has to be valid there already.
+      de: Nimmt das neue Passwort. Es muss dort schon gelten.
   file:
     # After files were removed, before saving. Earlier versions is the name of
     # the place where they are then.

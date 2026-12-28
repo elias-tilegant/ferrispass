@@ -92,7 +92,7 @@ Requires Apple Silicon (M1 or newer) and macOS 26 or later. Intel Macs are not s
 | Light or dark | ⇧⌘D |
 | Quit | ⌘Q |
 
-On a card, ⌘C copies its number, ⇧⌘C its PIN and ⌥⌘C its security code. On a Wi-Fi network ⌘C copies the name.
+On a card, ⌘C copies its number, ⇧⌘C its PIN and ⌥⌘C its security code. On a Wi-Fi network ⌘C copies the name. While you edit an entry, ⇧⌘C copies what is in the form, saved or not.
 
 Closing the window leaves FerrisPass running in the Dock and the menu bar. A click on the icon in the Dock brings back the window with the lock screen.
 

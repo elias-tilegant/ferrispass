@@ -239,20 +239,31 @@ impl MainView {
 
     /// Opens the address of an entry, if it is http or https.
     pub(super) fn open_website(&mut self, key: &EntryKey, cx: &mut Context<Self>) {
-        let url = self
-            .state
-            .read(cx)
-            .open_vault()
-            .and_then(|vault| vault.snapshot().find_entry(key.as_str()))
-            .and_then(|entry| web_url(&entry.url));
-        match url {
-            Some(url) => {
-                cx.open_url(&url);
-                self.state
-                    .update(cx, |state, _| state.mark_entry_used(key.as_str()));
-            }
-            None => self.tell(key, Told::Failed(PanelError::WebsiteFailed.text()), cx),
+        let vault = self.state.read(cx).open_vault();
+        let entry = vault.and_then(|vault| vault.snapshot().find_entry(key.as_str()));
+        let address = entry.map(|entry| entry.url.clone());
+        if !self.opens_website(address.as_deref(), Some(key), cx) {
+            self.tell(key, Told::Failed(PanelError::WebsiteFailed.text()), cx);
         }
+    }
+
+    /// Opens an address, if it is http or https, and says whether it did. That is
+    /// a use of the entry it is from, if the vault has that already.
+    pub(super) fn opens_website(
+        &self,
+        address: Option<&str>,
+        of: Option<&EntryKey>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(url) = address.and_then(web_url) else {
+            return false;
+        };
+        cx.open_url(&url);
+        if let Some(key) = of {
+            self.state
+                .update(cx, |state, _| state.mark_entry_used(key.as_str()));
+        }
+        true
     }
 
     /// The line under the large button.

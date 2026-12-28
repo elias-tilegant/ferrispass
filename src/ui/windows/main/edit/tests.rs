@@ -6,6 +6,7 @@ mod away;
 mod blank_names;
 mod changed_file;
 mod closing;
+mod copied;
 mod copies;
 mod covered;
 mod during;
