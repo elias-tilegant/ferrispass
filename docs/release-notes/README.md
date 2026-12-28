@@ -16,6 +16,11 @@ tagged commit, so the file has to be committed before the tag, and its name
 has to match the tag exactly. Without a note the release gets the generated
 list alone, as it always did.
 
+A note with the line `<!-- without the list -->` stands alone, with the link to
+all changes under it. That is for a release with a list so long that nobody would
+read it: 1.0.0 has more than a thousand commits, and most of them mend something
+that was never in a release. `scripts/release-notes.sh` puts the two together.
+
 Both parts end up in `update.json` and are signed with it, so a typo cannot be
 fixed after the tag without a new version. The app renders a small subset of
 Markdown: headings, bullet lists and links. The sign job refuses notes larger
@@ -43,7 +48,8 @@ Three parts, then the generated list:
   before and no longer does, one sentence each.
 ```
 
-The technical list follows on its own and needs nothing from the note.
+The technical list follows on its own and needs nothing from the note, unless the
+note asks to stand alone.
 
 ## A test build
 

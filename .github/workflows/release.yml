@@ -166,18 +166,15 @@ jobs:
       # it means for the people using the app. When the tagged commit has one
       # for this tag, it goes above the list. The result is the one file that
       # becomes both the release page and the notes in update.json, so the
-      # size check in the sign job covers the note too.
+      # size check in the sign job covers the note too. A note can also ask to
+      # stand alone, see the script.
       - name: Prepend the hand-written release note
         run: |
           set -euo pipefail
-          NOTE="docs/release-notes/${RELEASE_TAG}.md"
-          if [ -f "${NOTE}" ]; then
-            { cat "${NOTE}"; printf '\n'; cat RELEASE_NOTES.md; } > RELEASE_NOTES.md.tmp
-            mv RELEASE_NOTES.md.tmp RELEASE_NOTES.md
-            echo "Prepended ${NOTE}"
-          else
-            echo "No ${NOTE}; the notes are the generated list only"
-          fi
+          scripts/release-notes.sh "docs/release-notes/${RELEASE_TAG}.md" \
+            RELEASE_NOTES.md > RELEASE_NOTES.md.tmp
+          mv RELEASE_NOTES.md.tmp RELEASE_NOTES.md
+          wc -l -c RELEASE_NOTES.md
 
       - name: Upload release notes
         uses: actions/upload-artifact@v4

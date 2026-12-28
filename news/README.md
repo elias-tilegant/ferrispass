@@ -39,7 +39,3 @@ An installed app leaves out what it cannot read, and a row with a condition it d
 - About a security hole: what could happen, and what could not. "Security improvements" is not a sentence.
 - A place in the app is named only if one can go there.
 - No customers, no company and no team, unless a condition says that the vault has them.
-
-## Before 1.0
-
-The row "Two Macs" in `1.0.0.json` describes work on another branch. If that is not in 1.0, the row goes.
