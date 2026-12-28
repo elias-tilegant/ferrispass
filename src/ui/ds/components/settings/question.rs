@@ -193,7 +193,8 @@ impl RenderOnce for Question {
             .flex_wrap()
             .items_center()
             .pt(u(dimension::SPACE_12))
-            .gap(u(dimension::SPACE_4))
+            // The ring stands clear of the answer beside it.
+            .gap(u(dimension::SPACE_8))
             .children(verb)
             .children(other)
             .children(cancel);

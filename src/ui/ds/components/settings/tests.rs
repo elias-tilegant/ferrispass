@@ -846,6 +846,8 @@ fn return_takes_a_question_back(cx: &mut TestAppContext) {
     draw(cx);
     let (ring, back) = (at(cx, "fp-focus-ring"), at(cx, "fp-quiet-verb"));
     assert_eq!(ring, back.dilate(px(3.)));
+    let ends = at(cx, "fp-button-edge");
+    assert_eq!(ring.left() - ends.right(), px(5.), "it stands clear");
     for key in ["enter", "space", "escape"] {
         press(cx, key);
         assert_eq!(did.take(), ["goes back"], "{key}");
