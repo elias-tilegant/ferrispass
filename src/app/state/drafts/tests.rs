@@ -26,6 +26,13 @@ struct Bench {
     _service: gpui::Subscription,
 }
 
+impl AppState {
+    /// Whether an entry waits for any vault.
+    pub(crate) fn a_draft_waits(&self) -> bool {
+        !self.drafts.waiting.is_empty()
+    }
+}
+
 /// A vault file with one entry.
 #[derive(Clone)]
 struct File {

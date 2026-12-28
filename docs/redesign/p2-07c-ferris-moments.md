@@ -35,7 +35,7 @@ He may appear on a page that has nothing to show, and on the lock screen. There 
 He never appears
 
 - on the page of an entry of a production system. Whoever opens one has to see at once that it is production, and to read carefully;
-- next to a wrong password, a save or a sync that failed, a conflict, or a deletion. Someone who may have lost something does not want to be cheered up;
+- next to a wrong password, a save or a sync that failed, a conflict, or a deletion. Someone who may have lost something does not want to be cheered up. The same is true beside a notice that something typed into an entry is lost, and after the warning that quitting would lose it. An entry that only waits behind the lock comes back by itself, so he sleeps beside that;
 - on the page about a version that closes a security hole or repairs a loss, or next to an update that failed. `Ferris` in `src/ui/vm/news.rs` decides that, and only for a head that says all is well;
 - on the Security page, and next to a sentence about copying or wiping. What FerrisPass says about safety is meant seriously, and a figure next to it makes it sound less so;
 - after a search without a result while a vault is locked. He has not looked everywhere then, and the picture would say he has;

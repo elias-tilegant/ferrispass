@@ -2036,11 +2036,19 @@ fn a_draft_holds_back_no_lock(cx: &mut TestAppContext) {
         assert!(!unsaved::is_there(cx) && !panel_is_open(cx), "{name}");
         let waits = app.state.read_with(cx, |state, _| state.a_draft_waits());
         assert!(waits, "{name}");
-        // Something can still be lost, so Ferris is not in his place.
-        let panel = app.open_panel(cx);
-        let mut window = gpui::VisualTestContext::from_window(panel, cx);
-        assert!(window.debug_bounds("fp-locked-figure").is_some(), "{name}");
-        assert!(window.debug_bounds("fp-ferris").is_none(), "{name}");
+        // It comes back with the vault, so Ferris can sleep. Once somebody was
+        // told that quitting loses it, he is not in his place any more.
+        for warned in [false, true] {
+            if warned {
+                let count = app.state.update(cx, |state, _| state.warns_of_drafts());
+                assert_eq!(count, Some(1), "{name}");
+            }
+            let panel = app.open_panel(cx);
+            let mut window = gpui::VisualTestContext::from_window(panel, cx);
+            assert!(window.debug_bounds("fp-locked-figure").is_some(), "{name}");
+            assert_eq!(window.debug_bounds("fp-ferris").is_none(), warned, "{name}");
+            keys(cx, panel, "escape");
+        }
     }
 }
 

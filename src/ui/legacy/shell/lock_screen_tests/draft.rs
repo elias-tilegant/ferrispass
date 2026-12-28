@@ -42,10 +42,14 @@ fn the_password_brings_it_back(cx: &mut TestAppContext) {
             assert!(!lock.is_open(cx));
             let ask = lock.ask(cx);
             assert_eq!(ask.note, Some(tr!("lock.draft_waits")));
-            let figure = lock.in_window(cx, |shell, window, cx| {
-                shell.lock_screen(window, cx).expect("the screen").figure
-            });
-            assert_eq!(figure, Figure::Away);
+            let figure = |cx: &mut TestAppContext| {
+                lock.in_window(cx, |shell, window, cx| {
+                    shell.lock_screen(window, cx).expect("the screen").figure
+                })
+            };
+            assert_eq!(figure(cx), Figure::Asleep, "nothing is lost");
+            lock.state.update(cx, |state, _| state.warns_of_drafts());
+            assert_eq!(figure(cx), Figure::Away, "quitting would lose it");
 
             lock.type_and_return(cx, "wrong");
             assert_eq!(lock.ask(cx).note, None);

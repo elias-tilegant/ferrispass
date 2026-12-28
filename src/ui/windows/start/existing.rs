@@ -368,6 +368,7 @@ impl StartView {
             shield_refused: false,
             holds_changes: false,
             draft_waits: false,
+            loses_a_draft: false,
         }
     }
 

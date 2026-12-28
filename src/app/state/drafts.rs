@@ -312,9 +312,10 @@ impl AppState {
         Some(self.drafts.waiting.len())
     }
 
-    /// Whether an entry waits for any vault.
-    pub(crate) fn a_draft_waits(&self) -> bool {
-        !self.drafts.waiting.is_empty()
+    /// Whether somebody has been told that what they typed is lost, or that
+    /// quitting loses it. No picture that is at its ease belongs beside that.
+    pub(crate) fn speaks_of_a_lost_draft(&self) -> bool {
+        self.drafts.warned_before_quitting || self.has_a_notice_about(&About::LostDraft)
     }
 
     /// Opens what waits for the vaults that are unlocked, and seals it anew

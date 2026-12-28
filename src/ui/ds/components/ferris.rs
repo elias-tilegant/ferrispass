@@ -47,8 +47,11 @@
 //!
 //! He is not there
 //!
-//! - beside a save that failed and beside changes that are only in memory, the
-//!   lock screen that waits for a save included: something can be lost there;
+//! - beside a save that failed and beside a vault with changes that are only in
+//!   memory, the lock screen that waits for a save included: something can be
+//!   lost there. An entry that waits behind the lock for its vault is no such
+//!   case, because it comes back by itself. He goes once somebody is told that
+//!   it is lost, or that quitting would lose it;
 //! - beside a warning about security, such as an update whose signature does
 //!   not fit: a picture gets it clicked away;
 //! - where somebody decides what cannot be undone, such as deleting for good,

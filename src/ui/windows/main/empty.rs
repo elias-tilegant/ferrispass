@@ -37,9 +37,9 @@ pub(super) fn page(
     let main = view.read(cx);
     let shape = main.shape(window, cx);
     // He keeps still while something lies over the page, and does not come at
-    // all beside a save that failed.
+    // all beside a save that failed or an entry that is lost.
     let covered = main.covered || main.menu.is_some();
-    let quiet = main.vm.unsaved().is_some();
+    let quiet = main.vm.unsaved().is_some() || main.state.read(cx).speaks_of_a_lost_draft();
     let children = match main.vm.page()? {
         Page::Entry(_) | Page::Versions(_) => return None,
         Page::Folder(page) => return Some(super::folders::page(main, this, page, shape, scroll)),

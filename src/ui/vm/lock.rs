@@ -26,7 +26,8 @@
 //! - What went wrong is one sentence of the catalogue, chosen here from the
 //!   typed failure. No text of macOS or of a library reaches the screen.
 //! - Ferris answers the same failure with a picture, see [`Figure`]. He is not
-//!   there while changes of the vault are only in memory.
+//!   there while changes of the vault are only in memory, nor beside the word
+//!   that something typed into an entry is lost.
 
 use std::path::{Component, Path};
 use std::time::{Duration, Instant};
@@ -121,6 +122,8 @@ pub struct Facts {
     pub holds_changes: bool,
     /// An entry of it waits, sealed, with what somebody typed before the lock.
     pub draft_waits: bool,
+    /// Somebody has been told that one is lost, or that quitting loses it.
+    pub loses_a_draft: bool,
 }
 
 /// What Ferris does above the title, here and on the locked panel. The sentences
@@ -139,10 +142,11 @@ pub enum Figure {
 }
 
 impl Figure {
-    /// Before anybody has tried to open anything. `holds_changes`: something
-    /// waits in memory with changes that are in no file.
-    pub fn at_rest(holds_changes: bool, file_missing: bool) -> Self {
-        match (holds_changes, file_missing) {
+    /// Before anybody has tried to open anything. `can_be_lost`: something
+    /// waits in memory with changes that are in no file, or somebody reads that
+    /// something is lost.
+    pub fn at_rest(can_be_lost: bool, file_missing: bool) -> Self {
+        match (can_be_lost, file_missing) {
             (true, _) => Self::Away,
             (false, true) => Self::Beside(Snag::Nothing),
             (false, false) => Self::Asleep,
@@ -436,9 +440,11 @@ impl Facts {
         use UnlockFailure as Failure;
         let waits = self.progress == Progress::Idle;
         let about_the_vault = (self.failure).filter(|failure| failure.is_about_the_vault());
-        let only_in_memory =
-            self.holds_changes || self.draft_waits || self.failure == Some(Failure::OnlyTheFile);
-        let at_rest = Figure::at_rest(only_in_memory, self.waits_for_the_file());
+        // An entry that waits is no reason: it comes back with the vault, and
+        // nobody has to do anything about it.
+        let can_be_lost =
+            self.holds_changes || self.loses_a_draft || self.failure == Some(Failure::OnlyTheFile);
+        let at_rest = Figure::at_rest(can_be_lost, self.waits_for_the_file());
         if !waits || at_rest != Figure::Asleep {
             return at_rest;
         }
@@ -673,6 +679,7 @@ pub(crate) mod tests {
             shield_refused: false,
             holds_changes: false,
             draft_waits: false,
+            loses_a_draft: false,
         }
     }
 
@@ -1643,7 +1650,12 @@ pub(crate) mod tests {
             ..facts()
         };
         assert_eq!(ask(&waits).note, Some(tr!("lock.draft_waits")));
-        assert_eq!(waits.figure(), Figure::Away);
+        assert_eq!(waits.figure(), Figure::Asleep, "nothing is lost");
+        let warned = Facts {
+            loses_a_draft: true,
+            ..waits.clone()
+        };
+        assert_eq!(warned.figure(), Figure::Away);
         // Also over a vault that waits itself, which says nothing by itself.
         let both = Facts {
             holds_changes: true,

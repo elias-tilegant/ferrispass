@@ -129,6 +129,11 @@ impl AppState {
         waiting.first().map(|notice| (notice, waiting.len()))
     }
 
+    /// Whether one of them is about `about`.
+    pub(super) fn has_a_notice_about(&self, about: &About) -> bool {
+        self.notices.waiting.iter().any(|it| it.about == *about)
+    }
+
     /// Somebody has read it.
     pub fn close_notice(&mut self, number: u64, cx: &mut Context<Self>) {
         self.notices.waiting.retain(|it| it.number != number);

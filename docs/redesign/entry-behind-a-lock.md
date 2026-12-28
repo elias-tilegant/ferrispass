@@ -26,7 +26,7 @@ It does not help against somebody who reads the memory of FerrisPass while the v
 - **It belongs to one vault.** Another vault can be unlocked and used meanwhile. If another entry is being edited when its own vault comes back, or a dialog is open, it waits until that is done, and so it does while nobody is in the main window. Of two that wait for one vault the newer one comes first. A vault is told by its first folder, which stays the same through saves, merges and new master passwords. Another vault in the same place does not get the entry, even if it has the same master password.
 - **It goes with a vault that waits for its save.** Both are behind the lock then, and one key brings back both. A lock while the save runs keeps the entry once, with the last text (`a_lock_during_a_save_keeps_it_once`).
 - **The vault can be taken off the list.** The question before that says first that the unsaved changes are lost, and they go once the vault does. If the vault stays because something could not be deleted, so do they.
-- **The lock screen says that something waits**, not what. If the vault itself has changes that are not in its file, it speaks of those, because somebody has to do something about them.
+- **The lock screen says that something waits**, not what. If the vault itself has changes that are not in its file, it speaks of those, because somebody has to do something about them. Ferris sleeps beside an entry that waits, because nothing is lost. He goes when somebody is told that it is lost, or that quitting would lose it.
 
 ## What is lost
 

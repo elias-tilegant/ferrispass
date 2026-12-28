@@ -308,6 +308,15 @@ fn a_lock_in_the_first_moment_says_what_is_lost(cx: &mut TestAppContext) {
     assert_eq!(app.notice(cx), Some(tr!("notice.lost_draft")));
     app.unlock_again(cx, database);
     assert!(!app.is_editing(cx));
+    // Ferris is glad to see nobody who reads that.
+    let ferris = |cx: &mut TestAppContext| app.at(cx, "fp-ferris").is_some();
+    assert!(!ferris(cx) && app.at(cx, "fp-blank-title").is_some());
+    app.state.update(cx, |state, cx| {
+        let (notice, _) = state.notice().expect("it is still there");
+        state.close_notice(notice.number, cx);
+    });
+    cx.run_until_parked();
+    assert!(ferris(cx));
 }
 
 /// Another Mac has deleted the entry meanwhile, or changed it. The form is as it
