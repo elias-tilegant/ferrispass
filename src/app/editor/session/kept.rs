@@ -9,6 +9,7 @@
 //! Not among it are the questions that stood over the form. They were about a
 //! moment that is over, and the next save asks what is to be asked then.
 
+use keepass::db::GroupId;
 use zeroize::Zeroizing;
 
 use super::{EditSession, Form, FormField, Typed};
@@ -26,29 +27,49 @@ pub struct Draft {
     pub odd_date: Option<Zeroizing<String>>,
 }
 
+/// Why bytes are no draft for the vault that is open now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum NoDraft {
+    Damaged,
+    /// Another vault is where the draft's own was.
+    OfAnotherVault,
+}
+
 impl Draft {
     /// Everything as bytes, to be sealed. They are wiped with the piece of
-    /// memory they are in.
+    /// memory they are in. `root` is the first folder of the vault. It is made
+    /// with the vault and stays the same through every save, every merge and
+    /// every new master password, so it tells one vault from another.
     pub(in crate::app) fn bytes_of(
         session: &EditSession,
         odd_date: &Option<Zeroizing<String>>,
+        root: GroupId,
     ) -> Zeroizing<Vec<u8>> {
         pack_all(|to| {
+            root.uuid().as_u64_pair().pack(to);
             session.pack(to);
             odd_date.pack(to);
         })
     }
 
-    /// The same again, for the vault that was unlocked as `vault`. One that
-    /// waited behind the lock with a save is the one it was. Any other was read
-    /// from its file.
-    pub(in crate::app) fn of_bytes(bytes: &[u8], vault: VaultSessionId) -> Option<Self> {
-        let (mut session, odd_date): (EditSession, _) = unpack(bytes)?;
+    /// The same again, for the vault with this `root` that was unlocked as
+    /// `vault`. One that waited behind the lock with a save is the one it was.
+    /// Any other was read from its file.
+    pub(in crate::app) fn of_bytes(
+        bytes: &[u8],
+        vault: VaultSessionId,
+        root: GroupId,
+    ) -> Result<Self, NoDraft> {
+        type All = ((u64, u64), (EditSession, Option<Zeroizing<String>>));
+        let (of, (mut session, odd_date)): All = unpack(bytes).ok_or(NoDraft::Damaged)?;
+        if of != root.uuid().as_u64_pair() {
+            return Err(NoDraft::OfAnotherVault);
+        }
         if session.vault != vault {
             session.vault = vault;
             session.editing.is_of_another_document();
         }
-        Some(Self { session, odd_date })
+        Ok(Self { session, odd_date })
     }
 }
 

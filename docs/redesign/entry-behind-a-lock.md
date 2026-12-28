@@ -10,9 +10,11 @@ Whoever gets a copy of the memory while the vault is locked can try master passw
 
 1. When an entry is opened to edit it, FerrisPass rolls a random key of 256 bits. It goes into a KDBX file in memory that holds nothing else and has the key and the key derivation settings of the vault. That takes as long as a save, so it runs in the background, once for each unlock. The file is KDBX 4 whatever the vault is: an entry of a vault in an older format can be edited too, although FerrisPass cannot write that format.
 2. At the lock the form is written into bytes and sealed with the random key by XChaCha20-Poly1305, in place. Then the key and the form are wiped. The small file and the sealed bytes stay.
-3. After the unlock the key of the vault opens the small file in the background, and the random key in it the draft. Then both go.
+3. After the unlock the key of the vault opens the small file in the background, whether or not anybody asks for the entry yet. The random key in it opens the draft once the window has room for it. Then both go.
 
 A guess on the small file costs what a guess on the vault's file costs, because the same library checks it with the same settings (`a_guess_costs_what_it_costs_on_the_vault`). When the master password, the key file or the settings change, a new key is made, and nothing is sealed with the old one.
+
+A draft can still wait when that happens, for a free editor or for another draft of the same vault. The random key that was opened for it is kept with the number of the vault's key and the settings it was opened with. If the vault has others now, the draft is sealed anew as soon as the new key is there (`a_draft_follows_the_vault_to_a_new_master_password`, `drafts_that_wait_get_harder_to_open_with_the_vault`). If a lock comes before that, the draft goes, and a notice says so: what the former master password still opens must not stay (`a_lock_before_that_lets_the_draft_go`). The same is true if the vault gets its new master password behind the lock, by a save that had begun before it.
 
 It does not help against somebody who reads the memory of FerrisPass while the vault is unlocked. The KeePass library does not wipe each of its buffers, so traces of the random key can stay in memory that was freed. The same is true of the text fields: they are emptied at a lock and not overwritten, as before. And while the small file is written or opened, the key of the vault is in that task, also if a lock comes in that second. Nothing can stop a key derivation in the middle, as with an unlock.
 
@@ -21,7 +23,7 @@ It does not help against somebody who reads the memory of FerrisPass while the v
 - **No lock asks and none waits.** Command-L, the lock button, the menu, closing the window, the clock, sleep and the Mac's lock screen all do the same (`every_lock_keeps_what_was_typed`). The question "Save first?" stays where something really goes: "Cancel", another entry, another vault, Quit and the restart for an update.
 - **The editor is as it was.** The same entry with all changes, the kind, empty fields that were added, files, what was rolled, a date nobody can read and half a letter that an input method had not finished. The cursor is in the first field with a change, unless somebody is typing a search. Hidden values are hidden again. A random test does 40 rounds of it through the window and 300 without.
 - **What the entry was when the editor opened comes back too.** So the questions about a change elsewhere and about an entry that was deleted there are the ones the editor always asks.
-- **It belongs to one vault.** Another vault can be unlocked and used meanwhile. If another entry is being edited when its own vault comes back, or a dialog is open, it waits until that is done. Of two that wait for one vault the newer one comes first.
+- **It belongs to one vault.** Another vault can be unlocked and used meanwhile. If another entry is being edited when its own vault comes back, or a dialog is open, it waits until that is done. Of two that wait for one vault the newer one comes first. A vault is told by its first folder, which stays the same through saves, merges and new master passwords. Another vault in the same place does not get the entry, even if it has the same master password.
 - **It goes with a vault that waits for its save.** Both are behind the lock then, and one key brings back both.
 - **The vault cannot be taken off the list** while an entry waits for it.
 - **The lock screen says that something waits**, not what. If the vault itself has changes that are not in its file, it speaks of those, because somebody has to do something about them.
@@ -29,7 +31,8 @@ It does not help against somebody who reads the memory of FerrisPass while the v
 ## What is lost
 
 - What was typed before the random key was locked away. That takes as long as unlocking the vault, about a second after the editor opened. A notice says so.
-- A draft whose vault has got another master password or key file elsewhere while it was locked. A notice says so once.
+- What is locked in the moment after the master password or the settings of the vault changed, before there is a key for that. A notice says so.
+- A draft whose vault has got another master password or key file elsewhere while it was locked, or has been replaced by another vault. A notice says so once, and says which of the two it is.
 - Everything when FerrisPass ends. Quit and the restart for an update warn once. Quit in the Dock, logging out and shutting down ask nobody, as before.
 
 The rule that the clock waits while the Mac is in use and an entry is not saved stays as it is. It is there so that somebody can look something up while they fill in an entry, and a lock in the middle of that is a nuisance even if nothing is lost.

@@ -226,6 +226,9 @@ impl AppState {
                 written = Some(document.generation());
             }
         }
+        if self.deferred_lock_sessions.contains_key(&session) {
+            self.the_key_changed_behind_the_lock(&target);
+        }
         self.new_password_answers(&target);
         let touch_id = self.renew_touch_id(&target, password);
         self.password_changes

@@ -40,6 +40,8 @@ pub enum About {
     Waits(PathBuf),
     /// A lock that waits for a save.
     Lock,
+    /// What somebody has typed into an entry is lost.
+    LostDraft,
     /// The settings of the app, which are not in their file.
     Settings,
 }
@@ -57,7 +59,8 @@ impl About {
     /// Whether two notices are about one matter. Then the later one is right.
     fn is_the_same_matter(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Nothing, _) => false,
+            // Two of them can be lost for two reasons.
+            (Self::Nothing | Self::LostDraft, _) => false,
             (Self::StillListed { vault, .. }, Self::StillListed { vault: other, .. })
             | (Self::StillConnected { vault, .. }, Self::StillConnected { vault: other, .. }) => {
                 vault == other

@@ -61,6 +61,8 @@ use rand::TryRngCore as _;
 use rand::rngs::OsRng;
 use zeroize::Zeroizing;
 
+use super::document::is_wrong_key;
+
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -112,6 +114,15 @@ impl fmt::Debug for SealedDraft {
 #[derive(Clone)]
 pub(crate) struct Locked(Arc<Wrapped>);
 
+/// Why a tiny file did not give its key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NotOpened {
+    /// It was locked with another key than the vault has.
+    AnotherKey,
+    /// The key fits, or nobody can tell, and the file is not whole.
+    Damaged,
+}
+
 impl DraftKey {
     /// Rolls a key and locks it away with that of the vault, on which a guess
     /// costs `cost`. It takes as long as saving the vault, so this belongs on a
@@ -139,12 +150,6 @@ impl DraftKey {
             #[cfg(test)]
             _there: tests::There::new(),
         })
-    }
-
-    /// Whether a guess on what this seals costs what one on a vault with these
-    /// settings does.
-    pub(crate) fn costs(&self, settings: &DatabaseConfig) -> bool {
-        self.wrapped.cost == settings.kdf_config
     }
 
     /// Seals `draft` where it lies, so that no readable copy is left. `None` if
@@ -182,17 +187,37 @@ impl SealedDraft {
     pub(crate) fn locked(&self) -> Locked {
         Locked(Arc::clone(&self.wrapped))
     }
+
+    /// What a guess on it costs.
+    pub(crate) fn cost(&self) -> &KdfConfig {
+        &self.wrapped.cost
+    }
+}
+
+/// Drafts that were sealed with one key have the same file.
+impl PartialEq for Locked {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 impl Locked {
     /// The key of the draft, with that of the vault. It takes as long as
-    /// opening the vault, so this belongs on a background thread. `None` if the
-    /// vault has another key by now.
-    pub(crate) fn open(self, vault: DatabaseKey) -> Option<DraftKey> {
-        let database = Database::parse(&self.0.file, vault).ok()?;
-        let entry = database.iter_all_entries().next()?;
-        let random = of_text(entry.get(fields::PASSWORD)?)?;
-        Some(DraftKey {
+    /// opening the vault, so this belongs on a background thread.
+    pub(crate) fn open(self, vault: DatabaseKey) -> Result<DraftKey, NotOpened> {
+        let database = Database::parse(&self.0.file, vault).map_err(|error| {
+            if is_wrong_key(&error) {
+                NotOpened::AnotherKey
+            } else {
+                NotOpened::Damaged
+            }
+        })?;
+        let mut entries = database.iter_all_entries();
+        let written = entries
+            .next()
+            .and_then(|entry| of_text(entry.get(fields::PASSWORD)?));
+        let random = written.ok_or(NotOpened::Damaged)?;
+        Ok(DraftKey {
             random,
             wrapped: self.0,
             #[cfg(test)]

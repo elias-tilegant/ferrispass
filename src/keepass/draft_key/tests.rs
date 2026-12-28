@@ -52,9 +52,12 @@ impl SealedDraft {
         self.sealed[0] ^= 1;
     }
 
-    /// What a guess on it costs. That its file says the same is checked below.
-    pub(crate) fn cost_for_test(&self) -> KdfConfig {
-        self.wrapped.cost.clone()
+    /// Nor is the file with its key: half of that is gone.
+    pub(crate) fn damage_the_file_for_test(&mut self) {
+        let Wrapped { file, cost } = &*self.wrapped;
+        let file = Zeroizing::new(file[..file.len() / 2].to_vec());
+        let cost = cost.clone();
+        self.wrapped = Arc::new(Wrapped { file, cost });
     }
 }
 
@@ -98,7 +101,8 @@ fn the_key_of_the_vault_brings_the_draft_back() {
 fn another_key_opens_nothing() {
     let sealed = seal(&made(), TEXT);
 
-    assert!(sealed.locked().open(vault_key("other")).is_none());
+    let why = sealed.locked().open(vault_key("other")).err();
+    assert_eq!(why, Some(NotOpened::AnotherKey));
     assert!(made().open(&sealed).is_none(), "another key for drafts");
 }
 
@@ -144,20 +148,11 @@ fn a_guess_costs_what_it_costs_on_the_vault() {
     // The settings of a new vault are of another kind.
     let of_a_new_one = DatabaseConfig::default().kdf_config;
     assert!(!matches!(of_a_new_one, KdfConfig::Aes { .. }));
-    for kdf_config in [SETTINGS, KdfConfig::Aes { rounds: 7_000 }, of_a_new_one] {
-        let settings = DatabaseConfig {
-            kdf_config,
-            ..DatabaseConfig::default()
-        };
-        let key = DraftKey::make(settings.kdf_config.clone(), vault_key("pw")).expect("a key");
+    for cost in [SETTINGS, KdfConfig::Aes { rounds: 7_000 }, of_a_new_one] {
+        let key = DraftKey::make(cost.clone(), vault_key("pw")).expect("a key");
         let opened = Database::parse(&key.wrapped.file, vault_key("pw")).expect("the file");
-        assert_eq!(opened.config.kdf_config, settings.kdf_config);
-        assert!(key.costs(&settings));
-        let other = DatabaseConfig {
-            kdf_config: KdfConfig::Aes { rounds: 6_999 },
-            ..settings
-        };
-        assert!(!key.costs(&other));
+        assert_eq!(opened.config.kdf_config, cost);
+        assert_eq!(*seal(&key, TEXT).cost(), cost);
     }
 }
 
@@ -209,8 +204,11 @@ fn a_damaged_file_gives_no_key() {
         }
         let cost = sealed.wrapped.cost.clone();
         let locked = Locked(Arc::new(Wrapped { file, cost }));
-        let key = locked.open(vault_key("pw"));
-        assert!(key.is_none_or(|key| key.open(&sealed).is_some()), "{run}");
+        match locked.open(vault_key("pw")) {
+            Ok(key) => assert!(key.open(&sealed).is_some(), "{run}"),
+            // It is not the key that is wrong, so nobody may say so.
+            Err(why) => assert_eq!(why, NotOpened::Damaged, "{run}"),
+        }
     }
 }
 

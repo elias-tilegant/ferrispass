@@ -29,6 +29,19 @@ notice:
   draft_not_opened:
     en: This vault got another master password or key file while it was locked. That is why the unsaved changes to your entry are lost.
     de: Dieser Tresor hat ein anderes Master-Passwort oder eine andere Schlüsseldatei bekommen, während er gesperrt war. Darum sind die ungesicherten Änderungen an deinem Eintrag verloren.
+  # After a lock that came right after an unlock, or right after the vault got
+  # another master password, while an entry still waited to be edited again.
+  draft_locked_too_soon:
+    en: FerrisPass locked before it could keep the unsaved changes to an entry. They are lost.
+    de: FerrisPass hat gesperrt, bevor es die ungesicherten Änderungen an einem Eintrag aufheben konnte. Sie sind verloren.
+  # After an unlock: the file of the vault was replaced by that of another one.
+  draft_of_another_vault:
+    en: There is another vault here now than before the lock. The unsaved changes to your entry belonged to the one before and are lost.
+    de: Hier liegt jetzt ein anderer Tresor als vor dem Sperren. Die ungesicherten Änderungen an deinem Eintrag gehörten zu dem vorherigen und sind verloren.
+  # After an unlock, when nobody knows why.
+  draft_damaged:
+    en: After the lock FerrisPass could not bring back the unsaved changes to your entry. They are lost.
+    de: Nach dem Sperren konnte FerrisPass die ungesicherten Änderungen an deinem Eintrag nicht zurückholen. Sie sind verloren.
   # The file with the settings could not be written. The settings say it as
   # well, see `app_settings.not_saved`.
   settings_not_saved:

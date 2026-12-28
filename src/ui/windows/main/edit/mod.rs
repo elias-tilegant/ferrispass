@@ -851,7 +851,7 @@ impl MainView {
         if let Some(editor) = &mut self.editor {
             editor.learn_the_icon(self.state.read(cx));
             // The vault can have got another key.
-            (self.state).update(cx, |state, cx| state.readies_a_draft_key(cx));
+            (self.state).update(cx, |state, cx| state.keeps_a_draft_key_ready(cx));
         }
         self.places_follow(false, cx);
         self.draw_page(cx);

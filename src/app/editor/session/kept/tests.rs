@@ -1,4 +1,5 @@
 use chrono::NaiveDate;
+use keepass::Database;
 
 use super::*;
 use crate::app::editor::EditKind;
@@ -10,19 +11,26 @@ use crate::keepass::{EntryDraft, EntryFile};
 
 const RUNS: u64 = 300;
 
+/// The first folder of a vault. Another one each time.
+fn a_root() -> GroupId {
+    Database::new().root().id()
+}
+
 impl Draft {
     /// All of a form, for whoever compares two of them. It is the same whatever
     /// session of its vault it is about.
     pub(crate) fn all_of(session: &EditSession, odd_date: &Option<Zeroizing<String>>) -> Vec<u8> {
-        let bytes = Self::bytes_of(session, odd_date);
+        let root = a_root();
+        let bytes = Self::bytes_of(session, odd_date, root);
         let any = unpack(&[0; 8]).expect("a number");
-        let draft = Self::of_bytes(&bytes, any).expect("it is whole");
-        Self::bytes_of(&draft.session, &draft.odd_date).to_vec()
+        let draft = Self::of_bytes(&bytes, any, root).expect("it is whole");
+        // Without the mark of the vault, which is another one each time.
+        Self::bytes_of(&draft.session, &draft.odd_date, root)[16..].to_vec()
     }
 }
 
-fn bytes(session: &EditSession) -> Zeroizing<Vec<u8>> {
-    Draft::bytes_of(session, &None)
+fn bytes(session: &EditSession, root: GroupId) -> Zeroizing<Vec<u8>> {
+    Draft::bytes_of(session, &None, root)
 }
 
 fn file(name: &str) -> EntryFile {
@@ -130,13 +138,14 @@ fn any_form_comes_back_as_it_was() {
         for _ in 0..dice.below(20) {
             a_step(&mut before, &mut dice, true);
         }
-        let packed = bytes(&before);
+        let root = a_root();
+        let packed = bytes(&before, root);
         let vault = before.vault();
-        let mut after = Draft::of_bytes(&packed, vault)
+        let mut after = Draft::of_bytes(&packed, vault, root)
             .expect("it is whole")
             .session;
 
-        assert!(*bytes(&after) == *packed, "run {run}");
+        assert!(*bytes(&after, root) == *packed, "run {run}");
         for _ in 0..5 {
             assert!(after.fields() == before.fields(), "run {run}");
             assert!(after.fields_in_file() == before.fields_in_file());
@@ -167,8 +176,9 @@ fn any_form_comes_back_as_it_was() {
 fn an_unreadable_date_comes_back() {
     let session = editor(&system());
     let odd = Some(Zeroizing::new("31.2.".to_string()));
-    let packed = Draft::bytes_of(&session, &odd);
-    let draft = Draft::of_bytes(&packed, session.vault()).expect("it is whole");
+    let root = a_root();
+    let packed = Draft::bytes_of(&session, &odd, root);
+    let draft = Draft::of_bytes(&packed, session.vault(), root).expect("it is whole");
     assert_eq!(draft.odd_date, odd);
 }
 
@@ -178,9 +188,20 @@ fn an_unreadable_date_comes_back() {
 fn it_goes_on_in_the_vault_that_is_open_now() {
     let session = editor(&system());
     let now = editor(&system()).vault();
-    let draft = Draft::of_bytes(&bytes(&session), now).expect("it is whole");
+    let root = a_root();
+    let draft = Draft::of_bytes(&bytes(&session, root), now, root).expect("it is whole");
     assert_eq!(draft.session.vault(), now);
     assert_ne!(session.vault(), now);
+}
+
+/// Another vault can lie where the one of the draft was, even with the same
+/// master password.
+#[test]
+fn it_is_for_no_other_vault() {
+    let session = editor(&system());
+    let packed = bytes(&session, a_root());
+    let other = Draft::of_bytes(&packed, session.vault(), a_root()).err();
+    assert_eq!(other, Some(NoDraft::OfAnotherVault));
 }
 
 /// Whatever is missing or on top, nothing half comes back and nothing panics.
@@ -188,19 +209,21 @@ fn it_goes_on_in_the_vault_that_is_open_now() {
 fn damaged_bytes_are_no_draft() {
     let mut session = copy_editor(&system());
     session.add_file(file("a.pdf"));
-    let packed = bytes(&session);
+    let root = a_root();
+    let packed = bytes(&session, root);
     let vault = session.vault();
+    let why = |bytes: &[u8]| Draft::of_bytes(bytes, vault, root).err();
     for end in 0..packed.len() {
-        assert!(Draft::of_bytes(&packed[..end], vault).is_none(), "{end}");
+        assert_eq!(why(&packed[..end]), Some(NoDraft::Damaged), "{end}");
     }
     let more = Zeroizing::new([packed.as_slice(), &[0]].concat());
-    assert!(Draft::of_bytes(&more, vault).is_none());
+    assert_eq!(why(&more), Some(NoDraft::Damaged));
     let mut dice = Dice(3);
     for _ in 0..2_000 {
         let mut other = packed.clone();
         let at = dice.below(other.len());
         other[at] = dice.below(256) as u8;
-        let _ = Draft::of_bytes(&other, vault);
+        let _ = Draft::of_bytes(&other, vault, root);
     }
 }
 
@@ -216,9 +239,10 @@ fn a_large_draft_is_sealed() {
 
     use crate::keepass::draft_key::DraftKey;
 
-    let settings = keepass::config::DatabaseConfig::default();
+    let cost = keepass::config::DatabaseConfig::default().kdf_config;
     let vault = || keepass::DatabaseKey::new().with_password("pw");
-    let key = DraftKey::make(settings.kdf_config.clone(), vault()).expect("a key");
+    let key = DraftKey::make(cost, vault()).expect("a key");
+    let root = a_root();
     for (count, megabytes) in [(0, 0), (1, 10), (10, 10), (25, 10), (100, 10)] {
         let mut dice = Dice(1);
         let files = (0..count).map(|number| {
@@ -236,14 +260,14 @@ fn a_large_draft_is_sealed() {
         let mut runs = Vec::new();
         for _ in 0..5 {
             let started = Instant::now();
-            let packed = bytes(&session);
+            let packed = bytes(&session, root);
             let wrote = started.elapsed();
             let size = packed.len();
             let sealed = key.seal(packed).expect("sealed");
             let all = started.elapsed();
             let started = Instant::now();
             let opened = key.open(&sealed).expect("opened");
-            let draft = Draft::of_bytes(&opened, session.vault()).expect("whole");
+            let draft = Draft::of_bytes(&opened, session.vault(), root).expect("whole");
             assert_eq!(draft.session.changes(), session.changes());
             runs.push((all, wrote, started.elapsed(), size));
         }

@@ -90,9 +90,6 @@ impl LockReason {
 #[derive(Clone, Copy, Debug)]
 pub struct Locked {
     pub reason: LockReason,
-    /// What somebody had typed into an entry could not be kept for after the
-    /// unlock.
-    pub lost_draft: bool,
 }
 
 struct SharedLock(Entity<LockService>);
@@ -147,7 +144,6 @@ pub fn lock_all(reason: LockReason, cx: &mut App) {
     if !reason.is_from_the_view() {
         crate::app::with_shared_shell(cx, |shell, cx| shell.before_lock(cx));
     }
-    let lost_draft = state.update(cx, |state, _| state.has_lost_a_draft());
 
     secure_input::release_all(cx);
     // It takes every key of its window, and the next ones are the password.
@@ -159,7 +155,7 @@ pub fn lock_all(reason: LockReason, cx: &mut App) {
     // the views hear of the two. Both wait for the end of this update.
     service.update(cx, |service, cx| {
         service.locks += 1;
-        cx.emit(Locked { reason, lost_draft });
+        cx.emit(Locked { reason });
     });
     state.update(cx, |state, cx| {
         let _ = state.lock_vault(cx);
@@ -288,6 +284,8 @@ impl LockService {
         self.sync_idle_check(cx);
         self.sync_session_watch(cx);
         self.leave_word_of_a_failed_save(cx);
+        // Also for a vault that no window shows, and beside an open editor.
+        state.update(cx, |state, cx| state.looks_after_the_drafts(cx));
         let vault = state.read(cx).vault_on_screen();
         if self.vault_seen != vault {
             let (_, is_open) = vault;

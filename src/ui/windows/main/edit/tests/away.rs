@@ -428,6 +428,40 @@ fn quitting_behind_the_lock_warns_once(cx: &mut TestAppContext) {
     }
 }
 
+/// It waits beside an editor of another entry when the vault gets another master
+/// password. No window asks for it then, and the next lock keeps both.
+#[gpui::test]
+fn it_follows_the_vault_beside_another_editor(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let database = app.vault_on_the_disk(cx);
+    app.lock(cx);
+    app.unlock_and_at_once(cx, database, |view, window, cx| {
+        view.edit_new("", None, window, cx);
+    });
+    app.wait(cx, QUESTION_RESTS);
+    app.typed(cx, "Other");
+    app.state.update(cx, |state, cx| {
+        let document = state.document_for_test();
+        let key = document.new_key("another");
+        document.take_key(key, false);
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let database = app.vault_on_the_disk(cx);
+    app.lock(cx);
+    app.unlock(cx, "Work", read_with(database, "another"));
+    app.lock_screen_is_gone(cx);
+    assert_eq!(app.value(cx, NAME), "Other");
+    app.wait(cx, QUESTION_RESTS);
+    app.with(cx, |view, window, cx| {
+        view.answer(Answer::Discard, None, window, cx);
+    });
+    assert_eq!(app.value(cx, NAME), "MailboxX");
+    assert_eq!(app.notice(cx), None);
+}
+
 /// With a vault of another name on the screen nothing comes back, and nothing
 /// is lost.
 #[gpui::test]

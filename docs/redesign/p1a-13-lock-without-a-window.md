@@ -44,7 +44,7 @@ Steps 5 and 6 are `wipe`. The Quit command and the restart into an update use th
 
 ### Reasons
 
-`Locked` says why: `Click`, `Key`, `Menu`, `WindowClosed`, `UnlockCancelled`, `Idle` or `Session`. It also says whether the lock lost an entry that was not saved, which happens only in the first moment of an editor, and the main window then shows a notice. No lock asks about an entry or waits for one: it is behind the lock and comes back with the vault. Command-L in the quick access panel is "Lock everything". It works as long as any vault is unlocked, also one behind the unlock screen of another, where the panel itself is locked. If the menu bar item has just locked because the idle time was over, "Lock everything" does not lock a second time. A vault that still waits for its save brings the main window forward either way.
+`Locked` says why: `Click`, `Key`, `Menu`, `WindowClosed`, `UnlockCancelled`, `Idle` or `Session`. A lock in the first moment of an editor loses what was typed there, and the state leaves a notice about that. No lock asks about an entry or waits for one: it is behind the lock and comes back with the vault. Command-L in the quick access panel is "Lock everything". It works as long as any vault is unlocked, also one behind the unlock screen of another, where the panel itself is locked. If the menu bar item has just locked because the idle time was over, "Lock everything" does not lock a second time. A vault that still waits for its save brings the main window forward either way.
 
 "Lock Everything" in the menu of the app does the same, whatever is in front. macOS shows an item in gray when nobody listens for its action. GPUI asks the window in front, and on a Mac it finds none while that is a panel, so over quick access only what the app itself listens for can be chosen. The item therefore has an action for the menu alone, `LockFromTheMenu`, which the app listens for. Such a listener cannot be taken back, so while every vault is locked the item has another one, `NothingToLock`, for which nobody listens. The menus are put up again when the first vault opens and when the last one closes. A menu that stays open holds up the timer of the lock, so an overdue lock comes first here as well, as for the menu bar item and the Dock.
 
@@ -165,7 +165,6 @@ Each was seen to fail with the rule it names taken out.
 - After a crash or a forced quit the files for SAP GUI stay until the next start, whose sweep deletes those older than 60 seconds.
 - In a test GPUI draws every window by itself. The tests over windows nobody can see hold that a window is asked for a new picture, and only a Mac shows that macOS takes it.
 - The notifications from macOS are replaced by a stand-in here. The real ones are covered in `src/session_lock.rs`.
-- An idle lock with a draft open and the window gone says nothing about the draft: the draft went with the window.
 
 ## Check by hand
 

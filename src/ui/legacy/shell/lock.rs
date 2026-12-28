@@ -60,14 +60,6 @@ impl AppShell {
         self.clear_unlock_form(window, cx);
         self.show_what_was_locked(cx);
         self.ride_the_lid_down(event.reason, cx);
-        // It can happen in the first moment of an editor. The user is told,
-        // rather than finding no editor after the unlock and guessing.
-        if event.lost_draft {
-            self.state.update(cx, |state, cx| {
-                state.leave_pending_notice(crate::tr!("notice.lost_draft"));
-                cx.notify();
-            });
-        }
     }
 
     /// Covers every secret this window shows, for the picture the Dock keeps
