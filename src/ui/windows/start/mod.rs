@@ -53,7 +53,7 @@ use crate::ui::ds::components::{after_the_caret, forget_refused_paste};
 use crate::ui::ds::{ActiveTokens as _, DsTokens};
 use crate::ui::vm::panel::vault_name;
 use crate::ui::widgets::secret_input::SecretInput;
-use crate::ui::windows::held_file::HeldFile;
+use crate::ui::windows::held_file::{HeldFile, key_file_among};
 use crate::ui::windows::{input, main};
 
 mod done;
@@ -671,7 +671,11 @@ impl StartView {
 
     fn drop_files(&mut self, files: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
         self.let_go(window, cx);
-        if let Some(file) = incoming::one_of(files.paths()) {
+        if let Some(file) = key_file_among(files)
+            && self.wants_a_password(window, cx)
+        {
+            self.drop_a_key_file(file.clone(), window, cx);
+        } else if let Some(file) = incoming::one_of(files.paths()) {
             self.take_file(file.clone(), cx);
         }
     }
@@ -692,7 +696,7 @@ impl StartView {
         if !self.flow(cx).takes_a_file() {
             return;
         }
-        let held = Some(HeldFile::of(files));
+        let held = Some(HeldFile::of(files, self.wants_a_password(window, cx)));
         if self.held != held {
             self.held = held;
             self.lock_follows(window, cx);

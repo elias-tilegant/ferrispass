@@ -682,7 +682,9 @@ fn a_press_never_acts_on_what_nobody_has_seen(cx: &mut TestAppContext) {
         cx.update(crate::app::services::clipboard::clear_owned);
         app.wait(cx, Duration::from_millis(700));
 
-        let button = app.at(cx, "fp-main-action");
+        // While it asks whether to delete, the answer has another place.
+        let for_good = app.at(cx, "fp-for-good");
+        let button = for_good.or_else(|| app.at(cx, "fp-main-action"));
         let (before, start) = app.view.read_with(cx, |view, cx| {
             let before = reads(view, cx).expect("an entry");
             (before, done(view, app.copied(), cx))

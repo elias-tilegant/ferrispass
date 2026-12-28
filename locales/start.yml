@@ -510,11 +510,6 @@ start:
     in_icloud:
       en: In iCloud Drive. It stays there, and an encrypted copy will be kept on this Mac.
       de: In iCloud Drive. Sie bleibt dort, und eine verschlüsselte Kopie kommt auf diesen Mac.
-    # In the place of "lock.key_file.use" while there is a key file, chosen or
-    # found beside the vault.
-    no_key_file:
-      en: Unlock without a key file
-      de: Ohne Schlüsseldatei entsperren
     # Under "That password doesn't match", for a file that was never unlocked
     # here. The file itself does not say whether it needs one.
     yubikey:

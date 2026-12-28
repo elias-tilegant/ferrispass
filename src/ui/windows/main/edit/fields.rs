@@ -651,6 +651,12 @@ impl Form<'_> {
         if *field == EntryField::Password {
             return self.about_the_password(id);
         }
+        if *field == EntryField::OneTimeCode
+            && !self.was_there(&shown.slot.field)
+            && (is_in || session.text(field.clone()).is_empty())
+        {
+            return Some(EditNote::new(id, tr!("main.edit.key_where")));
+        }
         let remark = session.remark(field).filter(|_| !is_in)?;
         Some(match remark {
             Remark::KeyRecognized => EditNote::new(id, remark.text()),

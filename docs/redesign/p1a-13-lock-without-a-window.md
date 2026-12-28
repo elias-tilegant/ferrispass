@@ -107,7 +107,7 @@ With a main window nothing has changed: its screen says that the vault is locked
 
 The app holds the view weakly now. It goes with its window, and with it whatever was typed into its fields. The menu bar's check for an overdue lock and "Lock everything" work without it.
 
-The view hears `Locked` and clears the password and key file fields, the editor, the search, a revealed password, a wait for the next one-time code and the confirmations that were armed. It no longer touches the clipboard or the launch files. Then it shows the lock screen of the vault that was on the screen, and after a click on the lock button Ferris falls asleep there; see [p2-07c-ferris-moments.md](p2-07c-ferris-moments.md).
+The view hears `Locked` and clears the password field, the key file somebody chose, the editor, the search, a revealed password, a wait for the next one-time code and the confirmations that were armed. It no longer touches the clipboard or the launch files. Then it shows the lock screen of the vault that was on the screen, and after a click on the lock button Ferris falls asleep there; see [p2-07c-ferris-moments.md](p2-07c-ferris-moments.md).
 
 ## Tests
 

@@ -84,7 +84,7 @@ fn around_the_fields(ed: &Ed) -> Vec<Div> {
     let shape = ed.shape;
     let login = || EntryTile::new(FpIcon::TypeWeb);
     let kinds = || ed.kinds(Uses::Private, Kind::Web).of_entry();
-    let missing = |fields: &[SharedString]| missing(ed.says(SaysRoom::Action), fields);
+    let missing = |fields: &[SharedString]| missing(ed.says(SaysRoom::Open), fields);
     let number = tr!("editor.check.name.system_number");
     let server = tr!("editor.check.name.server");
     let password = tr!("editor.check.name.password");
@@ -136,16 +136,16 @@ fn around_the_fields(ed: &Ed) -> Vec<Div> {
             "keyboard focus on the place",
             head_with(ed, kinds(), ed.place(home(), false).ringed(true)),
         ),
-        part("whom it reaches", ed.says(SaysRoom::Action).note(applies)),
+        part("whom it reaches", ed.says(SaysRoom::Open).note(applies)),
         part("what is missing", missing(std::slice::from_ref(&number))),
         part("more that is missing", missing(&[number, server, password])),
         part(
             "changed elsewhere",
-            ed.says(SaysRoom::Action).elsewhere(elsewhere),
+            ed.says(SaysRoom::Open).elsewhere(elsewhere),
         ),
         part(
             "why it failed",
-            ed.says(SaysRoom::Action).failed(failed_says(false)),
+            ed.says(SaysRoom::Open).failed(failed_says(false)),
         ),
         part("what can be added", ed.adds(&Add::ALL)),
         part("after a rolled password", open_step(shape, now_website())),
@@ -203,7 +203,7 @@ fn fields(ed: &Ed) -> Vec<Div> {
             .on_open(|_, _, _| {})
     };
     let role_line = |field: SelectField| EditLine::new(shape, role()).field(field);
-    let code = tr!("glossary.one_time_code");
+    let code = tr!("editor.label.key_for_codes");
     let wrong = EditLine::new(shape, code)
         .field(ed.code_field("city-wrong-code").wrong(true))
         .under(EditNote::wrong(

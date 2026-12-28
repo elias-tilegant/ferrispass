@@ -178,7 +178,7 @@ impl Seen {
         Some(Self {
             entries: shown,
             file: state.file_state(vault),
-            shared: state.is_shared(passwords.path),
+            shared: state.others_get_to_it(passwords.path),
             last_day: passwords.last_day,
             master_key_changed_at: passwords.master_key_changed_at,
             name: VaultNames::of(state).name(passwords.path),
@@ -482,6 +482,7 @@ fn of_security(state: &AppState, index: &Index, page: &SecurityVm) -> ListVm {
             Item::Entry(row) => {
                 let apart = ApartRow {
                     vault: row.vault.clone(),
+                    shared: row.shared,
                     names_vault: row.names_vault,
                     says: Some(row.says.clone()),
                     done: row.state == RowState::Saved,
@@ -519,6 +520,8 @@ fn of_leaving(state: &AppState, index: &Index, page: &AfterLeaveVm) -> ListVm {
         for row in &group.rows {
             let apart = ApartRow {
                 vault: page.name.clone(),
+                // This page is about one vault, and its rows name none.
+                shared: false,
                 names_vault: false,
                 says: group.says(row),
                 done: false,

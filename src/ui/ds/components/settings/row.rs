@@ -216,7 +216,10 @@ impl OptionRow {
     /// The words as a text of their own: "Up to date, 10:42. With iCloud
     /// Drive."
     fn says(&self) -> SharedString {
-        let mut says = self.name.to_string();
+        let mut says = match &self.sign {
+            Some(RowSign::Vault(mark)) => mark.says(&self.name).to_string(),
+            _ => self.name.to_string(),
+        };
         if let Some(file) = &self.file {
             says = format!("{says} {file}");
         }

@@ -217,6 +217,8 @@ pub struct Button {
     kind: ButtonKind,
     size: ButtonSize,
     content: Content,
+    /// What stands there instead of the label.
+    shown: Option<SharedString>,
     /// A glyph before the label. The label names the button.
     icon: Option<Box<Icon>>,
     keys: Vec<Keystroke>,
@@ -279,6 +281,7 @@ impl Button {
             kind,
             size: kind.default_size(),
             content,
+            shown: None,
             icon: None,
             keys: Vec::new(),
             edged: false,
@@ -300,6 +303,13 @@ impl Button {
 
     pub fn size(mut self, size: ButtonSize) -> Self {
         self.size = size;
+        self
+    }
+
+    /// What is seen of the label, where the page around it says the rest.
+    /// VoiceOver goes from button to button without that, and reads all of it.
+    pub fn shows(mut self, words: impl Into<SharedString>) -> Self {
+        self.shown = Some(words.into());
         self
     }
 
@@ -522,7 +532,7 @@ impl Button {
             .icon
             .map(|icon| icon.size(u(self.size.icon_size())).text_color(text));
         let content: AnyElement = match self.content {
-            Content::Label(label) => label.into_any_element(),
+            Content::Label(label) => self.shown.unwrap_or(label).into_any_element(),
             Content::Icon { icon, .. } => (*icon)
                 .size(u(ICON_SIZE))
                 .text_color(text)
@@ -844,6 +854,29 @@ mod tests {
                 .description(label("Production system"))
         });
         assert_eq!(node.description(), Some("Production system"));
+    }
+
+    /// The page around a button can say a part of what VoiceOver has to hear.
+    #[gpui::test]
+    fn a_button_can_show_less_than_it_is_called(cx: &mut TestAppContext) {
+        let button = || Button::quiet("other", label("Choose another key file"));
+        let (_, node) = node_of(cx, move || button().shows(label("Another")));
+        assert_eq!(node.label(), Some("Choose another key file"));
+        let cx = probe::window(cx, move |_, _| {
+            let named = |name: &'static str, button: Button| {
+                let row = div().debug_selector(move || name.into());
+                row.flex_none().child(button)
+            };
+            let all = div().flex().items_start();
+            all.child(named("all", button()))
+                .child(named("less", button().shows(label("Another"))))
+                .child(named("alone", Button::quiet("alone", label("Another"))))
+                .into_any_element()
+        });
+        let [all, less, alone] =
+            ["all", "less", "alone"].map(|name| cx.debug_bounds(name).expect(name).size.width);
+        assert_eq!(less, alone);
+        assert!(less < all);
     }
 
     #[gpui::test]

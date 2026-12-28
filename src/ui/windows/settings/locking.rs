@@ -139,7 +139,7 @@ impl SettingsView {
             // begins on one never ends on another.
             let id = ElementId::from(Arc::<Path>::from(vault.path.as_path()));
             let mut row = OptionRow::new((id.clone(), "row"), vault.name.clone())
-                .sign(RowSign::Vault(VaultMark::own()));
+                .sign(RowSign::Vault(VaultMark::of_vault(vault.shared)));
             if at > 0 {
                 row = row.close();
             }

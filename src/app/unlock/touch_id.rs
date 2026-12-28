@@ -171,8 +171,8 @@ pub enum Answer {
 }
 
 /// The lock screen's Touch ID unlock. `on_done` gets the answer once it is
-/// applied. Returns the generation of the attempt, or `None` when none
-/// started (no vault waiting on the unlock screen, or no enrolment for it).
+/// applied. Returns the generation of the attempt, or `None` when none started (no
+/// vault waiting on the unlock screen, or no enrolment for it).
 pub fn unlock_from_lock_screen(
     state: Entity<AppState>,
     allow_device_passcode: bool,

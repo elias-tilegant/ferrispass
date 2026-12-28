@@ -28,10 +28,10 @@ use gpui_component::input::{Input, InputState};
 use gpui_component::{FocusableExt as _, Icon, IconName};
 
 use super::focus_ring::{Outline, focus_ring, keyboard_focus_ring};
-use super::main_window::prose;
+use super::main_window::{prose, tip};
 use super::{AccessibilityId, Button, ButtonSize, InputKeys as _, OneLine};
 use crate::ui::ds::ActiveTokens as _;
-use crate::ui::ds::icons::FpIcon;
+use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
 use crate::ui::ds::motion::Shake;
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
@@ -330,6 +330,24 @@ pub fn field_note(
     note_line(id.into(), tone, sentence.into(), cx)
 }
 
+/// Something that goes with what is typed into the field, such as a file, in
+/// line with the sentences there. It takes one line, however long its name is,
+/// and its tooltip says where it lies.
+pub fn field_extra(
+    id: impl Into<ElementId>,
+    icon: FpIcon,
+    words: impl Into<SharedString>,
+    place: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
+    let words = words.into();
+    let icon = glyph(icon, IconSize::Chip12).text_color(NoteTone::Hint.color(cx.ds().colors));
+    note_row(id.into(), NoteTone::Hint, words.clone(), cx)
+        .child(sign_box().child(icon))
+        .child(div().flex_1().min_w_0().truncate().child(words))
+        .tooltip(tip(place.into()))
+}
+
 /// A field with buttons inside, and its sentences below. VoiceOver reads the
 /// sentences before the field: after it they would come behind the buttons,
 /// where nobody who has just heard the field looks for them.
@@ -363,31 +381,37 @@ fn sign(tone: NoteTone, colors: &ColorSet) -> Option<Div> {
 }
 
 fn note_line(id: ElementId, tone: NoteTone, sentence: SharedString, cx: &App) -> Stateful<Div> {
-    let colors = cx.ds().colors;
+    let sign = sign(tone, cx.ds().colors);
+    note_row(id, tone, sentence.clone(), cx)
+        .child(sign_box().children(sign))
+        // Without a minimum of zero, a flex item is as wide as its longest
+        // line and a long sentence runs out of the field.
+        .child(prose(sentence).flex_1().min_w_0())
+}
+
+/// The row of a sentence, before what is in it.
+fn note_row(id: ElementId, tone: NoteTone, says: SharedString, cx: &App) -> Stateful<Div> {
     div()
         .id(id)
         .debug_selector(|| "fp-text-field-error".into())
         .role(Role::Label)
-        .aria_value(sentence.clone())
+        .aria_value(says)
         .flex()
         .items_start()
         .gap(u(dimension::SPACE_4))
         .text_style(TextStyle::Callout)
-        .text_color(tone.color(colors))
-        .child(
-            // As high as a line, so the glyph stays with the first one, and
-            // as wide as a glyph without one, so sentences line up.
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .w(u(ERROR_GLYPH))
-                .h(u(TextStyle::Callout.line_height()))
-                .children(sign(tone, colors)),
-        )
-        // Without a minimum of zero, a flex item is as wide as its longest
-        // line and a long sentence runs out of the field.
-        .child(prose(sentence).flex_1().min_w_0())
+        .text_color(tone.color(cx.ds().colors))
+}
+
+/// The room of the glyph: as high as a line, so it stays with the first one,
+/// and as wide as a glyph without one, so sentences line up.
+fn sign_box() -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .w(u(ERROR_GLYPH))
+        .h(u(TextStyle::Callout.line_height()))
 }
 
 #[cfg(test)]
@@ -951,6 +975,42 @@ mod tests {
                 sign(tone, cx.ds().colors).map(|sign| sign.child(text("letter")).into_any_element())
             };
             assert_eq!(colors(sign), Vec::from_iter(glyph), "{tone:?}");
+        }
+    }
+
+    /// A file that goes with the field is one line of text like the sentences
+    /// there, and its words begin where theirs do.
+    #[gpui::test]
+    fn a_file_below_a_field_is_in_line_with_the_sentences(cx: &mut TestAppContext) {
+        let extra = |name: String, cx: &App| {
+            field_extra("file", FpIcon::Key, name, text("/keys/home.keyx"), cx)
+        };
+        let (role, node) = probe::in_frame(cx, move |_, cx| {
+            probe::node(extra("Key file: home.keyx".into(), cx))
+        });
+        assert_eq!(role, Some(Role::Label));
+        assert_eq!(node.value(), Some("Key file: home.keyx"));
+
+        for long in [false, true] {
+            let cx = probe::window(cx, move |_, cx| {
+                let name = if long {
+                    "home ".repeat(80)
+                } else {
+                    "home".into()
+                };
+                div()
+                    .w(px(300.))
+                    .underline()
+                    .child(extra(name, cx))
+                    .child(field_note("note", NoteTone::Error, text("It is gone."), cx))
+                    .into_any_element()
+            });
+            let lines = probe::painted_lines(cx);
+            let [(file, _), (sentence, _)] = lines[..] else {
+                panic!("a line each: {lines:?}");
+            };
+            assert_eq!(file.left(), sentence.left());
+            assert!(file.right() <= px(300.) && file.bottom() <= sentence.top());
         }
     }
 }

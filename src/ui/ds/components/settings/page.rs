@@ -215,10 +215,11 @@ impl RenderOnce for OptionPage {
             .child(wrapped(self.title));
         let title = spoken(title);
         let under = self.under.map(|(mark, words)| {
+            let says = mark.map_or_else(|| words.clone(), |mark| mark.says(&words));
             let text = div()
                 .id((self.id.clone(), "under"))
                 .role(Role::Label)
-                .aria_value(words.clone());
+                .aria_value(says);
             spoken(text)
                 .flex()
                 .items_center()

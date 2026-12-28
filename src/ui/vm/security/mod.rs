@@ -174,8 +174,9 @@ pub struct Row {
     pub folder: Option<SharedString>,
     /// Another entry has the same title, so the row shows the folder too.
     pub names_folder: bool,
-    /// The name of its vault.
+    /// The name of its vault, and whether others get to that as well.
     pub vault: SharedString,
+    pub shared: bool,
     /// It is not in the vault most of the list is in, so the row says where.
     /// Which vault is on screen does not matter: showing an entry changes
     /// that, and the names would come and go under the pointer.

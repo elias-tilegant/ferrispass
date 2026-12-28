@@ -12,6 +12,11 @@
 //! production system fits into it: its first word stands where labels do.
 //! Only in the narrowest entry, which large text reaches, can its sentence
 //! take a second line, and what is below moves down by it.
+//!
+//! The question before something is gone for good is the other way round
+//! ([`MainAction::asks_first`]): it stands where the buttons were, and its
+//! answers stand below it. Whoever presses twice hits the question or the way
+//! out, and never the answer.
 
 use std::rc::Rc;
 
@@ -26,7 +31,7 @@ use super::super::button::PRESSED_OPACITY;
 use super::super::keycap::{Keycap, keys_text, parse_keys};
 use super::EntryShape;
 use super::axis::{Hairline, line, thirds};
-use super::control::{Press, QuietVerb, outside_ring};
+use super::control::{Press, QuietVerb, VerbTone, outside_ring};
 use super::name::{CutValue, Fitting, tip, wrapped};
 use super::nodes::{announced, spoken};
 use super::prose::prose;
@@ -318,6 +323,7 @@ pub struct MainAction {
     last: bool,
     second: Option<QuietVerb>,
     state: Option<StateLine>,
+    asks_first: bool,
 }
 
 impl MainAction {
@@ -339,6 +345,7 @@ impl MainAction {
             last: false,
             second: None,
             state: None,
+            asks_first: false,
         }
     }
 
@@ -408,6 +415,17 @@ impl MainAction {
         self.press.description = Some(line.says());
         self.state = Some(line);
         self
+    }
+
+    /// The button is the way out of `question`, which stands over it, and
+    /// `for_good` is the answer that nothing takes back: a word beside the
+    /// button, in the color of what is lost.
+    pub fn asks_first(self, question: StateLine, for_good: QuietVerb) -> Self {
+        let for_good = for_good.tone(VerbTone::Danger).description(question.says());
+        Self {
+            asks_first: true,
+            ..self.as_an_answer().second(for_good).state(question)
+        }
     }
 
     pub fn focus_handle(mut self, focus: FocusHandle) -> Self {
@@ -543,8 +561,39 @@ impl RenderOnce for MainAction {
             };
         }
         let mut state = self.state;
-        let asked = state.as_mut().and_then(|state| state.question.take());
         let hangs = |value: Div| line(shape, None, 0., value, Hairline::None, cx);
+        if self.asks_first {
+            // The question and both answers are read together.
+            let seen = state.as_mut().and_then(|state| state.seen.take());
+            let for_good =
+                second.map(|verb| div().debug_selector(|| "fp-for-good".into()).child(verb));
+            // As high as the buttons that asked, so none of them is under the
+            // pointer still.
+            let question = div()
+                .flex()
+                .items_center()
+                .min_h(u(dimension::HEIGHT_CAPSULE))
+                .children(state);
+            let answers = if narrow {
+                let for_good = for_good.map(|verb| {
+                    let verb = verb.mt(u(dimension::SPACE_8)).ml(u(-dimension::SPACE_8));
+                    div().flex().child(verb)
+                });
+                div().child(capsule).children(for_good)
+            } else {
+                let for_good = for_good.map(IntoElement::into_any_element);
+                in_its_width(shape, capsule, for_good)
+            };
+            return div()
+                .debug_selector(|| "fp-action-room".into())
+                .relative()
+                // The answers stand apart from what is on the page below.
+                .pb(u(dimension::SPACE_12))
+                .child(hangs(question))
+                .child(hangs(answers.mt(u(dimension::SPACE_8))))
+                .children(seen.map(watch));
+        }
+        let asked = state.as_mut().and_then(|state| state.question.take());
         let room = |points: f32| {
             div()
                 .debug_selector(|| "fp-action-room".into())
@@ -555,7 +604,14 @@ impl RenderOnce for MainAction {
                 (Some(asks), Some(asked)) => question(shape, asks, asked, None, cx),
                 (state, _) => hangs(div().children(state)),
             };
-            let second = second.map(IntoElement::into_any_element);
+            let second = second.map(|verb| {
+                div()
+                    .debug_selector(|| "fp-second-verb".into())
+                    .flex()
+                    .min_w(px(0.))
+                    .child(verb)
+                    .into_any_element()
+            });
             let row = in_its_width(shape, capsule, second);
             return div()
                 .child(hangs(row))
@@ -573,11 +629,16 @@ impl RenderOnce for MainAction {
                     .as_ref()
                     .is_some_and(|state| state.kind == StateKind::Told);
                 let verb = second.map(|second| {
+                    let verb = div()
+                        .debug_selector(|| "fp-second-verb".into())
+                        .flex()
+                        .min_w(px(0.))
+                        .child(second);
                     div()
                         .flex()
                         .mt(u(dimension::SPACE_4))
                         .ml(u(-dimension::SPACE_8))
-                        .child(second)
+                        .child(verb)
                 });
                 let state = state.map(|state| div().pt(u(NARROW_TOP)).child(state));
                 let parts = if last { [verb, state] } else { [state, verb] };
@@ -612,6 +673,7 @@ mod tests {
     use gpui::{Modifiers, TestAppContext};
 
     use super::super::super::probe;
+    use super::super::EntryStep;
     use super::super::nodes::heard;
     use super::*;
     use crate::ui::ds::tokens::LIGHT;
@@ -668,6 +730,88 @@ mod tests {
                 action(false).state(state()).into_any_element()
             });
             assert_eq!(heard::read_out(&said), Vec::from_iter(read));
+        }
+    }
+
+    /// What cannot be taken back is asked where the buttons were, and the
+    /// answers are below that. The verb that asked had its place in the row of
+    /// the button or, in a narrow entry, right under it: there is the question
+    /// now, or the way out.
+    #[gpui::test]
+    fn a_second_press_never_reaches_the_answer(cx: &mut TestAppContext) {
+        for step in [
+            EntryStep::Full,
+            EntryStep::NoCopiedDots,
+            EntryStep::Narrow,
+            EntryStep::Stacked,
+        ] {
+            let shape = EntryShape::of(step);
+            let page = |asks: bool| {
+                move || {
+                    if asks {
+                        MainAction::new("no", shape, "Cancel").asks_first(
+                            StateLine::asks("asks", "Delete “Bank” for good?"),
+                            QuietVerb::new("yes", "Delete for good").on_click(|_, _, _| {}),
+                        )
+                    } else {
+                        MainAction::new("back", shape, "Restore")
+                            .second(QuietVerb::new("ask", "Delete for good").on_click(|_, _, _| {}))
+                    }
+                }
+            };
+            let mut drawn = |asks: bool, parts: &[&'static str]| {
+                let page = page(asks);
+                let cx = probe::window(cx, move |_, _| {
+                    div().w(px(520.)).child(page()).into_any_element()
+                });
+                let found = parts.iter().map(|part| cx.debug_bounds(part).expect(part));
+                found.collect::<Vec<_>>()
+            };
+            let before = drawn(false, &["fp-main-action", "fp-quiet-verb"]);
+            let now = drawn(true, &["fp-main-action", "fp-for-good", "fp-state-line"]);
+            let [cancel, for_good, question] = now[..] else {
+                panic!("three parts");
+            };
+            assert!(
+                question.bottom() <= cancel.top(),
+                "{step:?}: it is read first"
+            );
+            for button in before {
+                assert!(!for_good.intersects(&button), "{step:?}: {for_good:?}");
+            }
+            assert!(!for_good.intersects(&cancel), "{step:?}: {for_good:?}");
+        }
+    }
+
+    /// The answer that nothing takes back is in the color of what is lost, and
+    /// the way out has the edge. VoiceOver reads the question once, at once,
+    /// and with either answer.
+    #[gpui::test]
+    fn what_cannot_be_taken_back_looks_like_it(cx: &mut TestAppContext) {
+        const ASKS: &str = "Delete “Bank” for good?";
+        let page = || {
+            MainAction::new("no", EntryShape::default(), "Cancel").asks_first(
+                StateLine::asks("asks", ASKS),
+                QuietVerb::new("yes", "Delete for good").on_click(|_, _, _| {}),
+            )
+        };
+        let window = probe::window(cx, move |_, _| {
+            div().underline().child(page()).into_any_element()
+        });
+        let edge = window.debug_bounds("fp-action-edge");
+        assert!(edge.is_some());
+        assert_eq!(edge, window.debug_bounds("fp-main-action"));
+        let red = LIGHT.status_danger_text.hsla;
+        let lines = probe::painted_lines(window);
+        let of_it = lines.iter().filter(|(_, color)| *color == red).count();
+        assert_eq!(of_it, 1, "one of the two: {lines:?}");
+
+        let said = heard::of(cx, move |_, _| page().into_any_element());
+        assert_eq!(heard::read_out(&said), [(ASKS, Live::Assertive)]);
+        for name in ["Cancel", "Delete for good"] {
+            let button = said.iter().find(|node| node.name == name).expect(name);
+            assert_eq!(button.description, ASKS, "{name}");
+            assert_eq!(button.keys, "", "{name}: Return is no answer");
         }
     }
 

@@ -571,6 +571,7 @@ fn plain_row(health: &VaultHealth<'_>, names: &Names, at: usize, says: SharedStr
         folder: names.folder(entry),
         names_folder: names.needs_folder(at),
         vault: names.vault(vault.path),
+        shared: vault.others_get_to_it,
         names_vault: false,
         hidden: false,
         at,

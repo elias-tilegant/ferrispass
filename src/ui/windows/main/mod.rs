@@ -102,7 +102,7 @@ use crate::platform::last_picture;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
-    ListFoot, ListHead, ListZone, WindowGround, list_width, sidebar_width,
+    ListFoot, ListHead, ListZone, VaultMark, WindowGround, list_width, sidebar_width,
 };
 use crate::ui::ds::components::{FirstStar, after_the_caret};
 use crate::ui::ds::typography::u;
@@ -190,6 +190,12 @@ pub struct MainView {
     edit_focus: FocusHandle,
     step_focus: FocusHandle,
     action_focus: FocusHandle,
+    /// The verb beside the button. When it asks whether to delete something for
+    /// good, the way out of that question has it.
+    second_focus: FocusHandle,
+    /// The row that led to the other vaults, for somebody who came there by key
+    /// and leaves the list of them again.
+    came_from: Option<FocusHandle>,
 
     /// Which row of each zone the keys are on, once they have moved.
     cursors: [Option<usize>; 3],
@@ -416,6 +422,8 @@ impl MainView {
             edit_focus: cx.focus_handle(),
             step_focus: cx.focus_handle(),
             action_focus: cx.focus_handle(),
+            second_focus: cx.focus_handle(),
+            came_from: None,
             cursors: [None; 3],
             sidebar_shown: true,
             buttons: None,
@@ -536,7 +544,12 @@ impl MainView {
             match &self.naming {
                 // It waited for the dialog to close.
                 Some(field) => field.input.update(cx, |input, cx| input.focus(window, cx)),
-                None => self.take_focus(window, cx),
+                None => {
+                    // Whoever came by key from the row of the vault and went to no
+                    // other one is at the row again.
+                    let row = self.came_from.take();
+                    self.give_back(row.as_ref(), window, cx);
+                }
             }
         }
         if decides {
@@ -585,6 +598,8 @@ impl MainView {
             edit_focus: _,
             step_focus: _,
             action_focus: _,
+            second_focus: _,
+            came_from,
             cursors,
             sidebar_shown: _,
             buttons: _,
@@ -632,7 +647,7 @@ impl MainView {
             _rest: rest,
             _subscriptions: _,
         } = self;
-        *editor = None;
+        (*editor, *came_from) = (None, None);
         (*cursors, *presses, *mouse_is_down, *pressed_at) = Default::default();
         (*menu, *row_menu, *shown_menu, *keys_wait) = Default::default();
         offers.clear();
@@ -995,6 +1010,22 @@ impl MainView {
             .sidebar()
             .map(|sidebar| sidebar.vault.clone())
             .unwrap_or_default()
+    }
+
+    /// The mark of that vault.
+    fn vault_mark(&self) -> VaultMark {
+        VaultMark::of_vault(self.vm.sidebar().is_some_and(|sidebar| sidebar.shared))
+    }
+
+    /// Below the name of what is shown: that it is in this `vault`, and that
+    /// others get to that one as well.
+    fn who_sees_it(&self, vault: &SharedString) -> (VaultMark, SharedString) {
+        let is_shared = self.vm.sidebar().is_some_and(|sidebar| sidebar.shared);
+        let words = match is_shared {
+            true => tr!("main.place.in_shared_vault", vault = vault),
+            false => vault.clone(),
+        };
+        (VaultMark::of_vault(is_shared), words)
     }
 
     /// The entry the page shows, which is what a command means, or the

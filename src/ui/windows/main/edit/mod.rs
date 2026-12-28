@@ -13,7 +13,8 @@
 //!    text on the page only while its eye is open. Neither lasts longer than
 //!    the window is in front with nothing over it.
 //! 3. The fields stay where they are while somebody types. The form is laid
-//!    out anew when they are done with a field, or after a press.
+//!    out anew when they are done with a field, or after a press. Only what
+//!    happens to the entry from outside takes a line of its own at once.
 //! 4. A value is judged when the cursor leaves its field.
 //! 5. Whoever would lose something is asked before the editor closes, and
 //!    then gets where they wanted to go ([`MainView::leave_then`]). A lock asks
@@ -197,6 +198,10 @@ pub(super) struct Editor {
     works: bool,
     /// The key that seals what is in here at a lock.
     _needs_a_key: Option<NeedsAKey>,
+    /// Whom the change reaches, in a vault that others get to for certain. It
+    /// was so when the editor opened: nothing comes in between while somebody
+    /// writes.
+    reaches: Option<SharedString>,
     _hides: Option<Task<()>>,
     _searches: Subscription,
 }
@@ -296,6 +301,7 @@ impl Editor {
             system_lines: Vec::new(),
             works: false,
             _needs_a_key: None,
+            reaches: None,
             _hides: None,
             _searches: searches,
         }
@@ -478,6 +484,8 @@ impl Editor {
             own: _,
             numbers: _,
             labels: _,
+            // Whom a change reaches is about the vault.
+            reaches: _,
             icon: _,
             cursor: _,
             last: _,
@@ -777,11 +785,19 @@ impl MainView {
         editor.learn_the_icon(self.state.read(cx));
         // A lock can come at any time, and this takes a moment.
         editor._needs_a_key = (self.state).update(cx, |state, cx| state.readies_a_draft_key(cx));
+        editor.reaches = self.whom_a_change_reaches(cx);
         self.editor = Some(editor);
         self.lay_out_form(window, cx);
         self.go_to_field(&Editor::name(), window, cx);
         self.settle(window, cx);
         self.draw_all(cx);
+    }
+
+    fn whom_a_change_reaches(&self, cx: &gpui::App) -> Option<SharedString> {
+        let state = self.state.read(cx);
+        let vault = state.open_vault()?;
+        let others = state.others_get_to_it(vault.path());
+        others.then(|| tr!("main.edit.applies_to", vault = self.vault_name()))
     }
 
     /// The rule for the next password of an entry of this kind.

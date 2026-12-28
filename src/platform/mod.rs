@@ -4,7 +4,8 @@
 //! keeps the list, and SECURITY.md describes every entry under "Unsafe code".
 //! New `unsafe` code goes here and nowhere else. `activation`, `dock_picture`,
 //! `finder`, `floating`, `key_repeat`, `last_picture`, `mac_version`,
-//! `minimized`, `named_menus`, `on_display` and `person` need none and forbid it.
+//! `minimized`, `named_menus`, `on_display`, `open_panel` and `person` need none
+//! and forbid it.
 
 pub mod activation;
 pub mod dock_picture;
@@ -19,6 +20,7 @@ pub mod mac_version;
 pub mod minimized;
 pub mod named_menus;
 pub mod on_display;
+pub mod open_panel;
 #[cfg(target_os = "macos")]
 pub mod paper;
 pub mod person;

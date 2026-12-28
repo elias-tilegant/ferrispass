@@ -67,13 +67,7 @@ const LINES: &[(&str, Words, WhileEmpty)] = &[
         || "kundenportal.stadtwerke.example".into(),
         silent,
     ),
-    ("city-code", nothing, |narrow| {
-        if narrow {
-            tr!("main.edit.key_empty_short")
-        } else {
-            tr!("main.edit.key_empty")
-        }
-    }),
+    ("city-code", nothing, |_| tr!("main.edit.key_empty")),
     ("city-wrong-code", || "418 203".into(), silent),
     (
         "city-until",
@@ -1263,7 +1257,7 @@ impl Ed<'_> {
         let place = self.place(work.then(|| CUSTOMER.into()), work);
         self.page(self.bar_new(false))
             .child(self.title(EntryTile::new(FpIcon::TypeWeb), name, kinds, place))
-            .child(self.says(SaysRoom::Action))
+            .child(self.says(SaysRoom::Open))
             .child(self.website("new-site"))
             .child(self.user("new-user"))
             .child(self.password(self.password_empty()))
@@ -1281,7 +1275,7 @@ impl Ed<'_> {
                 self.kinds(Uses::Private, Kind::Web),
                 self.place(None, false),
             ))
-            .child(self.says(SaysRoom::Action))
+            .child(self.says(SaysRoom::Open))
             .child(self.website("club-site"))
             .child(self.user("mail"))
             .child(self.password(password).under(says))
@@ -1301,7 +1295,7 @@ impl Ed<'_> {
                 self.kinds(Uses::Private, Kind::Note),
                 self.place(Some(family()), false),
             ))
-            .child(self.says(SaysRoom::Note))
+            .child(self.says(SaysRoom::Open))
             .child(EditLine::new(self.shape, name).field(text))
             .child(self.adds(&[Add::Tags, Add::Own, Add::File]))
     }
@@ -1319,7 +1313,7 @@ impl Ed<'_> {
                 self.kinds(Uses::Private, Kind::Wifi),
                 self.place(Some(family()), false),
             ))
-            .child(self.says(SaysRoom::Action))
+            .child(self.says(SaysRoom::Open))
             .child(
                 EditLine::new(self.shape, network.clone())
                     .field(self.text("network", network, "wifi-network").identifier()),
@@ -1393,7 +1387,7 @@ impl Ed<'_> {
             .dots(4)
             .width(140.)
             .ringed(in_pin);
-        page.child(self.says(SaysRoom::Action))
+        page.child(self.says(SaysRoom::Open))
             .child(EditLine::new(shape, tr!("editor.label.card_number")).field(number))
             .child(
                 EditLine::new(shape, tr!("editor.label.valid_until"))
@@ -1409,7 +1403,7 @@ impl Ed<'_> {
 
     fn new_sap(&self) -> EntryColumn {
         let says = missing(
-            self.says(SaysRoom::Steps),
+            self.says(SaysRoom::Kept),
             &[
                 tr!("editor.check.name.system_number"),
                 tr!("editor.check.name.server"),
@@ -1453,7 +1447,7 @@ impl Ed<'_> {
                 self.kinds(Uses::Work, Kind::Remote),
                 self.place(Some(MUSTERWERK.into()), true),
             ))
-            .child(self.says(SaysRoom::Action))
+            .child(self.says(SaysRoom::Open))
             .child(
                 EditLine::new(shape, app)
                     .field(app_field)
@@ -1480,7 +1474,7 @@ impl Ed<'_> {
                 self.kinds(Uses::Work, Kind::Server),
                 self.place(Some(MUSTERWERK.into()), true),
             ))
-            .child(self.says(SaysRoom::Steps))
+            .child(self.says(SaysRoom::Kept))
             .child(
                 EditLine::new(shape, address.clone())
                     .field(self.text("address", address, "db-address").identifier()),
@@ -1515,9 +1509,9 @@ impl Ed<'_> {
             .place(Some(home()), false)
             .open((moment == Moment::EditFolder).then(|| self.few_folders()));
         let says = match moment {
-            Moment::EditFailed => self.says(SaysRoom::Action).failed(failed_says(false)),
-            Moment::EditRetry => self.says(SaysRoom::Action).failed(failed_says(true)),
-            _ => self.says(SaysRoom::Action),
+            Moment::EditFailed => self.says(SaysRoom::Open).failed(failed_says(false)),
+            Moment::EditRetry => self.says(SaysRoom::Open).failed(failed_says(true)),
+            _ => self.says(SaysRoom::Open),
         };
         let bar = match moment {
             Moment::EditLeave => self.bar_asks(),
@@ -1533,7 +1527,7 @@ impl Ed<'_> {
             Moment::EditRemoved => div().child(self.no_file()),
             Moment::EditCode => {
                 let empty = self.code_field("city-code").ringed(self.samples.rings);
-                div().child(EditLine::new(shape, tr!("glossary.one_time_code")).field(empty))
+                div().child(EditLine::new(shape, tr!("editor.label.key_for_codes")).field(empty))
             }
             Moment::EditWrong => {
                 let wrong = self
@@ -1541,7 +1535,7 @@ impl Ed<'_> {
                     .changed(true)
                     .wrong(true)
                     .ringed(self.samples.rings);
-                let line = EditLine::new(shape, tr!("glossary.one_time_code")).field(wrong);
+                let line = EditLine::new(shape, tr!("editor.label.key_for_codes")).field(wrong);
                 let says = EditNote::wrong("code-says", tr!("editor.check.code_not_key"));
                 div().child(line.under(says))
             }
@@ -1606,7 +1600,7 @@ impl Ed<'_> {
     }
 
     pub fn code_field(&self, key: &str) -> EditField {
-        let name = tr!("glossary.one_time_code");
+        let name = tr!("editor.label.key_for_codes");
         let field = self.text("code", name.clone(), key);
         let field = if key == "city-wrong-code" {
             field.identifier()
@@ -1619,7 +1613,7 @@ impl Ed<'_> {
     /// Everything an entry can have besides.
     pub fn city_fields(&self) -> Div {
         let shape = self.shape;
-        let code = tr!("glossary.one_time_code");
+        let code = tr!("editor.label.key_for_codes");
         let until = tr!("editor.label.valid_until");
         let tags = tr!("editor.label.tags");
         let own = tr!("editor.label.own_field");
@@ -1728,7 +1722,7 @@ impl Ed<'_> {
                 kinds,
                 self.place(Some(home()), false),
             ))
-            .child(self.says(SaysRoom::Action))
+            .child(self.says(SaysRoom::Open))
             .child(
                 EditLine::new(shape, network.clone()).field(
                     self.text("network", network, "hut-network")
@@ -1886,7 +1880,7 @@ impl Ed<'_> {
         let row = moment == Moment::WorkRow;
         let wrong = moment == Moment::WorkWrong;
         let applies = tr!("main.edit.applies_to", vault = team());
-        let says = self.says(SaysRoom::Steps);
+        let says = self.says(SaysRoom::Kept);
         let says = match moment {
             Moment::WorkWrong | Moment::WorkFolder | Moment::WorkFolderFind => says,
             Moment::WorkRow => says.note(format!("{} {applies}", tr!("editor.check.all_there"))),
@@ -2040,7 +2034,7 @@ impl Ed<'_> {
                 self.place(Some("Brenner Antriebe".into()), true),
             ))
             .child(
-                self.says(SaysRoom::Action)
+                self.says(SaysRoom::Open)
                     .elsewhere(tr!("editor.changed.password")),
             )
             .child(self.website("service-site"))

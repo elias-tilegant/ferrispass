@@ -4,7 +4,9 @@ use crate::domain::{CustomField, VaultSnapshot};
 use crate::keepass::history::{self, archive};
 use crate::keepass::merge::ApplyError;
 use crate::keepass::merge::deleted::{self, Record};
-use crate::keepass::repository::{find_entry_id, find_group_id, snapshot_with_icons};
+use crate::keepass::repository::{
+    find_entry_id, find_group_id, snapshot_with_icons, with_key_file,
+};
 use crate::keepass::save_trouble::SaveTrouble;
 use chrono::{DateTime, Utc};
 use keepass::{
@@ -296,8 +298,7 @@ pub(crate) fn key_from_sources(
         key = key.with_password(password);
     }
     if let Some(path) = keyfile_path {
-        let mut file = fs::File::open(path)?;
-        key = key.with_keyfile(&mut file)?;
+        key = with_key_file(key, path)?;
     }
     Ok(key)
 }

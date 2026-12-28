@@ -537,7 +537,7 @@ fn a_deleted_folder_comes_back_or_goes_for_good(cx: &mut TestAppContext) {
 
     app.click_on(cx, "fp-quiet-verb");
     app.wait(cx, Duration::from_secs(1));
-    app.click_on(cx, "fp-main-action");
+    app.click_on(cx, "fp-for-good");
     let gone = app.state.read_with(cx, |state, _| {
         let vault = state.open_vault().expect("a vault");
         vault.snapshot().find_group(key.as_str()).is_none()
@@ -564,7 +564,7 @@ fn without_a_trash_a_folder_is_asked_about(cx: &mut TestAppContext) {
         assert_eq!(app.place(cx), Place::Group(work.to_string()));
         match no {
             "escape" => app.keys(cx, "escape"),
-            "the button" => app.click_on(cx, "fp-quiet-verb"),
+            "the button" => app.click_on(cx, "fp-main-action"),
             _ => app.with(cx, |view, window, cx| {
                 view.go_to(Place::AllItems, window, cx);
             }),
@@ -575,10 +575,10 @@ fn without_a_trash_a_folder_is_asked_about(cx: &mut TestAppContext) {
     }
     app.keys_to_folder(cx, "Work");
     app.keys(cx, "cmd-backspace");
-    app.click_on(cx, "fp-main-action");
+    app.click_on(cx, "fp-for-good");
     assert!(app.folder(cx, "Work").is_some(), "nobody has read it");
     app.wait(cx, Duration::from_millis(300));
-    app.click_on(cx, "fp-main-action");
+    app.click_on(cx, "fp-for-good");
     assert_eq!(app.folder(cx, "Work"), None);
     assert_eq!(app.place(cx), Place::AllItems);
 }
@@ -603,10 +603,10 @@ fn the_answer_goes_by_how_much_the_page_says(cx: &mut TestAppContext) {
         state.move_entry(mail.as_str(), &work, cx).expect("moved");
     });
     cx.run_until_parked();
-    app.click_on(cx, "fp-main-action");
+    app.click_on(cx, "fp-for-good");
     assert!(app.folder(cx, "Work").is_some());
     app.wait(cx, Duration::from_millis(300));
-    app.click_on(cx, "fp-main-action");
+    app.click_on(cx, "fp-for-good");
     assert_eq!(app.folder(cx, "Work"), None);
 }
 

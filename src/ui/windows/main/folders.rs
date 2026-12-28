@@ -26,7 +26,6 @@ use crate::tr;
 use crate::ui::ds::components::after_the_caret;
 use crate::ui::ds::components::main_window::{
     EntryColumn, EntryShape, EntryTile, EntryTitle, EntryTop, Fact, Facts, MainAction, QuietVerb,
-    VaultMark,
 };
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::vm::main::{
@@ -446,22 +445,24 @@ pub(super) fn page(
     shape: EntryShape,
     scroll: &ScrollHandle,
 ) -> AnyElement {
+    let (mark, vault) = main.who_sees_it(&page.vault);
     let title = EntryTitle::new(
         "main-title",
         shape,
         EntryTile::new(FpIcon::Folder),
         page.name.clone(),
     )
-    .who(VaultMark::own(), page.vault.clone())
+    .who(mark, vault)
     .what(page.what());
     let pressed = |button| pressed(this, &page.key, button);
     let action = if main.asks_to_delete(&page.key) {
-        answers_for_good(this, shape, page.question(), pressed)
+        answers_for_good(main, this, shape, page.question(), pressed)
     } else {
         MainAction::new("main-action", shape, tr!("main.action.restore"))
             .on_click(pressed(Button::Main))
             .second(
                 QuietVerb::new("main-second", tr!("main.action.delete_forever"))
+                    .focus_handle(main.second_focus.clone())
                     .on_click(pressed(Button::Second)),
             )
     };

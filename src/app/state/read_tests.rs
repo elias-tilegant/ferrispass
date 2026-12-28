@@ -383,6 +383,7 @@ fn known_vaults_say_how_far_each_is_from_being_read() {
         standing,
         signed_out: false,
         decides: false,
+        shared: false,
     };
     assert_eq!(
         state.known_vaults(),

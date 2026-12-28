@@ -126,6 +126,7 @@ fn the_window_can_open_with_a_question(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_window_that_comes_back_has_a_frame_to_ask(cx: &mut TestAppContext) {
     let app = open(cx, with_folders());
+    app.knows_another_vault(cx);
     app.lock_screen_is_gone(cx);
     app.pick(cx, "Mailbox");
     app.keys(cx, "tab");

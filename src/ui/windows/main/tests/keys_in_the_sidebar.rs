@@ -240,7 +240,7 @@ fn the_keys_in_the_menu_of_a_folder_mean_that_folder(cx: &mut TestAppContext) {
 
     // The menu of a vault has none of them.
     let vault = app.view.read_with(cx, |view, _| view.vault_name());
-    let row = app.place_row(cx, Zone::Middle, &vault);
+    let row = app.place_row(cx, Zone::Top, &vault);
     for keys in ["cmd-backspace", "cmd-e"] {
         app.right_click(cx, row);
         assert!(app.row_menu_is_open(cx));
@@ -513,7 +513,7 @@ fn the_plus_with_the_keys_goes_by_what_is_open(cx: &mut TestAppContext) {
     let head = app.folder_id(cx, "Customers");
     let work = app.folder_id(cx, "Work");
     let vault = app.view.read_with(cx, |view, _| view.vault_name());
-    let of_the_vault = app.place_row(cx, Zone::Middle, &vault);
+    let of_the_vault = app.place_row(cx, Zone::Top, &vault);
     let of_work = app.place_of(cx, "Work");
     // What is open, the keys that open it, and where the next folder comes.
     let opens = [

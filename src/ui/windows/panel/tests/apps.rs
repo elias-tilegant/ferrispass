@@ -225,6 +225,8 @@ fn a_late_close_of_an_old_panel_leaves_the_new_one_open(cx: &mut TestAppContext)
 /// takes it from every `PopUp` window: the panel, and the display after typing.
 /// That one is shown over a hidden FerrisPass too, by `platform::floating`,
 /// whose own test looks at how.
+/// The dialog of macOS for a file is no window of the app. It can lie behind one,
+/// and `platform::open_panel` brings it back when somebody asks for it again.
 /// Before the panel was exempt from hiding, it took all of these to keep
 /// the main window off the screen. Only Cmd+W hides the app.
 #[test]
@@ -235,6 +237,11 @@ fn no_code_orders_windows_or_unhides_the_app() {
     let mut found = Vec::new();
     let mut hides = Vec::new();
     let floats = |file: &Path| file.ends_with("src/platform/floating.rs");
+    let may = |file: &Path, call: &str| match call {
+        "orderFront" => floats(file),
+        "OrderFront" => file.ends_with("src/platform/open_panel.rs"),
+        _ => false,
+    };
     for file in files.iter().filter(|file| !is_test_source(file)) {
         let code = probe::code_only(&std::fs::read_to_string(file).expect("read source"));
         for call in [
@@ -248,7 +255,7 @@ fn no_code_orders_windows_or_unhides_the_app() {
             "isHidden",
             "setAlphaValue",
         ] {
-            if code.contains(call) && !(call == "orderFront" && floats(file)) {
+            if code.contains(call) && !may(file, call) {
                 found.push(format!("{}: {call}", file.display()));
             }
         }

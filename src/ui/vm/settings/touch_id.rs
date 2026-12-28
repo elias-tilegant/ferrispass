@@ -39,6 +39,8 @@ pub struct Facts {
 pub struct VaultFacts {
     pub path: PathBuf,
     pub name: SharedString,
+    /// Others get to it as well, for certain.
+    pub shared: bool,
     pub on: bool,
     /// The password Touch ID has for it is from before the last change.
     pub outdated: bool,
@@ -64,6 +66,7 @@ pub struct TouchId {
 pub struct Switch {
     pub path: PathBuf,
     pub name: SharedString,
+    pub shared: bool,
     /// For VoiceOver.
     pub label: SharedString,
     pub on: bool,
@@ -91,6 +94,7 @@ impl Facts {
             .map(|recent| VaultFacts {
                 path: recent.path.clone(),
                 name: state.name_in_the_list(&recent.path),
+                shared: state.others_get_to_it(&recent.path),
                 on: state.uses_touch_id(&recent.path),
                 outdated: state.touch_id_is_outdated(&recent.path),
                 open: state.is_unlocked_path(&recent.path),
@@ -170,10 +174,15 @@ fn switch(vault: &VaultFacts, sensor: bool) -> Switch {
         } => (false, Some(tr!("vault_settings.touch_id.no_password"))),
         _ => (true, None),
     };
+    let spoken = match vault.shared {
+        true => tr!("main.place.in_shared_vault", vault = vault.name),
+        false => vault.name.clone(),
+    };
     Switch {
         path: vault.path.clone(),
         name: vault.name.clone(),
-        label: tr!("vault_settings.touch_id.switch", vault = vault.name),
+        shared: vault.shared,
+        label: tr!("vault_settings.touch_id.switch", vault = spoken),
         on: vault.on,
         enabled,
         note,
@@ -228,6 +237,7 @@ mod tests {
         VaultFacts {
             path: name.into(),
             name: name.to_owned().into(),
+            shared: false,
             on,
             outdated: false,
             open,

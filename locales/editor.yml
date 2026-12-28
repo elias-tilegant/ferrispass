@@ -120,6 +120,11 @@ editor:
     file:
       en: File
       de: Datei
+    # What one-time codes are made from. The entry shows the code itself, which
+    # is a one-time code (glossary.one_time_code).
+    key_for_codes:
+      en: Key for one-time codes
+      de: Schlüssel für Einmalcodes
     # The name of a Wi-Fi network.
     network:
       en: Network

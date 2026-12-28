@@ -1,11 +1,12 @@
-//! Adding a vault while one is open, from the plus over the vaults.
+//! Adding a vault while one is open: from the plus over the other vaults, or
+//! from the row under the only one.
 
 use super::menu::MenuKind;
 use super::*;
 use crate::app::registry::CommandId;
 use crate::app::services::first_start;
 use crate::app::start::flow::Step;
-use crate::ui::vm::main::Zone;
+use crate::ui::vm::main::{SidebarItem, Zone};
 
 /// Which page of the window for one more vault is there.
 pub(super) fn page_for_a_vault(cx: &mut TestAppContext) -> Option<Step> {
@@ -18,6 +19,23 @@ pub(super) fn page_for_a_vault(cx: &mut TestAppContext) -> Option<Step> {
 #[gpui::test]
 fn the_plus_over_the_vaults_has_three_ways(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
+    app.knows_another_vault(cx);
+    three_ways(cx, &app);
+}
+
+/// The only vault has no head with a plus below it but a row in words. It does
+/// the same.
+#[gpui::test]
+fn the_row_under_the_only_vault_has_three_ways(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    assert!(app.view.read_with(cx, |view, _| {
+        let mut rows = view.rows_of(Zone::Middle);
+        rows.any(|row| row.item == SidebarItem::AddVault)
+    }));
+    three_ways(cx, &app);
+}
+
+fn three_ways(cx: &mut TestAppContext, app: &App) {
     app.pick(cx, "Mailbox");
     let plus = app
         .view
@@ -52,6 +70,7 @@ fn the_plus_over_the_vaults_has_three_ways(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_vault_is_added_by_key(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
+    app.knows_another_vault(cx);
     let plus = app
         .view
         .read_with(cx, |view, cx| view.sidebar_pane.read(cx).new_vault.clone());
@@ -73,4 +92,22 @@ fn a_vault_is_added_by_key(cx: &mut TestAppContext) {
     app.keys(cx, "escape");
     assert!(!app.menu_is_open(cx));
     assert!(app.with(cx, |_, window, _| plus.is_focused(window)));
+}
+
+/// The row is one of the arrow keys, and Return on it does the same.
+#[gpui::test]
+fn the_first_other_vault_is_added_by_key(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    app.keys(cx, "tab");
+    app.with(cx, |view, window, cx| {
+        window.focus(&view.zone_focus[Zone::Middle as usize].clone(), cx);
+    });
+    app.keys(cx, "end");
+    app.tap(cx, "enter");
+    let menu = app.view.read_with(cx, |view, _| view.menu);
+    let menu = menu.expect("the menu");
+    assert_eq!((menu.kind, menu.at), (MenuKind::Row, Some(0)));
+    app.keys(cx, "escape");
+    assert!(!app.menu_is_open(cx));
+    assert!(app.keys_are_in_the_sidebar(cx));
 }

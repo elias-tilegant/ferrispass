@@ -3,6 +3,10 @@
 //! A flat list of rows, folded folders left out, so the view draws what is
 //! there and works nothing out. Only what can be opened has a row.
 //!
+//! The vault that is shown comes first, where nothing scrolls it away: all
+//! entries, the folders and the trash are in that one. The others stand below
+//! the folders, and none stands in both places.
+//!
 //! A folder gets its name where it stands: one that is there already in its
 //! own row, a new one in a row at the head of those it comes among, which is
 //! gone again if it gets none.
@@ -50,6 +54,8 @@ pub enum SidebarItem {
     Head(Option<Adds>),
     /// Begins a new folder, in a vault without one.
     NewFolder,
+    /// Adds a vault to the only one there is.
+    AddVault,
     /// The folder somebody is about to make.
     Draft,
     /// Shows this place.
@@ -58,8 +64,9 @@ pub enum SidebarItem {
     Security,
     /// Shows what two copies of this vault do not agree about.
     Differences,
-    /// A vault. The one that is shown opens all its entries, an unlocked one
-    /// is switched to, a locked one asks to be unlocked.
+    /// A vault. The one that is shown leads to the others, or opens all its
+    /// entries while there is no other. An unlocked one is switched to, a
+    /// locked one asks to be unlocked.
     Vault {
         path: std::path::PathBuf,
         standing: VaultStanding,
@@ -121,9 +128,11 @@ pub struct SidebarRow {
     /// [`MainWindowVm::mark_of`](super::MainWindowVm::mark_of) says which row
     /// stands out.
     pub current: bool,
-    /// The vault the window shows, where the list has another one to tell it
-    /// from.
+    /// The vault the window shows, where there is another one to tell it from
+    /// and to go to.
     pub shown: bool,
+    /// Others get to this vault as well.
+    pub shared: bool,
     pub end: Option<EndSign>,
     /// Somebody writes the name of this folder.
     pub naming: bool,
@@ -143,10 +152,14 @@ pub struct SidebarGroup {
 
 fn grouped(rows: &mut [SidebarRow]) -> Vec<SidebarGroup> {
     let mut groups: Vec<SidebarGroup> = Vec::new();
+    // The vault is not one of the places in it.
+    let is_the_vault =
+        |row: &SidebarRow| row.zone == Zone::Top && matches!(row.item, SidebarItem::Vault { .. });
     for (at, row) in rows.iter().enumerate() {
         let is_head = matches!(row.item, SidebarItem::Head(_));
+        let begins = is_head || (at > 0 && is_the_vault(&rows[at - 1]));
         match groups.last_mut() {
-            Some(group) if group.zone == row.zone && !is_head => group.rows.end = at + 1,
+            Some(group) if group.zone == row.zone && !begins => group.rows.end = at + 1,
             _ => groups.push(SidebarGroup {
                 zone: row.zone,
                 head: is_head.then_some(at),
@@ -175,6 +188,7 @@ impl SidebarRow {
             words: None,
             current: false,
             shown: false,
+            shared: false,
             end: None,
             naming: false,
             among: (0, 1),
@@ -196,8 +210,9 @@ impl SidebarRow {
             Some(EndSign::Folded) => Some(tr!("main.place.folder_closed")),
             Some(EndSign::Unfolded) | None => None,
         };
+        let shared = self.shared.then(|| tr!("main.place.vault_shared"));
         let shown = self.shown.then(|| tr!("main.line.shown"));
-        let said: Vec<SharedString> = [Some(self.name.clone()), shown, sign]
+        let said: Vec<SharedString> = [Some(self.name.clone()), shared, shown, sign]
             .into_iter()
             .flatten()
             .collect();
@@ -282,19 +297,25 @@ impl SyncState {
         })
     }
 
-    /// The same in fewer words, for large text in a small window. `None` is
-    /// for what is short enough.
-    pub fn in_short(self) -> Option<SharedString> {
-        Some(match self {
-            Self::UpToDate(_) => tr!("main.sync.short.up_to_date"),
-            Self::Asks(SyncQuestion::Cost { .. }) => tr!("main.sync.short.decision"),
-            Self::Failed(_) | Self::Asks(SyncQuestion::OtherPassword) => {
-                tr!("main.sync.short.failed")
+    /// The same in fewer words, the longest first. Beside the two tools at the
+    /// foot not all of [`Self::text`] fits at every size.
+    pub fn shorter(self) -> Vec<SharedString> {
+        match self {
+            Self::UpToDate(_) => vec![tr!("main.sync.short.up_to_date")],
+            Self::Running => vec![tr!("main.sync.short.running")],
+            Self::Saving => vec![tr!("main.sync.short.saving")],
+            Self::SignInNeeded => vec![tr!("main.sync.short.sign_in")],
+            Self::Asks(SyncQuestion::Cost { .. }) => vec![tr!("main.sync.short.decision")],
+            Self::Failed(_) | Self::Asks(SyncQuestion::OtherPassword) => vec![
+                tr!("main.sync.short.failed"),
+                tr!("main.sync.shortest.failed"),
+            ],
+            Self::Waiting | Self::Undecided => {
+                vec![tr!("main.sync.undecided"), tr!("main.sync.short.waiting")]
             }
-            Self::Waiting => tr!("main.sync.undecided"),
-            Self::Silent | Self::Running | Self::Saving | Self::SignInNeeded => return None,
-            Self::Undecided | Self::Offline | Self::NotSaved => return None,
-        })
+            Self::NotSaved => vec![tr!("main.sync.short.not_saved")],
+            Self::Silent | Self::Offline => Vec::new(),
+        }
     }
 }
 
@@ -306,6 +327,8 @@ pub struct SidebarVm {
     /// window: its name, and the folder it is in where another one FerrisPass
     /// knows has the same. A row's spoken name takes it.
     pub vault: SharedString,
+    /// Others get to that vault as well.
+    pub shared: bool,
     pub sync: SyncState,
     /// The words of `sync`, or `None` where the foot has nothing to say.
     pub sync_text: Option<SharedString>,
@@ -345,6 +368,35 @@ pub(super) fn build(
         row.count = count;
         row
     };
+    let mut others = Vec::new();
+    let (mut shown, mut shared) = (SharedString::default(), false);
+    for (vault, name) in vaults_by_name(vaults) {
+        let is_shown = vault.standing == VaultStanding::Shown;
+        let zone = if is_shown { Zone::Top } else { Zone::Middle };
+        let item = SidebarItem::Vault {
+            path: vault.path.clone(),
+            standing: vault.standing,
+        };
+        let mut row = SidebarRow::new(zone, item, name.clone());
+        row.shown = is_shown && vaults.len() > 1;
+        row.shared = vault.shared;
+        row.end = match vault.standing {
+            VaultStanding::Locked => Some(EndSign::ShutChest),
+            // It says what the foot says.
+            VaultStanding::Shown if sync == SyncState::SignInNeeded => Some(EndSign::SignIn),
+            VaultStanding::Shown if sync.needs_somebody() => Some(EndSign::Attention),
+            VaultStanding::Unlocked if vault.signed_out => Some(EndSign::SignIn),
+            // Its questions show once it is the one that is shown.
+            VaultStanding::Unlocked if vault.decides => Some(EndSign::Attention),
+            VaultStanding::Shown | VaultStanding::Unlocked => None,
+        };
+        if is_shown {
+            (shown, shared) = (name, vault.shared);
+            rows.push(row);
+        } else {
+            others.push(row);
+        }
+    }
     let live = &index.entries[..index.live];
     let starred = live.iter().filter(|entry| entry.starred).count();
     rows.push(place_row(
@@ -472,33 +524,18 @@ pub(super) fn build(
         rows.append(&mut folders);
     }
 
-    let mut shown = SharedString::default();
-    rows.push(head(tr!("main.place.vaults"), Some(Adds::Vault)));
-    for (vault, name) in vaults_by_name(vaults) {
-        if vault.standing == VaultStanding::Shown {
-            shown = name.clone();
-        }
-        let mut row = SidebarRow::new(
+    // Without another one there is a row to add it, as for the first folder.
+    if others.is_empty() {
+        rows.push(head(tr!("main.place.vaults"), None));
+        others.push(SidebarRow::new(
             Zone::Middle,
-            SidebarItem::Vault {
-                path: vault.path.clone(),
-                standing: vault.standing,
-            },
-            name,
-        );
-        row.shown = vault.standing == VaultStanding::Shown && vaults.len() > 1;
-        row.end = match vault.standing {
-            VaultStanding::Locked => Some(EndSign::ShutChest),
-            // It says what the foot says.
-            VaultStanding::Shown if sync == SyncState::SignInNeeded => Some(EndSign::SignIn),
-            VaultStanding::Shown if sync.needs_somebody() => Some(EndSign::Attention),
-            VaultStanding::Unlocked if vault.signed_out => Some(EndSign::SignIn),
-            // Its questions show once it is the one that is shown.
-            VaultStanding::Unlocked if vault.decides => Some(EndSign::Attention),
-            VaultStanding::Shown | VaultStanding::Unlocked => None,
-        };
-        rows.push(row);
+            SidebarItem::AddVault,
+            tr!("main.sidebar.add_vault"),
+        ));
+    } else {
+        rows.push(head(tr!("main.place.other_vaults"), Some(Adds::Vault)));
     }
+    rows.append(&mut others);
 
     if let Some(open) = care.open.or(care.decided.then_some(0)) {
         let (item, name) = (SidebarItem::Differences, tr!("differences.name"));
@@ -526,14 +563,15 @@ pub(super) fn build(
         groups: grouped(&mut rows),
         rows: rows.into(),
         vault: shown,
+        shared,
         sync,
         sync_text: sync.text(),
         news: None,
     }
 }
 
-/// The vaults by name, so that switching between them moves no row. They are
-/// called what the lock screen calls them.
+/// The vaults by name, called what the lock screen calls them. The sidebar puts
+/// the one that is shown on top and leaves the others in this order.
 pub fn vaults_by_name(vaults: &[KnownVault]) -> Vec<(&KnownVault, SharedString)> {
     let mut sorted: Vec<&KnownVault> = vaults.iter().collect();
     sort_by_name(&mut sorted, |vault| &vault.path);
@@ -545,7 +583,8 @@ pub fn vaults_by_name(vaults: &[KnownVault]) -> Vec<(&KnownVault, SharedString)>
 }
 
 /// Puts vaults into the order they have in every list. The one used last comes
-/// first in none of them: what stands somewhere stays there.
+/// first in none of them: what stands somewhere stays there. Only the shown one
+/// has a place of its own, over the others in the sidebar.
 pub fn sort_by_name<T>(vaults: &mut [T], path: impl Fn(&T) -> &Path) {
     vaults.sort_by_cached_key(|vault| {
         let path = path(vault);
@@ -559,6 +598,7 @@ impl std::fmt::Debug for SidebarItem {
             Self::Head(None) => formatter.write_str("Head"),
             Self::Head(Some(adds)) => write!(formatter, "Head({adds:?})"),
             Self::NewFolder => formatter.write_str("NewFolder"),
+            Self::AddVault => formatter.write_str("AddVault"),
             Self::Draft => formatter.write_str("Draft"),
             Self::Place(Place::Tag(_)) => formatter.write_str("Place(Tag)"),
             Self::Place(place) => write!(formatter, "Place({place:?})"),
@@ -579,6 +619,7 @@ impl std::fmt::Debug for SidebarRow {
             .field("count", &self.count)
             .field("current", &self.current)
             .field("shown", &self.shown)
+            .field("shared", &self.shared)
             .field("end", &self.end)
             .field("naming", &self.naming)
             .finish()

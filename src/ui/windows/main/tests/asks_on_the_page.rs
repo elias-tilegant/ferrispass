@@ -199,7 +199,13 @@ fn whatever_is_asked_is_on_the_page(cx: &mut TestAppContext) {
                     assert_eq!(app.hears(cx, &no).1, 1, "no: {says}");
 
                     app.wait(cx, Duration::from_secs(2));
-                    app.click_on(cx, "fp-main-action");
+                    app.click_on(
+                        cx,
+                        match asks {
+                            Asks::ToDelete => "fp-for-good",
+                            Asks::ToSignIn => "fp-main-action",
+                        },
+                    );
                     match asks {
                         Asks::ToDelete => assert_eq!(app.in_trash(cx, &key), None, "{says}"),
                         Asks::ToSignIn => {
@@ -348,7 +354,7 @@ fn a_question_under_a_long_reason_comes_into_view(cx: &mut TestAppContext) {
                         app.keys(cx, "cmd-backspace");
                         assert!(app.has_both_answers_in_view(cx), "again: {says}");
                         app.wait(cx, Duration::from_secs(2));
-                        app.click_on(cx, "fp-main-action");
+                        app.click_on(cx, "fp-for-good");
                         assert_eq!(app.in_trash(cx, &key), None, "{says}");
                     }
                 }

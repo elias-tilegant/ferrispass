@@ -1,28 +1,19 @@
-//! The switch: the GPUI Kit's switch with its label next to it and a
-//! sentence below that says what changes.
+//! The switch with its label next to it and a sentence below that says what
+//! changes.
 //!
-//! The Kit paints a switch that is on in its primary color, which in this
-//! theme is copper. A switch is a setting, not the action a view is for, so
-//! "on" is `switch_on_bg`, the color of text, and copper stays with the one
-//! button that has it. The Kit writes its own label at 11.4 px; this one
-//! stands beside the switch in `Body` and is the switch's name for
-//! VoiceOver. The track keeps the Kit's fixed size of 36 by 20 pixels at
-//! both text sizes.
+//! It is the switch of the settings ([`Toggle`]), so there is one drawing of a
+//! switch. The GPUI Kit's own paints the thumb in one color, whether it is on
+//! or off, and in the dark that is hardly lighter than the track of one that
+//! is off. A switch is a setting, not the action a view is for, so "on" is
+//! `switch_on_bg`, the color of text, and copper stays with the one button
+//! that has it. The track grows with the text.
 //!
-//! The Kit switch takes no description, so the sentence below is a node of
-//! its own, a label with the sentence as its value, which VoiceOver reaches
-//! right after the switch.
+//! The sentence below is a node of its own, a label with the sentence as its
+//! value, which VoiceOver reaches right after the switch.
 //!
-//! The Kit's own focus ring, a tinted edge on the track with a 3 px band at
-//! half opacity and no gap, is off. The track shows the ring of every
-//! component instead, for focus from the keyboard. The Kit switch keeps its
-//! focus handle to itself, so the track sits in a wrapper that tracks a
-//! handle of its own, which is never a tab stop. Focus inside the wrapper
-//! is the switch's: nothing else in there can take focus, and a press on
-//! the switch focuses the switch, not the wrapper. A disabled switch takes
-//! no focus, and its wrapper tracks none. A screen that has to know whether
-//! the switch has the focus gives that handle itself, with
-//! [`Switch::track_focus`].
+//! A screen that has to know whether the switch has the focus gives the handle
+//! of a frame around the track, with [`Switch::track_focus`]. The frame is
+//! never a tab stop, and nothing else in it can take focus.
 
 use std::rc::Rc;
 
@@ -32,17 +23,12 @@ use gpui::{
     prelude::FluentBuilder as _, px,
 };
 use gpui_base::TestSupportExt as _;
-use gpui_component::switch::Switch as KitSwitch;
-use gpui_component::{Disableable as _, FocusableExt as _};
 
-use super::focus_ring::{Outline, keyboard_focus_ring};
 use super::main_window::prose;
+use super::settings::Toggle;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
-
-/// The Kit draws a switch nobody can turn at half its strength.
-const DISABLED_OPACITY: f32 = 0.5;
 
 type ChangeHandler = Rc<dyn Fn(&bool, &mut Window, &mut App)>;
 
@@ -126,46 +112,23 @@ impl Switch {
 }
 
 impl RenderOnce for Switch {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
-        // Focus inside the wrapper around the track is the switch's.
-        let frame = self.frame.unwrap_or_else(|| {
-            window
-                .use_keyed_state((self.id.clone(), "focus-frame"), cx, |_, cx| {
-                    cx.focus_handle()
-                })
-                .read(cx)
-                .clone()
-        });
-        let focused = !self.disabled && frame.contains_focused(window, cx);
-        let ring = keyboard_focus_ring(focused, Outline::Capsule, window, cx);
-        // The Kit's track is hardly darker than what it lies on. The edge says
-        // that there is a switch.
-        let edge = (!self.checked).then(|| {
-            div()
-                .debug_selector(|| "fp-switch-edge".into())
-                .absolute()
-                .inset_0()
-                .rounded_full()
-                .border_1()
-                .border_color(colors.switch_off_ring.hsla)
-                .when(self.disabled, |this| this.opacity(DISABLED_OPACITY))
-        });
         let note = self
             .note
             .map(|sentence| note_line(self.id.clone(), sentence, cx));
-        let switch = KitSwitch::new(self.id)
-            .checked(self.checked)
-            .disabled(self.disabled)
-            .accessibility_label(self.label.clone())
-            .color(colors.switch_on_bg.hsla)
-            .focus_ring(false)
-            .when_some(
-                self.on_change.filter(|_| !self.disabled),
-                |switch, handler| {
-                    switch.on_change(move |checked, window, cx| handler(checked, window, cx))
-                },
-            );
+        let mut switch = Toggle::new(self.id, self.checked)
+            .name(self.label.clone())
+            .leaves_the_focus();
+        if !self.disabled {
+            // Without a handler of its own it can still have the focus.
+            let handler = self.on_change;
+            switch = switch.on_flip(move |on, window, cx| {
+                if let Some(handler) = &handler {
+                    handler(&on, window, cx);
+                }
+            });
+        }
         div()
             .flex()
             .flex_col()
@@ -181,12 +144,11 @@ impl RenderOnce for Switch {
                     .child(
                         div()
                             .debug_selector(|| "fp-switch-track".into())
-                            .relative()
-                            .when(self.at_the_end, |this| this.flex_none())
-                            .when(!self.disabled, |this| this.track_focus(&frame))
-                            .child(switch)
-                            .children(edge)
-                            .children(ring),
+                            .flex_none()
+                            .when_some(self.frame.filter(|_| !self.disabled), |this, frame| {
+                                this.track_focus(&frame)
+                            })
+                            .child(switch),
                     )
                     .children(self.words.then(|| {
                         div()
@@ -206,9 +168,9 @@ impl RenderOnce for Switch {
     }
 }
 
-/// The sentence under a switch. The Kit switch takes no description, so the
-/// sentence is a node of its own, which VoiceOver reaches right after the
-/// switch. A text without an id and a role writes no node at all.
+/// The sentence under a switch, a node of its own, which VoiceOver reaches
+/// right after the switch. A text without an id and a role writes no node at
+/// all.
 fn note_line(switch: ElementId, sentence: SharedString, cx: &App) -> impl IntoElement {
     div()
         .id((switch, "note"))
@@ -232,6 +194,7 @@ mod tests {
     use super::super::{Button, probe};
     use super::*;
     use crate::app::settings::ThemeChoice;
+    use crate::ui::ds::tokens::contrast::ratio;
     use crate::ui::ds::tokens::{Mode, TEXT_SIZE_STANDARD};
     use crate::ui::ds::{self, A11yPrefs, Appearance};
 
@@ -348,13 +311,72 @@ mod tests {
         }
     }
 
+    /// Whoever looks at a switch sees where it is and which way it is turned,
+    /// in every look: the edge of one that is off stands out from what is
+    /// behind it, and so does the track of one that is on, and the thumb
+    /// stands out from its track.
+    #[gpui::test]
+    fn a_switch_is_seen_off_and_on(cx: &mut TestAppContext) {
+        for mode in Mode::ALL {
+            apply(cx, mode);
+            let colors = mode.colors();
+            for checked in [false, true] {
+                let window = probe::window(cx, move |_, _| {
+                    Switch::new("autolock", text("Lock when idle"))
+                        .checked(checked)
+                        .into_any_element()
+                });
+                // Away from it: a switch is brighter under the pointer.
+                let away = gpui::point(px(500.), px(500.));
+                window.simulate_mouse_move(away, None, gpui::Modifiers::default());
+                let thumb = window.debug_bounds("fp-toggle-thumb").expect("the thumb");
+                let track = window.debug_bounds("fp-switch-track").expect("the track");
+                let drawn = window.update(|window, _| {
+                    let scale = window.scale_factor();
+                    let quads = window.painted_quads().into_iter();
+                    quads
+                        .filter_map(|quad| {
+                            let size = quad.bounds.size.map(|side| px(side.0 / scale));
+                            Some((size, quad.background.as_solid()?, quad.border_color))
+                        })
+                        .collect::<Vec<_>>()
+                });
+                let near = |a: gpui::Size<gpui::Pixels>, b: gpui::Size<gpui::Pixels>| {
+                    (a.width - b.width).abs() < px(1.) && (a.height - b.height).abs() < px(1.)
+                };
+                let of = |part: gpui::Size<gpui::Pixels>| {
+                    drawn.iter().filter(move |(size, ..)| near(*size, part))
+                };
+                let thumb = of(thumb.size).next_back().expect("its color").1;
+                let mut grounds = of(track.size).map(|(_, fill, _)| *fill);
+                let ground = grounds.rfind(|fill| fill.a > 0.).expect("its color");
+                let edge = of(track.size).next_back().expect("its edge").2;
+                let seen = if checked { ground } else { edge };
+                let rgb = |color: Hsla| {
+                    let color = gpui::Rgba::from(color);
+                    let [r, g, b] = [color.r, color.g, color.b].map(|part| {
+                        // From 0 to 1, so it fits.
+                        (part * 255.).round() as u32
+                    });
+                    r << 16 | g << 8 | b
+                };
+                let says = format!("{mode:?}, on: {checked}");
+                let inside = ratio(rgb(thumb), rgb(ground));
+                assert!(inside >= 3., "{says}: the thumb has {inside:.2}");
+                for behind in [colors.bg_window, colors.bg_entry] {
+                    let outside = ratio(rgb(seen), behind.rgb);
+                    assert!(outside >= 3., "{says}: the switch has {outside:.2}");
+                }
+            }
+        }
+    }
+
     /// Tab shows the ring around the track and takes it to the button after
-    /// the switch, and a click does not show it. The Kit's own ring, which
-    /// tints the track's edge and lays a band at half opacity around it, is
-    /// off, so the ring is the only edge focus adds.
+    /// the switch, and a click does not show it.
     #[gpui::test]
     fn the_switch_shows_the_focus_ring_for_the_keyboard_only(cx: &mut TestAppContext) {
-        let cx = probe::window(cx, |_, _| {
+        let cx = probe::window(cx, |window, _| {
+            window.set_rem_size(px(TEXT_SIZE_STANDARD));
             div()
                 .p(px(8.))
                 .child(Switch::new("autolock", text("Lock when idle")).checked(true))
@@ -370,8 +392,7 @@ mod tests {
     }
 
     /// The sentence under a switch is a node of its own, a label with the
-    /// sentence as its value, drawn below the switch, because the Kit switch
-    /// takes no description that would carry it.
+    /// sentence as its value, drawn below the switch.
     #[gpui::test]
     fn a_switch_note_is_a_node_with_its_sentence(cx: &mut TestAppContext) {
         const NOTE: &str = "After four minutes without input.";

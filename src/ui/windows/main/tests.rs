@@ -23,6 +23,7 @@ mod first_frame;
 mod first_star;
 mod folders;
 mod follows;
+mod foot;
 mod held_file;
 mod into_the_form;
 mod keys_in_the_sidebar;

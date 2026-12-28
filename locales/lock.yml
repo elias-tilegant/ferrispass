@@ -28,17 +28,33 @@ lock:
   use_password:
     en: Unlock with master password
     de: Mit Master-Passwort entsperren
+  # The same on the lock screen and in the first start.
   key_file:
-    # The button that brings up the field, for a vault that may need one.
+    # The button that asks macOS for one, for a vault that may need it.
     use:
       en: Choose key file…
       de: Schlüsseldatei wählen …
-    label:
-      en: Key file
-      de: Schlüsseldatei
-    placeholder:
-      en: Path to the key file
-      de: Pfad zur Schlüsseldatei
+    # Below the password, while there is one: chosen, found beside the vault or
+    # the one of Touch ID.
+    name:
+      en: "Key file: %{name}"
+      de: "Schlüsseldatei: %{name}"
+    # A file with the ending of a key file is held over the lock screen. Its
+    # name stands below.
+    let_go:
+      en: Let go to use it as the key file
+      de: Loslassen, um sie als Schlüsseldatei zu nehmen
+    # The two buttons below that, beside each other.
+    another:
+      en: Choose another…
+      de: Andere wählen …
+    # What VoiceOver reads on the first one, where the name is out of sight.
+    another_key_file:
+      en: Choose another key file…
+      de: Andere Schlüsseldatei wählen …
+    without:
+      en: Unlock without a key file
+      de: Ohne Schlüsseldatei entsperren
   # While macOS asks. Its dialog says the rest.
   confirm:
     touch_id:

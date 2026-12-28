@@ -447,9 +447,6 @@ impl Editor {
             FormField::Entry(EntryField::Username) if is_login => tr!("main.edit.user_empty"),
             FormField::Entry(EntryField::Password) if narrow => tr!("main.password.empty_short"),
             FormField::Entry(EntryField::Password) => tr!("main.password.empty"),
-            FormField::Entry(EntryField::OneTimeCode) if narrow => {
-                tr!("main.edit.key_empty_short")
-            }
             FormField::Entry(EntryField::OneTimeCode) => tr!("main.edit.key_empty"),
             FormField::Entry(EntryField::Extra(name)) if name == KEY_HOST => {
                 tr!("entry.sap.server_empty")

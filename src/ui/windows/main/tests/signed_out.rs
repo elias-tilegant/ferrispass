@@ -68,10 +68,10 @@ fn the_foot_and_the_key_lead_to_the_window(cx: &mut TestAppContext) {
     assert!(app.is_open(cx), "nothing is locked for it");
 }
 
-/// Of several vaults the shown one has a check, in the place of the chest of a
-/// locked one, and VoiceOver says it. What needs somebody goes before it.
+/// Of several vaults the shown one leads to the others, and VoiceOver says both
+/// that it is shown and where it leads. What needs somebody stands before that.
 #[gpui::test]
-fn the_shown_vault_has_a_check_until_it_needs_somebody(cx: &mut TestAppContext) {
+fn the_shown_vault_says_what_it_needs_before_the_way_to_the_others(cx: &mut TestAppContext) {
     let app = both_signed_out(cx);
     let vaults = |cx: &mut TestAppContext| -> Vec<String> {
         let said = heard::again(&mut app.see(cx));
@@ -80,17 +80,21 @@ fn the_shown_vault_has_a_check_until_it_needs_somebody(cx: &mut TestAppContext) 
         let is_vault = |name: &String| name.starts_with("Home") || name.starts_with("Work");
         names.filter(is_vault).collect()
     };
-    let out = ["Home, shown, Sign-in needed", "Work, Sign-in needed"];
+    let leads = "shows the list of vaults";
+    let out = [
+        format!("Home, shown, Sign-in needed, {leads}"),
+        "Work, Sign-in needed".into(),
+    ];
     assert_eq!(vaults(cx), out);
-    assert_eq!(app.at(cx, "fp-place-shown"), None);
+    let chevron = app.at(cx, "fp-place-chooses").expect("the way");
     app.state.update(cx, |state, cx| {
         state.set_status_for_test(SaveStatus::Idle, SyncStatus::Idle);
         cx.notify();
     });
     app.wait(cx, Duration::from_millis(500));
-    assert_eq!(vaults(cx), ["Home, shown", "Work, Sign-in needed"]);
-    let check = app.at(cx, "fp-place-shown").expect("the check");
-    assert_eq!(check.size, gpui::size(px(16.), px(16.)));
+    let fine = format!("Home, shown, {leads}");
+    assert_eq!(vaults(cx), [fine, "Work, Sign-in needed".into()]);
+    assert_eq!(app.at(cx, "fp-place-chooses"), Some(chevron), "it stays");
 }
 
 /// A vault that is not shown has the sign as well, and VoiceOver reads it. The way
