@@ -6,6 +6,7 @@ use gpui::Pixels;
 
 use super::apps::{bounds, click, click_at_once, drawn, sales};
 use super::*;
+use crate::i18n::{Language, shown_in};
 
 /// See [`run_in_own_home`]. A vault that comes to the front is the first in the
 /// list of recent vaults, which is a file.
@@ -323,6 +324,27 @@ fn many_vaults_fit_the_page(cx: &mut TestAppContext, large: &mut TestAppContext)
             assert_eq!([above.left(), above.right()], [below.left(), below.right()]);
         }
     }
+}
+
+/// One vault without a row is "one more", in both languages, and no number.
+#[gpui::test]
+fn one_vault_without_a_row_is_said_in_words(cx: &mut TestAppContext) {
+    let vaults: Vec<(&str, &[Fixture])> = ["A", "B", "C", "D", "E", "F", "Work"]
+        .into_iter()
+        .map(|vault| (vault, &[][..]))
+        .collect();
+    let app = unlocked(cx, &vaults);
+    finds_nothing(&app, cx, "zzz");
+    app.vm(cx).read_with(cx, |vm, _| {
+        assert_eq!(vm.other_vaults().more(), 1);
+        for language in Language::ALL {
+            shown_in::with(language, || {
+                let page = missing(vm, &"Work".into(), false).expect("the page");
+                assert_ne!(page.text, tr!("quick.no_match.hint"));
+                assert!(!page.text.contains(char::is_numeric), "{}", page.text);
+            });
+        }
+    });
 }
 
 /// The action list lies over the rows, which are gone while it is open, and

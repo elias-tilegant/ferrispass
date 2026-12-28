@@ -188,8 +188,8 @@ quick:
     # In place of the hint, when there are more of them than rows.
     more_vaults:
       one:
-        en: You can switch to %{count} more vault in the main window.
-        de: Zu %{count} weiteren Tresor wechselst du im Hauptfenster.
+        en: You can switch to one more vault in the main window.
+        de: Zu einem weiteren Tresor wechselst du im Hauptfenster.
       other:
         en: You can switch to %{count} more vaults in the main window.
         de: Zu %{count} weiteren Tresoren wechselst du im Hauptfenster.
