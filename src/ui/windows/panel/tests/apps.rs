@@ -485,7 +485,7 @@ fn no_match_and_an_empty_vault_say_what_helps(cx: &mut TestAppContext, empty: &m
     assert!(vm.read_with(cx, |vm, _| vm.nothing_saved() && !vm.no_match()));
     assert!(drawn(cx, panel, "fp-panel-page"));
     let said = vm.read_with(cx, |vm, _| {
-        missing(vm, &"team-beratung".into()).map(|m| m.title)
+        missing(vm, &"team-beratung".into(), false).map(|m| m.title)
     });
     assert_eq!(said, Some(tr!("quick.empty.text", vault = "team-beratung")));
 }
@@ -830,7 +830,7 @@ fn the_thread_shows_the_copy_under_the_search_field(cx: &mut TestAppContext) {
     assert!(later.size.width < line.size.width, "it gets shorter");
 
     // The panel goes and comes back; the copy is still there.
-    keys(cx, panel, "escape escape");
+    keys(cx, panel, "escape");
     assert!(!panel_is_open(cx));
     panel = app.open_panel(cx);
     activate(cx, panel);
@@ -1099,13 +1099,13 @@ fn only_an_entry_with_nothing_but_a_text_is_a_note(cx: &mut TestAppContext) {
     assert_eq!(super::super::parts::glyph(&hit), FpIcon::TypeRemote);
 }
 
-/// A user name that is an address loses letters before its `@` and keeps the
-/// domain whole, on the row, on the card and in the bar. The title in the
-/// bar gives way before it, but never the system and the client.
+/// A user name that is an address loses its end and keeps the person whole, on
+/// the row, on the card and in the bar. The title in the bar gives way before
+/// it, but never the system and the client.
 #[gpui::test]
-fn an_address_keeps_its_domain_on_the_row_the_card_and_in_the_bar(cx: &mut TestAppContext) {
-    const DOMAIN: &str = "@nordhafen.example";
-    let address = "technischer.benutzer.integration.logistik.europa@nordhafen.example";
+fn an_address_keeps_the_person_on_the_row_the_card_and_in_the_bar(cx: &mut TestAppContext) {
+    const PERSON: &str = "petra.engel";
+    let address = "petra.engel@integration.logistik.europa.nordhafen.example";
     let system = |title| {
         entry(title)
             .user(address)
@@ -1131,24 +1131,23 @@ fn an_address_keeps_its_domain_on_the_row_the_card_and_in_the_bar(cx: &mut TestA
         texts
     };
     let shortened = |text: &str| {
-        let before = text
-            .strip_suffix(DOMAIN)
-            .and_then(|text| text.strip_suffix('…'));
-        before.is_some_and(|before| before.starts_with("te"))
+        text.strip_suffix('…')
+            .is_some_and(|text| address.starts_with(text) && text.starts_with(PERSON))
     };
     let portal = texts("portal");
-    // The card has less room than the row, so it shows less of the name.
+    // The card has less room than the row, so it shows less of the domain.
     let shown: Vec<&String> = portal.iter().filter(|text| shortened(text)).collect();
     let shorter = shown.iter().any(|text| text.len() < shown[0].len());
     let longer = shown.iter().any(|text| text.len() > shown[0].len());
     assert!(shorter || longer, "on the row and on the card: {portal:?}");
-    let name = portal.iter().filter(|text| text.starts_with("tech"));
+    let name = portal.iter().filter(|text| text.starts_with("pe"));
     let cut: Vec<&String> = name.filter(|text| text.contains('…')).collect();
     assert_eq!(cut, shown, "nothing is shortened in another place");
     let bar = texts("nhq 100");
     let bar = bar.iter().rfind(|text| text.contains("NHQ 100"));
     let bar = bar.expect("the sentence of the bar");
-    assert!(bar.contains(&format!("…{DOMAIN}")), "{bar}");
+    assert!(bar.contains(&format!(" as {PERSON}@")), "{bar}");
+    assert!(bar.ends_with('…'), "{bar}");
     assert!(!bar.contains("Bremerhaven"), "{bar}");
 }
 
@@ -1305,7 +1304,7 @@ fn what_just_happened_is_never_cut(cx: &mut TestAppContext, large: &mut TestAppC
                     seen.push((what, language, model, parts));
                 };
                 if !app.query(cx).is_empty() {
-                    keys(cx, panel, "escape");
+                    empty_the_search(cx, panel);
                 }
                 type_into(cx, panel, "s4q");
                 keys_at_once(cx, panel, "cmd-shift-c");
@@ -1314,11 +1313,11 @@ fn what_just_happened_is_never_cut(cx: &mut TestAppContext, large: &mut TestAppC
                 note(cx, "a copied password", true);
                 keys(cx, panel, "cmd-c");
                 note(cx, "a copied user name", true);
-                keys_at_once(cx, panel, "escape");
+                empty_the_search(cx, panel);
                 type_into(cx, panel, "s4q");
                 keys_at_once(cx, panel, "cmd-shift-c");
                 note(cx, "too early, after a copy", true);
-                keys_at_once(cx, panel, "escape");
+                empty_the_search(cx, panel);
                 let vm = app.vm(cx);
                 for error in errors() {
                     vm.update(cx, |vm, cx| {
@@ -1401,34 +1400,30 @@ fn production() -> Fixture {
 // ---------------------------------------- no match and what has failed --
 
 /// A search without a match names the vault searched and offers a new entry
-/// with its keys; Unlock only while another vault is unlocked besides the
-/// open one. Cmd+N closes the panel and starts a new entry in the main
-/// window.
+/// with its keys. Cmd+N closes the panel and starts a new entry in the main
+/// window. What it says with other vaults is in `other_vaults`.
 #[gpui::test]
-fn no_match_names_the_vault_and_offers_unlock_only_with_a_parked_vault(cx: &mut TestAppContext) {
+fn no_match_names_the_vault_and_offers_a_new_entry(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
     let panel = app.open_panel(cx);
     type_into(cx, panel, "zzz");
     let vm = app.vm(cx);
     assert!(vm.read_with(cx, |vm, _| vm.no_match()));
-    let parts = |cx: &mut TestAppContext| {
-        vm.read_with(cx, |vm, _| {
-            let parts = missing(vm, &"team-beratung".into()).expect("a page");
-            (parts.title, parts.text, parts.unlock.is_some())
-        })
-    };
-    assert_eq!(
-        parts(cx),
-        (
-            tr!("quick.no_match.text", vault = "team-beratung"),
-            tr!("quick.no_match.hint"),
-            false
-        )
-    );
-    vm.update(cx, |vm, _| vm.assume_parked_vaults(1));
-    let (_, text, unlock) = parts(cx);
-    assert!(unlock, "Unlock with a parked vault");
-    assert_eq!(text, tr!("quick.no_match.open_vault_only"));
+    // An entry that is not saved holds nothing up with one vault.
+    for entry_waits in [false, true] {
+        let page = vm.read_with(cx, |vm, _| {
+            missing(vm, &"team-beratung".into(), entry_waits)
+        });
+        let page = page.expect("a page");
+        assert_eq!(
+            [page.title, page.text],
+            [
+                tr!("quick.no_match.text", vault = "team-beratung"),
+                tr!("quick.no_match.hint"),
+            ]
+        );
+        assert!(page.new_entry.is_some() && page.open_app.is_none() && !page.goes_on);
+    }
 
     keys(cx, panel, "cmd-n");
     assert!(!panel_is_open(cx), "Cmd+N closes the panel");
@@ -1886,7 +1881,7 @@ fn the_keys_in_the_action_list_work_in_the_panel(cx: &mut TestAppContext) {
     assert_eq!(error_of(&app, cx), Some(PanelError::WebsiteFailed));
     assert!(panel_is_open(cx));
 
-    keys(cx, panel, "escape");
+    empty_the_search(cx, panel);
     type_into(cx, panel, "sales");
     keys(cx, panel, "alt-enter");
     assert_eq!(

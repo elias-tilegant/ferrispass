@@ -640,7 +640,7 @@ fn the_list_waits_the_same_300_ms(cx: &mut TestAppContext) {
         for by_click in [false, true] {
             let what = format!("{command:?}, click: {by_click}");
             if !app.query(cx).is_empty() {
-                keys_at_once(cx, panel, "escape");
+                empty_the_search(cx, panel);
             }
             type_into(cx, panel, "sales");
             cx.update(|cx| test_clock::start_with(Duration::from_secs(20), cx));
@@ -668,7 +668,7 @@ fn the_list_waits_the_same_300_ms(cx: &mut TestAppContext) {
     }
 
     // Signing in, the row of Return.
-    keys_at_once(cx, panel, "escape");
+    empty_the_search(cx, panel);
     type_into(cx, panel, "nhq");
     keys_at_once(cx, panel, "cmd-k enter");
     assert!(launches().is_empty(), "signed in at once");

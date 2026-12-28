@@ -84,15 +84,31 @@ fn the_menu_of_an_entry_has_what_goes_with_it() {
             "Move to trash [cmd-backspace]",
         ]
     );
-    // "More" has what stands nowhere else on the page.
-    assert_eq!(
-        words(&window.vm.more_commands()),
-        [
-            "Duplicate",
-            "Move to folder…",
-            "Move to trash [cmd-backspace]"
-        ]
-    );
+}
+
+/// "More" has what stands nowhere else on the page. Typing into another window
+/// has no button there, so it is in here with its keys, where there is a user
+/// name or a password to type.
+#[test]
+fn more_has_what_stands_nowhere_else_on_the_page() {
+    let mut window = open(vault(|root| {
+        new("NHP 100").login("N.WEISS").add(root);
+        new("Wi-Fi").password("pw").add(root);
+        new("Door").notes("It sticks.").add(root);
+    }));
+    let changes = [
+        "Duplicate",
+        "Move to folder…",
+        "Move to trash [cmd-backspace]",
+    ];
+    for title in ["NHP 100", "Wi-Fi"] {
+        window.pick(title);
+        let more = words(&window.vm.more_commands());
+        assert_eq!(more[0], "Type into another window [cmd-shift-t]", "{title}");
+        assert_eq!(more[1..], changes, "{title}");
+    }
+    window.pick("Door");
+    assert_eq!(words(&window.vm.more_commands()), changes);
 }
 
 #[test]

@@ -3,6 +3,7 @@
 use std::sync::{Arc, Weak};
 
 use super::*;
+use crate::app::services::system_state;
 use crate::ui::shown::line;
 use crate::ui::vm::hud::{Said, Why};
 use crate::ui::windows::hud;
@@ -72,19 +73,29 @@ impl AppShell {
         let Some(entry_id) = self.main_view.read(cx).entry_to_type() else {
             return;
         };
-        // Quick preconditions check before we surface a countdown the
-        // user would be waiting for in vain. Permission + vault-open
-        // are the load-bearing ones; foreground is deferred to the
-        // moment the typing happens (it'll have changed by then).
-        if !autotype::permissions::is_trusted() {
-            self.tell(tr!("typing.needs_permission"), cx);
+        // With nothing to type somebody would wait for a countdown in vain,
+        // so the window says at once why. Which window it would go to shows
+        // only when it is time to type.
+        let order = self.settings(cx).auto_type_sequence.clone();
+        let stands_in_the_way = match self.state.read(cx).vault_status() {
+            crate::app::VaultStatus::Open { document, .. } => {
+                autotype::stands_in_the_way(&entry_id, &document.snapshot_rc(), &order)
+            }
+            _ => Some(autotype::Outcome::VaultLocked),
+        };
+        if let Some(outcome) = stands_in_the_way {
+            let no_window_yet = autotype::ForegroundInfo::default();
+            if let Some(words) = what_became_of(&outcome, &no_window_yet) {
+                self.tell(words, cx);
+            }
             return;
         }
-        if !matches!(
-            self.state.read(cx).vault_status(),
-            crate::app::VaultStatus::Open { .. }
-        ) {
-            self.tell(tr!("typing.unlock_first"), cx);
+        // The permission comes last, since macOS is asked for it when it is
+        // missing, and nobody should answer that for an entry with nothing to
+        // type. macOS may show its dialog only once, so the window says it as
+        // well.
+        if !system_state::may_type_or_asks(cx) {
+            self.tell(tr!("typing.needs_permission"), cx);
             return;
         }
         self.tell(starts_in(), cx);
@@ -685,6 +696,84 @@ mod tests {
             !later.is_cancelled(),
             "a run that starts later is stopped too"
         );
+    }
+
+    /// Without the permission a press of ⇧⌘T asks macOS for it, once however
+    /// long the key is held, and the window says it as well. Nothing else
+    /// asks: not the start, not an entry that is shown, and not a press that
+    /// types.
+    #[gpui::test]
+    fn typing_without_the_permission_asks_macos_for_it(cx: &mut TestAppContext) {
+        use crate::app::services::system_state::fake as accessibility;
+        use crate::ui::windows::main::tests::{consultant, open, window_says};
+
+        accessibility::reset();
+        let app = open(cx, consultant());
+        let says = |cx: &mut TestAppContext| {
+            let [answer, _] = window_says(cx);
+            answer.is_some_and(|answer| answer == tr!("typing.needs_permission"))
+        };
+        app.pick(cx, "NHQ 100");
+        app.wait(cx, Duration::from_secs(1));
+        assert_eq!(accessibility::asked(), 0, "nobody pressed anything");
+        for presses in 1..=2 {
+            app.keys(cx, "cmd-shift-t");
+            assert_eq!(accessibility::asked(), presses);
+            assert!(says(cx), "press {presses}");
+        }
+        app.hold(cx, "cmd-shift-t", 5);
+        assert_eq!(accessibility::asked(), 3, "a key that is held asked again");
+        app.dispatch(cx, &PerformAutoTypeForSelected);
+        assert_eq!(accessibility::asked(), 4, "the menu bar");
+        assert_eq!(cx.update(|cx| hud::said_for_test(cx)), None);
+
+        accessibility::trust(true);
+        app.keys(cx, "cmd-shift-t");
+        assert_eq!(accessibility::asked(), 4, "macOS had said yes");
+        assert!(!says(cx));
+        let [answer, _] = window_says(cx);
+        assert_eq!(answer, Some(starts_in()));
+    }
+
+    /// macOS is asked only when there is something to type. What stands in the
+    /// way of that is said at once and not after a countdown, with the
+    /// permission and without it.
+    #[gpui::test]
+    fn macos_is_asked_only_with_something_to_type(cx: &mut TestAppContext) {
+        use crate::app::services::system_state::fake as accessibility;
+        use crate::ui::windows::main::tests::{open, some_cannot_be_typed, window_says};
+
+        accessibility::reset();
+        let app = open(cx, some_cannot_be_typed());
+        let says = |cx: &mut TestAppContext| window_says(cx)[0].clone();
+        let order = |cx: &mut TestAppContext, order: &str| {
+            cx.update(|cx| {
+                change_in_memory(cx, |settings| settings.auto_type_sequence = order.into());
+            });
+        };
+        let usual = autotype::sequence::DEFAULT_SEQUENCE;
+        for trusted in [false, true] {
+            accessibility::trust(trusted);
+            for (entry, typed, why) in [
+                ("Door", usual, tr!("typing.no_password")),
+                ("Router", usual, tr!("typing.turned_off", entry = "Router")),
+                ("Mailbox", "{NOPE}", tr!("typing.order_not_understood")),
+            ] {
+                order(cx, typed);
+                app.pick(cx, entry);
+                app.wait(cx, Duration::from_secs(1));
+                app.keys(cx, "cmd-shift-t");
+                assert_eq!(says(cx), Some(why), "{entry}, trusted: {trusted}");
+                assert_eq!(accessibility::asked(), 0, "{entry}");
+            }
+        }
+        accessibility::trust(false);
+        order(cx, usual);
+        app.keys(cx, "cmd-shift-t");
+        assert_eq!(accessibility::asked(), 1, "the mailbox has a password");
+        app.lock(cx);
+        app.keys(cx, "cmd-shift-t");
+        assert_eq!(accessibility::asked(), 1, "behind the lock");
     }
 
     /// What became of typing is said where somebody looks: in the main

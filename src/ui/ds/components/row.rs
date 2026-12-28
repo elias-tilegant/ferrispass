@@ -167,8 +167,8 @@ impl RowParts {
     /// The second line, the customer, the client and the user between
     /// middle dots; a row of one line has room for the customer and the
     /// user. What tells the entry from one like it begins either. A user
-    /// name that is an address gives way before its `@`. `None` when there is
-    /// nothing to show.
+    /// name that is an address loses its end and keeps the person. `None` when
+    /// there is nothing to show.
     fn second_line(&self, density: RowDensity) -> Option<FittedText> {
         let before = if density.two_lines() {
             vec![&self.apart, &self.customer, &self.client]
@@ -315,7 +315,9 @@ impl Row {
     }
 
     /// Whether a value of this entry was copied just now, for as long as
-    /// `motion::HOLD_COPY_FLASH`. Only the color of the row changes.
+    /// `motion::HOLD_COPY_FLASH`. Only colors change: that of the row, and
+    /// its words are all in `text_primary`, since the quieter ones do not
+    /// reach 4.5 to 1 on it.
     pub fn copied(mut self, copied: bool) -> Self {
         self.copied = copied;
         self
@@ -405,10 +407,11 @@ fn title(text: SharedString, selected: bool, colors: &ColorSet) -> Div {
         .child(text)
 }
 
-/// The second line, in `Callout`: `text_primary` on the selected row and
-/// `text_secondary` on the others.
-fn second_line(text: FittedText, selected: bool, colors: &ColorSet) -> Div {
-    let color = if selected {
+/// The second line, in `Callout`: `text_primary` on a row with a color, one
+/// that is selected or was just copied from, and `text_secondary` on the
+/// others.
+fn second_line(text: FittedText, colored: bool, colors: &ColorSet) -> Div {
+    let color = if colored {
         colors.text_primary
     } else {
         colors.text_secondary
@@ -422,11 +425,18 @@ fn second_line(text: FittedText, selected: bool, colors: &ColorSet) -> Div {
 }
 
 /// The role of a system, in the `Callout` of the second line. That it is a
-/// production system says the word, not the color alone.
-fn role_mark(word: SharedString, production: bool, selected: bool, colors: &ColorSet) -> Div {
-    let color = if production {
+/// production system says the word, not the color alone, and ochre is hard to
+/// read on the color of a copy.
+fn role_mark(
+    word: SharedString,
+    production: bool,
+    selected: bool,
+    copied: bool,
+    colors: &ColorSet,
+) -> Div {
+    let color = if production && !copied {
         colors.prd_chip_text
-    } else if selected {
+    } else if selected || copied {
         colors.text_primary
     } else {
         colors.text_secondary
@@ -460,13 +470,18 @@ fn surface(selected: bool, focused: bool, copied: bool, colors: &ColorSet) -> Op
 }
 
 /// The keys that select a row, as a hint in `Caption` and `text_tertiary`.
-fn keys_hint(keys: SharedString, colors: &ColorSet) -> Div {
+fn keys_hint(keys: SharedString, copied: bool, colors: &ColorSet) -> Div {
+    let color = if copied {
+        colors.text_primary
+    } else {
+        colors.text_tertiary
+    };
     div()
         .debug_selector(|| "fp-row-keys".into())
         .flex_none()
         .text_style(TextStyle::Caption)
         .font_features(tabular_figures())
-        .text_color(colors.text_tertiary.hsla)
+        .text_color(color.hsla)
         .ends_at_edge()
         .child(keys)
 }
@@ -503,19 +518,19 @@ impl Row {
     /// What the row draws inside its node. The verb shows while the row is
     /// selected or `pointer_over` it.
     fn inside(self, pointer_over: bool, colors: &ColorSet) -> Inside {
-        let selected = self.selected;
-        let keys = self.keys().map(|keys| keys_hint(keys, colors));
+        let (selected, copied) = (self.selected, self.copied);
+        let keys = self.keys().map(|keys| keys_hint(keys, copied, colors));
         let second = (!self.discreet)
             .then(|| self.parts.second_line(self.density))
             .flatten()
-            .map(|text| second_line(text, selected, colors));
+            .map(|text| second_line(text, selected || copied, colors));
         Inside {
             tile: self.tile.selected(selected).bare(!self.density.two_lines()),
             title: title(self.parts.title, selected, colors),
             chip: self.chip.map(|chip| chip.on_selection(selected)),
             role: self
                 .role
-                .map(|(word, production)| role_mark(word, production, selected, colors)),
+                .map(|(word, production)| role_mark(word, production, selected, copied, colors)),
             second_line: second,
             badge: self.badge,
             keys,
@@ -662,13 +677,15 @@ mod tests {
     use std::rc::Rc;
 
     use gpui::{
-        AbsoluteLength, Bounds, Modifiers, Pixels, Styled, TestAppContext, VisualTestContext,
+        AbsoluteLength, Bounds, Modifiers, Pixels, Rgba, Styled, TestAppContext, VisualTestContext,
         accesskit, point,
     };
     use gpui_component::IconName;
 
     use super::super::{ChipTone, probe};
     use super::*;
+    use crate::ui::ds::tokens::Mode;
+    use crate::ui::ds::tokens::contrast::{over, ratio};
 
     fn text(value: &'static str) -> SharedString {
         SharedString::new_static(value)
@@ -1345,10 +1362,10 @@ mod tests {
         );
     }
 
-    /// A user name that is an address gives way before its `@`, wherever it
-    /// stands in the second line. Any other user name does not.
+    /// A user name that is an address loses its end, wherever it stands in the
+    /// second line. Any other user name does not.
     #[test]
-    fn an_address_in_the_second_line_gives_way_before_its_domain() {
+    fn an_address_in_the_second_line_loses_its_end() {
         for (density, start) in [
             (RowDensity::Panel48, "Nordhafen AG · Client 100 · "),
             (RowDensity::Compact28, "Nordhafen AG · "),
@@ -1398,8 +1415,41 @@ mod tests {
             (false, true, colors.text_primary),
             (false, false, colors.text_secondary),
         ] {
-            let mut word = role_mark(text("Quality"), production, selected, colors);
+            let mut word = role_mark(text("Quality"), production, selected, false, colors);
             assert_eq!(word.style().text.color, Some(color.hsla));
+        }
+    }
+
+    /// While a row has the color of a copy every word on it can be read, in
+    /// both looks and with increased contrast, whether the row is selected or
+    /// the arrows have moved on: the title, the second line, the role, which
+    /// is in ochre otherwise, and the keys.
+    #[test]
+    fn the_words_of_a_row_that_was_copied_can_be_read() {
+        for mode in Mode::ALL {
+            let colors = mode.colors();
+            let ground = over(colors.flash_copy_bg, colors.bg_surface.rgb);
+            let least = if mode.increased_contrast() { 7. } else { 4.5 };
+            for (selected, production) in
+                [(false, false), (false, true), (true, false), (true, true)]
+            {
+                let row = Row::new("row", 0, 1, nhp(), Tile::new(IconName::Globe), None)
+                    .role_mark(text("Production"), production)
+                    .shortcut_index(1)
+                    .selected(selected)
+                    .copied(true);
+                let inside = row.inside(false, colors);
+                for (what, part) in [
+                    ("the title", Some(inside.title)),
+                    ("the second line", inside.second_line),
+                    ("the role", inside.role),
+                    ("the keys", inside.keys),
+                ] {
+                    let color = part.expect(what).style().text.color.expect("a color");
+                    let reached = ratio(u32::from(Rgba::from(color)) >> 8, ground);
+                    assert!(reached >= least, "{what} in {mode:?}: {reached:.2}");
+                }
+            }
         }
     }
 

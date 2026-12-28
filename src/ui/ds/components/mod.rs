@@ -70,6 +70,7 @@ pub(in crate::ui::ds) mod keycap;
 pub mod main_window;
 pub mod news;
 pub mod otp;
+pub mod page_rows;
 pub mod result_list;
 pub mod row;
 mod row_in_view;
@@ -112,6 +113,7 @@ pub use input_keys::{
     InputKeys, MoreThanOne, OneLine, fits_one_line, forget_refused_paste, refused_paste,
 };
 pub use otp::{OtpRing, OtpSize};
+pub use page_rows::{PageRow, PageRows};
 pub use result_list::{ListSelection, ResultList, ResultsDrawn, move_selection, select_by_number};
 pub use row::{Row, RowDensity, RowParts};
 pub use row_in_view::RowInView;

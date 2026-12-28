@@ -1271,7 +1271,7 @@ fn an_unlock_without_a_search_is_no_search(cx: &mut TestAppContext) {
     assert_eq!(open_note(cx), None);
     let vm = cx.update(|cx| panel::for_test(cx).1).expect("the model");
     let debug = vm.read_with(cx, |vm, _| format!("{vm:?}"));
-    assert!(debug.contains("unlocked_for_query: false"), "{debug}");
+    assert!(debug.contains("vault_came_after_query: false"), "{debug}");
 }
 
 /// VoiceOver reads the field with what the page says: that FerrisPass is

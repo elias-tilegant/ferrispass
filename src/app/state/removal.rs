@@ -292,7 +292,7 @@ impl AppState {
 
     /// Whether somebody edits something in the vault in front. What is typed
     /// there goes when another vault takes its place.
-    pub(super) fn has_open_editor(&self, cx: &App) -> bool {
+    pub(crate) fn has_open_editor(&self, cx: &App) -> bool {
         let in_front = self.active_vault_session_id;
         in_front.is_some_and(|vault| self.has_an_unsaved_form_of(vault, cx))
     }

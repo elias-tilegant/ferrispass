@@ -68,6 +68,15 @@ pub enum CopyState {
 
 impl CopyState {
     pub const ALL: [CopyState; 3] = [Self::Idle, Self::Flash, Self::Check];
+
+    /// The color of words that are in `color` otherwise. The quieter ones do
+    /// not reach 4.5 to 1 on the color of the flash.
+    pub(super) fn ink(self, color: Hsla, colors: &ColorSet) -> Hsla {
+        match self {
+            Self::Flash => colors.text_primary.hsla,
+            Self::Idle | Self::Check => color,
+        }
+    }
 }
 
 /// A secret, hidden unless the caller reveals it. The field has no `Debug`,

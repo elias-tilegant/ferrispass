@@ -40,8 +40,9 @@ pub fn is_trusted() -> bool {
 /// No-op on non-macOS (returns `true` to mirror `is_trusted`).
 ///
 /// ⚠️ This dispatches a system-level user prompt. Only call it in
-/// response to an explicit user action (toggling Auto-Type on, or
-/// clicking the "Grant access" button) - never on app launch.
+/// response to an explicit user action (the button on the page Quick
+/// Access, or the command that types the selected entry) - never on app
+/// launch.
 pub fn request_trust() -> bool {
     #[cfg(all(target_os = "macos", not(test)))]
     {

@@ -10,10 +10,15 @@ notice:
   close:
     en: Close notice
     de: Hinweis schließen
-  # Beside the sentence, when more than one waits.
-  count:
-    en: "1 of %{count}"
-    de: "1 von %{count}"
+  # Beside the sentence, when others wait behind this one. Not "1 of 3": there
+  # is nothing to turn the pages with, and the next one would be 1 again.
+  more:
+    one:
+      en: "%{count} more"
+      de: "%{count} weiterer"
+    other:
+      en: "%{count} more"
+      de: "%{count} weitere"
   # After a lock that nobody chose, such as the one when the Mac sleeps.
   lost_draft:
     en: You were still in an entry when FerrisPass locked. What was not saved in it is lost.

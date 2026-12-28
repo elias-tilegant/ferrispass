@@ -2253,8 +2253,7 @@ fn placeholders_fill_in_both_languages() {
 
 /// The quick access panel searches one vault and unlocks none: its field
 /// says so without claiming a search is running, the bar says that no other
-/// vault is searched, and the button without a match sends you to the main
-/// window.
+/// vault is searched, and without a match a row goes on in another one.
 #[test]
 fn the_panel_names_what_it_searches_and_where_vaults_are_switched() {
     let vault = [("vault", "team-beratung".to_string())];
@@ -2265,9 +2264,14 @@ fn the_panel_names_what_it_searches_and_where_vaults_are_switched() {
             "Suche in team-beratung",
         ),
         (
-            "quick.no_match.unlock",
-            "Switch in main window",
-            "Im Hauptfenster wechseln",
+            "quick.search.in_vault",
+            "Search in \u{201c}team-beratung\u{201d}…",
+            "In \u{201e}team-beratung\u{201c} suchen …",
+        ),
+        (
+            "quick.no_match.search_in",
+            "Search in \u{201c}team-beratung\u{201d}",
+            "In \u{201e}team-beratung\u{201c} suchen",
         ),
         (
             "quick.footer.other_vaults",

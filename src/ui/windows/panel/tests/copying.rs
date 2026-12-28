@@ -255,7 +255,7 @@ fn a_card_and_a_network_copy_their_own_values(cx: &mut TestAppContext) {
             (CommandId::ENTRY_COPY_SECURITY_CODE, "alt-cmd-c"),
         ]
     );
-    keys(cx, panel, "escape");
+    empty_the_search(cx, panel);
 
     type_into(cx, panel, "cabin");
     assert_eq!(main_action(cx), Some(CommandId::ENTRY_COPY_PASSWORD));
@@ -373,7 +373,7 @@ fn a_copy_from_a_card_counts_as_using_it(cx: &mut TestAppContext) {
             app.recently_used(cx).contains(&title.to_string()),
             "{title}"
         );
-        keys(cx, panel, "escape");
+        empty_the_search(cx, panel);
     }
 }
 
@@ -637,7 +637,7 @@ fn nothing_secret_happens_before_the_row_was_in_view_for_300_ms(cx: &mut TestApp
         // Each way starts from another search, so the row comes into view
         // anew.
         if !app.query(cx).is_empty() {
-            keys(cx, panel, "escape");
+            empty_the_search(cx, panel);
         }
         type_into(cx, panel, "nordhafen vpn");
         assert!(vm.read_with(cx, |vm, _| vm.selected().is_some_and(|hit| hit.exact)));

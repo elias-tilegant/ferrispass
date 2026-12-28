@@ -130,7 +130,7 @@ impl ResultsDrawn {
         self.0.set(None);
     }
 
-    fn note(&self, now: Instant) {
+    pub(super) fn note(&self, now: Instant) {
         if self.0.get().is_none() {
             self.0.set(Some(now));
         }

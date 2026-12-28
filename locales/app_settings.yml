@@ -475,6 +475,15 @@ app_settings:
     permission_about:
       en: Turn on FerrisPass there under “Accessibility”. Then restart it once.
       de: Schalte FerrisPass dort unter „Bedienungshilfen“ ein. Danach startest du es einmal neu.
+    # The same row while typing in is off: nothing is missing yet, so it says
+    # what the permission is good for. The keys are the ones of the main window.
+    # Of the shortcut only the switch is above, and it shows no keys.
+    permission_offer:
+      en: Permission to type
+      de: Erlaubnis zum Eintippen
+    permission_offer_about:
+      en: Only needed if FerrisPass should type for you, with ⇧⌘T or with the shortcut you can turn on above. Turn on FerrisPass in System Settings under “Accessibility”, then restart it once.
+      de: Nur nötig, wenn FerrisPass für dich tippen soll, mit ⇧⌘T oder mit dem Kürzel, das du darüber einschalten kannst. Schalte FerrisPass dafür in den Systemeinstellungen unter „Bedienungshilfen“ ein und starte es danach einmal neu.
     order:
       en: Order
       de: Reihenfolge
