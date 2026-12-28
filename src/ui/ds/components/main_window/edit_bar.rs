@@ -181,6 +181,7 @@ enum Says {
     /// How many changes there are, in all words and in few, and whether it
     /// stays where there is little room.
     Count(SharedString, SharedString, bool),
+    /// The question.
     Asks(SharedString),
 }
 
@@ -196,6 +197,7 @@ pub struct EditBar {
     id: ElementId,
     shape: EntryShape,
     says: Says,
+    knowing: Option<SharedString>,
     verbs: Vec<QuietVerb>,
     save: Option<SaveButton>,
 }
@@ -216,6 +218,7 @@ impl EditBar {
             id: id.into(),
             shape,
             says: Says::Count(count.into(), short.into(), true),
+            knowing: None,
             verbs: vec![cancel],
             save: Some(save),
         }
@@ -237,9 +240,18 @@ impl EditBar {
             id: id.into(),
             shape,
             says: Says::Asks(question.into()),
+            knowing: None,
             verbs: vec![discard, keep.rings_for_any_focus()],
             save: Some(save),
         }
+    }
+
+    /// What somebody has to know before they discard something: "You copied the new
+    /// password." It has a line of its own below the question or the count and is
+    /// read out with it.
+    pub fn knowing(mut self, words: impl Into<Option<SharedString>>) -> Self {
+        self.knowing = words.into();
+        self
     }
 
     /// Saving failed, and an [`EditSays::failed`](super::EditSays::failed)
@@ -260,6 +272,7 @@ impl EditBar {
             id: id.into(),
             shape,
             says: Says::Count(count.into(), short.into(), false),
+            knowing: None,
             verbs: vec![discard, close],
             save: save.into(),
         }
@@ -299,7 +312,7 @@ impl RenderOnce for EditBar {
         // narrow, so the button keeps its words and its keys, and the others
         // give way.
         let button_says_more = self.save.as_ref().is_some_and(SaveButton::says_more);
-        let gives_way = shape.tight() && button_says_more && matches!(self.says, Says::Asks(_));
+        let gives_way = shape.tight() && button_says_more && matches!(self.says, Says::Asks(..));
         let verbs: Vec<_> = verbs
             .into_iter()
             .map(|verb| {
@@ -318,7 +331,7 @@ impl RenderOnce for EditBar {
             .flex()
             .min_w(px(0.));
         let before = match self.says {
-            Says::Asks(_) => APART - dimension::SPACE_4,
+            Says::Asks(..) => APART - dimension::SPACE_4,
             Says::Count(..) => BEFORE_SAVE,
         };
         let save = (self.save).map(|save| div().flex_none().ml(u(before)).child(save));
@@ -348,9 +361,15 @@ impl RenderOnce for EditBar {
             .justify_end()
             .gap(u(dimension::SPACE_4))
             .children(verbs);
-        match self.says {
+        let knowing = self.knowing;
+        // It begins where the words above it do.
+        let mut in_from = 0.;
+        let bar = match self.says {
             Says::Count(words, short, _) => {
                 let shown = !words.is_empty() && counts;
+                if shown {
+                    in_from = left;
+                }
                 let long = full.then(|| words.clone());
                 let height = u(TextStyle::Callout.line_height());
                 // The words begin where the values do, the longer ones too.
@@ -364,10 +383,12 @@ impl RenderOnce for EditBar {
                     .text_style(TextStyle::Callout)
                     .text_color(colors.text_secondary.hsla)
                     .when(shown, |this| this.child(before).child(counted));
-                let says = if words.is_empty() {
+                let words = Some(words).filter(|words| !words.is_empty());
+                let says_all: Vec<_> = words.into_iter().chain(knowing.clone()).collect();
+                let says = if says_all.is_empty() {
                     says.into_any_element()
                 } else {
-                    announced(says, words, Live::Polite).into_any_element()
+                    announced(says, says_all.join(". "), Live::Polite).into_any_element()
                 };
                 bar.child(says).child(verbs)
             }
@@ -375,8 +396,14 @@ impl RenderOnce for EditBar {
                 let words = prose(question.clone())
                     .debug_selector(|| "fp-edit-question".into())
                     .min_w(px(0.));
-                // What is before the words gives way first.
+                // What is before the words gives way first. With a line below
+                // it that needs the room, the question begins where that does.
+                let left = if knowing.is_some() { 0. } else { left };
                 let before = div().flex_1().min_w(px(0.)).max_w(u(left));
+                let says_all = match &knowing {
+                    Some(knowing) => format!("{question} {knowing}").into(),
+                    None => question,
+                };
                 // The question is what the verbs answer, so it is never left
                 // out and never cut. It comes first for VoiceOver, wherever
                 // it stands.
@@ -396,10 +423,23 @@ impl RenderOnce for EditBar {
                     })
                     .child(words);
                 bar.flex_wrap_reverse()
-                    .child(announced(says, question, Live::Assertive))
+                    .child(announced(says, says_all, Live::Assertive))
                     .child(verbs)
             }
-        }
+        };
+        let Some(knowing) = knowing else {
+            return bar;
+        };
+        let knowing = prose(knowing)
+            .debug_selector(|| "fp-edit-knowing".into())
+            // It belongs to the bar, so it is nearer to that than to the entry
+            // below.
+            .mt(u(-dimension::SPACE_6))
+            .pb(u(dimension::SPACE_16))
+            .pl(u(in_from))
+            .text_style(TextStyle::Body)
+            .text_color(colors.text_primary.hsla);
+        div().flex().flex_col().w_full().child(bar).child(knowing)
     }
 }
 
@@ -679,6 +719,97 @@ mod tests {
             if !under {
                 assert!(question.right() <= verbs.left(), "{step}");
             }
+        }
+    }
+
+    /// What somebody has to know for the answer stands below the question and
+    /// begins where that does, inside the entry at every width. VoiceOver reads
+    /// both in one go.
+    #[gpui::test]
+    fn what_there_is_to_know_stands_below_the_question(cx: &mut TestAppContext) {
+        const KNOWING: &str = "Du hast das neue Passwort kopiert. Wenn es schon gilt, sichere es \
+                               hier.";
+        let asks = |shape| {
+            EditBar::asks(
+                "bar",
+                shape,
+                "Erst sichern?",
+                QuietVerb::new("discard", "Verwerfen"),
+                QuietVerb::new("keep", "Weiter bearbeiten").short("Bleiben"),
+                SaveButton::new("save", "Sichern"),
+            )
+            .knowing(SharedString::from(KNOWING))
+        };
+        for (width, points) in [
+            (900., 13.),
+            (628., 13.),
+            (628., 15.),
+            (560., 13.),
+            (420., 13.),
+            (360., 15.),
+            (320., 13.),
+        ] {
+            let cx = in_an_entry(cx, width, points, asks);
+            let mut of = |name: &'static str| cx.debug_bounds(name).expect(name);
+            let (question, knowing) = (of("fp-edit-question"), of("fp-edit-knowing"));
+            let (zone, save) = (of("fp-entry-zone"), of("fp-save-button"));
+            let step = format!("{width} at {points}: {question:?} {knowing:?}");
+            assert_eq!(question.left(), knowing.left(), "{step}");
+            assert!(question.bottom() <= knowing.top(), "{step}");
+            assert!(save.bottom() <= knowing.top(), "{step}: {save:?}");
+            assert!(knowing.right() <= px(width), "{step}");
+            assert!(knowing.bottom() <= zone.bottom(), "{step}: {zone:?}");
+        }
+        let said = heard::of(cx, move |_, _| {
+            asks(EntryShape::of(EntryStep::Full)).into_any_element()
+        });
+        let all = format!("Erst sichern? {KNOWING}");
+        assert_eq!(heard::read_out(&said), [(all.as_str(), Live::Assertive)]);
+    }
+
+    /// The same below the ways on after a save that failed. It begins where the
+    /// count does, or at the edge of the entry where the count has no room.
+    #[gpui::test]
+    fn what_there_is_to_know_stands_below_a_failed_save(cx: &mut TestAppContext) {
+        const KNOWING: &str = "Du hast das neue Passwort kopiert. Wenn es schon gilt, verwirf es \
+                               nicht.";
+        const COUNT: &str = "3 Änderungen, nicht gesichert";
+        let failed = |shape| {
+            EditBar::failed(
+                "bar",
+                shape,
+                COUNT,
+                "3 Änderungen",
+                QuietVerb::new("discard", "Verwerfen"),
+                QuietVerb::new("close", "Schließen"),
+                SaveButton::new("save", "Erneut sichern").short("Sichern"),
+            )
+            .knowing(SharedString::from(KNOWING))
+        };
+        for (width, points) in [
+            (900., 13.),
+            (628., 13.),
+            (628., 15.),
+            (560., 13.),
+            (420., 13.),
+            (360., 15.),
+            (320., 13.),
+        ] {
+            let cx = in_an_entry(cx, width, points, failed);
+            let mut of = |name: &'static str| cx.debug_bounds(name).expect(name);
+            let (verbs, knowing) = (of("fp-edit-verbs"), of("fp-edit-knowing"));
+            let (zone, save) = (of("fp-entry-zone"), of("fp-save-button"));
+            let step = format!("{width} at {points}: {verbs:?} {knowing:?}");
+            assert!(save.bottom() <= knowing.top(), "{step}: {save:?}");
+            assert!(knowing.left() >= zone.left(), "{step}: {zone:?}");
+            assert!(knowing.right() <= px(width), "{step}");
+            assert!(knowing.bottom() <= zone.bottom(), "{step}: {zone:?}");
+        }
+        for step in [EntryStep::Full, EntryStep::Stacked] {
+            let shape = EntryShape::of(step);
+            let said = heard::of(cx, move |_, _| failed(shape).into_any_element());
+            let all = format!("{COUNT}. {KNOWING}");
+            assert_eq!(heard::read_out(&said), [(all.as_str(), Live::Polite)]);
         }
     }
 

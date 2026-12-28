@@ -86,6 +86,8 @@ struct Frame {
     page: bool,
     /// The form for an entry is open, which has a list of the folders.
     form: bool,
+    /// The same, also where the list has no room: a password in it can be copied.
+    edits: bool,
     /// What a key can mean on the page about a difference.
     asks: Option<Asks>,
     keys: TheKeys,
@@ -108,6 +110,7 @@ impl Frame {
             counts_down: hud::counts_down(cx),
             page,
             form: main.is_editing() && main.list_is_on_screen(),
+            edits: main.is_editing(),
             asks,
             keys: match main.naming {
                 // The name somebody writes is about neither.
@@ -195,10 +198,17 @@ pub fn commands(root: Div, view: &Entity<MainView>, window: &Window, cx: &App) -
         main.copy_by_key(FieldId::User, window, cx);
         Then::Done
     });
-    let root = on_the_entry(root, view, |main, _: &CopyPassword, window, cx| {
-        main.copy_by_key(FieldId::Password, window, cx);
-        Then::Done
-    });
+    let root = if view.edits {
+        on(root, view, |main, _: &CopyPassword, window, cx| {
+            main.copy_in_form_by_key(window, cx);
+            Then::Done
+        })
+    } else {
+        on_the_entry(root, view, |main, _: &CopyPassword, window, cx| {
+            main.copy_by_key(FieldId::Password, window, cx);
+            Then::Done
+        })
+    };
     let root = on_the_entry(root, view, |main, _: &CopyCode, window, cx| {
         main.copy_by_key(FieldId::Code, window, cx);
         Then::Done

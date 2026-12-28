@@ -1760,7 +1760,7 @@ pub fn failed_says(tries_again: bool) -> SharedString {
 /// What is still to do on a website once the rolled password is saved.
 pub fn then_website() -> SharedString {
     let place = tr!("editor.step.place.website");
-    tr!("editor.step.before", place = place, reason = "")
+    tr!("editor.step.before", place = place)
 }
 
 /// The same after it was saved.
@@ -1948,8 +1948,7 @@ impl Ed<'_> {
     fn system_password(&self, moment: Moment) -> EditLine {
         let then = tr!(
             "editor.step.before",
-            place = tr!("editor.step.place.system", name = "NHP 100"),
-            reason = tr!("editor.step.or_it_fails")
+            place = tr!("editor.step.place.system", name = "NHP 100")
         );
         // Nothing plays near a production system.
         let field = self.password_field().still(true);

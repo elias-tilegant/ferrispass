@@ -289,7 +289,11 @@ impl Form<'_> {
                 row.field(tools(area, removes))
             }
             Body::Line(state) if place.secret => {
-                let mut secret = self.secret(&key, place, state, name).wrong(wrong);
+                let mut secret = self.secret(&key, place, state, name.clone());
+                secret = secret.wrong(wrong);
+                if let Some(tool) = self.copies(place, &key, &name) {
+                    secret = secret.tool(tool);
+                }
                 if let Some(tool) = removes {
                     secret = secret.tool(tool);
                 }
@@ -348,6 +352,30 @@ impl Form<'_> {
         let day = self.editor.session.valid_until()?;
         let days = dates::days_until(day, chrono::Local::now().date_naive())?;
         Some(tp!("main.edit.in_days", days))
+    }
+
+    /// The button that copies what is in a secret field now, hidden or not. After
+    /// that it has a check until the clipboard or the field has something else.
+    fn copies(&self, place: &FieldBox, key: &Key, name: &str) -> Option<Tool> {
+        if !self.editor.copies(key) {
+            return None;
+        }
+        let is_done = self.main.has_copied(self.editor, key);
+        let icon = if is_done { FpIcon::Check } else { FpIcon::Copy };
+        let copied = key.clone();
+        let tool = Tool::new(
+            ("edit-copy", place.id),
+            icon,
+            tr!("main.field.copy", field = name),
+        )
+        .done(is_done)
+        .focus_handle(place.ends.copy.clone())
+        .on_click(self.click(move |main, window, cx| main.copy_in_form(&copied, window, cx)));
+        Some(if *key == self.editor.meant_by_keys() {
+            tool.keys("cmd-shift-c")
+        } else {
+            tool
+        })
     }
 
     /// The button at the end of a field that takes it away.
@@ -474,14 +502,16 @@ impl Form<'_> {
                     }
                 }));
         let removes = self.removes(place, &key, &label);
+        let copies = self.copies(place, &key, &label);
         let row = match &place.body {
-            Body::Line(state) if place.secret => row.field(
-                self.secret(&key, place, state, label)
-                    .menu(menu)
-                    .tool(removes)
-                    .marked(at_value, self)
-                    .undo_focus(place.ends.undo.clone()),
-            ),
+            Body::Line(state) if place.secret => {
+                let mut secret = self.secret(&key, place, state, label).menu(menu);
+                if let Some(tool) = copies {
+                    secret = secret.tool(tool);
+                }
+                let secret = secret.tool(removes).marked(at_value, self);
+                row.field(secret.undo_focus(place.ends.undo.clone()))
+            }
             Body::Line(state) => row.field(
                 EditField::new(("edit", place.id), label, state)
                     .picks(menu)
@@ -696,7 +726,7 @@ impl Form<'_> {
         let made_of = rolled_text(rule, &session.fields().password);
         let away = matches!(self.editor.open, Some(Open::Rule(_)));
         let note = match session.after_roll(self.keeps_versions) {
-            Some(AfterRoll::Lost(words)) => return Some(EditNote::hint(id, words)),
+            Some(AfterRoll::Lost(words)) => EditNote::hint(id, words).offers(self.website()),
             Some(AfterRoll::Kept {
                 where_it_stays,
                 short,
@@ -707,12 +737,27 @@ impl Form<'_> {
                 } else {
                     where_it_stays
                 };
-                EditNote::new(id, format!("{made_of} {old}")).then(next)
+                EditNote::new(id, format!("{made_of} {old}"))
+                    .then(next)
+                    .offers(self.website())
             }
-            Some(AfterRoll::New(question)) => EditNote::new(id, made_of).then(question),
+            Some(AfterRoll::New(question)) => EditNote::new(id, made_of)
+                .then(question)
+                .offers(self.website()),
             None => EditNote::new(id, made_of),
         };
         Some(note.away(away))
+    }
+
+    /// The way to where the new password has to be changed before it is saved
+    /// here, if the address in the form opens as a website.
+    fn website(&self) -> Option<QuietVerb> {
+        self.editor.session.website()?;
+        let open = QuietVerb::new("edit-website", tr!("main.action.open_website"));
+        let open = open
+            .leads_out()
+            .on_click(self.click(MainView::open_website_in_form));
+        Some(open)
     }
 
     /// The entry has a new password and goes on counting as expired, which

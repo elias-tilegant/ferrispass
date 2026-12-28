@@ -14,6 +14,7 @@ use gpui::{App, ClickEvent, Context, SharedString, Task, Window};
 use zeroize::Zeroizing;
 
 use super::MainView;
+use super::edit::InForm;
 use super::versions::FromVersion;
 use crate::app::PreviousCopy;
 use crate::app::kinds::{KEY_CVV, KEY_NUMBER, KEY_PIN, KEY_SSID};
@@ -33,7 +34,8 @@ use crate::ui::vm::panel::{PanelError, Value};
 
 /// A copy this window made, until it is gone from the clipboard.
 pub(super) struct Copied {
-    pub key: EntryKey,
+    /// The entry. `None` for one that is in the form and not in the vault yet.
+    pub key: Option<EntryKey>,
     /// Where on the page the value stands. `None` for one that is not on it,
     /// the password an entry had before: the head of the list speaks of that
     /// one, or the line of the new password would claim to be copied. `None`
@@ -44,6 +46,9 @@ pub(super) struct Copied {
     /// The side of a question it is from, if it is from one. `key` is that of
     /// the row then.
     pub side: Option<FromSide>,
+    /// The field of the form it is from, if it is from there. The page of the
+    /// entry says nothing of it: the vault may never get this value.
+    pub form: Option<InForm>,
     /// The name of the field, for the sentence about it.
     pub label: SharedString,
     /// When the service clears it. `None` for a copy the settings keep: a
@@ -96,7 +101,7 @@ impl MainView {
     ) -> (Face, bool) {
         match &self.copied {
             Some(copied)
-                if copied.key == *key
+                if copied.key.as_ref() == Some(key)
                     && copied.field.as_ref() == Some(field)
                     && copied.from == from =>
             {
@@ -113,15 +118,18 @@ impl MainView {
             return false;
         }
         if let Some(from) = &copied.side {
-            return self.vm.selected() == Some(&copied.key)
+            return self.vm.selected() == copied.key.as_ref()
                 && self.line_of_side(&from.what, from.side, cx).as_ref() == Some(from);
         }
         match (&copied.field, copied.from) {
             (None, _) => false,
-            (_, None) => self.vm.copy_shown(&copied.key) == CopyShown::AtTheField,
+            (_, None) => {
+                let shown = copied.key.as_ref().map(|key| self.vm.copy_shown(key));
+                shown == Some(CopyShown::AtTheField)
+            }
             (_, from) => {
                 let key = self.vm.versions().map(|page| &page.key);
-                from == self.version_shown() && key == Some(&copied.key)
+                from == self.version_shown() && key == copied.key.as_ref()
             }
         }
     }
@@ -401,10 +409,11 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> bool {
         let copied = Copied {
-            key: key.clone(),
+            key: Some(key.clone()),
             field: Some(field.clone()),
             from: None,
             side: None,
+            form: None,
             label: self.label_of(key, &field),
             clears_after,
             flash: true,
@@ -439,10 +448,11 @@ impl MainView {
         cx: &mut Context<Self>,
     ) {
         let copied = Copied {
-            key: key.clone(),
+            key: Some(key.clone()),
             field: Some(field),
             from: Some(from),
             side: None,
+            form: None,
             // For the head of the list, beside the entry of today.
             label: tr!("versions.from_before", field = label),
             clears_after: Self::clear_after(cx),
@@ -468,10 +478,11 @@ impl MainView {
         };
         let label = self.name_of_side(&what, side);
         let copied = Copied {
-            key,
+            key: Some(key),
             field: None,
             from: None,
             side: Some(from),
+            form: None,
             label: label.clone(),
             clears_after,
             flash: true,
@@ -479,6 +490,34 @@ impl MainView {
         if !self.start_copy(value, copied, cx) {
             self.say(tr!("main.field.copy_failed", field = label), cx);
         }
+    }
+
+    /// Copies `value` of a field of the form. That is no use of the entry: it is
+    /// on its way to where it has to be before it is saved here. Returns whether the
+    /// clipboard has it.
+    pub(super) fn write_from_form(
+        &mut self,
+        key: Option<EntryKey>,
+        from: InForm,
+        label: SharedString,
+        value: Zeroizing<String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let copied = Copied {
+            key,
+            field: None,
+            from: None,
+            side: None,
+            form: Some(from),
+            label: label.clone(),
+            clears_after: Self::clear_after(cx),
+            flash: true,
+        };
+        let written = self.start_copy(value, copied, cx);
+        if !written {
+            self.say(tr!("main.field.copy_failed", field = label), cx);
+        }
+        written
     }
 
     /// Hands `value` to the clipboard service, which clears it. Returns
@@ -515,10 +554,11 @@ impl MainView {
         match done {
             PreviousCopy::Copied { clear_after } => {
                 let copied = Copied {
-                    key: key.clone(),
+                    key: Some(key.clone()),
                     field: None,
                     from: None,
                     side: None,
+                    form: None,
                     label: tr!("main.password.previous"),
                     clears_after: clear_after,
                     flash: true,

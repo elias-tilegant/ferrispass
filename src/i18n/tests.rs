@@ -1851,7 +1851,13 @@ const STANDARD_MESSAGES: [&str; 23] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 56] = [
+const MEANT_ALIKE: [&[&str]; 57] = [
+    // About the same copy: to whoever leaves the form, and after a save that failed.
+    // Then the file may never take it, so nobody is told to save.
+    &["main.edit.copied_not_in_file", "main.edit.copied_unsaved"],
+    // Where the new password has to be changed too. In German the place that has
+    // no name is a clause, and needs another order of the words.
+    &["editor.step.after", "editor.step.after_unknown"],
     // Where a locked vault can be unlocked, and the same below a title that has
     // said where that is.
     &[
@@ -1943,8 +1949,6 @@ const MEANT_ALIKE: [&[&str]; 56] = [
         "versions.loses_now",
         "versions.loses_others",
     ],
-    // The same reason, and each time something else that goes.
-    &["editor.step.lost", "versions.keeps_none"],
     // Where an entry is, once without a folder and once in the trash.
     &["editor.discard.folder_gone_no_folder", "versions.in_trash"],
     // A shared vault is joined under one name everywhere, and in a menu an

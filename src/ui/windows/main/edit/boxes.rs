@@ -66,17 +66,19 @@ pub(super) struct Ends {
     pub list: FocusHandle,
     pub undo: FocusHandle,
     pub eye: FocusHandle,
+    pub copy: FocusHandle,
     /// The cross that takes the field away.
     pub remove: FocusHandle,
 }
 
 impl Ends {
     fn new(cx: &App) -> Self {
-        let [list, undo, eye, remove] = std::array::from_fn(|_| cx.focus_handle());
+        let [list, undo, eye, copy, remove] = std::array::from_fn(|_| cx.focus_handle());
         Self {
             list,
             undo,
             eye,
+            copy,
             remove,
         }
     }

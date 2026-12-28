@@ -538,6 +538,7 @@ pub struct QuietVerb {
     at_edge: bool,
     ringed: bool,
     rings_for_any_focus: bool,
+    away: bool,
 }
 
 impl QuietVerb {
@@ -571,6 +572,7 @@ impl QuietVerb {
             at_edge: false,
             ringed: false,
             rings_for_any_focus: false,
+            away: false,
         }
     }
 
@@ -771,6 +773,13 @@ impl QuietVerb {
         self
     }
 
+    /// Only the room for the verb, for as long as something else is there.
+    /// Nobody sees, hears or presses it.
+    pub(super) fn away(mut self, away: bool) -> Self {
+        self.away = away;
+        self
+    }
+
     /// The verb as it is drawn, with its node.
     pub(super) fn build(mut self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
         let focused = self.press.focus_or_own(window, cx).is_focused(window);
@@ -912,6 +921,9 @@ impl QuietVerb {
                     .when(self.at_edge, |this| this.ends_at_edge())
                     .child(keys)
             }));
+        if self.away {
+            return body.id(self.press.id).invisible();
+        }
         let (button, ringed) = self.press.make(body, window, cx);
         spoken(
             button

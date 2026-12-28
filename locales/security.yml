@@ -204,8 +204,13 @@ security:
     twelve:
       en: twelve
       de: zwölf
-  # What to do, in the order in which nothing is lost.
+  # What to do, in the order that locks nobody out. The form says it in the same
+  # words once a new password is made, see `editor.step`.
   step:
+    copy:
+      title:
+        en: Roll a new one here and copy it
+        de: Hier ein neues würfeln und kopieren
     website:
       title:
         en: Change it on the website
@@ -236,12 +241,12 @@ security:
         de: Dort ändern, wo du dich damit anmeldest
     enter:
       title:
-        en: Enter the new one here
-        de: Das neue hier eintragen
+        en: Save it here after that
+        de: Erst dann hier sichern
       # "place" is the system or "the website" below.
       accepted_by:
-        en: Wait until %{place} has accepted it, then save it here.
-        de: Sichere es erst, wenn %{place} es angenommen hat.
+        en: Once %{place} has accepted it.
+        de: Wenn %{place} es angenommen hat.
       the_website:
         en: the website
         de: die Website
@@ -249,8 +254,8 @@ security:
         en: the router
         de: der Router
       elsewhere:
-        en: Wait until it has been accepted there, then save it here.
-        de: Erst sichern, wenn es dort angenommen wurde.
+        en: Once it has been accepted there.
+        de: Wenn es dort angenommen wurde.
     # What VoiceOver reads for a step.
     spoken:
       en: Step %{number} of %{steps}, %{title}
