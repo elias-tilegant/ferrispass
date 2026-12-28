@@ -9,7 +9,9 @@
 //! 2. A switch shows what macOS says after the request, not what was asked
 //!    for. If the two differ, [`SystemState::login_refused`] says which one
 //!    was wanted, until the next request or until macOS says it after all.
-//! 3. Nothing is asked for but on a click. Reading asks nobody.
+//! 3. Nothing is asked for but on a click, or on a key that somebody pressed
+//!    for something that needs it. Reading asks nobody, and neither does the
+//!    start of FerrisPass.
 
 use gpui::{App, AppContext as _, Context, Entity, Global, Subscription, Window};
 
@@ -115,11 +117,22 @@ pub fn follow(window: &mut Window, cx: &mut App) -> Subscription {
     })
 }
 
-/// The button next to "Permission is missing". macOS shows its own dialog,
-/// which puts FerrisPass on the list and leads to it. Only for a click.
+/// The button next to the permission. macOS shows its own dialog, which puts
+/// FerrisPass on the list and leads to it. Only for a click or a key.
 pub fn ask_for_typing(cx: &mut App) {
     let _ = accessibility::request_trust();
     look_again(cx);
+}
+
+/// Whether FerrisPass may type now, for a command that types. Without the
+/// permission it does what the button does: whoever wants something typed has
+/// to give it, and macOS leads there.
+pub fn may_type_or_asks(cx: &mut App) -> bool {
+    let may_type = accessibility::is_trusted();
+    if !may_type {
+        ask_for_typing(cx);
+    }
+    may_type
 }
 
 /// The switch "Open at login".
@@ -135,12 +148,14 @@ pub fn set_login_item(on: bool, cx: &mut App) {
 }
 
 /// The list under "Accessibility" in a test, for each thread its own.
+/// FerrisPass is on it, and a test about a Mac where it is not begins with
+/// [`fake::reset`].
 #[cfg(test)]
 pub(crate) mod fake {
     use std::cell::Cell;
 
     thread_local! {
-        static TRUSTED: Cell<bool> = const { Cell::new(false) };
+        static TRUSTED: Cell<bool> = const { Cell::new(true) };
         static ASKED: Cell<usize> = const { Cell::new(0) };
     }
 

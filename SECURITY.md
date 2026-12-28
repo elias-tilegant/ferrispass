@@ -209,7 +209,9 @@ calls Auto-Type. The shortcut for it is off until you turn it on in the settings
 under **Quick Access**. Typing needs one macOS permission, Accessibility, and
 uses it for three things: sending the keystrokes, reading the title of the
 window in front when an attempt starts, and asking which app has the keyboard
-before it types. FerrisPass does not use Screen Recording and never asks for it.
+before it types. macOS asks you for it when you press the button on that page,
+or when you want an entry typed with ⇧⌘T and the permission is missing, and
+never by itself. FerrisPass does not use Screen Recording and never asks for it.
 The title is compared in memory, may be shown in the main window, and is not
 stored or logged.
 

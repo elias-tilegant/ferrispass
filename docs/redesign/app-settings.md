@@ -62,7 +62,8 @@ The app menu has "Install Command ferrispass-cli …" until it is installed. The
 - The time for the launch file is there only while an open vault has an entry that signs in to SAP GUI.
 - An order for typing in is stored once it can be read and types the user or the password. Until then the one from before applies. The field says which of the two is missing. One that was stored earlier is typed if it can be read, so the row calls it broken only when Auto-Type cannot read it either or there is nothing in it to type.
 - Nobody is asked to try the shortcut for typing in, or told that it worked, while the permission is missing or the order is broken.
-- The permission for typing is asked again when the window comes back to the front. The dialog of macOS appears only for a click.
+- Whether FerrisPass has the permission for typing is looked up again when the window comes back to the front. The dialog of macOS appears only for the button on the page, and for ⇧⌘T in the main window without the permission.
+- The row for the permission is there whenever it is missing, also while the shortcut is off: ⇧⌘T needs it too and sends people here. While the shortcut is off nothing is wrong, so the row is an offer and says what the permission is good for.
 
 ## Tests
 

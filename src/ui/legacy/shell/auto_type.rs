@@ -3,6 +3,7 @@
 use std::sync::{Arc, Weak};
 
 use super::*;
+use crate::app::services::system_state;
 use crate::ui::shown::line;
 use crate::ui::vm::hud::{Said, Why};
 use crate::ui::windows::hud;
@@ -76,7 +77,9 @@ impl AppShell {
         // user would be waiting for in vain. Permission + vault-open
         // are the load-bearing ones; foreground is deferred to the
         // moment the typing happens (it'll have changed by then).
-        if !autotype::permissions::is_trusted() {
+        // Without the permission macOS is asked for it. It may show its
+        // dialog only once, so the window says it as well.
+        if !system_state::may_type_or_asks(cx) {
             self.tell(tr!("typing.needs_permission"), cx);
             return;
         }
@@ -685,6 +688,43 @@ mod tests {
             !later.is_cancelled(),
             "a run that starts later is stopped too"
         );
+    }
+
+    /// Without the permission a press of ⇧⌘T asks macOS for it, once however
+    /// long the key is held, and the window says it as well. Nothing else
+    /// asks: not the start, not an entry that is shown, and not a press that
+    /// types.
+    #[gpui::test]
+    fn typing_without_the_permission_asks_macos_for_it(cx: &mut TestAppContext) {
+        use crate::app::services::system_state::fake as accessibility;
+        use crate::ui::windows::main::tests::{consultant, open, window_says};
+
+        accessibility::reset();
+        let app = open(cx, consultant());
+        let says = |cx: &mut TestAppContext| {
+            let [answer, _] = window_says(cx);
+            answer.is_some_and(|answer| answer == tr!("typing.needs_permission"))
+        };
+        app.pick(cx, "NHQ 100");
+        app.wait(cx, Duration::from_secs(1));
+        assert_eq!(accessibility::asked(), 0, "nobody pressed anything");
+        for presses in 1..=2 {
+            app.keys(cx, "cmd-shift-t");
+            assert_eq!(accessibility::asked(), presses);
+            assert!(says(cx), "press {presses}");
+        }
+        app.hold(cx, "cmd-shift-t", 5);
+        assert_eq!(accessibility::asked(), 3, "a key that is held asked again");
+        app.dispatch(cx, &PerformAutoTypeForSelected);
+        assert_eq!(accessibility::asked(), 4, "the menu bar");
+        assert_eq!(cx.update(|cx| hud::said_for_test(cx)), None);
+
+        accessibility::trust(true);
+        app.keys(cx, "cmd-shift-t");
+        assert_eq!(accessibility::asked(), 4, "macOS had said yes");
+        assert!(!says(cx));
+        let [answer, _] = window_says(cx);
+        assert_eq!(answer, Some(starts_in()));
     }
 
     /// What became of typing is said where somebody looks: in the main
