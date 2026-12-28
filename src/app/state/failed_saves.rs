@@ -393,6 +393,7 @@ impl AppState {
         };
         failed.unconfirmed = Some(generation);
         failed.why = SaveTrouble::Unconfirmed.into();
+        failed.look = None;
         true
     }
 
@@ -652,6 +653,27 @@ mod tests {
                 cx.executor().advance_clock(slow);
             }
         }
+    }
+
+    /// Somebody takes the last change back, and what is open is in the file. A
+    /// look at the folder that still runs has nothing to add to that.
+    #[gpui::test]
+    fn a_look_ends_with_the_reason_it_was_for(cx: &mut gpui::TestAppContext) {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            let (path, session) = open(state, "work");
+            state.mark_vault_session_unpersisted(session);
+            state.save_failed(&path, session, SaveTrouble::Missing, false, cx);
+            state.go_by_the_look(Task::ready(true), session, cx);
+            let failed = state.failed_saves.get_mut(&session).expect("it failed");
+            failed.unconfirmed = Some(1);
+            assert!(state.still_waits_for_confirmation(session, 1));
+        });
+        cx.run_until_parked();
+        state.read_with(cx, |state, _| {
+            let unconfirmed = NotWritten::from(SaveTrouble::Unconfirmed);
+            assert_eq!(state.save_advice(), Some(&unconfirmed));
+        });
     }
 
     /// The disk is back, and it is full. Nothing of the missing file is left in
