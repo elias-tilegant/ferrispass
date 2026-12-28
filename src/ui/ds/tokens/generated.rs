@@ -1319,7 +1319,8 @@ pub struct ColorSet {
     pub field_border: Color,
     pub field_border_error: Color,
     /// Row or field card for the moment after a copy; stronger than the selection, so
-    /// it shows on a selected row too
+    /// it shows on a selected row too. Every word on it is in text.primary: the quieter
+    /// ones do not reach 4.5:1 there
     pub flash_copy_bg: Color,
     /// Ring of 1 around a vault dot on the ground, only with increased contrast
     pub ground_mark_edge: Color,
@@ -1853,7 +1854,7 @@ pub static DARK: ColorSet = ColorSet {
             h: 0.0540293,
             s: 0.85849065,
             l: 0.58431375,
-            a: 0.4,
+            a: 0.38431373,
         },
     },
     ground_mark_edge: Color {
@@ -2441,7 +2442,7 @@ pub static DARK_HC: ColorSet = ColorSet {
             h: 0.053113554,
             s: 0.91,
             l: 0.60784316,
-            a: 0.4,
+            a: 0.38431373,
         },
     },
     ground_mark_edge: primitive::SAND_938,

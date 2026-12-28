@@ -26,8 +26,8 @@
 //! none. It does not copy either; the handler hands the value to the
 //! clipboard service. That a copy shows is a state the caller sets,
 //! [`CopyState`]: for `motion::HOLD_COPY_FLASH` the card stands on
-//! `flash_copy_bg`, and then the tick stays for a while. The color switches,
-//! nothing fades and nothing moves.
+//! `flash_copy_bg`, with every word in `text_primary`, and then the tick stays
+//! for a while. The color switches, nothing fades and nothing moves.
 
 use std::net::Ipv6Addr;
 use std::rc::Rc;
@@ -119,7 +119,7 @@ impl Field {
     }
 
     /// The second line.
-    fn value(self, colors: &'static ColorSet) -> AnyElement {
+    fn value(self, copied: CopyState, colors: &'static ColorSet) -> AnyElement {
         let line = || {
             div()
                 .debug_selector(|| "fp-field-card-value".into())
@@ -169,11 +169,7 @@ impl Field {
                 .font_features(tabular_figures())
                 .child(tr!("quick.preview.code_next_in", seconds = seconds))
                 .into_any_element(),
-            Self::Password => line()
-                .text_style(TextStyle::Secret)
-                .text_color(colors.text_secondary.hsla)
-                .child(MASK)
-                .into_any_element(),
+            Self::Password => dots(line(), copied, colors).into_any_element(),
             Self::Code { remaining, period } => line()
                 .gap(u(dimension::SPACE_8))
                 .child(
@@ -188,17 +184,27 @@ impl Field {
                     OtpSize::Row16.diameter(),
                     colors,
                 ))
-                .child(
-                    div()
-                        .flex_none()
-                        .text_style(TextStyle::Callout)
-                        .font_features(tabular_figures())
-                        .text_color(seconds_color(remaining, colors))
-                        .child(seconds_text(remaining)),
-                )
+                .child(seconds(remaining, copied, colors))
                 .into_any_element(),
         }
     }
+}
+
+/// The dots for the password, in `line`.
+fn dots(line: Div, copied: CopyState, colors: &ColorSet) -> Div {
+    line.text_style(TextStyle::Secret)
+        .text_color(copied.ink(colors.text_secondary.hsla, colors))
+        .child(MASK)
+}
+
+/// How long the one-time code lasts, next to its ring.
+fn seconds(remaining: Duration, copied: CopyState, colors: &ColorSet) -> Div {
+    div()
+        .flex_none()
+        .text_style(TextStyle::Callout)
+        .font_features(tabular_figures())
+        .text_color(copied.ink(seconds_color(remaining, colors), colors))
+        .child(seconds_text(remaining))
 }
 
 /// The height of the second line, the same for text, dots and ring, so that
@@ -443,6 +449,16 @@ impl FieldCard {
         format!("{label}{SEPARATOR}{}", keys_text(&self.keys)).into()
     }
 
+    /// The first line as it is drawn.
+    fn label(&self, colors: &ColorSet) -> Div {
+        div()
+            .debug_selector(|| "fp-field-card-label".into())
+            .truncate()
+            .text_style(TextStyle::Caption)
+            .text_color(self.copied.ink(colors.text_tertiary.hsla, colors))
+            .child(self.first_line())
+    }
+
     /// The box with its colors, before it is a button.
     fn surface(&self, colors: &ColorSet) -> Div {
         let flash = self.copied == CopyState::Flash;
@@ -539,14 +555,7 @@ impl RenderOnce for FieldCard {
             .gap(u(dimension::SPACE_2))
             .flex_1()
             .min_w(px(0.))
-            .child(
-                div()
-                    .debug_selector(|| "fp-field-card-label".into())
-                    .truncate()
-                    .text_style(TextStyle::Caption)
-                    .text_color(colors.text_tertiary.hsla)
-                    .child(self.first_line()),
-            );
+            .child(self.label(colors));
         match self.on_copy.clone() {
             Some(handler) => {
                 let (button, ring) = self.button(handler, window, cx);
@@ -555,14 +564,14 @@ impl RenderOnce for FieldCard {
                     .flex_none()
                     .child(self.glyph(colors));
                 button
-                    .child(lines.child(self.field.value(colors)))
+                    .child(lines.child(self.field.value(self.copied, colors)))
                     .child(glyph)
                     .children(ring)
                     .into_any_element()
             }
             None => self
                 .surface(colors)
-                .child(lines.child(self.field.value(colors)))
+                .child(lines.child(self.field.value(self.copied, colors)))
                 .into_any_element(),
         }
     }
@@ -572,7 +581,7 @@ impl RenderOnce for FieldCard {
 mod tests {
     use std::cell::Cell;
 
-    use gpui::{Modifiers, Point, TestAppContext, VisualTestContext};
+    use gpui::{Modifiers, Point, Rgba, TestAppContext, VisualTestContext};
     use proptest::collection::vec;
     use proptest::prelude::*;
     use proptest::sample::select;
@@ -581,7 +590,8 @@ mod tests {
     use super::super::probe;
     use super::*;
     use crate::domain::web_address::{parsed, to_open};
-    use crate::ui::ds::tokens::LIGHT;
+    use crate::ui::ds::tokens::contrast::{over, ratio};
+    use crate::ui::ds::tokens::{LIGHT, Mode};
 
     const PERIOD: Duration = Duration::from_secs(30);
 
@@ -1137,6 +1147,40 @@ mod tests {
         assert!(sizes.iter().all(|size| *size == first), "{sizes:#?}");
         assert_ne!(LIGHT.flash_copy_bg.hsla, LIGHT.card_bg.hsla);
         assert_ne!(LIGHT.flash_copy_bg.hsla, LIGHT.card_hover_bg.hsla);
+    }
+
+    /// While the card has the color of the flash its words are as easy to
+    /// read as any other, in both looks and with increased contrast: the label
+    /// with its keys, the dots of the password and the seconds of a code.
+    /// The value is in `text_primary` anyway.
+    #[test]
+    fn the_words_of_a_card_that_was_copied_can_be_read() {
+        for mode in Mode::ALL {
+            let colors = mode.colors();
+            let ground = over(colors.flash_copy_bg, colors.card_bg.rgb);
+            let least = if mode.increased_contrast() { 7. } else { 4.5 };
+            let words = |copied| {
+                let card = FieldCard::password("card").copied(copied);
+                let mut words = [
+                    ("the label", card.label(colors)),
+                    ("the dots", dots(div(), copied, colors)),
+                    ("time", seconds(Duration::from_secs(12), copied, colors)),
+                    (
+                        "little time",
+                        seconds(Duration::from_secs(2), copied, colors),
+                    ),
+                ];
+                words
+                    .each_mut()
+                    .map(|(what, part)| (*what, part.style().text.color.expect("a color")))
+            };
+            for (what, color) in words(CopyState::Flash) {
+                let reached = ratio(u32::from(Rgba::from(color)) >> 8, ground);
+                assert!(reached >= least, "{what} in {mode:?}: {reached:.2}");
+            }
+            assert_eq!(words(CopyState::Check), words(CopyState::Idle));
+            assert_ne!(words(CopyState::Flash), words(CopyState::Idle));
+        }
     }
 
     /// Without a handler the card shows its value and nothing to press.

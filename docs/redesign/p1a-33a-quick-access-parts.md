@@ -81,7 +81,7 @@ None of the parts binds a key or knows one. They show the keys they are given, o
 
 In the panel the thread lies on the line under the search and takes no room of its own.
 
-The flash after a copy is a color, `flash.copy.bg`, on the row and on the value or the card, held for 120 ms (`motion::HOLD_COPY_FLASH`). Nothing moves or fades, so it shows after a key press and with Reduce Motion too. Before, there was none after a key press.
+The flash after a copy is a color, `flash.copy.bg`, on the row and on the value or the card, held for 120 ms (`motion::HOLD_COPY_FLASH`). Nothing moves or fades, so it shows after a key press and with Reduce Motion too. Before, there was none after a key press. On it every word of the row and of the card is in `text.primary`, 11.5:1 in light and 7.4:1 in dark, and at least 7:1 with increased contrast: `text.tertiary` had 4.0:1 and 2.8:1, `text.secondary` 3.5:1 in dark, and the ochre of a production system 3.8:1 in light (`the_words_and_the_tick_show_on_the_color_of_a_copy`).
 
 ## Tokens
 
@@ -128,6 +128,7 @@ New in `design/tokens.json`: `prd.chip.border`, `tile.border`, `tile.sid.*`, `ti
 | "Clear now" only for a copy that is still there | `the_thread_goes_when_something_else_is_copied`, `clear_now_goes_when_a_kept_copy_is_replaced` |
 | At most twelve redraws a second, none without a copy | `the_thread_is_drawn_twelve_times_a_second_at_most_and_never_when_idle` |
 | The flash lasts 120 ms, also after a key and with Reduce Motion | `a_copy_flashes_after_a_key_and_with_reduce_motion_too` |
+| Its words can be read, in every look | `the_words_of_a_card_that_was_copied_can_be_read`, `the_words_of_a_row_that_was_copied_can_be_read`, `the_words_and_the_tick_show_on_the_color_of_a_copy` |
 
 Each of these was made to fail once by taking its rule out:
 
