@@ -20,7 +20,7 @@ So a lock gives every window of FerrisPass that is in the Dock a tile of its own
 
 Closing locks, as it always did. "Lock when the main window closes" in the settings, under "Locking and copying", switches that off. Then the window goes and nothing else happens: the vaults stay open for Quick Access and the menu bar, and the other locks go on as before.
 
-- **Nothing is asked, since nothing goes.** An entry that is not saved, a dialog and a question are there when the window is back. A save that runs goes on, and one that failed is tried again.
+- **Nothing is asked, since nothing goes.** An entry that is not saved, a dialog and a question are there when the window is back. If FerrisPass locks before that, the entry waits [behind the lock](entry-behind-a-lock.md) and is there again once somebody has unlocked and is in the window. A save that runs goes on, and one that failed is tried again.
 - **Nothing secret waits behind it.** What was shown is covered, and a master password that was typed and not sent goes.
 - **The Dock always brings it back,** also with the icon in the menu bar switched off.
 - The window of the first start goes on locking, because a new master password is typed there.

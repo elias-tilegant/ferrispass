@@ -1550,8 +1550,11 @@ fn an_entry_that_waits_goes_with_the_vault(cx: &mut TestAppContext) {
     assert_eq!(app.listed(cx), ["two"]);
     assert_eq!((app.drafts("one", cx), app.drafts("two", cx)), (0, 1));
 
-    // One that is unlocked, while its entry waits for a free editor.
+    // One that is unlocked, while its entry is being opened again.
     app.open("two", cx);
+    app.state
+        .update(cx, |state, cx| state.looks_after_the_drafts(cx));
     assert_eq!(app.remove("two", cx), Ok(()));
+    assert_eq!(crate::keepass::draft_key::tests::keys_there(), 0);
     assert_eq!((app.listed(cx).len(), app.drafts("two", cx)), (0, 0));
 }

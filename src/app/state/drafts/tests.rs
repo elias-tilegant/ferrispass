@@ -1038,6 +1038,73 @@ fn a_vault_that_is_locked_alone_takes_its_keys_along(cx: &mut TestAppContext) {
     assert_eq!(password_in(&editor), TYPED);
 }
 
+/// What else can happen to the vault while the entry is being opened, or is open
+/// and waits for a window with room for it. None of it loses the entry.
+#[gpui::test]
+fn what_happens_meanwhile_loses_nothing(cx: &mut TestAppContext) {
+    for is_opened in [false, true] {
+        for what in ["file gone", "save fails", "another vault", "quit"] {
+            let name = format!("{what}, {is_opened}");
+            let bench = bench(cx);
+            let file = bench.open("Home.kdbx", cx);
+            let editor = bench.edit(&file, cx);
+            bench.lock_with(editor, cx);
+            bench.unlock(&file, cx);
+            if is_opened {
+                cx.run_until_parked();
+            }
+            let opened = |state: &AppState, _: &gpui::App| state.drafts.waiting[0].opened.is_some();
+            assert_eq!(bench.state.read_with(cx, opened), is_opened, "{name}");
+            match what {
+                "file gone" => fs::remove_file(&file.path).expect("somebody moves it"),
+                "save fails" => {
+                    fs::remove_dir_all(bench.folder.path()).expect("the disk goes");
+                    bench.state.update(cx, |state, cx| {
+                        let document = state.document_for_test();
+                        let root = document.database().root().id().to_string();
+                        let made = crate::keepass::EntryDraft::default();
+                        document.create_entry(&root, &made).expect("an entry");
+                        state.save_async(cx);
+                    });
+                }
+                "another vault" => {
+                    bench.open("Work.kdbx", cx);
+                    assert!(bench.comes_back(cx).is_none(), "{name}: it is not its own");
+                    (bench.state).update(cx, |state, cx| state.begin_open(file.path.clone(), cx));
+                }
+                _ => {
+                    let warns = |state: &mut AppState, _: &mut Context<AppState>| {
+                        [state.warns_of_drafts(), state.warns_of_drafts()]
+                    };
+                    assert_eq!(bench.state.update(cx, warns), [Some(1), None], "{name}");
+                }
+            }
+            cx.run_until_parked();
+            let editor = bench.comes_back(cx).expect("the draft");
+            assert_eq!(password_in(&editor), TYPED, "{name}");
+            assert!(bench.says(cx).is_empty(), "{name}");
+        }
+    }
+}
+
+/// The disk with the vault is unplugged for a while. Nobody can unlock it, and
+/// the entry waits until it is back.
+#[gpui::test]
+fn it_waits_for_a_file_that_is_gone(cx: &mut TestAppContext) {
+    let bench = bench(cx);
+    let file = bench.open("Home.kdbx", cx);
+    let editor = bench.edit(&file, cx);
+    bench.lock_with(editor, cx);
+    let away = file.path.with_extension("away");
+    fs::rename(&file.path, &away).expect("it goes");
+    assert!(!bench.unlock_with(&file, PW, cx));
+    assert!(bench.waits(&file, cx) && bench.says(cx).is_empty());
+    fs::rename(&away, &file.path).expect("it is back");
+    bench.unlock(&file, cx);
+    let editor = bench.comes_back(cx).expect("the draft");
+    assert_eq!(password_in(&editor), TYPED);
+}
+
 /// Another vault lies where the first one was, with the same master password.
 /// It has nothing to do with the entry, so it does not get it.
 #[gpui::test]

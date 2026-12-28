@@ -3,6 +3,7 @@
 
 use super::random::Dice;
 use super::*;
+use crate::app::VaultStatus;
 use crate::app::actions::{self, DuplicateEntry, LockVault, MoveEntryToGroup, RestartToUpdate};
 use crate::app::editor::{Addition, Draft, EditKind};
 use crate::app::services::lock::{LockReason, lock_all};
@@ -13,6 +14,8 @@ use crate::keepass::draft_key::tests::keys_there;
 use crate::keepass::repository::snapshot_from_database;
 use crate::ui::ds::components::main_window::KindPick;
 use crate::ui::windows::main::tests::change_entry;
+use crate::ui::windows::panel;
+use crate::ui::windows::panel::tests::{keys as panel_keys, run_in_own_home};
 use crate::{tp, tr};
 
 const NAME: EntryField = EntryField::Title;
@@ -20,13 +23,13 @@ const PASSWORD: EntryField = EntryField::Password;
 
 impl App {
     /// The vault as it would come from its file.
-    fn vault_on_the_disk(&self, cx: &mut TestAppContext) -> ::keepass::Database {
+    pub(super) fn vault_on_the_disk(&self, cx: &mut TestAppContext) -> ::keepass::Database {
         self.state
             .update(cx, |state, _| state.document_for_test().database().clone())
     }
 
     /// Somebody unlocks the vault, and the window is ready for them.
-    fn unlock_again(&self, cx: &mut TestAppContext, database: ::keepass::Database) {
+    pub(super) fn unlock_again(&self, cx: &mut TestAppContext, database: ::keepass::Database) {
         self.unlock(cx, "Work", read(database));
         self.lock_screen_is_gone(cx);
     }
@@ -94,7 +97,20 @@ impl App {
         (waiting, self.notice(cx))
     }
 
-    fn a_draft_waits(&self, cx: &mut TestAppContext) -> bool {
+    /// Somebody unlocks the vault of `saved`, from its file or as it waits
+    /// behind the lock.
+    fn unlocks(&self, cx: &mut TestAppContext, saved: &Saved, unlocked: Unlocked) {
+        let there = saved.there();
+        self.state.update(cx, |state, cx| {
+            state.unlock_unsaved_vault(cx);
+            state.begin_open(there.clone(), cx);
+            let unlocked = Ok::<_, UnlockFailure>(unlocked);
+            assert!(state.finish_open_attempt(there, unlocked, cx));
+        });
+        self.lock_screen_is_gone(cx);
+    }
+
+    pub(super) fn a_draft_waits(&self, cx: &mut TestAppContext) -> bool {
         self.state.read_with(cx, |state, _| state.a_draft_waits())
     }
 
@@ -547,20 +563,13 @@ fn a_lock_during_a_save_keeps_it_once(cx: &mut TestAppContext) {
             assert!(!app.is_open(cx) && !app.is_editing(cx), "{name}");
             assert_eq!(app.after_the_save(cx, &saved), (1, None), "{name}");
             assert_eq!(app.unsaved(cx), usize::from(!works), "{name}");
-            let there = saved.there();
             let unlocked = if works {
                 Unlocked::from(saved.in_file())
             } else {
                 saved.disk_works(true);
                 Unlocked::Held
             };
-            app.state.update(cx, |state, cx| {
-                state.unlock_unsaved_vault(cx);
-                state.begin_open(there.clone(), cx);
-                let unlocked = Ok::<_, UnlockFailure>(unlocked);
-                assert!(state.finish_open_attempt(there, unlocked, cx), "{name}");
-            });
-            app.lock_screen_is_gone(cx);
+            app.unlocks(cx, &saved, unlocked);
             assert!(app.is_editing(cx), "{name}");
             assert_eq!(app.value(cx, NAME), "MailboxXY", "{name}");
             assert_eq!(app.after_the_save(cx, &saved), (0, None), "{name}");
@@ -586,6 +595,112 @@ fn a_lock_during_the_save_of_it_all_keeps_nothing(cx: &mut TestAppContext) {
     assert_eq!(saved.titles(), ["Alarm", "MailboxX", "Savings"]);
     app.unlock_again(cx, saved.in_file().database().clone());
     assert!(!app.is_editing(cx));
+}
+
+/// A vault waits behind the lock with changes that no save gets into its file,
+/// and an entry with what was typed after them. "Discard changes" is about the
+/// vault. The entry comes back to the vault as its file has it, with everything
+/// that stood in the form. If the file has another master password by now, or is
+/// another vault, there is no way back, and a notice says which it is.
+#[gpui::test]
+fn discarding_behind_the_lock_is_about_the_vault(cx: &mut TestAppContext) {
+    let gone = [
+        ("as it was", None),
+        ("another password", Some(tr!("notice.draft_not_opened"))),
+        ("another vault", Some(tr!("notice.draft_of_another_vault"))),
+    ];
+    for (file, says) in gone {
+        let cx = &mut cx.new_app();
+        let saved = Saved::open(cx, family());
+        let app = &saved.app;
+        let was = app.vault_on_the_disk(cx);
+        app.edit_entry(cx, "Mailbox");
+        app.typed(cx, "X");
+        saved.disk_works(false);
+        app.keys(cx, "cmd-s");
+        app.go(cx, NAME);
+        app.typed(cx, "Y");
+        app.lock(cx);
+        assert_eq!(app.unsaved(cx), 1);
+        app.state.update(cx, |state, cx| {
+            assert!(state.can_discard_deferred_saves());
+            state.discard_deferred_saves_and_lock(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(app.unsaved(cx), 0);
+        assert_eq!(app.after_the_save(cx, &saved), (1, None), "{file}");
+
+        saved.disk_works(true);
+        let unlocked = match file {
+            "as it was" => read(was),
+            "another password" => read_with(was, "another"),
+            _ => family(),
+        };
+        app.unlocks(cx, &saved, unlocked.into());
+        assert_eq!(app.titles(cx), ["Alarm", "Mailbox", "Savings"]);
+        assert_eq!(app.after_the_save(cx, &saved), (0, says.clone()), "{file}");
+        assert_eq!(app.is_editing(cx), says.is_none(), "{file}");
+        if says.is_none() {
+            assert_eq!(app.value(cx, NAME), "MailboxXY");
+            app.keys(cx, "cmd-s");
+            assert_eq!(app.titles(cx), ["Alarm", "MailboxXY", "Savings"]);
+        }
+    }
+}
+
+/// Somebody unlocks two vaults in quick access and goes on from the one to the
+/// other. The entry that still waits is in no editor, so it holds up nobody, and
+/// it stays with its vault. Once it is back, quick access leaves that vault in
+/// front as with any entry that is not saved.
+#[gpui::test]
+fn quick_access_goes_past_an_entry_that_waits(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "quick_access_goes_past_an_entry_that_waits") {
+        return;
+    }
+    let goes_on = |cx: &mut TestAppContext| {
+        cx.update(panel::open);
+        cx.run_until_parked();
+        let (window, finds) = cx.update(|cx| panel::for_test(cx));
+        let (window, finds) = (window.expect("the panel"), finds.expect("its model"));
+        if finds.read_with(cx, |vm, _| vm.query().is_empty()) {
+            panel_keys(cx, window, "z z z");
+        }
+        panel_keys(cx, window, "enter");
+        cx.update(panel::close);
+        cx.run_until_parked();
+    };
+    let is_shown = |app: &App, cx: &mut TestAppContext, name| {
+        (app.state).read_with(cx, |state, _| {
+            let status = state.vault_status();
+            matches!(status, VaultStatus::Open { path, .. } if *path == tests::path(name))
+        })
+    };
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let database = app.vault_on_the_disk(cx);
+    app.lock(cx);
+    app.see(cx).deactivate_window();
+    cx.run_until_parked();
+    app.unlock(cx, "Home", consultant());
+    app.state.update(cx, |state, _| state.park_for_test());
+    app.unlock_again(cx, database);
+    assert!(is_shown(&app, cx, "Work") && app.a_draft_waits(cx));
+
+    goes_on(cx);
+    assert!(is_shown(&app, cx, "Home") && app.a_draft_waits(cx));
+    app.with(cx, |_, window, _| window.activate_window());
+    assert!(!app.is_editing(cx) && app.a_draft_waits(cx));
+    app.state.update(cx, |state, cx| {
+        assert!(state.switch_to_unlocked(&tests::path("Work"), cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(app.value(cx, NAME), "MailboxX");
+
+    goes_on(cx);
+    assert!(is_shown(&app, cx, "Work"), "it is in an editor now");
+    assert_eq!(app.value(cx, NAME), "MailboxX");
+    assert_eq!(app.notice(cx), None);
 }
 
 /// What was wrong in the form when the vault was locked is said again: a month
