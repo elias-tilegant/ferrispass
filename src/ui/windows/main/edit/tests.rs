@@ -236,7 +236,7 @@ impl App {
         self.wait(cx, QUESTION_RESTS);
         let key = self.pick(cx, title);
         self.keys(cx, "cmd-e");
-        assert!(self.is_editing(cx), "{title} is edited");
+        assert!(self.is_editing(cx), "the entry is edited");
         assert_eq!(self.overlay(cx), Overlay::None, "the old editor is gone");
         key
     }
