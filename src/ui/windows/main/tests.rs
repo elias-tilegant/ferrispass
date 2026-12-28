@@ -291,6 +291,24 @@ pub(crate) fn consultant() -> VaultDocument {
     })
 }
 
+/// One entry that can be typed, a note, and one that KeePass was told not to
+/// type.
+pub(crate) fn some_cannot_be_typed() -> VaultDocument {
+    vault(|root| {
+        new("Mailbox")
+            .login("nora@example.org", "pw-mail")
+            .add(root);
+        new("Door").notes("It sticks.").add(root);
+        let mut router = root.add_entry();
+        router.set_unprotected(fields::TITLE, "Router");
+        router.set_protected(fields::PASSWORD, "pw-router");
+        router.autotype = Some(keepass::db::AutoType {
+            enabled: false,
+            ..Default::default()
+        });
+    })
+}
+
 /// The app with its main window.
 pub(crate) struct App {
     pub state: Entity<AppState>,
