@@ -431,7 +431,7 @@ impl Presses {
             Self::Key("cmd-backspace") => view.delete_by_key(window, cx),
             Self::Key("cmd-z") | Self::Undo => view.take_back(now, window, cx),
             Self::Duplicate => view.duplicate_shown(window, cx),
-            Self::ToTrash => view.run_menu_row(MenuKind::Entry, 2, now, window, cx),
+            Self::ToTrash => view.run_menu_row(MenuKind::Entry, 3, now, window, cx),
             Self::MainButton => view.pressed_with(&click, key, Button::Main, window, cx),
             Self::SecondButton => {
                 // The first press on it asks, and the answer is a button too.
