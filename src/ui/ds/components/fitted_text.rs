@@ -23,6 +23,7 @@ use gpui::{
     App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
     Pixels, ShapedLine, SharedString, Size, Style, TextAlign, TextStyle, Window, px, size,
 };
+use nucleo_matcher::chars::graphemes;
 
 /// What stands for the characters that are left out.
 const LEFT_OUT: char = '\u{2026}';
@@ -70,7 +71,7 @@ impl GivesWay {
         is_address.then(|| Self {
             range: start..start + user.len(),
             cut: Cut::End,
-            keeps: user[..at].chars().count(),
+            keeps: signs(&user[..at]).len(),
         })
     }
 
@@ -118,22 +119,48 @@ impl FittedText {
     }
 }
 
+/// `text` in the characters somebody sees. A letter and an accent of its own
+/// are one, as in the names of files on a Mac, and so is an emoji that is made
+/// of several. Nothing is cut between them.
+fn signs(text: &str) -> Vec<&str> {
+    // Nothing below this joins the character before it.
+    const FIRST_ACCENT: char = '\u{300}';
+    let mut chars = text.char_indices().map(|(at, c)| (at, at + c.len_utf8()));
+    if text.chars().all(|c| c < FIRST_ACCENT) {
+        return chars.map(|(at, end)| &text[at..end]).collect();
+    }
+    let mut signs = Vec::new();
+    let mut from = 0;
+    chars.next();
+    for (at, end) in chars {
+        // `graphemes` has only the first `char` of each, so where the next one
+        // begins shows in how many there are up to here.
+        if graphemes(&text[from..end]).nth(1).is_some() {
+            signs.push(&text[from..at]);
+            from = at;
+        }
+    }
+    signs.push(&text[from..]);
+    signs
+}
+
 /// `part` with `kept` of its characters and the sign for the rest. A cut end
 /// takes a full stop or a hyphen in front of it along.
 fn shortened(part: &str, kept: usize, cut: Cut) -> String {
-    let count = part.chars().count();
+    let signs = signs(part);
     match cut {
         Cut::End => {
-            let head: String = part.chars().take(kept).collect();
-            let head = match head.trim_end_matches(|c: char| !c.is_alphanumeric()) {
-                "" => &head,
-                trimmed => trimmed,
-            };
-            format!("{head}{LEFT_OUT}")
+            let head = &signs[..kept.min(signs.len())];
+            let ends_a_word = |sign: &&str| sign.starts_with(char::is_alphanumeric);
+            let word = head
+                .iter()
+                .rposition(ends_a_word)
+                .map(|last| &head[..=last]);
+            format!("{}{LEFT_OUT}", word.unwrap_or(head).concat())
         }
         Cut::Middle => {
-            let head: String = part.chars().take(kept.div_ceil(2)).collect();
-            let tail: String = part.chars().skip(count - kept / 2).collect();
+            let head = signs[..kept.div_ceil(2)].concat();
+            let tail = signs[signs.len() - kept / 2..].concat();
             format!("{}{LEFT_OUT}{}", head.trim_end(), tail.trim_start())
         }
     }
@@ -170,7 +197,7 @@ fn fitted(text: &str, gives: &[GivesWay], mut fits: impl FnMut(&str) -> bool) ->
     // The parts that are down to one character each, by where they begin.
     let mut spent: Vec<&GivesWay> = Vec::new();
     for part in gives {
-        let chars = text[part.range.clone()].chars().count();
+        let chars = signs(&text[part.range.clone()]).len();
         // Without one of two characters there is nothing to gain.
         if chars > 2 {
             spent.retain(|earlier| !earlier.is_inside(part));
@@ -184,7 +211,7 @@ fn fitted(text: &str, gives: &[GivesWay], mut fits: impl FnMut(&str) -> bool) ->
             spent.push(part);
         }
     }
-    let count = text.chars().count();
+    let count = signs(text).len();
     longest(
         count.saturating_sub(1),
         |kept| shortened(text, kept, Cut::Middle),
@@ -215,7 +242,7 @@ fn with_shortened<'a>(
 fn smallest(text: &str, gives: &[GivesWay]) -> String {
     let mut spent: Vec<&GivesWay> = Vec::new();
     for part in gives {
-        if text[part.range.clone()].chars().count() > 2 {
+        if signs(&text[part.range.clone()]).len() > 2 {
             spent.retain(|earlier| !earlier.is_inside(part));
             spent.push(part);
         }
@@ -391,6 +418,44 @@ pub(crate) mod tests {
         }
         assert_eq!(in_room("ADMINISTRATOR_01", &[], 9), "ADMI…R_01");
         assert_eq!(in_room("ADMINISTRATOR_01", &[], 0), "…");
+    }
+
+    /// A letter stays with an accent of its own, and an emoji that is made of
+    /// several stays whole, wherever the room ends and wherever the cut is.
+    #[test]
+    fn nothing_is_cut_inside_a_character() {
+        const FAMILY: &str = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+        const FLAGS: [&str; 2] = ["\u{1f1e9}\u{1f1ea}", "\u{1f1eb}\u{1f1f7}"];
+        let name = format!(
+            "Zoe\u{308}{FAMILY}{FAMILY}So\u{308}hne{}{}",
+            FLAGS[0], FLAGS[1]
+        );
+        let seen = [
+            "Z", "o", "e\u{308}", FAMILY, FAMILY, "S", "o\u{308}", "h", "n", "e", FLAGS[0],
+            FLAGS[1],
+        ];
+        assert_eq!(signs(&name), seen);
+        assert_eq!(signs("Nora"), ["N", "o", "r", "a"]);
+        assert_eq!(signs(""), [""; 0]);
+
+        let begins = |head: &str| (0..=seen.len()).any(|at| seen[..at].concat() == head);
+        let ends = |tail: &str| (0..=seen.len()).any(|at| seen[at..].concat() == tail);
+        let whole = name.chars().count();
+        for room in 1..whole {
+            for gives in [vec![], vec![GivesWay::name(0..name.len())]] {
+                let shown = in_room(&name, &gives, room);
+                let (head, tail) = shown.split_once(LEFT_OUT).expect("a cut");
+                assert!(begins(head) && ends(tail), "{room}: {shown}");
+            }
+        }
+
+        // The end of an address, with the person cut as well.
+        let address = "zoe\u{308}.so\u{308}hne\u{308}@nordhafen.example";
+        let gives: Vec<GivesWay> = GivesWay::user(address, 0).into_iter().collect();
+        assert_eq!(smallest(address, &gives), "zoe\u{308}.so\u{308}hne\u{308}…");
+        for (room, shown) in [(8, "zoe\u{308}.s…"), (6, "zoe\u{308}…"), (4, "zo…")] {
+            assert_eq!(in_room(address, &gives, room), shown, "{room}");
+        }
     }
 
     /// The parts give way one after the other. What stands between them, the
