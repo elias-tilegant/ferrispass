@@ -12,8 +12,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ClickEvent, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    App, ClickEvent, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
     accesskit, canvas, div, prelude::FluentBuilder as _, px,
 };
 
@@ -22,7 +22,7 @@ use super::{FittedText, GivesWay, ResultsDrawn};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::icons::{FpIcon, IconSize, glyph};
-use crate::ui::ds::tokens::dimension;
+use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 
 /// How wide the rows are, in points. All of them are as wide as this, whatever
@@ -95,33 +95,22 @@ impl PageRows {
         self.drawn = drawn.clone();
         self
     }
-}
 
-impl RenderOnce for PageRows {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let colors = cx.ds().colors;
-        let count = self.rows.len();
-        let room = div()
-            .debug_selector(|| "fp-page-rows".into())
-            .flex_none()
-            .w(u(WIDTH))
-            .max_w_full()
-            .h(u(dimension::HEIGHT_ROW_COMPACT * count as f32));
-        if self.covered {
-            return room.into_any_element();
-        }
+    /// The rows themselves, each with what VoiceOver reads of it.
+    fn lines(&self, colors: &ColorSet) -> Vec<Stateful<Div>> {
         let hover = colors.bg_hover.hsla;
         // As on a selected result: with increased contrast it has an edge, and
         // its color is transparent otherwise.
         let edge = colors.row_selected_border.hsla;
-        let rows = self.rows.into_iter().enumerate().map(|(at, row)| {
+        let count = self.rows.len();
+        let line = |(at, row): (usize, &PageRow)| {
             let selected = self.selected == Some(at);
             let press = self.on_press.clone();
             let press: ClickHandler = Rc::new(move |click, window, cx| {
                 press(at, click, window, cx);
             });
             div()
-                .id(row.id)
+                .id(row.id.clone())
                 .debug_selector(move || format!("fp-page-row-{at}"))
                 .role(Role::ListBoxOption)
                 .aria_label(row.label.clone())
@@ -168,9 +157,34 @@ impl RenderOnce for PageRows {
                         .min_w(px(0.))
                         .text_style(TextStyle::Body)
                         .text_color(colors.text_primary.hsla)
-                        .child(FittedText::new(row.label, row.gives)),
+                        .child(FittedText::new(row.label.clone(), row.gives.clone())),
                 )
-        });
+        };
+        self.rows.iter().enumerate().map(line).collect()
+    }
+
+    /// What VoiceOver gets of each row.
+    #[cfg(test)]
+    pub(crate) fn nodes(&self, cx: &App) -> Vec<accesskit::Node> {
+        let lines = self.lines(cx.ds().colors).into_iter();
+        lines.map(|line| super::probe::node(line).1).collect()
+    }
+}
+
+impl RenderOnce for PageRows {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = cx.ds().colors;
+        let count = self.rows.len();
+        let room = div()
+            .debug_selector(|| "fp-page-rows".into())
+            .flex_none()
+            .w(u(WIDTH))
+            .max_w_full()
+            .h(u(dimension::HEIGHT_ROW_COMPACT * count as f32));
+        if self.covered {
+            return room.into_any_element();
+        }
+        let rows = self.lines(colors);
         let drawn = self.drawn;
         room.id(self.id)
             .role(Role::ListBox)

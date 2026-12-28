@@ -192,12 +192,16 @@ pub(super) fn search_group(
     .accessibility_id(AccessibilityId::new("panel", "search", 0));
     let group = SearchGroup::new("panel-search-group", tr!("a11y.search"), line, list);
     // No row can carry a description while there is none: the search says what
-    // the page says, and what the bar does.
+    // the page says, and what the bar does. With a row for each other vault
+    // the selected one says it (`vault_rows`), and saying it here as well would
+    // have it read out twice.
     match missing {
         Some(missing) if vm.actions().is_none() => {
-            let page = format!("{}. {}", missing.title, missing.text);
-            let bar = Some(description).filter(|bar| !bar.is_empty());
-            group.description(bar.map_or(page.clone(), |bar| format!("{page} {bar}")))
+            if missing.goes_on {
+                group
+            } else {
+                group.description(missing.description(&description))
+            }
         }
         None if count == 0 && !description.is_empty() => group.description(description),
         _ => group,
@@ -462,6 +466,18 @@ pub(super) struct Missing {
     pub(super) new_entry: Option<Button>,
 }
 
+impl Missing {
+    /// What VoiceOver reads of the page, and then what the `bar` says.
+    fn description(&self, bar: &str) -> SharedString {
+        let page = format!("{}. {}", self.title, self.text);
+        if bar.is_empty() {
+            page.into()
+        } else {
+            format!("{page} {bar}").into()
+        }
+    }
+}
+
 /// For a search without a match, or a vault without an entry. `None` while
 /// there are rows to show. `entry_waits`: the main window has an entry that is
 /// not saved yet, and it would be lost if another vault was shown there.
@@ -502,13 +518,21 @@ pub(super) fn missing(vm: &PanelVm, vault: &SharedString, entry_waits: bool) -> 
     }
 }
 
-/// The rows for the other vaults, without what a press on one does. `about`
-/// says why they are there.
+/// The rows for the other vaults, without what a press on one does. The one
+/// Return takes has the page and the bar in its description, as a selected
+/// result has the bar: that row is what VoiceOver reads. Its name is what the
+/// bar says Return does, so of the bar only the rest is in there.
 pub(super) fn vault_rows(
     vm: &PanelVm,
-    about: SharedString,
+    missing: &Missing,
+    bar: &BarModel,
     on_press: impl Fn(&Path, &ClickEvent, &mut Window, &mut App) + 'static,
 ) -> PageRows {
+    let besides = BarModel {
+        action: None,
+        ..bar.clone()
+    };
+    let about = missing.description(&description(vm, &besides));
     let others = vm.other_vaults().rows();
     let rows = others.iter().map(|vault| {
         let (label, gives) = vault.label();

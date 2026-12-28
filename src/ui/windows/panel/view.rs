@@ -1493,7 +1493,7 @@ impl PanelView {
                         let _ =
                             view.update(cx, |view, cx| view.click_vault(path, event, window, cx));
                     };
-                vault_rows(vm, missing.title.clone(), on_press)
+                vault_rows(vm, missing, &bar, on_press)
             });
             (group, vm.preview(), missing, rows, vm.actions().cloned())
         };

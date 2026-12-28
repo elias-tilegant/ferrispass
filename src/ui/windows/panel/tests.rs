@@ -21,7 +21,7 @@ use gpui::{
     WindowBackgroundAppearance, WindowKind,
 };
 
-use super::parts::{action_bar, missing, rows_of, search_group};
+use super::parts::{action_bar, missing, rows_of, search_group, vault_rows};
 use super::*;
 use crate::app::actions::{
     self, ClosePanel, MinimizeWindow, PanelMoveDown, PanelMoveUp, PanelSelect,
@@ -598,6 +598,27 @@ fn group_of(model: &PanelVm, window: &mut Window, cx: &mut App) -> SearchGroup {
     )
 }
 
+/// The description of the search group, which has the focus.
+fn described_by_the_group(app: &Harness, cx: &mut TestAppContext) -> Option<String> {
+    let model = app.vm(cx).read_with(cx, |vm, _| vm.clone());
+    probe::in_frame(cx, move |window, cx| {
+        let make = RefCell::new(vec![
+            group_of(&model, window, cx),
+            group_of(&model, window, cx),
+        ]);
+        let parts = SearchGroup::parts(
+            || make.borrow_mut().pop().expect("a group for each read"),
+            window,
+            cx,
+        );
+        let group = parts
+            .into_iter()
+            .find(|part| part.name == "group")
+            .expect("the group");
+        group.node.description().map(str::to_string)
+    })
+}
+
 // ------------------------------------------------------------- the window --
 
 #[gpui::test]
@@ -1049,25 +1070,7 @@ fn the_selected_row_carries_the_bars_text_and_the_empty_group_says_what_is_missi
     // No row: the group says what stands in the place of the rows.
     type_into(cx, panel, "zzz");
     assert!(app.titles(cx).is_empty());
-    let described = |cx: &mut TestAppContext| {
-        let model = vm.read_with(cx, |vm, _| vm.clone());
-        probe::in_frame(cx, move |window, cx| {
-            let make = RefCell::new(vec![
-                group_of(&model, window, cx),
-                group_of(&model, window, cx),
-            ]);
-            let parts = SearchGroup::parts(
-                || make.borrow_mut().pop().expect("a group for each read"),
-                window,
-                cx,
-            );
-            let group = parts
-                .into_iter()
-                .find(|part| part.name == "group")
-                .expect("the group");
-            group.node.description().map(str::to_string)
-        })
-    };
+    let described = |cx: &mut TestAppContext| described_by_the_group(&app, cx);
     let expected = format!(
         "{}. {}",
         tr!("quick.no_match.text", vault = "team-beratung"),

@@ -331,6 +331,53 @@ fn many_vaults_fit_the_page(cx: &mut TestAppContext, large: &mut TestAppContext)
     }
 }
 
+/// VoiceOver reads the row Return takes: what it does, and then what the page
+/// says and what just happened. The vaults without a row are in that too. The
+/// group around the rows does not say the same again, and no other row does.
+#[gpui::test]
+fn the_row_that_is_selected_says_what_the_page_says(
+    cx: &mut TestAppContext,
+    many: &mut TestAppContext,
+) {
+    let router = [entry("Router").password("sp-router")];
+    let all: Vec<(&str, &[Fixture])> = ["A", "B", "C", "D", "E", "F", "G", "Work"]
+        .into_iter()
+        .map(|vault| (vault, &router[..]))
+        .collect();
+    let text = [
+        tr!("quick.no_match.hint"),
+        crate::tp!("quick.no_match.more_vaults", 2),
+    ];
+    for (cx, vaults, text) in [(cx, &all[5..], &text[0]), (many, &all[..], &text[1])] {
+        let app = unlocked(cx, vaults);
+        let panel = finds_nothing(&app, cx, "zzz");
+        keys(cx, panel, "down");
+        let rows = |cx: &mut TestAppContext| {
+            let model = app.vm(cx).read_with(cx, |vm, _| vm.clone());
+            probe::in_frame(cx, move |_, cx| {
+                let missing = missing(&model, &"Work".into(), false).expect("the page");
+                let bar = model.bar(Default::default());
+                let rows = vault_rows(&model, &missing, &bar, |_, _, _, _| {});
+                let nodes = rows.nodes(cx).into_iter();
+                let said = nodes.map(|node| node.description().map(str::to_string));
+                said.collect::<Vec<_>>()
+            })
+        };
+        let page = format!("{}. {text}", tr!("quick.no_match.text", vault = "Work"));
+        let said = rows(cx);
+        assert!(said.len() > 1);
+        for (at, said) in said.into_iter().enumerate() {
+            assert_eq!(said, (at == 1).then(|| page.clone()), "row {at}");
+        }
+        assert_eq!(described_by_the_group(&app, cx), None);
+
+        app.vm(cx).update(cx, |vm, _| vm.note(BarNote::PressAgain));
+        let again = tr!("quick.footer.press_again");
+        assert_eq!(rows(cx)[1], Some(format!("{page} {again}")));
+        assert_eq!(described_by_the_group(&app, cx), None);
+    }
+}
+
 /// One vault without a row is "one more", in both languages, and no number.
 #[gpui::test]
 fn one_vault_without_a_row_is_said_in_words(cx: &mut TestAppContext) {
