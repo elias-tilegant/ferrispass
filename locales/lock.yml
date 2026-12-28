@@ -183,11 +183,12 @@ lock:
   saved_meanwhile:
     en: Your changes are saved now. Unlock the vault once more.
     de: Deine Änderungen sind jetzt gesichert. Entsperre den Tresor noch einmal.
-  # The file is gone, and the vault opens from memory, with changes that are
-  # nowhere else. A hint, not an error.
+  # The file is not there, and the vault opens from memory, with changes that
+  # are nowhere else. Its disk may only be unplugged, so this does not say that
+  # the file is gone. A hint, not an error.
   changes_without_file:
-    en: This vault is still in FerrisPass with your changes, but its file is gone.
-    de: Dieser Tresor ist mit deinen Änderungen noch in FerrisPass, aber seine Datei ist nicht mehr da.
+    en: This vault is still in FerrisPass with your changes, but its file can’t be found.
+    de: Dieser Tresor ist mit deinen Änderungen noch in FerrisPass, aber seine Datei ist nicht zu finden.
   # One sentence each, next to the field or the button it is about.
   error:
     nothing_entered:
