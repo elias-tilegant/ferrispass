@@ -82,6 +82,7 @@ mod tests {
     use keepass::config::{DatabaseConfig, KdfConfig};
 
     use super::*;
+    use crate::keepass::limits::LimitExceeded;
 
     /// The key of the vault that waits. The file is only there once the key
     /// is gone.
@@ -159,6 +160,74 @@ mod tests {
             let nowhere = folder.path().join("nowhere.keyx");
             let refused = failure(Some(held()), Some(&nowhere));
             assert_eq!(refused, Some(UnlockFailure::KeyFile), "{gone}");
+        }
+    }
+
+    /// Whatever became of the file, nothing about it is an answer here. The
+    /// right key opens the vault that waits, and a wrong one is a wrong one.
+    /// So the lock screen never has an error about a file next to a field that
+    /// works without it.
+    #[test]
+    fn no_state_of_the_file_is_an_answer_for_a_vault_that_waits() {
+        const ROUNDS: u64 = 1_234_567;
+        let key = |typed: &str| DatabaseKey::new().with_password(typed);
+        let database = Database::with_config(DatabaseConfig {
+            kdf_config: KdfConfig::Aes { rounds: ROUNDS },
+            ..Default::default()
+        });
+        let mut whole = Vec::new();
+        database.save(&mut whole, key("theirs")).expect("the bytes");
+        let start_of_one = whole[..60].to_vec();
+        // As many rounds as nobody waits for.
+        let mut endless = whole;
+        let mut places = endless.windows(8);
+        let rounds = places.position(|bytes| bytes == ROUNDS.to_le_bytes());
+        let rounds = rounds.expect("the rounds are in the header");
+        endless[rounds..rounds + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+        // The first bytes of a file from before KeePass 2.
+        let mut old = b"\x03\xd9\xa2\x9a\x65\xfb\x4b\xb5".to_vec();
+        old.resize(200, 0);
+        let states = [
+            ("empty", Some(Vec::new())),
+            ("cut off", Some(start_of_one)),
+            ("old", Some(old)),
+            ("endless", Some(endless)),
+            ("no vault", Some(b"no vault at all".to_vec())),
+            ("a folder", None),
+            ("missing", None),
+        ];
+        let mut met = Vec::new();
+        for (state, bytes) in states {
+            let folder = tempfile::tempdir().expect("a folder");
+            let path = folder.path().join("vault.kdbx");
+            match bytes {
+                Some(bytes) => fs::write(&path, bytes).expect("the file"),
+                None if state == "a folder" => fs::create_dir(&path).expect("a folder"),
+                None => {}
+            }
+            let tried = |typed: &str, held: Option<DatabaseKey>| {
+                open(&path, Zeroizing::new(typed.to_string()), None, held)
+            };
+            // What anybody else hears about this file.
+            let read = tried("wrong", None).err().expect("no vault").failure;
+            assert!(!read.is_about_the_key(), "{state}: {read:?}");
+            met.push(read);
+
+            let wrong = tried("wrong", Some(key("ours"))).err();
+            let wrong = wrong.expect("a wrong key").failure;
+            let mistyped = UnlockFailure::WrongPassword { key_file: false };
+            assert_eq!(wrong, mistyped, "{state}");
+            let right = tried("ours", Some(key("ours")));
+            assert!(matches!(right, Ok(Unlocked::Held)), "{state}");
+        }
+        for failure in [
+            UnlockFailure::Damaged,
+            UnlockFailure::NotAVault,
+            UnlockFailure::Limit(LimitExceeded::AesRounds),
+            UnlockFailure::Unreadable,
+            UnlockFailure::FileMissing,
+        ] {
+            assert!(met.contains(&failure), "{failure:?} was not among {met:?}");
         }
     }
 }
