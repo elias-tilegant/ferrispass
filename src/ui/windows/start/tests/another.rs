@@ -308,9 +308,8 @@ fn a_lock_wipes_and_closes_every_page(cx: &mut TestAppContext) {
     });
 }
 
-/// Command+L does here what it does in the main window. That asks for an entry
-/// that is not saved, wherever the lock was asked for, and this window does not
-/// wait for the answer: what is on it is not to be read meanwhile.
+/// Command+L does here what it does in the main window. An entry that is not
+/// saved there holds it up nowhere.
 #[gpui::test]
 fn command_l_locks_from_this_window_as_well(cx: &mut TestAppContext) {
     let mut app = another(Way::New, cx);
@@ -347,11 +346,8 @@ fn command_l_locks_from_this_window_as_well(cx: &mut TestAppContext) {
         cx.run_until_parked();
         app.is_over(cx);
         assert!(!service.read_with(cx, |service, _| service.flow().holds_a_secret()));
-        assert!(app.is_unlocked(cx, Path::new(WORK)), "way {n} asks first");
-        assert!(unsaved::is_there(cx));
-
-        unsaved::give_up(cx, app.main.window);
-        assert!(!app.is_unlocked(cx, Path::new(WORK)));
+        assert!(!app.is_unlocked(cx, Path::new(WORK)), "way {n}");
+        assert!(!unsaved::is_there(cx));
     }
 }
 
@@ -384,24 +380,6 @@ fn a_lock_before_the_window_is_there_keeps_it_away(cx: &mut TestAppContext) {
             .update(cx, |state, cx| assert!(!state.lock_vault(cx)));
     });
     assert!(!is_there(cx));
-}
-
-/// The main window asks about an entry before it locks. The window that was on
-/// its way does not come up over the question.
-#[gpui::test]
-fn a_lock_that_asks_first_keeps_it_away_as_well(cx: &mut TestAppContext) {
-    let app = another(Way::New, cx);
-    app.start.keys(cx, "escape");
-    app.is_over(cx);
-    unsaved::begin(cx, app.main.window);
-    cx.update(|cx| {
-        window::open_another(app.main.state.clone(), Way::New, cx);
-        menubar::lock_all(cx);
-    });
-    cx.run_until_parked();
-    assert!(cx.update(|cx| handle(cx)).is_none());
-    assert!(cx.update(|cx| first_start::running(cx)).is_none());
-    assert!(unsaved::is_there(cx) && app.is_unlocked(cx, Path::new(WORK)));
 }
 
 /// Closing the main window hides FerrisPass. It does not come back because this

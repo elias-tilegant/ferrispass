@@ -51,8 +51,8 @@ struct SharedAppState(Entity<AppState>);
 impl gpui::Global for SharedAppState {}
 
 /// The one `AppShell`. Cmd+W and Cmd+Q are app-level actions with no view in
-/// hand, and both throw away an unsaved entry draft, which lives in the
-/// shell's inputs rather than in `AppState`.
+/// hand. The first has to seal an unsaved entry and the second to ask about it,
+/// and it lives in the shell's inputs rather than in `AppState`.
 ///
 /// Weak, so the shell goes with its window, and what was typed into it too.
 struct SharedAppShell(WeakEntity<AppShell>);

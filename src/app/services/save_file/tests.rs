@@ -11,7 +11,6 @@ use zeroize::Zeroizing;
 
 use super::system::{one_came_up, panel, the_next_does_not_open, while_it_opens};
 use super::*;
-use crate::app::services::lock::lock_waits;
 
 /// How it ended, once it has.
 type Heard = Rc<RefCell<Vec<Ended>>>;
@@ -185,34 +184,6 @@ fn a_second_panel_does_not_come_up(cx: &mut TestAppContext) {
     app.press("Rechnung.pdf");
     app.cx.run_until_parked();
     assert_eq!(panel().expect("the next panel").name, "Rechnung.pdf");
-}
-
-/// The question about an unsaved entry is behind the panel. A file that is
-/// being written goes on until the lock is there.
-#[gpui::test]
-fn a_lock_that_waits_closes_only_the_panel(cx: &mut TestAppContext) {
-    let mut app = bench(cx);
-    let folder = app.folder.path().to_path_buf();
-    app.cx.update(|_, cx| half_written(&folder, cx));
-    let waits = |app: &mut Bench<'_>| {
-        app.cx.update(|_, cx| lock_waits(cx));
-        app.cx.run_until_parked();
-    };
-    // Before the panel is there, and while it asks.
-    let before = app.press("Vertrag.pdf");
-    waits(&mut app);
-    assert!(panel().is_none());
-    let open = app.press("Vertrag.pdf");
-    app.cx.run_until_parked();
-    assert!(panel().is_some());
-    waits(&mut app);
-    assert!(panel().is_none(), "it stays open over the question");
-    assert_eq!(*before.borrow(), [Ended::Stopped]);
-    assert_eq!(*open.borrow(), [Ended::Stopped]);
-    assert_eq!((app.files(), app.on_their_way()), (1, 1));
-    app.lock();
-    app.cx.run_until_parked();
-    assert_eq!((app.files(), app.on_their_way()), (0, 0));
 }
 
 /// While macOS opens the panel, it tells the app that its window is no longer

@@ -542,6 +542,7 @@ impl MainView {
         if decides {
             self.open_differences(None, window, cx);
         }
+        self.bring_back_the_draft(window, cx);
     }
 
     /// The vault is locked, or another one is shown. Nothing of it stays

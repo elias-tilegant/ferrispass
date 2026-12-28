@@ -2121,20 +2121,14 @@ fn quit_from_the_panel_goes_to_the_main_window(cx: &mut TestAppContext) {
 
 /// Cmd+W and Cmd+Q pressed in the main window reach the main window. GPUI
 /// runs the app's handlers while the window the keys came from is busy
-/// dispatching them. An unsaved entry holds both back with a question, so the
-/// app is neither hidden nor quit.
+/// dispatching them. An unsaved entry holds back the second one with a question,
+/// so the app is not quit.
 #[gpui::test]
 fn close_window_and_quit_reach_the_main_window_from_inside_it(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
     unsaved::begin(cx, app.main);
     activate(cx, app.main);
     actions::stored_geometry::take();
-
-    cx.simulate_keystrokes(app.main, "cmd-w");
-    cx.run_until_parked();
-    assert!(unsaved::is_asked_about(cx), "Cmd+W did not reach it");
-    assert!(app.vault_is_open(cx));
-    unsaved::keep(cx, app.main);
 
     cx.simulate_keystrokes(app.main, "cmd-q");
     cx.run_until_parked();
@@ -2144,6 +2138,13 @@ fn close_window_and_quit_reach_the_main_window_from_inside_it(cx: &mut TestAppCo
         "Cmd+Q in the main window did not store its geometry"
     );
     assert!(unsaved::is_asked_about(cx), "Cmd+Q did not reach it");
+    unsaved::keep(cx, app.main);
+
+    activation::fake::hid();
+    cx.simulate_keystrokes(app.main, "cmd-w");
+    cx.run_until_parked();
+    assert_eq!(activation::fake::hid(), 1, "Cmd+W did not reach it");
+    assert!(!app.vault_is_open(cx));
 }
 
 /// Cmd+M pressed in the main window reaches the main window, which goes to the

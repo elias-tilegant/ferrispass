@@ -206,6 +206,11 @@ lock:
   changes_without_file:
     en: This vault is still in FerrisPass with your changes, but its file can’t be found.
     de: Dieser Tresor ist mit deinen Änderungen noch in FerrisPass, aber seine Datei ist nicht zu finden.
+  # What somebody typed into an entry before the lock and did not save. The entry
+  # is not named: anybody can read this.
+  draft_waits:
+    en: An entry with unsaved changes is waiting here, encrypted. Unlock to go on.
+    de: Ein Eintrag mit ungesicherten Änderungen wartet hier verschlüsselt. Nach dem Entsperren geht es weiter.
   # One sentence each, next to the field or the button it is about.
   error:
     nothing_entered:

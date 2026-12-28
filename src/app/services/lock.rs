@@ -8,11 +8,12 @@
 //!    once, on the state and the services, and leaves nothing to an observer
 //!    of a window: a window that closes in the same update never hears of the
 //!    lock.
-//! 2. The order is fixed: secure event input, a shortcut field that listens
-//!    in the settings, the Auto-Type token, the quick access panel, the vaults
-//!    (set aside while a save is open), our copy on the clipboard, the launch
-//!    files, a file of an entry on its way to a disk, and then the views, which
-//!    hear [`Locked`] once all of that is done.
+//! 2. What somebody has typed into an entry is sealed first, while its vault is
+//!    open (`state::drafts`). Then the order is fixed: secure event input, a
+//!    shortcut field that listens in the settings, the Auto-Type token, the
+//!    quick access panel, the vaults (set aside while a save is open), our copy
+//!    on the clipboard, the launch files, a file of an entry on its way to a
+//!    disk, and then the views, which hear [`Locked`] once all of that is done.
 //! 3. [`wipe`] is the one place that clears the clipboard and the launch
 //!    files and stops such a file. A lock ends in it, and so do quitting,
 //!    however the quit started, and any other change of the open vault, which
@@ -75,15 +76,10 @@ pub enum LockReason {
 }
 
 impl LockReason {
-    /// Nobody was asked. Such a lock doesn't wait for an answer about an
-    /// unsaved entry, which would turn it off for anyone who left the editor
-    /// open. The idle time can end later for one, and has its own end then.
-    fn is_automatic(self) -> bool {
-        matches!(self, Self::Idle | Self::Session)
-    }
-
     /// The main window's view locks from inside its own update. It can't be
-    /// asked anything then, and has looked at what it needs itself.
+    /// told anything then, and has done [`AppShell::before_lock`] itself.
+    ///
+    /// [`AppShell::before_lock`]: crate::ui::AppShell::before_lock
     fn is_from_the_view(self) -> bool {
         matches!(self, Self::Click | Self::Key | Self::UnlockCancelled)
     }
@@ -94,15 +90,10 @@ impl LockReason {
 #[derive(Clone, Copy, Debug)]
 pub struct Locked {
     pub reason: LockReason,
-    /// The lock threw away an entry the user had not saved.
+    /// What somebody had typed into an entry could not be kept for after the
+    /// unlock.
     pub lost_draft: bool,
 }
-
-/// Somebody locks everything, and the main window asks about an entry that is
-/// not saved before it does. For the windows beside it: what is typed or to be
-/// read there does not wait for the answer.
-#[derive(Clone, Copy, Debug)]
-pub struct LockWaits;
 
 struct SharedLock(Entity<LockService>);
 
@@ -129,7 +120,6 @@ struct SessionWatch {
 }
 
 impl EventEmitter<Locked> for LockService {}
-impl EventEmitter<LockWaits> for LockService {}
 
 /// The app's lock service for `state`. The first call starts it.
 pub fn install(state: &Entity<AppState>, cx: &mut App) -> Entity<LockService> {
@@ -151,11 +141,13 @@ pub fn lock_all(reason: LockReason, cx: &mut App) {
         return;
     };
     let state = service.read(cx).state.clone();
-    // While the vault is still there: which one is on the screen, and whether
-    // an entry is unsaved, can't be told any more afterwards.
-    let unsaved = !reason.is_from_the_view()
-        && crate::app::with_shared_shell(cx, |shell, cx| shell.before_lock(cx)) == Some(true);
-    let lost_draft = reason.is_automatic() && unsaved;
+    // While the vault is still there: which one is on the screen, and what is
+    // in the editor of an entry, can't be told any more afterwards. Nobody is
+    // asked about that entry, since it comes back after the unlock.
+    if !reason.is_from_the_view() {
+        crate::app::with_shared_shell(cx, |shell, cx| shell.before_lock(cx));
+    }
+    let lost_draft = state.update(cx, |state, _| state.has_lost_a_draft());
 
     secure_input::release_all(cx);
     // It takes every key of its window, and the next ones are the password.
@@ -176,21 +168,6 @@ pub fn lock_all(reason: LockReason, cx: &mut App) {
     // With no vault open a window can still have shown something.
     last_picture::renew(cx);
     dock_picture::cover(cx);
-}
-
-/// Instead of [`lock_all`], while the main window asks. Every way to a lock
-/// that somebody chooses has to come here then. It counts already: what is
-/// about to open must not come up over the question.
-pub(crate) fn lock_waits(cx: &mut App) {
-    if let Some(service) = cx.try_global::<SharedLock>().map(|shared| shared.0.clone()) {
-        service.update(cx, |service, cx| {
-            service.locks += 1;
-            cx.emit(LockWaits);
-        });
-    }
-    last_picture::renew(cx);
-    // The question is in the main window, behind that panel.
-    save_file::stop_asking(cx);
 }
 
 /// How often somebody or something wanted everything locked. Whoever opens
@@ -238,7 +215,7 @@ pub(crate) fn idle_check_runs(cx: &App) -> bool {
 /// The clocks against the settings. With the Mac idle time set, the Mac's
 /// clock counts against that, or the app's own clock when macOS cannot say.
 /// Without it the Mac's clock counts only beside the app's, for an entry with
-/// changes that this lock would throw away.
+/// changes that are not saved.
 fn is_overdue(idle: activity::Idle, cx: &mut App) -> bool {
     let (app_threshold, mac_threshold) = idle_times(cx);
     let cx: &App = cx;

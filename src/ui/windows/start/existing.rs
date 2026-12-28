@@ -367,6 +367,7 @@ impl StartView {
             caps_lock: window.capslock().on,
             shield_refused: false,
             holds_changes: false,
+            draft_waits: false,
         }
     }
 

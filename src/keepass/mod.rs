@@ -2,12 +2,14 @@ pub mod create;
 #[cfg(test)]
 pub(crate) mod damaged_files;
 mod document;
+pub(crate) mod draft_key;
 mod history;
 #[cfg(test)]
 pub(crate) use history::append as append_version;
 pub mod limits;
 pub mod master_password;
 pub mod merge;
+pub(crate) mod packed;
 pub mod password_rule;
 pub(crate) mod repository;
 mod save_trouble;

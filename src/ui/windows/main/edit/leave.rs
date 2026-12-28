@@ -184,7 +184,7 @@ impl MainView {
     ) -> bool {
         // A lock takes the form with it, but only at the end of the update that
         // locks. A command in the same one would still find it, and has nothing
-        // to wait for.
+        // to wait for here.
         let (_, is_open) = self.state.read(cx).vault_on_screen();
         if !is_open || !self.has_unsaved_entry(cx) {
             return false;
@@ -215,16 +215,16 @@ impl MainView {
         true
     }
 
-    /// Whether a lock would throw away something that somebody typed, if only
-    /// half of a letter. The state asks this while it is changed, so nothing
-    /// here may read it.
+    /// Whether somebody typed something that nobody has saved, if only half of a
+    /// letter. The state asks this while it is changed, so nothing here may read
+    /// it.
     pub(crate) fn has_unsaved_entry(&self, cx: &App) -> bool {
         self.unsaved_entry(cx).is_some()
     }
 
-    /// The same for a lock that asks nobody. What is in the vault and not in
-    /// its file waits behind the lock, so that is not lost. The state must not
-    /// be in the middle of a change.
+    /// The same for the idle time, which ends later for what a lock would take
+    /// from under somebody's hands. What is in the vault and not in its file is
+    /// not that. The state must not be in the middle of a change.
     pub(crate) fn loses_at_a_lock(&self, cx: &App) -> bool {
         self.editor.as_ref().is_some_and(|editor| {
             editor.would_lose(self.state.read(cx))

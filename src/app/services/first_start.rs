@@ -32,7 +32,7 @@ use gpui::{
 
 use super::emergency_sheet;
 use super::join::{JoinService, Joined};
-use super::lock::{self, LockReason, LockWaits, Locked};
+use super::lock::{self, LockReason, Locked};
 use crate::app::start::flow::{Contents, Create, FirstStart, Step, Vault, is_keepass};
 use crate::app::start::make::{Made, make};
 use crate::app::start::purpose::Purpose;
@@ -108,7 +108,7 @@ pub struct FirstStartService {
     hides: bool,
     /// The pages of a shared vault, while they are needed.
     join: Option<(Entity<JoinService>, Subscription)>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 3],
 }
 
 /// Whether somebody opens FerrisPass for the first time: it knows no vault.
@@ -226,7 +226,6 @@ impl FirstStartService {
                     service.hides = locked.reason == LockReason::WindowClosed;
                     service.locked(cx);
                 }),
-                cx.subscribe(&locks, |service, _, _: &LockWaits, cx| service.locked(cx)),
                 cx.observe(&state, Self::state_changed),
                 cx.on_app_quit(|service, cx| {
                     service.act(cx, FirstStart::lock);

@@ -566,7 +566,8 @@ impl PanelView {
 
     /// What the locked panel shows now.
     pub(super) fn look(&self, cx: &App) -> Look {
-        let holds_changes = self.state.read(cx).changes_wait_behind_the_lock();
+        let state = self.state.read(cx);
+        let holds_changes = state.changes_wait_behind_the_lock() || state.a_draft_waits();
         let kind = self.locked.kind();
         Look {
             figure: figure(&kind, holds_changes),

@@ -37,7 +37,7 @@ use crate::app::connect::there::{Check, Page as TherePage, There};
 use crate::app::services::file_there::FileThereService;
 use crate::app::services::first_copy::CopyService;
 use crate::app::services::join::{self, JoinService};
-use crate::app::services::lock::{self, LockWaits, Locked};
+use crate::app::services::lock::{self, Locked};
 use crate::app::services::menubar;
 use crate::app::services::settings::SettingsStore;
 use crate::app::services::sign_in_again::SignInAgain;
@@ -208,9 +208,6 @@ impl ConnectView {
                 view.look_again(window, cx);
             }),
             cx.subscribe_in(&locks, window, |view, _, _: &Locked, window, cx| {
-                view.locked(window, cx);
-            }),
-            cx.subscribe_in(&locks, window, |view, _, _: &LockWaits, window, cx| {
                 view.locked(window, cx);
             }),
             // Whether FerrisPass syncs by itself, see `syncs_by_itself`.

@@ -2006,50 +2006,42 @@ fn the_menu_of_the_app_locks_once_over_every_window(cx: &mut TestAppContext) {
     }
 }
 
-/// An unsaved entry holds that lock back too, and the main window asks, also when
-/// it is in front itself. GPUI hands it the command then, and it is busy with that
-/// while the app hears of it.
+/// An unsaved entry holds no lock back, from the menu or with the panel's key: it
+/// waits behind it. The main window can be in front itself. GPUI hands it the
+/// command then, and it is busy with that while the app hears of it.
 #[gpui::test]
-fn a_draft_holds_back_the_lock_from_the_menu(cx: &mut TestAppContext) {
-    for over_the_panel in [true, false] {
+fn a_draft_holds_back_no_lock(cx: &mut TestAppContext) {
+    type Way = fn(&Harness, &mut TestAppContext);
+    let ways: [(&str, Way); 3] = [
+        ("the menu over the panel", |app, cx| {
+            open_the_panel_in_front(app, cx);
+            lock_from_the_menu(cx);
+        }),
+        ("the menu over the main window", |app, cx| {
+            activate(cx, app.main);
+            lock_from_the_menu(cx);
+        }),
+        ("the key in the panel", |app, cx| {
+            let panel = app.open_panel(cx);
+            activate(cx, panel);
+            keys(cx, panel, "cmd-l");
+        }),
+    ];
+    for (name, locks) in ways {
         let cx = &mut cx.new_app();
         let app = open_app(cx, &[sales()]);
         unsaved::begin(cx, app.main);
-        if over_the_panel {
-            open_the_panel_in_front(&app, cx);
-        } else {
-            activate(cx, app.main);
-        }
-        lock_from_the_menu(cx);
-        assert!(is_anything_unlocked(&app, cx) && unsaved::is_there(cx));
-        assert!(!panel_is_open(cx));
-        assert!(unsaved::is_asked_about(cx));
-        let front = cx.update(|cx| cx.active_window());
-        assert_eq!(front, Some(app.main), "the question is seen");
-        unsaved::give_up(cx, app.main);
-        assert!(!is_anything_unlocked(&app, cx), "that was the answer");
+        locks(&app, cx);
+        assert!(!is_anything_unlocked(&app, cx), "{name}");
+        assert!(!unsaved::is_there(cx) && !panel_is_open(cx), "{name}");
+        let waits = app.state.read_with(cx, |state, _| state.a_draft_waits());
+        assert!(waits, "{name}");
+        // Something can still be lost, so Ferris is not in his place.
+        let panel = app.open_panel(cx);
+        let mut window = gpui::VisualTestContext::from_window(panel, cx);
+        assert!(window.debug_bounds("fp-locked-figure").is_some(), "{name}");
+        assert!(window.debug_bounds("fp-ferris").is_none(), "{name}");
     }
-}
-
-/// A lock that an unsaved entry holds back is seen: Cmd+L brings the main
-/// window with the entry forward, as Lock all in the menu bar does.
-#[gpui::test]
-fn a_lock_held_back_by_a_draft_is_seen(cx: &mut TestAppContext) {
-    let app = open_app(cx, &[sales()]);
-    cx.dispatch_action(app.main, actions::NewEntry);
-    cx.run_until_parked();
-    cx.simulate_input(app.main, "Bank");
-    cx.run_until_parked();
-    let panel = app.open_panel(cx);
-    activate(cx, panel);
-    keys(cx, panel, "cmd-l");
-    assert!(app.vault_is_open(cx), "the draft was dropped");
-    assert!(!panel_is_open(cx));
-    let main_is_key = app
-        .main
-        .update(cx, |_, window, _| window.is_window_active())
-        .expect("the main window");
-    assert!(main_is_key, "nothing shows why it is still open");
 }
 
 /// With one vault open behind the unlock screen of another, the panel is

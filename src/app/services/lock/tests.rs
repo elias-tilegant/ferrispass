@@ -578,8 +578,6 @@ fn a_window_out_of_sight_gets_a_new_picture(cx: &mut TestAppContext) {
     assert!(!asked(cx), "nothing happened");
     cx.update(|cx| lock_all(LockReason::Idle, cx));
     assert!(asked(cx), "a lock");
-    cx.update(lock_waits);
-    assert!(asked(cx), "a lock that asks first");
     app.unlock("Work", cx);
     assert!(!asked(cx), "an unlock");
     app.unlock("Private", cx);

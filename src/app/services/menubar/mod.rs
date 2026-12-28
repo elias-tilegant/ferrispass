@@ -116,8 +116,8 @@ fn handle(event: Event, choice: &mut Option<CommandId>, cx: &mut App) {
 }
 
 /// Locks everything and closes the quick access panel, whose Cmd+L and menu
-/// come here too. A lock that an unsaved entry or a running save holds back
-/// brings the main window forward, so nobody walks away from an open vault.
+/// come here too. A lock that waits for a save brings the main window forward,
+/// which says so.
 /// Not from inside a window's update: the panel's window has to be free.
 pub(crate) fn lock_all(cx: &mut App) {
     run(CommandId::APP_LOCK_ALL, false, cx);
@@ -148,11 +148,7 @@ fn run(command: CommandId, just_locked: bool, cx: &mut App) {
         CommandId::APP_OPEN | CommandId::APP_NEW_ENTRY => true,
         CommandId::APP_LOCK_ALL => {
             if !just_locked {
-                if an_unsaved_entry_blocks_it(cx) {
-                    lock::lock_waits(cx);
-                } else {
-                    lock::lock_all(LockReason::Menu, cx);
-                }
+                lock::lock_all(LockReason::Menu, cx);
             }
             crate::app::with_shared_state(cx, |state, _| {
                 state.has_any_unlocked()
@@ -172,21 +168,6 @@ fn run(command: CommandId, just_locked: bool, cx: &mut App) {
             dispatch(actions::NewEntry, cx);
         }
     }
-}
-
-/// Asks the editor in the main window, which locks by itself once it has its
-/// answer. Without that window there is no editor, and nothing to ask.
-fn an_unsaved_entry_blocks_it(cx: &mut App) -> bool {
-    let Some(main) = actions::main_window(cx) else {
-        return false;
-    };
-    let blocks = main.update(cx, |_, _, cx| {
-        crate::app::with_shared_shell(cx, |shell, cx| {
-            let lock = |cx: &mut App| lock::lock_all(LockReason::Menu, cx);
-            shell.draft_keeps_the_vault(lock, cx)
-        })
-    });
-    blocks.ok().flatten() == Some(true)
 }
 
 /// Syncs every unlocked vault in the background. Only what already waits for

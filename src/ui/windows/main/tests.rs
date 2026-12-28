@@ -317,7 +317,7 @@ pub(crate) struct App {
     pub pasteboard: FakePasteboard,
 }
 
-fn path(name: &str) -> PathBuf {
+pub(super) fn path(name: &str) -> PathBuf {
     format!("{FOLDER}/{name}.kdbx").into()
 }
 

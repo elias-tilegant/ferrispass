@@ -385,10 +385,8 @@ fn half_a_letter_is_not_lost(cx: &mut TestAppContext) {
 fn half_a_letter_is_asked_about(cx: &mut TestAppContext) {
     let app = open(cx, family());
     type Leaves = fn(&App, &mut TestAppContext);
-    let ways: [(&str, Leaves); 5] = [
+    let ways: [(&str, Leaves); 3] = [
         ("Escape", |app, cx| app.keys(cx, "escape")),
-        ("the lock", |app, cx| app.keys(cx, "cmd-l")),
-        ("closing the window", |app, cx| app.keys(cx, "cmd-w")),
         ("the other vaults", |app, cx| {
             app.dispatch(cx, &crate::app::actions::OpenVaultSwitcher);
         }),
@@ -406,7 +404,6 @@ fn half_a_letter_is_asked_about(cx: &mut TestAppContext) {
         leaves(&app, cx);
         assert!(app.is_open(cx) && app.asks_to_save(cx), "{name}");
         assert_eq!(app.value(cx, PASSWORD), "^", "{name}");
-        // Nobody goes that way in the end: a test can hide no window.
         app.answers(cx, "escape");
         assert!(app.is_editing(cx) && !app.asks_to_save(cx), "{name}");
         app.leave_the_editor(cx);

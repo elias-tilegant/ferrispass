@@ -548,6 +548,10 @@ save:
   quit_loses_several:
     en: "These vaults have changes that are not in their files yet: %{vaults}. If you quit FerrisPass now anyway, the changes are lost."
     de: "Diese Tresore haben Änderungen, die noch nicht in ihren Dateien stehen: %{vaults}. Beendest du FerrisPass jetzt trotzdem, gehen die Änderungen verloren."
+  # The same for an entry that waits behind the lock, see `lock.draft_waits`.
+  quit_loses_a_draft:
+    en: If you quit FerrisPass now, the unsaved changes to the entry that is still waiting here are lost.
+    de: Beendest du FerrisPass jetzt, gehen die ungesicherten Änderungen an dem Eintrag verloren, der hier noch wartet.
   # Quitting while a save runs. It is over in a moment.
   still_saving:
     en: FerrisPass is still saving your changes. Try again in a moment.

@@ -119,6 +119,8 @@ pub struct Facts {
     pub shield_refused: bool,
     /// The vault waits in memory with changes that are in no file.
     pub holds_changes: bool,
+    /// An entry of it waits, sealed, with what somebody typed before the lock.
+    pub draft_waits: bool,
 }
 
 /// What Ferris does above the title, here and on the locked panel. The sentences
@@ -181,8 +183,9 @@ pub struct Ask {
     /// What went wrong, next to the button or the field.
     pub error: Option<SharedString>,
     /// Something to know before the next try, although no try went wrong:
-    /// that the changes were saved meanwhile, or that they are still here and
-    /// the file is not. It stands where the error would, and gives way to one.
+    /// that the changes were saved meanwhile, that they are still here and the
+    /// file is not, or that an entry waits. Only one of them, in this order. It
+    /// stands where the error would, and gives way to one.
     pub note: Option<SharedString>,
 }
 
@@ -365,7 +368,7 @@ impl Facts {
             _ if error.is_some() => None,
             Some(UnlockFailure::SavedMeanwhile) => Some(tr!("lock.saved_meanwhile")),
             _ if self.holds_changes && self.file_missing => Some(tr!("lock.changes_without_file")),
-            _ => None,
+            _ => self.draft_waits.then(|| tr!("lock.draft_waits")),
         };
         let second = match (password, way) {
             (true, Way::MasterPassword) => None,
@@ -433,7 +436,8 @@ impl Facts {
         use UnlockFailure as Failure;
         let waits = self.progress == Progress::Idle;
         let about_the_vault = (self.failure).filter(|failure| failure.is_about_the_vault());
-        let only_in_memory = self.holds_changes || self.failure == Some(Failure::OnlyTheFile);
+        let only_in_memory =
+            self.holds_changes || self.draft_waits || self.failure == Some(Failure::OnlyTheFile);
         let at_rest = Figure::at_rest(only_in_memory, self.waits_for_the_file());
         if !waits || at_rest != Figure::Asleep {
             return at_rest;
@@ -668,6 +672,7 @@ pub(crate) mod tests {
             caps_lock: false,
             shield_refused: false,
             holds_changes: false,
+            draft_waits: false,
         }
     }
 
@@ -1627,6 +1632,43 @@ pub(crate) mod tests {
             ..gone
         });
         assert_eq!(is_there.note, None);
+    }
+
+    /// An entry that waits is said as long as there is nothing more pressing to
+    /// say, and never beside another sentence about changes.
+    #[test]
+    fn an_entry_that_waits_is_said_calmly() {
+        let waits = Facts {
+            draft_waits: true,
+            ..facts()
+        };
+        assert_eq!(ask(&waits).note, Some(tr!("lock.draft_waits")));
+        assert_eq!(waits.figure(), Figure::Away);
+        // Also over a vault that waits itself, which says nothing by itself.
+        let both = Facts {
+            holds_changes: true,
+            ..waits.clone()
+        };
+        assert_eq!(ask(&both).note, Some(tr!("lock.draft_waits")));
+        let without_its_file = Facts {
+            file_missing: true,
+            ..both.clone()
+        };
+        assert_eq!(
+            ask(&without_its_file).note,
+            Some(tr!("lock.changes_without_file"))
+        );
+        let saved = Facts {
+            failure: Some(UnlockFailure::SavedMeanwhile),
+            ..both
+        };
+        assert_eq!(ask(&saved).note, Some(tr!("lock.saved_meanwhile")));
+        let wrong = Facts {
+            failure: Some(UnlockFailure::WrongPassword { key_file: false }),
+            ..waits
+        };
+        assert_eq!(ask(&wrong).note, None);
+        assert_eq!(ask(&facts()).note, None);
     }
 
     /// The limits stand in the sentences as text; this holds them to the

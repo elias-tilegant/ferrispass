@@ -204,12 +204,8 @@ impl AppShell {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let lock = |cx: &mut App| lock_service::lock_all(LockReason::Key, cx);
-        if self.draft_holds_up_a_lock(lock, cx) {
-            return;
-        }
-        self.note_vault_on_screen(cx);
-        lock(cx);
+        self.before_lock(cx);
+        lock_service::lock_all(LockReason::Key, cx);
     }
 
     /// The window that signs in again for the vault that is shown.

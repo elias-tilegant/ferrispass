@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use super::after::{failed, on_its_way};
 use super::*;
-use crate::app::actions::{self, LockVault, stored_geometry};
+use crate::app::actions::{self, OpenVaultSwitcher, stored_geometry};
 use crate::app::services::activity;
 use crate::app::services::lock::IDLE_CHECK_SECS;
 use crate::app::services::settings::change_in_memory;
@@ -191,12 +191,7 @@ fn without_the_lock_a_dialog_stays_open(cx: &mut TestAppContext) {
 
     app.edit_entry(cx, "Mailbox");
     app.typed(cx, "X");
-    app.window
-        .update(cx, |_, window, cx| {
-            window.dispatch_action(Box::new(LockVault), cx);
-        })
-        .expect("the window");
-    cx.run_until_parked();
+    app.dispatch(cx, &OpenVaultSwitcher);
     assert!(app.asks_to_save(cx));
     assert!(app.closes(cx, false));
     app.comes_back(cx);

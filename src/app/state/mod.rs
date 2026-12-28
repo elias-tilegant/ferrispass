@@ -46,6 +46,7 @@ mod changed_file;
 mod connect;
 mod copies;
 pub mod differences;
+mod drafts;
 pub(crate) use beside::Fetching;
 use connect::CopyOnItsWay;
 /// A vault and a file that is there already, for the tests of its window.
@@ -341,6 +342,8 @@ pub struct AppState {
     /// Whether the editor of the main window has something to lose
     /// (`removal.rs`).
     unsaved_form: Option<removal::UnsavedForm>,
+    /// The entries somebody edited when their vault was locked, sealed.
+    drafts: drafts::Drafts,
     /// The page about a version that the main window is asked for.
     asked_news: Option<crate::news::About>,
     /// The production systems somebody has said yes to since their vault was
@@ -747,6 +750,7 @@ impl Default for AppState {
             vault: VaultStatus::default(),
             show_request: None,
             unsaved_form: None,
+            drafts: drafts::Drafts::default(),
             asked_news: None,
             confirmed: Confirmed::default(),
             active_vault_session_id: None,

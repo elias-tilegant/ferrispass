@@ -28,12 +28,12 @@ Changes made to `settings.json` by hand while FerrisPass runs are overwritten by
 
 ## The lock service
 
-`src/app/services/lock.rs` is there from the start of the app to its end. `lock_all(reason, cx)` is the one way to lock. Before anything closes, the main window's view, if there is one, notes which vault is on the screen and says whether an entry is unsaved (`before_lock`), since nobody can tell afterwards. A lock that begins in that view, by its button, Command-L or Escape, looks at both itself. Then the lock works in this order:
+`src/app/services/lock.rs` is there from the start of the app to its end. `lock_all(reason, cx)` is the one way to lock. Before anything closes, the main window's view, if there is one, notes which vault is on the screen and hands over the entry in its editor to be sealed (`before_lock`), since nobody can do either afterwards. A lock that begins in that view, by its button, Command-L or Escape, does both itself. Then the lock works in this order:
 
 1. Secure event input goes off for every holder.
 2. The Auto-Type token changes, so a typer in the background stops.
 3. The quick access panel closes and forgets its search.
-4. The vaults close. One with a save still open is set aside until the save is through, as before.
+4. The vaults close, and before them the keys that seal an unsaved entry ([entry-behind-a-lock.md](entry-behind-a-lock.md)). A vault with a save still open is set aside until the save is through, as before.
 5. FerrisPass's own copy goes from the clipboard, if nothing newer is there.
 6. The launch files are deleted.
 7. The views hear `Locked` and clear what is their own.
@@ -44,7 +44,7 @@ Steps 5 and 6 are `wipe`. The Quit command and the restart into an update use th
 
 ### Reasons
 
-`Locked` says why: `Click`, `Key`, `Menu`, `WindowClosed`, `UnlockCancelled`, `Idle` or `Session`. It also says whether the lock threw away an entry that was not saved. Only `Idle` and `Session` can, since nobody was asked; they ask the editor before the vault closes, because a move to another group can only be told while the vault is open. The main window then shows the notice it always showed. A lock by hand still waits for an unsaved entry once: the main window's own button and Command-L ask there, "Lock everything" asks the main window if there is one. Command-L in the quick access panel is "Lock everything". It works as long as any vault is unlocked, also one behind the unlock screen of another, where the panel itself is locked. If the menu bar item has just locked because the idle time was over, "Lock everything" does not lock a second time. A vault that still waits for its save brings the main window forward either way.
+`Locked` says why: `Click`, `Key`, `Menu`, `WindowClosed`, `UnlockCancelled`, `Idle` or `Session`. It also says whether the lock lost an entry that was not saved, which happens only in the first moment of an editor, and the main window then shows a notice. No lock asks about an entry or waits for one: it is behind the lock and comes back with the vault. Command-L in the quick access panel is "Lock everything". It works as long as any vault is unlocked, also one behind the unlock screen of another, where the panel itself is locked. If the menu bar item has just locked because the idle time was over, "Lock everything" does not lock a second time. A vault that still waits for its save brings the main window forward either way.
 
 "Lock Everything" in the menu of the app does the same, whatever is in front. macOS shows an item in gray when nobody listens for its action. GPUI asks the window in front, and on a Mac it finds none while that is a panel, so over quick access only what the app itself listens for can be chosen. The item therefore has an action for the menu alone, `LockFromTheMenu`, which the app listens for. Such a listener cannot be taken back, so while every vault is locked the item has another one, `NothingToLock`, for which nobody listens. The menus are put up again when the first vault opens and when the last one closes. A menu that stays open holds up the timer of the lock, so an overdue lock comes first here as well, as for the menu bar item and the Dock.
 
@@ -128,12 +128,12 @@ The view hears `Locked` and clears the password and key file fields, the editor,
 | `a_wake_up_tries_a_failed_save_again` | the save behind a lock, and that an open panel comes first |
 | `the_vault_on_the_screen_is_noted_before_the_lock` | the lock screen is about the vault that was in front when the lock came, whoever locked |
 | `a_quit_that_asked_nobody_wipes_too` | the copy and the launch files go when the app quits without the Quit command |
-| `whoever_leaves_is_asked_and_gets_there` | Command-L and the lock button ask about an entry that is not saved, and lock after the answer |
-| `menu_quits_after_an_overdue_lock_took_the_draft`, `menu_opens_settings_after_an_overdue_lock_took_the_draft` | an entry the lock threw away holds nothing back |
+| `every_lock_keeps_what_was_typed` | Command-L, the lock button, the menu, closing the window, the clock and the Mac's lock screen ask nothing about an entry that is not saved, and it is there again after the unlock |
+| `menu_quit_after_an_overdue_lock_warns_about_the_draft`, `menu_opens_settings_after_an_overdue_lock_took_the_draft` | an entry behind the lock holds back Quit once, and nothing else |
 | `cmd_l_locks_a_vault_behind_another_ones_unlock_screen` | Command-L in the panel, locked over the unlock screen of a second vault |
 | `the_menu_of_the_app_works_over_the_panel` | "Lock Everything" in the menu while the panel is in front, open or locked, and gray once nothing is left. Asked the way GPUI asks on a Mac |
 | `the_menu_of_the_app_locks_once_over_every_window` | the same over the main window, the settings and "About FerrisPass", which listen for Command-L themselves |
-| `a_draft_holds_back_the_lock_from_the_menu` | an entry that is not saved, asked about in the main window, with the panel in front and with the main window itself |
+| `a_draft_holds_back_no_lock` | the menu locks with an entry that is not saved, with the panel in front and with the main window itself, and so does Command-L in the panel |
 | `the_menu_of_the_app_also_observes_an_overdue_lock` | the same entry does not hold back a lock that is overdue, and nothing is locked twice |
 | `a_change_of_the_open_vault_wipes_without_a_window` | another vault in front, or a lock that did not come through `lock_all` |
 | `a_launch_file_is_kept_for_the_time_the_settings_give` | the user's cleanup time, for each file its own |
@@ -141,7 +141,6 @@ The view hears `Locked` and clears the password and key file fields, the editor,
 | `the_password_is_gone_before_the_key_derivation`, `a_lock_drops_the_password_kept_for_touch_id`, `a_merge_copies_the_open_vault_after_the_decrypt` | what a lock during a key derivation leaves in memory |
 | `lock_everything_adds_nothing_to_an_overdue_lock` | one lock with one reason, and the main window for a save that still waits |
 | `each_lock_says_why_once_everything_is_gone` | the reason, and that nothing is left when a view hears it |
-| `a_lock_by_itself_does_not_ask` | a lock by the clock takes what was typed, and says so afterwards, also for another folder alone |
 | `a_save_that_fails_after_the_lock_waits_for_the_next_window` | the notice, once, and only when there was no window |
 | `menu_locks_an_overdue_vault_without_a_main_window` | the vault locks and the locked panel opens |
 | `a_queued_change_and_the_windows_place_are_both_kept`, `a_write_that_had_to_wait_writes_the_newest_settings`, `a_change_that_was_not_written_goes_with_the_next_one` | no change to the settings is lost |
@@ -159,7 +158,7 @@ Each was seen to fail with the rule it names taken out.
 
 - Without the main window's view nobody notes which vault was on the screen, so the next window opens on the list of vaults.
 - The test platform cannot hide the app. The tests in `src/ui/windows/main/edit/tests/closing.rs` close the window with a stand-in for that, and only a Mac shows that it goes.
-- Quit in the Dock, logging out and shutting down ask nobody; only the Quit command and closing the window do. An entry that was not saved is lost then. A save that is still running may be cut off. FerrisPass writes the new vault to a file of its own next to the old one and puts it in the old one's place once it is complete, so the vault file is never half written: it is either the new one or still the old one, without the last changes. In the second case an encrypted, possibly incomplete file named like the vault with `.tmp` at the end can stay next to it. Nothing deletes that file. This is older than this step.
+- Quit in the Dock, logging out and shutting down ask nobody; only the Quit command and the restart for an update do. An entry that was not saved is lost then, in the editor or behind the lock. A save that is still running may be cut off. FerrisPass writes the new vault to a file of its own next to the old one and puts it in the old one's place once it is complete, so the vault file is never half written: it is either the new one or still the old one, without the last changes. In the second case an encrypted, possibly incomplete file named like the vault with `.tmp` at the end can stay next to it. Nothing deletes that file. This is older than this step.
 - An unlock or a merge that is deriving a key when the lock comes runs to its end. Until then the key made from the password and the key file stays in memory, and so does the encrypted file. At the end there is a decrypted vault for a moment, for a merge the decrypted remote file, which is thrown away without being opened or shown. That usually takes under a second, a minute or more for a vault whose cost the user allowed, and longer if another derivation is ahead of it, since they run one after the other.
 - If the app missed a lock and the panel is open with no vault unlocked, the report after the sleep also leaves alone what waits in the main window: a master password typed there and not sent, and a sign-in to SharePoint. The next real lock takes both.
 - If writing the settings fails at the end of the app, nobody is told, and that change is lost. A disk that does not answer holds up the end of the app. The note that the menu bar reminder was shown is written on its own and can be lost at a quit; the reminder then comes once more.

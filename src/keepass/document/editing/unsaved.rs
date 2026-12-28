@@ -31,6 +31,7 @@ use crate::keepass::document::{
 };
 use crate::keepass::merge::GENERATED_CUSTOM_DATA;
 use crate::keepass::merge::answered::drop_answers;
+use crate::keepass::packed::{Packed, Packer, Unpacker, packed};
 use crate::keepass::repository::STANDARD_FIELDS;
 
 /// It goes with the document when the vault locks. The entry without the edit
@@ -123,6 +124,49 @@ pub(super) struct Written {
     pub(super) fields: HashMap<String, Value<String>>,
     pub(super) tags: Vec<String>,
     pub(super) expiry: (Option<bool>, Option<NaiveDateTime>),
+}
+
+packed!(Written {
+    fields,
+    tags,
+    expiry
+});
+
+/// For a copy. The number of a picture says something only to the vault it is
+/// in, so [`super::EntryCopy`] has the picture itself.
+impl Packed for Rest {
+    fn pack(&self, to: &mut Packer) {
+        let Self {
+            icon,
+            autotype,
+            colors: [foreground, background],
+            override_url,
+            quality_check,
+            custom_data,
+        } = self;
+        let icon = match icon {
+            Some(Icon::BuiltIn(number)) => Some(*number),
+            Some(Icon::Custom(_)) | None => None,
+        };
+        icon.pack(to);
+        autotype.pack(to);
+        foreground.pack(to);
+        background.pack(to);
+        override_url.pack(to);
+        quality_check.pack(to);
+        custom_data.pack(to);
+    }
+
+    fn unpack(from: &mut Unpacker<'_>) -> Option<Self> {
+        Some(Self {
+            icon: Option::unpack(from)?.map(Icon::BuiltIn),
+            autotype: Packed::unpack(from)?,
+            colors: [Packed::unpack(from)?, Packed::unpack(from)?],
+            override_url: Packed::unpack(from)?,
+            quality_check: Packed::unpack(from)?,
+            custom_data: Packed::unpack(from)?,
+        })
+    }
 }
 
 /// `now` as it would be if nobody had turned `before` into `after`. What was

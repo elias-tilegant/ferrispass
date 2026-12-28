@@ -536,6 +536,9 @@ vault_settings:
     unsaved_behind_the_lock:
       en: Its last changes are not saved yet. In the main window you can try again or discard them.
       de: Seine letzten Änderungen sind noch nicht gesichert. Im Hauptfenster kannst du es noch einmal versuchen oder sie verwerfen.
+    draft_waits:
+      en: An entry in it has changes that are not saved yet. Unlock the vault and save or discard them first.
+      de: Ein Eintrag darin hat Änderungen, die noch nicht gesichert sind. Entsperre den Tresor und sichere oder verwirf sie zuerst.
     touch_id_stays:
       en: Its master password could not be deleted from your login keychain, so the vault is still here. Try again.
       de: Sein Master-Passwort ließ sich nicht aus deinem Anmelde-Schlüsselbund löschen, darum steht der Tresor noch hier. Versuch es noch einmal.

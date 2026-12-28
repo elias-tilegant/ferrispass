@@ -1,0 +1,57 @@
+# An entry behind the lock
+
+FerrisPass locks after a few minutes, with the lid and with the Mac's lock screen. Until now that threw away what somebody had typed into an entry and not saved, and a lock they started themselves asked about it first. Now it stays, encrypted and only in memory, and is in the editor again once the vault is unlocked. So no lock has to ask any more.
+
+The seal is `src/keepass/draft_key.rs`, when it is used is `src/app/state/drafts.rs`, and what the window does is `src/ui/windows/main/edit/away.rs`.
+
+## How it is protected
+
+Whoever gets a copy of the memory while the vault is locked can try master passwords on what they find there. They can do that with the vault's file as well, so a draft must not be the cheaper place to try. A key that comes from the master password by a fast way, such as HKDF or SHA-256, would make it exactly that, and what a guess finds is the master password of the whole vault.
+
+1. When an entry is opened to edit it, FerrisPass rolls a random key of 256 bits. It goes into a KDBX file in memory that holds nothing else and has the key and the key derivation settings of the vault. That takes as long as a save, so it runs in the background, once for each unlock.
+2. At the lock the form is written into bytes and sealed with the random key by XChaCha20-Poly1305, in place. Then the key and the form are wiped. The small file and the sealed bytes stay.
+3. After the unlock the key of the vault opens the small file in the background, and the random key in it the draft. Then both go.
+
+A guess on the small file costs what a guess on the vault's file costs, because the same library checks it with the same settings (`a_guess_costs_what_it_costs_on_the_vault`). When the master password, the key file or the settings change, a new key is made, and nothing is sealed with the old one.
+
+It does not help against somebody who reads the memory of FerrisPass while the vault is unlocked. The KeePass library does not wipe each of its buffers, so traces of the random key can stay in memory that was freed. The same is true of the text fields: they are emptied at a lock and not overwritten, as before. And while the small file is written or opened, the key of the vault is in that task, also if a lock comes in that second. Nothing can stop a key derivation in the middle, as with an unlock.
+
+## What it promises
+
+- **No lock asks and none waits.** Command-L, the lock button, the menu, closing the window, the clock, sleep and the Mac's lock screen all do the same (`every_lock_keeps_what_was_typed`). The question "Save first?" stays where something really goes: "Cancel", another entry, another vault, Quit and the restart for an update.
+- **The editor is as it was.** The same entry with all changes, the kind, empty fields that were added, files, what was rolled, a date nobody can read and half a letter that an input method had not finished. The cursor is in the first field with a change, unless somebody is typing a search. Hidden values are hidden again. A random test does 40 rounds of it through the window and 300 without.
+- **What the entry was when the editor opened comes back too.** So the questions about a change elsewhere and about an entry that was deleted there are the ones the editor always asks.
+- **It belongs to one vault.** Another vault can be unlocked and used meanwhile. If another entry is being edited when its own vault comes back, or a dialog is open, it waits until that is done. Of two that wait for one vault the newer one comes first.
+- **It goes with a vault that waits for its save.** Both are behind the lock then, and one key brings back both.
+- **The vault cannot be taken off the list** while an entry waits for it.
+- **The lock screen says that something waits**, not what. If the vault itself has changes that are not in its file, it speaks of those, because somebody has to do something about them.
+
+## What is lost
+
+- What was typed before the random key was locked away. That takes as long as unlocking the vault, about a second after the editor opened. A notice says so.
+- A draft whose vault has got another master password or key file elsewhere while it was locked. A notice says so once.
+- Everything when FerrisPass ends. Quit and the restart for an update warn once. Quit in the Dock, logging out and shutting down ask nobody, as before.
+
+The rule that the clock waits while the Mac is in use and an entry is not saved stays as it is. It is there so that somebody can look something up while they fill in an entry, and a lock in the middle of that is a nuisance even if nothing is lost.
+
+## What it costs
+
+The lock seals on the thread of the window. In a release build on an M3 Pro, with other builds running, the median of five:
+
+| In the entry | Sealed in | Back in |
+|---|---|---|
+| no files | under 0.01 ms | under 0.01 ms |
+| one file of 10 MB, the most that can be added at once | 11 ms | 12 ms |
+| 100 MB | 122 ms | 128 ms |
+| 250 MB, the most a vault's file can have | 0.36 s | 0.34 s |
+| 1 GB, the most an entry can have to be edited | 1.4 s | 1.5 s |
+
+`a_large_draft_is_sealed` measures it. The first entry that is opened after an unlock costs one key derivation more, in the background: the time and for that long the memory that unlocking the vault takes.
+
+## To try on a Mac
+
+- Type into an entry, wait for the auto-lock, unlock with Touch ID, with the password and with the Mac password.
+- The same with the lid, with the Mac's lock screen and with Command-W.
+- The first Command-E after an unlock: typing stays smooth while the key is made, also in a vault with an expensive key derivation.
+- Quit with Command-Q while an entry waits, and shut down the Mac while one waits.
+- VoiceOver on the lock screen reads the sentence about the entry that waits.

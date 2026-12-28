@@ -380,16 +380,17 @@ fn dirty_editor(cx: &mut TestAppContext) -> Harness {
     app
 }
 
+/// An entry that is not saved waits behind the lock, so nobody is asked and no
+/// window comes forward.
 #[gpui::test]
-fn menu_lock_shows_the_editor_if_a_draft_blocks_it(cx: &mut TestAppContext) {
+fn menu_lock_does_not_ask_about_a_draft(cx: &mut TestAppContext) {
     let app = dirty_editor(cx);
     choose(cx, CommandId::APP_LOCK_ALL);
-    assert!(is_active(cx, app.main));
     assert!(!opened(cx));
-    assert!(!app.state.read_with(cx, |state, _| is_locked(state)));
-    assert_eq!(SHOWS.get(), 1);
-    unsaved::give_up(cx, app.main);
-    assert!(app.state.read_with(cx, |state, _| is_locked(state)));
+    app.state.read_with(cx, |state, _| {
+        assert!(is_locked(state) && state.a_draft_waits());
+    });
+    assert_eq!(SHOWS.get(), 0);
 }
 
 #[gpui::test]
@@ -563,14 +564,14 @@ fn menu_locks_before_settings_when_the_tick_is_delayed(cx: &mut TestAppContext) 
     assert!(settings_are_open(cx));
 }
 
-/// The lock took the unsaved entry with it, so nothing is left that could
-/// hold the command back, although the editor's fields are only cleared once
-/// the command has run.
+/// The entry waits behind the lock by then, and quitting would lose it. The
+/// main window says so.
 #[gpui::test]
-fn menu_quits_after_an_overdue_lock_took_the_draft(cx: &mut TestAppContext) {
+fn menu_quit_after_an_overdue_lock_warns_about_the_draft(cx: &mut TestAppContext) {
     let app = dirty_editor(cx);
     choose_when_overdue(&app, CommandId::APP_QUIT, cx);
-    assert_eq!(SHOWS.get(), 0, "the draft that is gone held Quit back");
+    assert_eq!(SHOWS.get(), 1);
+    assert!(app.state.read_with(cx, |state, _| state.a_draft_waits()));
 }
 
 #[gpui::test]

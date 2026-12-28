@@ -28,6 +28,7 @@ use super::{
 };
 use crate::domain::CustomField;
 use crate::keepass::history::archive;
+use crate::keepass::packed::{Packed, Packer, Unpacker, packed};
 use crate::keepass::repository::{STANDARD_FIELDS, collect_custom_fields, standard_icon};
 
 #[cfg(test)]
@@ -54,7 +55,7 @@ pub enum EntryField {
 impl EntryField {
     /// Those that every entry has, whether they are empty or not. The folder
     /// is not among them, because no draft has it.
-    pub(super) const OF_EVERY_ENTRY: [Self; 7] = [
+    pub(in crate::keepass) const OF_EVERY_ENTRY: [Self; 7] = [
         Self::Title,
         Self::Username,
         Self::Password,
@@ -75,6 +76,43 @@ impl EntryField {
             Self::OneTimeCode => fields::OTP,
             Self::Extra(key) => key,
             Self::Expires | Self::Folder => return None,
+        })
+    }
+}
+
+impl Packed for EntryField {
+    fn pack(&self, to: &mut Packer) {
+        let key = match self {
+            Self::Extra(key) => Some(key.clone()),
+            _ => None,
+        };
+        let number: u8 = match self {
+            Self::Title => 0,
+            Self::Username => 1,
+            Self::Password => 2,
+            Self::Url => 3,
+            Self::Notes => 4,
+            Self::OneTimeCode => 5,
+            Self::Extra(_) => 6,
+            Self::Expires => 7,
+            Self::Folder => 8,
+        };
+        (number, key).pack(to);
+    }
+
+    fn unpack(from: &mut Unpacker<'_>) -> Option<Self> {
+        let (number, key): (u8, Option<String>) = Packed::unpack(from)?;
+        Some(match (number, key) {
+            (0, None) => Self::Title,
+            (1, None) => Self::Username,
+            (2, None) => Self::Password,
+            (3, None) => Self::Url,
+            (4, None) => Self::Notes,
+            (5, None) => Self::OneTimeCode,
+            (6, Some(key)) => Self::Extra(key),
+            (7, None) => Self::Expires,
+            (8, None) => Self::Folder,
+            _ => return None,
         })
     }
 }
@@ -168,6 +206,13 @@ pub struct OpenedEntry {
     in_trash: bool,
     fields: EntryDraft,
 }
+
+packed!(OpenedEntry {
+    entry_id,
+    group_id,
+    in_trash,
+    fields
+});
 
 impl std::fmt::Debug for OpenedEntry {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

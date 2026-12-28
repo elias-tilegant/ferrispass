@@ -8,6 +8,7 @@ use zeroize::Zeroizing;
 
 use super::FormField;
 use crate::app::kinds::ServerProgram;
+use crate::keepass::packed::packed;
 
 #[cfg(test)]
 mod tests;
@@ -23,6 +24,12 @@ pub(super) struct ServerAddress {
     pub address: Zeroizing<String>,
     pub port: String,
 }
+
+packed!(ServerAddress {
+    program,
+    address,
+    port
+});
 
 impl fmt::Debug for ServerAddress {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

@@ -114,8 +114,9 @@ pub const LONGEST_FOR_CHANGES: Duration = Duration::from_secs(60 * 60);
 /// Whether the auto-lock is due when the user may also have chosen to lock
 /// after the Mac has been idle. `app_idle` is this clock, `mac_idle` what
 /// `platform::system_idle::idle_for` reported, both as [`check`] gives them.
-/// `has_changes` asks whether the lock would throw away what somebody
-/// typed into an entry, and only if the answer counts. The thresholds are the
+/// `has_changes` asks whether somebody has typed something into an entry that is
+/// not saved, and only if the answer counts. Nothing of it is lost at a lock, but
+/// a lock is in their way while they look something up. The thresholds are the
 /// two settings, `None` meaning off.
 ///
 /// - Without a Mac threshold and without such changes this is [`lock_is_due`]

@@ -167,6 +167,11 @@ What has to work without a window lives in `src/app/services/`, one global for e
 │   - a 0600 launch file while an entry is launching,     │
 │     holding that entry's password until it is unlinked  │
 │   - SyncBinding (in-flight access token, ~1h TTL)       │
+│   - the key that seals an entry at a lock, once an      │
+│     editor was open                                     │
+├─────────────────────────────────────────────────────────┤
+│ The same while the vault is locked                      │
+│   - an entry with changes that are not saved, sealed    │
 └─────────────────────────────────────────────────────────┘
               │ atomic write (fsync + rename)
               ▼
@@ -359,6 +364,7 @@ If you're touching one of these, get a second pair of eyes:
 |---|---|
 | `src/keepass/document.rs` | Vault save path. Bug here = corrupted .kdbx files. |
 | `src/keepass/document/editing/` | Edits the file does not have yet. Bug here = a typed password is gone without a question, or counts as saved. |
+| `src/keepass/draft_key.rs`, `src/app/state/drafts.rs` | What is typed into an entry while its vault is locked. Bug here = a guess at the master password gets cheap, or a typed password stays readable behind the lock. |
 | `src/keepass/repository.rs` | Vault open + snapshot extraction. Bug here = entries showing wrong data or password leakage. |
 | `src/sync/auth.rs` | OAuth device-code flow. Bug = users sign in to attacker-controlled apps. |
 | `src/sync/tokens.rs` | Keychain interaction. Bug = refresh tokens written to disk in plaintext. |

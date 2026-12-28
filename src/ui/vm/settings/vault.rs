@@ -1070,6 +1070,7 @@ pub fn not_removed(why: crate::app::RemovalRefused) -> SharedString {
         RemovalRefused::UnsavedBehindTheLock => {
             tr!("vault_settings.remove.unsaved_behind_the_lock")
         }
+        RemovalRefused::DraftWaits => tr!("vault_settings.remove.draft_waits"),
         RemovalRefused::AnotherConnects => another_connects(),
         RemovalRefused::TouchIdStays => tr!("vault_settings.remove.touch_id_stays"),
     }

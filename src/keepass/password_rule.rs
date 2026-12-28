@@ -15,6 +15,8 @@ use rand::rngs::OsRng;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+use super::packed::{packed, packed_choice};
+
 #[cfg(test)]
 mod tests;
 
@@ -57,6 +59,14 @@ pub enum RuleKind {
     Words,
     Digits,
 }
+
+packed_choice!(RuleKind {
+    SapGui,
+    Mixed,
+    EasyToType,
+    Words,
+    Digits
+});
 
 impl RuleKind {
     pub const ALL: [RuleKind; 5] = [
@@ -125,6 +135,13 @@ pub struct PasswordRule {
     symbols: bool,
     no_look_alikes: bool,
 }
+
+packed!(PasswordRule {
+    kind,
+    length,
+    symbols,
+    no_look_alikes
+});
 
 /// A rule as it stands in the settings file, where anybody can write any
 /// length.

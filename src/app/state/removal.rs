@@ -62,6 +62,8 @@ pub enum RemovalRefused {
     /// It is locked, and its last changes did not get into its file. The lock
     /// screen has the ways out.
     UnsavedBehindTheLock,
+    /// It is locked, and an entry waits for the unlock with what somebody typed.
+    DraftWaits,
     /// Another vault is being connected.
     AnotherConnects,
     /// macOS did not delete the master password from the login keychain.
@@ -283,14 +285,21 @@ impl AppState {
         if self.is_active_vault(target) && self.has_open_editor(cx) {
             return Some(RemovalRefused::Unsaved);
         }
-        let session = self.vault_session_id_for(target)?;
+        // It can be unlocked as well, while another entry is edited there.
+        let waits = || {
+            self.has_a_draft_of(target)
+                .then_some(RemovalRefused::DraftWaits)
+        };
+        let Some(session) = self.vault_session_id_for(target) else {
+            return waits();
+        };
         if self.has_an_unsaved_form_of(session, cx) {
             Some(RemovalRefused::Unsaved)
         } else if self.save_queue_contains_session(session) {
             Some(RemovalRefused::StillSaving)
         } else {
-            let waits = self.unpersisted_vault_sessions.contains(&session);
-            waits.then_some(RemovalRefused::Unsaved)
+            let is_unsaved = self.unpersisted_vault_sessions.contains(&session);
+            is_unsaved.then_some(RemovalRefused::Unsaved).or_else(waits)
         }
     }
 
@@ -307,6 +316,7 @@ impl AppState {
         let was_in_front = self.is_active_vault(target);
         if let Some(session) = self.vault_session_id_for(target) {
             self.decisions.forget_vault(session);
+            self.drafts.forget_the_key_of(session);
             self.only_folders_moved.remove(&session);
             let session = read::VaultSession(Some(session));
             self.confirmed.forget_vault(session);

@@ -11,8 +11,6 @@
 //! and another vault on the screen: [`stop_all`] is part of the lock service's
 //! wipe. The file itself is let go at once. What was begun on the disk is
 //! deleted in the background, since a disk that hangs must not hold up a lock.
-//! A lock that asks about an unsaved entry first closes only the panel
-//! ([`stop_asking`]).
 
 mod name;
 mod write;
@@ -265,9 +263,8 @@ async fn write_to(file: &Leaving, place: PathBuf, cx: &AsyncApp) -> Ended {
     written.await
 }
 
-/// Closes the panel. What is being written goes on. For a lock that waits for
-/// an answer about an unsaved entry, which is behind the panel.
-pub(crate) fn stop_asking(cx: &mut App) {
+/// Closes the panel. What is being written goes on.
+fn stop_asking(cx: &mut App) {
     let Some(asking) = cx.default_global::<AllOnTheirWay>().asking.take() else {
         return;
     };

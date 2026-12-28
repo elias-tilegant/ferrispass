@@ -32,6 +32,7 @@ impl AppState {
     /// lock begins with it, also one that still has to wait for a save.
     fn forget_what_was_said(&mut self) {
         self.rotate_auto_type_context();
+        self.drafts.forget_the_keys();
         self.confirmed.forget();
         // A request to show an entry is about the vault that goes away.
         self.show_request = None;

@@ -34,6 +34,7 @@ use keepass::config::{DatabaseConfig, KdfConfig};
 use keepass::{Database, DatabaseKey};
 use std::sync::Arc;
 
+mod draft;
 mod unsaved;
 
 /// The sentence about the file of this vault.

@@ -72,7 +72,7 @@ fn changes_wait_for_somebody_who_is_at_the_mac(cx: &mut TestAppContext) {
 }
 
 /// An hour after the last input in FerrisPass it locks, whatever happens
-/// elsewhere, and says what is gone.
+/// elsewhere. Nothing is lost with that.
 #[gpui::test]
 fn changes_wait_for_an_hour_at_most(cx: &mut TestAppContext) {
     let app = changed(cx);
@@ -81,10 +81,7 @@ fn changes_wait_for_an_hour_at_most(cx: &mut TestAppContext) {
     assert!(app.outlasts(cx, nearly, Duration::ZERO));
     assert!(!app.outlasts(cx, LONGEST_FOR_CHANGES, Duration::ZERO));
     app.state.read_with(cx, |state, _| {
-        let (notice, _) = state.notice().expect("it says so");
-        let page = crate::tr!("app_settings.page.locking");
-        let says = crate::tr!("notice.lost_draft_idle", page = page);
-        assert_eq!(notice.text, says);
+        assert!(state.a_draft_waits() && state.notice().is_none());
     });
 }
 

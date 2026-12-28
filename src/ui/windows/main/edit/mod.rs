@@ -16,10 +16,12 @@
 //!    out anew when they are done with a field, or after a press.
 //! 4. A value is judged when the cursor leaves its field.
 //! 5. Whoever would lose something is asked before the editor closes, and
-//!    then gets where they wanted to go ([`MainView::leave_then`]). A lock
-//!    that comes by itself asks nobody.
+//!    then gets where they wanted to go ([`MainView::leave_then`]). A lock asks
+//!    nobody and loses nothing: what is in the editor comes back after the
+//!    unlock (`away.rs`).
 
 mod answer;
+mod away;
 mod boxes;
 mod dates;
 mod draw;
@@ -770,6 +772,8 @@ impl MainView {
         editor.learn(self.state.read(cx));
         editor.learn_the_icon(self.state.read(cx));
         self.editor = Some(editor);
+        // A lock can come at any time, and this takes a moment.
+        (self.state).update(cx, |state, cx| state.readies_a_draft_key(cx));
         self.lay_out_form(window, cx);
         self.go_to_field(&Editor::name(), window, cx);
         self.settle(window, cx);
@@ -832,6 +836,9 @@ impl MainView {
     fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(mut editor) = self.editor.take() {
             editor.empty(window, cx);
+            // Another one can have waited for this one, but what comes next can
+            // open an editor as well.
+            cx.defer_in(window, Self::bring_back_the_draft);
         }
         self.settle(window, cx);
         self.draw_all(cx);
@@ -843,6 +850,8 @@ impl MainView {
         self.look_at_the_save(window, cx);
         if let Some(editor) = &mut self.editor {
             editor.learn_the_icon(self.state.read(cx));
+            // The vault can have got another key.
+            (self.state).update(cx, |state, cx| state.readies_a_draft_key(cx));
         }
         self.places_follow(false, cx);
         self.draw_page(cx);
