@@ -32,13 +32,14 @@
 //!   and its clock stay through that, and no key goes in while secure input
 //!   is off. If macOS refuses it the second time, the text is wiped.
 //! - It is wiped 30 seconds after the first keystroke ([`EXPIRY`]), also
-//!   while the Touch ID dialog is up, when you cancel, and when it looks like
-//!   a password: more than one word and not a single match. With nothing
-//!   typed there is nothing to expire, and the buffer keeps secure input for
-//!   as long as the panel keeps it. The two checks that can wipe it,
-//!   [`TypedAhead::expire_if_due`] and [`TypedAhead::wipe_if_password_like`],
-//!   do the wiping themselves. There is no variant that only reports and
-//!   leaves the wiping to the caller.
+//!   while the Touch ID dialog is up, and when you cancel. With nothing typed
+//!   there is nothing to expire, and the buffer keeps secure input for as
+//!   long as the panel keeps it. [`TypedAhead::expire_if_due`] does the wiping
+//!   itself and does not leave it to the caller.
+//! - Text that looks like a password, more than one word and not a single
+//!   match, does not become a search. Only the open vault can tell, and by
+//!   then the panel has the text from [`TypedAhead::take_query`]. It drops it,
+//!   and that wipes it.
 //! - The 30 seconds are wall-clock time, like the idle clock behind the
 //!   auto-lock: a Mac that slept through them finds the buffer expired. A
 //!   clock that went backwards counts as expired too.
@@ -57,14 +58,15 @@
 //! Who owns the buffer and calls these methods is the panel. It begins one as
 //! soon as it is key while locked, before any key arrives, puts every typed
 //! key into it, checks [`TypedAhead::expire_if_due`] on every tick and
-//! keystroke, the ticks while the Touch ID dialog is up included, asks
-//! [`is_password_like`] once after the unlock, and wipes the buffer on Esc. When the Touch ID dialog takes key status, which the panel knows
-//! because its unlock is under way, it calls
+//! keystroke, the ticks while the Touch ID dialog is up included, and wipes
+//! the buffer on Esc. When the Touch ID dialog takes key status, which the
+//! panel knows because its unlock is under way, it calls
 //! [`TypedAhead::release_secure_input`], and
 //! [`TypedAhead::rearm_secure_input`] as soon as it is key again. When it
 //! loses key status any other way, it wipes the buffer, so secure input does
 //! not outlast it. Once the vault is open, [`TypedAhead::take_query`] gives
-//! the search.
+//! the text. The panel counts what it matches and asks `is_password_like`
+//! before it shows the text as its search.
 
 use std::fmt;
 use std::time::{Duration, SystemTime};
