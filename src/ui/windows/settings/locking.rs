@@ -92,8 +92,19 @@ impl SettingsView {
         let page = Facts::read(&self.state, cx).page();
         let touch_id = self.touch_id(cx).group();
         let touch_id = touch_id.map(|group| self.touch_id_group(group, window, cx));
-        let lock =
-            OptionGroup::new("lock-group", Group::Lock.head()).row(self.lock_row(&page.lock, cx));
+        let lock = OptionGroup::new("lock-group", Group::Lock.head())
+            .row(self.lock_row(&page.lock, cx))
+            .row(
+                OptionRow::new("lock-on-close", page.on_close.name)
+                    .about(page.on_close.about.text)
+                    .control(
+                        Toggle::new("lock-on-close-switch", page.on_close.on).on_flip(
+                            self.elsewhere(cx, |on, _, cx| {
+                                locking::switch_lock_on_close(on, cx);
+                            }),
+                        ),
+                    ),
+            );
         let choose = takes(&page.copying.times, locking::choose_copying);
         let copying = OptionGroup::new("copying-group", Group::Copying.head()).row(delay_row(
             "copying",

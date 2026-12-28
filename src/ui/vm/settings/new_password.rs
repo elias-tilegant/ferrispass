@@ -352,7 +352,10 @@ mod tests {
         };
         assert_eq!(
             outcome(PasswordChange::Failed(SaveTrouble::OtherKey), &unsaved).text,
-            format!("{other} Unlock the vault to see your changes, or discard them.")
+            format!(
+                "{other} Unlock the vault and save your changes in an encrypted copy, or discard \
+                 them."
+            )
         );
     }
 }

@@ -1807,7 +1807,7 @@ const STANDARD_MESSAGES: [&str; 23] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 53] = [
+const MEANT_ALIKE: [&[&str]; 56] = [
     // Where a locked vault can be unlocked, and the same below a title that has
     // said where that is.
     &[
@@ -1917,6 +1917,14 @@ const MEANT_ALIKE: [&[&str]; 53] = [
     ],
     // One way out of both. Behind it another password waits in the second.
     &["save.next.changed_elsewhere", "save.next.other_key"],
+    // The same once there is a copy.
+    &["save.next.copied", "save.next.copied_other_key"],
+    &[
+        "save.next.discard_copied",
+        "save.next.discard_copied_other_key",
+    ],
+    // Behind the lock the first step is the same.
+    &["save.next.unlock_to_copy", "save.next.unlock_to_decide"],
     // The same news, with what follows from it.
     &["lock.not_saved", "save.quit_loses"],
     // Whose value the page of an entry shows: one password, or all the details.

@@ -103,7 +103,9 @@ pub fn render(
             cx,
         ),
         Stage::Opening => pending(tr!("lock.opening"), cx),
-        Stage::Unusable { why, error } => another_vault(why.clone(), error.clone(), cx),
+        Stage::Unusable { why, error } => {
+            another_vault(why.clone(), error.clone(), screen.waits_for_the_file, cx)
+        }
         Stage::Ask(ask) => match &ask.password {
             Some(field) => password_way(ask, field, &screen, shell, cx),
             None => one_button(ask, cx),
@@ -650,13 +652,17 @@ fn cost_question(cost: &CostQuestion, cx: &Context<AppShell>) -> Div {
         )
 }
 
-/// The vault itself is what does not work: one button, and why.
+/// The vault itself is what does not work: why, and one button. A file that is
+/// not there can be back by now, so there is a second look at it. What came of
+/// that stands below, where it moves neither button.
 fn another_vault(
     why: SharedString,
     error: Option<SharedString>,
+    waits_for_the_file: bool,
     cx: &mut Context<AppShell>,
 ) -> Div {
     action()
+        .child(said_above([("lock-unusable", NoteTone::Error, why)], cx))
         .child(primary(
             Button::large("lock-choose-vault", tr!("lock.choose_vault")).on_click(cx.listener(
                 |_, _: &ClickEvent, window, cx| {
@@ -665,21 +671,29 @@ fn another_vault(
             )),
             BUTTON_WIDTH,
         ))
-        .child(said_below(
-            [
-                Some(("lock-unusable", NoteTone::Error, why)),
-                error.map(|error| ("lock-error", NoteTone::Error, error)),
-            ]
-            .into_iter()
-            .flatten(),
-            cx,
-        ))
+        .when(waits_for_the_file, |this| {
+            let look_again = Button::quiet("lock-look-again", tr!("lock.look_again")).on_click(
+                cx.listener(|shell, _: &ClickEvent, window, cx| shell.look_again(window, cx)),
+            );
+            this.child(div().pt(u(dimension::SPACE_12)).child(look_again))
+        })
+        .children(error.map(|error| said_below([("lock-error", NoteTone::Error, error)], cx)))
 }
 
 /// What there is to say, in the middle below the button. Two sentences begin
 /// at the same edge.
 pub(super) fn said_below(said: impl IntoIterator<Item = Said>, cx: &Context<AppShell>) -> Div {
-    column(BUTTON_WIDTH).pt(u(dimension::SPACE_12)).child(
+    said_beside(said, cx).pt(u(dimension::SPACE_12))
+}
+
+/// The same above the button, for what somebody has to know before they press
+/// it.
+pub(super) fn said_above(said: impl IntoIterator<Item = Said>, cx: &Context<AppShell>) -> Div {
+    said_beside(said, cx).pb(u(dimension::SPACE_20))
+}
+
+fn said_beside(said: impl IntoIterator<Item = Said>, cx: &Context<AppShell>) -> Div {
+    column(BUTTON_WIDTH).child(
         div()
             .flex()
             .flex_col()

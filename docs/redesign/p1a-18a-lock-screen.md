@@ -16,7 +16,7 @@ The unlock screen of the main window is new: Ferris asleep on the treasure chest
 | macOS asks | "Confirm with Touch ID.", and neither a button nor a field |
 | The vault opens | "Unlocking...", and neither a button nor a field |
 | A cost that needs an answer | how long it takes, why, and that a change asks again, the settings; the button says "Allow and ..." |
-| The file is gone, is no vault, is in a format FerrisPass does not read, or is beyond its limits | "Choose another vault" and one sentence, and no field: nothing that is typed opens it. The field comes back when the file does, or when it has changed, and is empty then. A missing file does not take a field away in which something may be typed: the sentence stands below it |
+| The file is gone, is no vault, is in a format FerrisPass does not read, or is beyond its limits | One sentence and "Choose another vault", and no field: nothing that is typed opens it. For a file that is gone there is "Look again" as well. The field comes back when the file does, or when it has changed, and is empty then. A missing file does not take a field away in which something may be typed: the sentence stands below it |
 
 Below the field stands one quiet way, never two. Where Touch ID or the Mac password is offered, that is the one, and the key file is not mentioned. Its field shows by itself when a key file lies next to the vault, when Touch ID uses one, or when the one in use does not work.
 

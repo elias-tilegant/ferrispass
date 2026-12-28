@@ -633,6 +633,73 @@ fn a_missing_file_leaves_no_field_until_it_is_back(cx: &mut TestAppContext) {
     assert!(lock.password_has_focus(cx));
 }
 
+/// Whoever has put the file back in Finder and still sees this window can ask
+/// for another look, and hears if that changed nothing. The reason stands above
+/// the buttons, and what came of the press moves neither of them.
+#[gpui::test]
+fn a_missing_file_can_be_looked_for_again(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, false);
+    let look_again = crate::tr!("lock.look_again");
+    let answer = |cx: &mut TestAppContext| match lock.stage(cx) {
+        Some(Stage::Unusable { error, .. }) => error,
+        stage => panic!("the file is missing, but the screen shows {stage:?}"),
+    };
+    let buttons = |cx: &mut TestAppContext| {
+        let choose = crate::tr!("lock.choose_vault");
+        [choose, look_again.clone()].map(|name| lock.control(cx, &name).expect("a button").bounds())
+    };
+    let before = buttons(cx);
+    let reason = lock.bounds(cx, "fp-text-field-error").expect("the reason");
+    assert!(reason.bottom() < before[0].top() && before[0].bottom() < before[1].top());
+    assert_eq!(answer(cx), None);
+    // The second press is heard as well.
+    for _ in 0..2 {
+        lock.press(cx, &look_again);
+        assert_eq!(answer(cx), Some(crate::tr!("lock.still_missing")));
+        assert_eq!(buttons(cx), before);
+    }
+    write_vault(&lock.path);
+    lock.press(cx, &look_again);
+    assert!(lock.ask(cx).password.is_some(), "the file is back");
+    assert_eq!(lock.ask(cx).error, None, "and nothing says otherwise");
+    assert!(lock.password_has_focus(cx));
+}
+
+/// The answer to a look goes by itself once the file is there. A look that the
+/// window takes by itself says nothing.
+#[gpui::test]
+fn a_look_nobody_asked_for_is_silent(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, false);
+    let error = |cx: &mut TestAppContext| match lock.stage(cx) {
+        Some(Stage::Unusable { error, .. }) => error,
+        stage => panic!("the file is missing, but the screen shows {stage:?}"),
+    };
+    lock.view(cx).deactivate_window();
+    lock.activate(cx);
+    assert_eq!(error(cx), None);
+    lock.press(cx, &crate::tr!("lock.look_again"));
+    assert!(error(cx).is_some());
+    write_vault(&lock.path);
+    lock.view(cx).deactivate_window();
+    lock.activate(cx);
+    assert_eq!(lock.ask(cx).error, None);
+}
+
+/// Another look helps where a file is missing, and nowhere else.
+#[gpui::test]
+fn a_file_that_is_no_vault_gets_no_other_look(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    let look_again = crate::tr!("lock.look_again");
+    assert!(lock.control(cx, &look_again).is_none());
+    std::fs::write(&lock.path, b"not a vault").expect("write the file");
+    lock.send(cx, "pw", Input::Keyboard);
+    assert!(lock.unusable(cx).is_some());
+    assert!(lock.control(cx, &look_again).is_none());
+}
+
 #[gpui::test]
 fn a_file_that_goes_missing_while_typing_is_reported_and_then_shown(cx: &mut TestAppContext) {
     app(cx);

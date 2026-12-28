@@ -809,13 +809,13 @@ fn a_failed_save_is_the_one_notice_there_is_room_for() {
 }
 
 /// The promise to keep trying stands only where trying can help, and the
-/// button only where the same save can ever work.
+/// button only where the same save can ever work, or a copy helps instead.
 #[test]
 fn a_failed_save_says_why_and_offers_what_can_help() {
     for (trouble, promises, again) in [
         (SaveTrouble::NoRoom, true, true),
         (SaveTrouble::NotAllowed, false, true),
-        (SaveTrouble::ChangedElsewhere, false, false),
+        (SaveTrouble::ChangedElsewhere, false, true),
         (SaveTrouble::TooLarge, false, false),
     ] {
         let mut window = page_of(new("WLAN").password("pw"));

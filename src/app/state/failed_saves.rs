@@ -402,6 +402,7 @@ impl AppState {
     /// had failed, or somebody has waited for it.
     pub(super) fn save_worked(&mut self, session_id: VaultSessionId) -> bool {
         let had_failed = self.failed_saves.remove(&session_id).is_some();
+        self.saved_copies.remove(&session_id);
         self.drop_outdated_advice();
         self.answers_are_saved(session_id) || had_failed
     }
@@ -529,7 +530,7 @@ impl AppState {
     }
 
     /// Only the status knows it of a vault that had nothing unsaved.
-    fn why_not_saved(&self, session: VaultSessionId) -> Option<&NotWritten> {
+    pub(super) fn why_not_saved(&self, session: VaultSessionId) -> Option<&NotWritten> {
         if let Some(failed) = self.failed_saves.get(&session) {
             return Some(&failed.why);
         }

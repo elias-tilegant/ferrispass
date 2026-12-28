@@ -56,6 +56,7 @@ The app menu has "Install Command ferrispass-cli …" until it is installed. The
 ## Locking, copying, typing
 
 - Locking is one sentence made of two settings, `auto_lock_secs` and `mac_idle_lock_secs`. Changing the place keeps the time as near as it can be and never switches the lock off.
+- Closing the main window locks, and `lock_on_close` switches that off. A settings file without the field reads it as on. What closing does then is in [closing-and-copies.md](closing-and-copies.md).
 - "Never" and 5 seconds for what was copied are on the list only for somebody who has them.
 - "Never" says what it means: a copied password stays until something else is copied or FerrisPass locks, and the vaults stay open while the Mac and its screen are awake.
 - The time for the launch file is there only while an open vault has an entry that signs in to SAP GUI.

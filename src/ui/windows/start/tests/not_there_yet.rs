@@ -267,7 +267,7 @@ fn the_first_start_looks_again_before_the_main_window_goes(cx: &mut TestAppConte
     };
     for meanwhile in [AnotherVault, AFile, MainGoes, StartGoes] {
         let mut in_between = 0;
-        for turns in 0..3 * TURNS {
+        for turns in 0..4 * TURNS {
             let main = main_window(cx, &["Geht"]);
             main.unlock(cx, "Geht");
             let vault = file("Kommt dazwischen");

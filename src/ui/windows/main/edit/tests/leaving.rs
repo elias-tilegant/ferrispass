@@ -367,7 +367,7 @@ fn a_failed_save_on_the_way_out_goes_nowhere(cx: &mut TestAppContext) {
     app.keys(cx, "cmd-l");
     app.answers(cx, "cmd-s");
     assert!(app.is_open(cx) && app.is_editing(cx) && !app.asks_to_save(cx));
-    assert!(app.form(cx, Editor::failure).is_some());
+    assert!(app.form(cx, |form| form.failure(None)).is_some());
 }
 
 /// Closing the window hides it, which nothing can do in a test. So this one

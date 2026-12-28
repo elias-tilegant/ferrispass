@@ -1,4 +1,4 @@
-//! Showing the quick access panel while FerrisPass is hidden.
+//! Hiding FerrisPass, and showing the quick access panel while it is hidden.
 //!
 //! macOS shows no window of a hidden app, and ordering one in unhides the
 //! whole app: the main window comes back on screen with the panel. A window
@@ -32,6 +32,15 @@ pub fn come_forward(cx: &App) {
     #[cfg(test)]
     fake::note_that_it_came_forward();
     cx.activate(true);
+}
+
+/// Takes every window of FerrisPass off the screen, as Command-H does.
+pub fn hide(cx: &App) {
+    #[cfg(not(test))]
+    cx.hide();
+    // GPUI's platform for tests has no such thing.
+    #[cfg(test)]
+    fake::note_that_it_hid(cx);
 }
 
 // AppKit can observe a window through a runtime subclass. Match the
@@ -86,11 +95,21 @@ use fake as system;
 pub(crate) mod fake {
     use std::cell::{Cell, RefCell};
 
-    use gpui::{AnyWindowHandle, Window};
+    use gpui::{AnyWindowHandle, App, Window};
 
     thread_local! {
         static SHOWN: RefCell<Vec<AnyWindowHandle>> = const { RefCell::new(Vec::new()) };
         static CAME_FORWARD: Cell<bool> = const { Cell::new(false) };
+        static HID: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// How often the app was hidden since the last call.
+    pub(crate) fn hid() -> usize {
+        HID.take()
+    }
+
+    pub(super) fn note_that_it_hid(_: &App) {
+        HID.set(HID.get() + 1);
     }
 
     /// Whether the app was put in front of the others since the last call.

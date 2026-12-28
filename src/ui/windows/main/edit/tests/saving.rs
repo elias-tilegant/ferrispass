@@ -86,7 +86,7 @@ fn a_failed_save_keeps_the_form(cx: &mut TestAppContext) {
         app.form(cx, |form| form.state),
         EditorState::NotSaved(_)
     ));
-    assert!(app.form(cx, Editor::failure).is_some());
+    assert!(app.form(cx, |form| form.failure(None)).is_some());
     assert_eq!(app.form(cx, |form| form.changes().len()), 1);
     let save = |view: &MainView| view.editor.as_ref().expect("open").focus.save.clone();
     assert!(app.is_focused(cx, save), "the next try is one key away");
@@ -121,7 +121,7 @@ fn what_a_sync_replaced_is_a_change_again(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let state = app.form(cx, |form| form.state);
     assert_eq!(state, EditorState::Replaced { is_gone: false });
-    assert!(app.form(cx, Editor::failure).is_none());
+    assert!(app.form(cx, |form| form.failure(None)).is_none());
     assert!(app.form(cx, Editor::replaced).is_some());
     assert!(app.at(cx, "fp-edit-says-sign").is_some(), "it says so");
     assert_eq!(app.value(cx, EntryField::Title), "MailboxX");
@@ -188,7 +188,7 @@ fn a_failed_save_leaves_the_cursor_to_who_types_on(cx: &mut TestAppContext) {
         view.answer(Answer::Save, None, window, cx);
         view.editor.as_mut().expect("open").touched = true;
     });
-    assert!(app.form(cx, Editor::failure).is_some());
+    assert!(app.form(cx, |form| form.failure(None)).is_some());
     assert!(app.cursor_is_in(cx, EntryField::Title));
 }
 
@@ -204,7 +204,7 @@ fn what_is_not_in_the_file_is_still_a_change(cx: &mut TestAppContext) {
     app.edit_entry(cx, "MailboxX");
     assert_eq!(app.form(cx, |form| form.changes().len()), 1);
     assert!(
-        app.form(cx, Editor::failure).is_some(),
+        app.form(cx, |form| form.failure(None)).is_some(),
         "it says so at once"
     );
     app.answers(cx, "escape");

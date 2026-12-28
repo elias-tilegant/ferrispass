@@ -1036,7 +1036,7 @@ impl MainView {
         }));
     }
 
-    pub(super) fn hide_in_the_editor(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn hide_in_the_editor(&mut self, cx: &mut Context<Self>) {
         if let Some(editor) = &mut self.editor {
             editor.hide();
         }

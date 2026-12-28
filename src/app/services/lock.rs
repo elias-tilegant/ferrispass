@@ -40,7 +40,7 @@ use super::{activity, clipboard, launches, save_file, save_retry, shortcuts};
 use crate::app::VaultStatus;
 use crate::app::state::About;
 use crate::app::{AppState, actions};
-use crate::platform::{last_picture, secure_input, system_idle};
+use crate::platform::{dock_picture, last_picture, secure_input, system_idle};
 #[cfg(target_os = "macos")]
 use crate::session_lock::{SessionLockEvent, SessionLockMonitor};
 use crate::ui::windows::{hud, panel};
@@ -175,6 +175,7 @@ pub fn lock_all(reason: LockReason, cx: &mut App) {
     wipe(cx);
     // With no vault open a window can still have shown something.
     last_picture::renew(cx);
+    dock_picture::cover(cx);
 }
 
 /// Instead of [`lock_all`], while the main window asks. Every way to a lock
@@ -320,6 +321,9 @@ impl LockService {
             // An open vault is not for a window nobody can see.
             if was_open && !is_open {
                 last_picture::renew(cx);
+                dock_picture::cover(cx);
+            } else if is_open {
+                dock_picture::a_vault_is_open(cx);
             }
         }
     }

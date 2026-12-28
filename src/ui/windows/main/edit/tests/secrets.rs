@@ -4,6 +4,7 @@ use gpui::EntityInputHandler as _;
 
 use super::super::lists::OwnVerb;
 use super::*;
+use crate::platform::minimized;
 use crate::ui::vm::main::SHOWN_BY_BUTTON;
 
 const PASSWORD: EntryField = EntryField::Password;
@@ -692,4 +693,16 @@ fn emptying_a_form_does_not_reach_the_next_one(cx: &mut TestAppContext) {
         assert_eq!(*form.session.text(PASSWORD), *"pw-bank");
     });
     assert_eq!(app.input(cx, EntryField::Username), "4711");
+}
+
+/// The Dock shows the picture the window goes there with.
+#[gpui::test]
+fn a_password_in_the_form_does_not_go_to_the_dock(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Savings");
+    app.eye(cx, PASSWORD);
+    minimized::fake::take();
+    app.keys(cx, "cmd-m");
+    assert!(app.form(cx, |form| form.shown.is_none()));
+    assert_eq!(minimized::fake::take(), (1, 0), "with a new picture");
 }

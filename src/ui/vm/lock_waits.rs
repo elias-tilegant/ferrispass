@@ -7,8 +7,9 @@
 //! - While the save runs, one line says so. There is nothing to press.
 //! - Once it has failed, one button does the one thing that can help: save
 //!   again, or unlock the vault where somebody has to look at it. The reason
-//!   stands below the button, and the title says that the changes are not
-//!   saved. That FerrisPass is locked is the title of every other day.
+//!   stands above the button, since nobody presses one before they know what it
+//!   is about. The title says that the changes are not saved. That FerrisPass
+//!   is locked is the title of every other day.
 //! - Where that is saving again, unlocking is the quiet second way, whatever
 //!   the reason is. A file that is gone for good never takes a save, and
 //!   without a way in nobody would see these changes again.
@@ -16,7 +17,8 @@
 //!   changes no button and moves none, it only dims what cannot be pressed
 //!   for the moment.
 //! - Giving the changes up is the other way out. It is quiet, stands away from
-//!   the button and asks first, because nothing brings the changes back.
+//!   the button and asks first, because nothing brings the changes back. Where
+//!   an encrypted copy has all of them, the question says so.
 
 use gpui::SharedString;
 
@@ -46,6 +48,11 @@ pub struct Facts {
     pub written: bool,
     /// How many vaults wait with changes.
     pub vaults: usize,
+    /// The names of the copies, if every vault that waits has one with all of
+    /// its changes in it.
+    pub copies: Vec<SharedString>,
+    /// The file of one of the vaults has another password or key file by now.
+    pub another_key: bool,
 }
 
 /// What stands below the name of the vault.
@@ -78,7 +85,7 @@ pub enum Stage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
     SaveAgain,
-    /// Somebody has to choose, allow or note something in the vault.
+    /// Somebody has to choose, allow or copy something in the vault.
     Unlock,
 }
 
@@ -106,7 +113,7 @@ impl Facts {
         if self.discards && self.may_discard {
             return Stage::Question {
                 can_press: !self.publishing,
-                warns: tp!("lock.waiting.lost", self.vaults.max(1)),
+                warns: self.warns(),
                 not_now: self.publishing.then(|| tr!("lock.waiting.publishing")),
             };
         }
@@ -124,7 +131,25 @@ impl Facts {
             way,
             can_press: way == Way::Unlock || !self.saving,
             second: (way == Way::SaveAgain).then_some(Way::Unlock),
-            why: save::not_saved(trouble, true).under_the_news(),
+            why: {
+                let text = save::not_saved(trouble, true);
+                let text = match self.copies.is_empty() {
+                    true => text,
+                    false => {
+                        text.once_all_are_copied(trouble, self.vaults.max(1), self.another_key)
+                    }
+                };
+                text.under_the_news()
+            },
+        }
+    }
+
+    /// What goes with the changes.
+    fn warns(&self) -> SharedString {
+        let vaults = self.vaults.max(1);
+        match self.copies.first() {
+            Some(file) => tp!("lock.waiting.copied", vaults, file = file),
+            None => tp!("lock.waiting.lost", vaults),
         }
     }
 
@@ -191,6 +216,75 @@ mod tests {
             assert_eq!(way, helps, "{trouble:?}");
             assert_eq!(why, save::not_saved(trouble, true).under_the_news());
         }
+    }
+
+    /// The changes are gone from the vault all the same, so it still asks. But it
+    /// says where they are, if none of them is lost.
+    #[test]
+    fn the_question_names_the_copy() {
+        let asks = |vaults, copies: &[&'static str]| Facts {
+            discards: true,
+            vaults,
+            copies: copies.iter().copied().map(SharedString::from).collect(),
+            ..failed(SaveTrouble::ChangedElsewhere)
+        };
+        let warns = |facts: Facts| match facts.stage() {
+            Stage::Question {
+                can_press: true,
+                warns,
+                ..
+            } => warns,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            warns(asks(1, &["Bank 2026-12-28.kdbx"])),
+            "The changes disappear from this vault forever. You saved them in the copy “Bank \
+             2026-12-28.kdbx”."
+        );
+        assert_eq!(
+            warns(asks(2, &["Bank.kdbx", "Verein.kdbx"])),
+            "The changes disappear from 2 vaults forever. You saved them in your encrypted copies."
+        );
+        assert_eq!(warns(asks(2, &[])), tp!("lock.waiting.lost", 2));
+        // And the screen before it no longer sends anybody back for a copy.
+        let copied = Facts {
+            discards: false,
+            ..asks(1, &["Bank.kdbx"])
+        };
+        let why = |facts: Facts| match facts.stage() {
+            Stage::Failed { why, .. } => why,
+            other => panic!("{other:?}"),
+        };
+        assert!(why(copied.clone()).ends_with(
+            "Your changes are in an encrypted copy. Discard the changes here, then unlock the \
+             vault again."
+        ));
+
+        // Several vaults wait, and each has one of its own.
+        let several = Facts {
+            vaults: 2,
+            ..copied.clone()
+        };
+        assert!(why(several.clone()).ends_with(
+            "Your changes are in encrypted copies. Discard the changes here, then unlock the \
+             vaults again."
+        ));
+        // The password that opened the vault does not open its file any more.
+        let another_key = |facts: Facts| Facts {
+            another_key: true,
+            ..facts
+        };
+        let of_this_vault = Facts {
+            trouble: Some(SaveTrouble::OtherKey),
+            ..another_key(copied)
+        };
+        assert!(why(of_this_vault).ends_with(
+            "Discard the changes here, then unlock the vault with the new password or key file."
+        ));
+        assert!(why(another_key(several)).ends_with(
+            "Discard the changes here, then unlock the vaults again. Where the password or key \
+             file was changed, use the new one."
+        ));
     }
 
     /// That work can be lost is the news. A save that runs is none, and what is

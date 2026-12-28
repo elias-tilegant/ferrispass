@@ -1,5 +1,5 @@
 //! The page Locking and copying, without Touch ID: when FerrisPass locks by
-//! itself, when it clears what it copied, and how long the file for SAP GUI
+//! itself, whether closing the main window locks too, when it clears what it copied, and how long the file for SAP GUI
 //! exists.
 //!
 //! Locking is one sentence made of two settings. Input in FerrisPass counts
@@ -10,7 +10,9 @@
 
 use gpui::{App, Entity, SharedString};
 
-use super::{Choice, Part, change, choices, minutes, never, parts, seconds, with_current};
+use super::{
+    Choice, Note, Part, Switch, change, choices, minutes, never, parts, seconds, with_current,
+};
 use crate::app::AppState;
 use crate::app::services::activity::LONGEST_FOR_CHANGES;
 use crate::app::services::settings::SettingsStore;
@@ -47,6 +49,7 @@ impl Place {
 pub struct Facts {
     pub in_ferrispass: Option<u64>,
     pub on_the_mac: Option<u64>,
+    pub on_close: bool,
     pub copying: Option<u64>,
     pub launch_file: u64,
     /// An open vault has an entry that signs in to SAP GUI.
@@ -56,6 +59,8 @@ pub struct Facts {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Locking {
     pub lock: Lock,
+    /// Whether closing the main window locks.
+    pub on_close: Switch,
     pub copying: Delay,
     /// Only for people whose open vault has something for SAP GUI.
     pub launch_file: Option<Delay>,
@@ -102,6 +107,7 @@ impl Facts {
         Self {
             in_ferrispass: settings.auto_lock_secs,
             on_the_mac: settings.mac_idle_lock_secs,
+            on_close: settings.lock_on_close,
             copying: settings.clipboard_clear_secs,
             launch_file: settings.launch_cleanup_secs_clamped().into(),
             sap_sign_in,
@@ -111,6 +117,11 @@ impl Facts {
     pub fn page(&self) -> Locking {
         Locking {
             lock: self.lock(),
+            on_close: Switch {
+                name: tr!("app_settings.locking.on_close"),
+                about: Note::plain(tr!("app_settings.locking.on_close_about")),
+                on: self.on_close,
+            },
             copying: self.copying(),
             launch_file: self.sap_sign_in.then(|| self.launch_file()),
         }
@@ -263,6 +274,10 @@ fn set_lock_place(settings: &mut AppSettings, place: Place) {
     }
 }
 
+pub fn switch_lock_on_close(on: bool, cx: &mut App) {
+    change(cx, |settings| settings.lock_on_close = on);
+}
+
 pub fn choose_copying(time: Option<u64>, cx: &mut App) {
     change(cx, |settings| settings.clipboard_clear_secs = time);
 }
@@ -286,6 +301,7 @@ mod tests {
         Facts {
             in_ferrispass: settings.auto_lock_secs,
             on_the_mac: settings.mac_idle_lock_secs,
+            on_close: settings.lock_on_close,
             copying: settings.clipboard_clear_secs,
             launch_file: settings.launch_cleanup_secs.into(),
             sap_sign_in: false,
@@ -411,6 +427,36 @@ mod tests {
                 "Nach einer Zeit ohne Eingabe: [Nie]"
             );
         });
+    }
+
+    /// The switch alone says it, so nothing beside it is wrong once it is off.
+    /// The settings are a window as well, and closing that one locks nothing.
+    #[test]
+    fn closing_the_main_window_has_a_switch_of_its_own() {
+        for language in Language::ALL {
+            shown_in::with(language, || {
+                let main = match language {
+                    Language::English => "main window",
+                    Language::German => "Hauptfenster",
+                };
+                for (on_close, in_ferrispass) in [
+                    (true, Some(240)),
+                    (false, Some(240)),
+                    (true, None),
+                    (false, None),
+                ] {
+                    let page = Facts {
+                        on_close,
+                        in_ferrispass,
+                        ..facts()
+                    }
+                    .page();
+                    assert_eq!(page.on_close.on, on_close);
+                    assert!(page.on_close.name.contains(main), "{}", page.on_close.name);
+                    assert!(!page.lock.at_once.contains(main), "{}", page.lock.at_once);
+                }
+            });
+        }
     }
 
     #[test]

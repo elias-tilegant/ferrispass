@@ -5,6 +5,7 @@ use super::*;
 use crate::app::{SaveStatus, VaultStatus};
 use crate::tr;
 use crate::ui::vm::lock_waits::{Facts, Stage, Way};
+use crate::ui::vm::panel::display_untrusted;
 
 /// What the screen draws.
 pub struct WaitingLock {
@@ -52,6 +53,13 @@ impl AppShell {
             publishing: state.deferred_save_is_publishing(),
             written: state.changes_behind_the_lock_are_written(),
             vaults: vaults.len(),
+            copies: state
+                .copies_behind_the_lock()
+                .iter()
+                .map(|copy| copy.file_name().unwrap_or_default().to_string_lossy())
+                .map(|name| display_untrusted(&name))
+                .collect(),
+            another_key: state.a_vault_behind_the_lock_has_another_key(),
         };
         let vaults = vaults
             .iter()

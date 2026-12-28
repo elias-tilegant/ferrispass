@@ -26,6 +26,7 @@ use zeroize::Zeroizing;
 
 mod changed_file;
 mod clock;
+mod copy;
 mod editing;
 mod entry_edit;
 mod files;
@@ -41,6 +42,8 @@ mod versions;
 pub(crate) use changed_file::{ChangedFile, Unmergeable};
 #[cfg(test)]
 pub(crate) use clock::stopped::Clock as StoppedClock;
+pub use copy::VaultCopy;
+pub(crate) use copy::is_the_same_place;
 use editing::Unsaved;
 pub use editing::{Editing, EntryCopy, GivenUp};
 pub use entry_edit::{

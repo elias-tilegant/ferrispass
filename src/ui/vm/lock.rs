@@ -405,6 +405,13 @@ impl Facts {
         })
     }
 
+    /// Whether nothing is wrong but that the file is not in its place. It can
+    /// be back at any time, so the screen offers to look again.
+    pub fn waits_for_the_file(&self) -> bool {
+        let about_the_vault = (self.failure).is_some_and(|failure| failure.is_about_the_vault());
+        self.progress == Progress::Idle && !about_the_vault && self.unusable().is_some()
+    }
+
     /// Why this vault cannot be opened, whatever is typed or touched.
     fn unusable(&self) -> Option<SharedString> {
         // It opens from memory, whatever became of its file.
@@ -426,9 +433,8 @@ impl Facts {
         use UnlockFailure as Failure;
         let waits = self.progress == Progress::Idle;
         let about_the_vault = (self.failure).filter(|failure| failure.is_about_the_vault());
-        let is_gone = waits && about_the_vault.is_none() && self.unusable().is_some();
         let only_in_memory = self.holds_changes || self.failure == Some(Failure::OnlyTheFile);
-        let at_rest = Figure::at_rest(only_in_memory, is_gone);
+        let at_rest = Figure::at_rest(only_in_memory, self.waits_for_the_file());
         if !waits || at_rest != Figure::Asleep {
             return at_rest;
         }

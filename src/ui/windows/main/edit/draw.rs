@@ -31,7 +31,7 @@ use crate::ui::ds::components::main_window::{
     RemovedField, SaveButton, SaysRoom, TileLetter, VaultMark,
 };
 use crate::ui::ds::icons::FpIcon;
-use crate::ui::vm::main::{DetailVm, ListKind, Page, field_name, file_name, folder_name};
+use crate::ui::vm::main::{DetailVm, ListKind, Page, Unsaved, field_name, file_name, folder_name};
 use crate::ui::vm::question_text;
 use crate::ui::vm::readable::{cleaned, entry_title};
 use crate::ui::windows::main::list::tile;
@@ -572,7 +572,11 @@ impl Form<'_> {
             }
         };
         let says = EditSays::new("edit-says", self.shape, room);
-        if let Some(words) = editor.failure() {
+        let unsaved = self.main.vm.unsaved().map(|unsaved| Unsaved {
+            something_is_typed: unsaved.copied && self.main.loses_at_a_lock(self.cx),
+            ..unsaved
+        });
+        if let Some(words) = editor.failure(unsaved) {
             return says.failed(words);
         }
         match editor.deleted {
