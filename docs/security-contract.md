@@ -126,11 +126,13 @@ Closing the main window locks too, unless you turn that off in the settings. The
 
 ### An entry you have not saved
 
-If FerrisPass locks while you are editing an entry, what you typed is kept. It waits in memory, encrypted, until that vault is unlocked and somebody is in the main window. The editor then opens again as it was. This holds for every lock.
+If FerrisPass locks while you are editing an entry, what you typed is kept. It waits in memory, encrypted, until that vault is unlocked and shown in the main window. The editor then opens again as it was. This holds for every lock.
 
-For that, FerrisPass makes a random 256-bit key when an editor opens. The key is wrapped in a small KDBX file, which is never written to disk and opens only with the key of the vault. The settings for the key derivation are the vault's own. At the lock the entry is sealed with XChaCha20-Poly1305 and the random key is wiped. If the vault gets another master password or other settings while an entry waits, the entry is sealed again for those once the vault is open.
+For that, FerrisPass makes a random 256-bit key when an editor opens and the vault has none yet. The key is wrapped in a small KDBX file, which is never written to disk and opens only with the key of the vault. The settings for the key derivation are the vault's own. At the lock the entry is sealed with XChaCha20-Poly1305 and the random key is wiped. If an entry waited, the unlock brings the key back, and it seals again at the next lock.
 
-Somebody with a copy of the memory of a locked FerrisPass can try master passwords on the small file. Each try takes the same key derivation as on the vault file itself. This has three limits:
+After the unlock an entry can go on waiting, for example because another one is in the editor. If the vault gets another master password, key file or key derivation then, the entry is sealed again for those.
+
+Somebody with a copy of the memory of a locked FerrisPass can try master passwords on the small file. Each try takes the key derivation that the vault had at the lock. This has three limits:
 
 - A vault with [changes that are not saved yet](#changes-that-are-not-saved-yet) stays decrypted in memory with its key, and the entry can be read with that key.
 - If FerrisPass locks while it is still wrapping or unwrapping the random key, both keys are in memory until that is done, about as long as an unlock takes.
@@ -139,7 +141,7 @@ Somebody with a copy of the memory of a locked FerrisPass can try master passwor
 The changes are lost if
 
 - you quit FerrisPass. The Quit command and the restart for an update warn you once and say how many entries wait. Quitting from the Dock, logging out and shutting down do not.
-- FerrisPass locks in the first moment after the editor opened or the master password changed, before the random key is wrapped
+- FerrisPass locks before the random key is wrapped. That takes about as long as an unlock, from the moment the editor opens or the vault gets another master password, key file or key derivation. If it fails, for example because memory is short, FerrisPass tries again every 30 seconds
 - the vault no longer opens with the master password and key file it had at the lock
 - another vault is in the place of this one
 - you remove the vault from the list. The question before that says so.
@@ -154,9 +156,9 @@ After a failed save you can unlock the vault again with its changes, whatever be
 
 ### An encrypted copy
 
-If a save has failed, "Save an encrypted copy…" writes the whole vault to a place you choose in the macOS save panel. It is a KDBX file with the same master password, key file and encryption settings, and a second file with all of your passwords. FerrisPass does not delete it.
+If a save has failed, "Save an encrypted copy…" writes the whole vault to a place you choose in the macOS save panel. It is a KDBX file with the same master password, key file and encryption settings, and a second file with all of your passwords. Changes you have not saved in the editor are not in it. FerrisPass does not delete the copy.
 
-FerrisPass opens the copy once with that key before it writes it. It writes it next to its place, readable only for you, and moves it there once all of it is on the disk. It never replaces a vault and never goes to the place of the vault's own file.
+FerrisPass encrypts the copy in memory and opens it there once with that key. Then it writes it next to its place, readable only for you, and moves it there once all of it is on the disk. It never replaces a vault and never goes to the place of the vault's own file.
 
 The vault still counts as not saved. FerrisPass says that your changes are in the copy only while a file of the same size and time is at its place.
 
@@ -284,7 +286,7 @@ In the main window:
 - ⌘C for the user name while no text field has the focus
 - ⇧⌘C for the password, ⌥⌘C for the one-time code, ⇧⌘L for the address, and ⇧⌘U, the former key for the user name
 - "Copy the previous one", next to the question whether you have changed a new password on the website or in the system too. It copies the password the entry had before.
-- in the entry editor, the copy button beside the password, the numbers of a card and your own fields marked protected, and ⇧⌘C. They copy what is in the field at that moment, hidden or not and saved or not, because a new password has to be changed on the website before you save it here.
+- in the entry editor, the copy buttons beside the password, the numbers of a card and your own fields marked protected, and ⇧⌘C for the password or the PIN of a card. They copy what is in the field at that moment, hidden or not and saved or not, because a new password has to be changed on the website before you save it here.
 - the copy button beside a value of an earlier version of an entry. Clicking the value copies nothing there, and no key does.
 - a copy of either side on the Differences page
 
@@ -301,7 +303,7 @@ There is one more: a password that you have to enter in SAP GUI yourself, see [S
 
 ### Copies FerrisPass does not clear
 
-The standard editing commands on text you select in a field make ordinary copies, without the marks and without the clearing. That applies to ⌘C, ⌘X, the Edit menu and the menu of the field, in a search field and in the unprotected fields of the entry editor: name, user name, address, notes, the names of your own fields and the values of those not marked protected. In the fields of the password, the one-time code and your own fields marked protected, these commands copy and cut nothing. The key of the one-time code cannot be copied out of the editor at all. Cut does nothing in the search field of Quick Access.
+The standard editing commands on text you select in a field make ordinary copies, without the marks and without the clearing. That applies to ⌘C, ⌘X, the Edit menu and the menu of the field, in a search field and in the unprotected fields of the entry editor: name, user name, address, notes, the names of your own fields and the values of those not marked protected. In the fields of the password, the numbers of a card, the one-time code and your own fields marked protected, these commands copy and cut nothing. The key of the one-time code cannot be copied out of the editor at all. Cut does nothing in the search field of Quick Access.
 
 What the window for [a copy in the cloud](#connecting-a-vault) puts on the clipboard is an ordinary copy too.
 
@@ -402,7 +404,7 @@ An open eye closes when another app comes to the front, when a dialog opens, whe
 
 FerrisPass can type a user name and a password into another app, which KeePass calls Auto-Type. The shortcut for it is off until you turn it on in the settings under "Quick Access".
 
-Typing needs one macOS permission, Accessibility. FerrisPass uses it for three things: to send the keystrokes, to read the title of the window in front when an attempt starts, and to ask which app has the keyboard before it types. macOS asks for the permission when you press the button for it in the settings, or when you want an entry typed with ⇧⌘T and the permission is missing, and never by itself. FerrisPass does not use Screen Recording and never asks for it. The title is compared in memory, may be shown in the main window, and is not stored or logged.
+Typing needs one macOS permission, Accessibility. FerrisPass uses it for three things: to send the keystrokes, to read the title of the window in front when an attempt starts, and to ask which app has the keyboard before it types. macOS asks for the permission when you press the button for it in the settings, or when you have an entry typed with ⇧⌘T or a menu command and the permission is missing, and never by itself. FerrisPass does not use Screen Recording and never asks for it. The title is compared in memory, may be shown in the main window, and is not stored or logged.
 
 FerrisPass types nothing unless you press one of the two shortcuts or choose the command for it in the menu of an entry or in the Edit menu. A page or an app cannot start it by changing its title.
 
@@ -673,7 +675,7 @@ Under `src/platform/`:
 - `login_item.rs` sends messages to `SMAppService` that ask for the state of the login item, register it, remove it and open System Settings. One more goes to the Apple event of the launch and tells whether a login opened FerrisPass. It registers only when you turn on "Open at login" in the settings, or leave the last page of the first setup with that switch on. The page shows the switch, and it is on until you turn it off.
 - `status_item.rs` declares and initializes the Objective-C click target of the menu bar icon and sets the target and action for the button and each menu row. AppKit cannot check that the target responds to the selector. It also sets the button's accessibility value, which AppKit takes as an object of any class.
 - `paper.rs` prints the emergency sheet. CoreGraphics and CoreText calls make a PDF in memory, measure text and draw it. An AppKit call opens the print dialog over a window, with an Objective-C object that is told whether something was printed.
-- `save_panel.rs` has the one AppKit call that closes the panel for saving a file of an entry when a lock comes, and the dialog for a key file when its answer is no longer needed. The binding marks it `unsafe` because it takes any object as its sender. It gets none.
+- `save_panel.rs` has the one AppKit call that closes the panel for saving a file of an entry or an encrypted copy when a lock comes, and the dialog for a key file when its answer is no longer needed. The binding marks it `unsafe` because it takes any object as its sender. It gets none.
 - `secret_fd.rs` is for `ferrispass-cli run --secret-fd`:
   - `fcntl` with `F_GETFD` only reads the flags of a descriptor. Before anything is unlocked, it checks that the one the master password is read from is open.
   - `fcntl` with `F_DUPFD_CLOEXEC` moves the read end of each secret's pipe above the descriptors the program gets.

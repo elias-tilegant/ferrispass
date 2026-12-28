@@ -53,6 +53,6 @@ Most of these are in the menu bar as well. You can change the two that work in a
 | Light or dark | ⇧⌘D |
 | Quit | ⌘Q |
 
-On a card, ⌘C copies the number, ⇧⌘C the PIN and ⌥⌘C the security code. On a Wi-Fi network, ⌘C copies its name. While you edit an entry, ⇧⌘C copies what is in the form, saved or not.
+On a card, ⌘C copies the number, ⇧⌘C the PIN and ⌥⌘C the security code. On a Wi-Fi network, ⌘C copies its name. While you edit an entry, ⇧⌘C copies the password in the form, or the PIN of a card, saved or not.
 
-When you close the window, FerrisPass keeps running in the Dock and the menu bar. A click on its icon in the Dock brings the window back, with the lock screen if closing it has locked.
+When you close the window, FerrisPass keeps running in the Dock and the menu bar. A click on its icon in the Dock brings the window back, with the lock screen if FerrisPass is locked.

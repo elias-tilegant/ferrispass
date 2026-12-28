@@ -11,7 +11,7 @@
 
 ## Check as you go
 
-- Start with the tests next to your change: `cargo test --locked --lib -- <module>`. Before you call it done, run all three commands from CONTRIBUTING.md.
+- Start with the tests next to your change: `cargo test --locked --lib -- <module>`. Before you call it done, run the three commands under "Testing" in CONTRIBUTING.md.
 - `cargo test --locked --test architecture` knows the few places that may use `unsafe`, type, copy, lock or ask for Touch ID. If it fails, read the comment above the test. A new place on one of its lists is for a person to decide, so say why it is needed and do not add it just to make the test pass.
 - GPUI and its components change quickly. Look a method up in the source of the version in `Cargo.lock` before you use it.
 
