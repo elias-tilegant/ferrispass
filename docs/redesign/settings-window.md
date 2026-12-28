@@ -33,7 +33,7 @@ A password, a question and the list of orders unfold in the row they are about, 
 - A press belongs to the button it began on. When "Check now" becomes "Restart now" under a finger that is down, nothing is pressed.
 - An order that is changed in another place shows in the open field. Nobody writes an old one back by leaving it.
 - Why something was refused stays under its row for as long as it is so.
-- Return answers no question. Somebody has to go to an answer first, by Tab or with the pointer.
+- The keyboard begins on the answer that changes nothing, and that one shows its ring. A second Return takes the question back, as Escape does.
 - The question whether to accept a slower unlock has two answers that both change something. The one that leaves everything as it is stands out.
 - A row that grows stays in view, and Tab brings the row it goes to into view. In a row that is higher than the page nobody is taken back to its top.
 - A button that is away while its work runs, such as "Sync now", has the keyboard again when it is back, unless somebody has gone elsewhere meanwhile.

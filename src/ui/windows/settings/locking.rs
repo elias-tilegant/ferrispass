@@ -149,7 +149,8 @@ impl SettingsView {
                     view.back(window, cx);
                 }));
                 drawn = drawn.row(
-                    row.quieter(cancel)
+                    row.verb(cancel)
+                        .among_switches()
                         .under(self.touch_id_step(&vault.name, window, cx))
                         .stays_in_view(&self.scroll),
                 );

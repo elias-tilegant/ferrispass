@@ -442,14 +442,14 @@ fn states(samples: &Samples) -> Vec<OptionRow> {
         OptionRow::new("a1", tr!("main.sync.up_to_date", time = "10:42"))
             .sign(RowSign::Good)
             .about(tr!("vault_settings.sync.icloud"))
-            .quieter(part("a1-part"))
+            .verb(part("a1-part"))
             .verb(verb("a1-now", tr!("vault_settings.sync.now"))),
         OptionRow::new("a2", tr!("vault_settings.sync.running"))
             .about(tr!(
                 "vault_settings.sync.last",
                 when = tr!("app_settings.today", time = "10:42")
             ))
-            .quieter(part("a2-part")),
+            .verb(part("a2-part")),
         OptionRow::new("a3", say("Erlaubnis fehlt noch", "Permission is missing"))
             .sign(RowSign::Attention)
             .about(say(
@@ -459,7 +459,7 @@ fn states(samples: &Samples) -> Vec<OptionRow> {
             .verb(verb("a3-in", tr!("app_settings.system_settings")).leads_out()),
         OptionRow::new("a4", tr!("vault_settings.sync.decision"))
             .sign(RowSign::Decision)
-            .quieter(part("a4-part"))
+            .verb(part("a4-part"))
             .under(cost),
         OptionRow::new("a5", say("Version 1.1 wird geladen", "Getting version 1.1"))
             .about(say("Du kannst weiterarbeiten.", "You can keep working."))
@@ -474,8 +474,7 @@ fn states(samples: &Samples) -> Vec<OptionRow> {
                 ),
             )
             .verb(tr!("vault_settings.remove.do_it"), |_, _, _| {})
-            .cancel(tr!("common.cancel"), |_, _, _| {})
-            .ringed(true),
+            .cancel(tr!("common.cancel"), |_, _, _| {}),
         ),
     ]
 }

@@ -475,8 +475,8 @@ fn it_says_when_a_change_was_not_saved(cx: &mut TestAppContext) {
 
 // ------------------------------------------------------ what unfolds --
 
-/// Rule 3, with the question that ends something. Return answers it only once
-/// somebody has gone to an answer.
+/// Rule 3, with the question that ends something. The keyboard begins on the way
+/// back, so a second Return ends nothing.
 #[gpui::test]
 fn a_question_folds_and_gives_the_focus_back(cx: &mut TestAppContext) {
     let app = bench(cx);
@@ -485,20 +485,20 @@ fn a_question_folds_and_gives_the_focus_back(cx: &mut TestAppContext) {
     let remove = Stop::Act(vault_vm::Act::Remove);
     press_on(cx, &remove);
     assert_eq!(step(cx), Some(Step::Remove(path("Work"))));
-    press(cx, "enter");
-    assert_eq!(
-        step(cx),
-        Some(Step::Remove(path("Work"))),
-        "Return is no answer"
-    );
+    for way_back in ["enter", "escape"] {
+        press(cx, way_back);
+        assert_eq!(step(cx), None, "{way_back}");
+        assert!(has_focus(cx, &remove), "{way_back}");
+        let is_there = |state: &AppState, _: &App| state.recents().len() == 1;
+        assert!(app.state.read_with(cx, is_there), "{way_back}");
+        press_on(cx, &remove);
+    }
     press(cx, "escape");
-    assert_eq!(step(cx), None);
-    assert!(has_focus(cx, &remove));
     press(cx, "escape");
     assert!(is_open(cx), "Escape never closes the window");
 
     press_on(cx, &remove);
-    press(cx, "tab");
+    press(cx, "shift-tab");
     press(cx, "enter");
     assert_eq!(place(cx), Place::App(Page::General));
     let left = app.state.read_with(cx, |state, _| state.recents().len());
@@ -542,6 +542,61 @@ fn a_question_goes_with_its_reason(cx: &mut TestAppContext) {
     assert!(with(cx, |view, window, _| view
         .places_focus
         .is_focused(window)));
+}
+
+/// The vault is locked or taken off the list from elsewhere while something is
+/// unfolded on its page. Nobody has to click before the keys work again.
+#[gpui::test]
+fn the_keys_outlive_what_was_unfolded(cx: &mut TestAppContext) {
+    use vault_vm::Act;
+    let _keychain = crate::sync::tokens::fake::empty();
+    let app = bench(cx);
+    type Way = fn(&mut AppState, &mut Context<AppState>);
+    let ways: [(&str, Way); 2] = [
+        ("locked", |state, cx| {
+            let _ = state.lock_vault(cx);
+        }),
+        ("removed", |state, cx| {
+            let _ = state.remove_vault(&path("Work"), cx);
+        }),
+    ];
+    for (way, go) in ways {
+        for act in [Act::Disconnect, Act::Remove, Act::ChangePassword] {
+            app.unlock(cx, "Work");
+            app.state.update(cx, |state, cx| {
+                state.sync_for_test(&path("Work"), SyncStatus::Idle, cx);
+            });
+            app.open(cx, vault("Work"));
+            press_on(cx, &Stop::Act(act));
+            assert!(step(cx).is_some(), "{way}, {act:?}");
+            app.state.update(cx, |state, cx| {
+                go(state, cx);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let about = format!("{way}, {act:?}: {:?}", step(cx));
+            assert!(!app.is_unlocked(cx, "Work"), "{about}");
+            let is_gone = !app.state.read_with(cx, |state, _| {
+                (state.recents().iter()).any(|recent| recent.path == path("Work"))
+            });
+            assert_eq!(is_gone, way == "removed", "{about}");
+            // A vault can be removed while it is locked, so that question stays.
+            if step(cx).is_some() {
+                assert_eq!((way, act), ("locked", Act::Remove));
+                press(cx, "enter");
+                assert_eq!(step(cx), None, "{about}");
+                press(cx, "cmd-1");
+            } else {
+                let (from, key, to) = match is_gone {
+                    true => (Place::App(Page::General), "down", Page::Locking),
+                    false => (vault("Work"), "up", Page::Quick),
+                };
+                assert_eq!(place(cx), from, "{about}");
+                press(cx, key);
+                assert_eq!(place(cx), Place::App(to), "{about}");
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------- Touch ID --

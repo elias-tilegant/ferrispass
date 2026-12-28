@@ -8,6 +8,8 @@ use gpui::{
 
 use super::*;
 use crate::app::services::hotkeys;
+use crate::ui::ds::motion::{self, Input};
+use crate::ui::ds::tokens::TEXT_SIZE_LARGE;
 use crate::update::{Trouble, UpdateInfo, UpdateStatus};
 
 /// Where the first answer of the question is on the screen, once the page has
@@ -163,6 +165,49 @@ fn the_form_comes_along_in_a_small_window(cx: &mut TestAppContext) {
             ring.top() >= view.top() && ring.bottom() <= view.bottom(),
             "{at}, {keys}: {ring:?} in {view:?}"
         );
+    }
+}
+
+/// The question before the end stands in the last row of a page that is mostly
+/// longer than the window. All of it comes into view, with the ring around the
+/// answer that has the keyboard, whether a key or the pointer opened it.
+#[gpui::test]
+fn a_question_is_seen_whole(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    let remove = vault_vm::Act::Remove;
+    for (text_size, points) in [
+        (TextSize::Standard, TEXT_SIZE_STANDARD),
+        (TextSize::Large, TEXT_SIZE_LARGE),
+    ] {
+        make_the_text(cx, text_size);
+        app.open(cx, vault("Work"));
+        let small = size_for(points, Some(size(px(1024.), px(420.))));
+        see(cx).simulate_resize(small);
+        cx.run_until_parked();
+        for with_a_key in [true, false] {
+            with(cx, |view, _, _| view.scroll.set_offset(Point::default()));
+            if with_a_key {
+                press_on(cx, &Stop::Act(remove));
+            } else {
+                with(cx, |view, window, cx| {
+                    motion::note_input(Input::Pointer, cx);
+                    view.run(remove, &path("Work"), window, cx);
+                });
+            }
+            first_answer(cx);
+            let view = with(cx, |view, _, _| {
+                assert!(view.scroll.offset().y < px(0.), "it was below");
+                view.scroll.bounds()
+            });
+            for part in ["fp-question", "fp-focus-ring"] {
+                let part = see(cx).debug_bounds(part).expect("the question");
+                let is_seen = part.top() >= view.top() && part.bottom() <= view.bottom();
+                assert!(is_seen, "{points}, {with_a_key}: {part:?} in {view:?}");
+            }
+            press(cx, "enter");
+            assert_eq!(step(cx), None);
+        }
     }
 }
 
@@ -411,7 +456,7 @@ fn a_refusal_goes_with_its_reason(cx: &mut TestAppContext) {
     unsaved::begin(cx, app.main);
     app.open(cx, vault("Work"));
     press_on(cx, &Stop::Act(vault_vm::Act::Remove));
-    press(cx, "tab");
+    press(cx, "shift-tab");
     press(cx, "enter");
     let refused = tr!("vault_settings.remove.unsaved");
     assert!(says(cx, &refused));

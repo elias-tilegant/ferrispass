@@ -73,11 +73,7 @@ fn letters(cx: &mut TestAppContext, word: &'static str, draw: Draw) -> Vec<(f32,
 #[gpui::test]
 fn the_last_word_ends_at_the_edge(cx: &mut TestAppContext) {
     // With how far the edge is from the end of the part.
-    let parts: [(&str, f32, Draw); 31] = [
-        ("setting", 0., |word, _, _| {
-            let row = OptionRow::new("row", "Name").quieter(QuietVerb::new("other", "Other"));
-            row.verb(verb(word)).into_any_element()
-        }),
+    let parts: [(&str, f32, Draw); 30] = [
         ("setting that runs", 0., |word, _, _| {
             OptionRow::new("row", "Name").doing(word).into_any_element()
         }),

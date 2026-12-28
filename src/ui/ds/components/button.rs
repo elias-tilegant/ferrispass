@@ -19,16 +19,17 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    Keystroke, ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled, Window, accesskit, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement as _,
+    IntoElement, Keystroke, ParentElement as _, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled, Window, accesskit, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::Icon;
 use gpui_component::spinner::Spinner;
 
 use self::default_role::DefaultRole;
 use super::AccessibilityId;
-use super::focus_ring::{Outline, keyboard_focus_ring};
+use super::focus_ring::{Outline, focus_ring, keyboard_focus_ring};
 use super::keycap::{Keycap, keys_text, parse_keys};
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
@@ -233,6 +234,8 @@ pub struct Button {
     toggled: Option<bool>,
     expanded: Option<bool>,
     accessibility_id: Option<AccessibilityId>,
+    /// Where the keyboard is when the page with it comes up.
+    begins_with: Option<FocusHandle>,
     on_click: Option<ClickHandler>,
 }
 
@@ -287,6 +290,7 @@ impl Button {
             toggled: None,
             expanded: None,
             accessibility_id: None,
+            begins_with: None,
             on_click: None,
         }
     }
@@ -384,6 +388,14 @@ impl Button {
         self
     }
 
+    /// The page gives it `focus` when it comes up, as the answer that changes
+    /// nothing. Its ring shows then however the page was opened, or Return
+    /// would take an answer nobody sees.
+    pub(super) fn begins_with(mut self, focus: &FocusHandle) -> Self {
+        self.begins_with = Some(focus.clone());
+        self
+    }
+
     /// Whether the list or the menu the button opens is open.
     pub(super) fn expanded(mut self, open: bool) -> Self {
         self.expanded = Some(open);
@@ -462,20 +474,23 @@ impl Button {
             .iter()
             .map(|keystroke| Keycap::new(keystroke).on_accent(keycaps_on_copper))
             .collect();
-        let focus = window
+        let own = window
             .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
             .read(cx)
             .clone();
-        let ring = keyboard_focus_ring(
-            !self.disabled && focus.is_focused(window),
-            if capsule {
-                Outline::Capsule
-            } else {
-                Outline::Rounded
-            },
-            window,
-            cx,
-        );
+        let outline = if capsule {
+            Outline::Capsule
+        } else {
+            Outline::Rounded
+        };
+        let was_given = self.begins_with.is_some();
+        let focus = self.begins_with.unwrap_or(own);
+        let focused = !self.disabled && focus.is_focused(window);
+        let ring = if was_given {
+            focused.then(|| focus_ring(outline, cx))
+        } else {
+            keyboard_focus_ring(focused, outline, window, cx)
+        };
 
         let glyph = self
             .icon

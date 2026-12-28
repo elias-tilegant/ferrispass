@@ -105,13 +105,14 @@ impl SettingsView {
         let terminal = page.command.map(|command| {
             let (about, notes) = sorted("command", std::slice::from_ref(&command.about));
             let row = OptionRow::new("command", command.name)
+                .has_verbs()
                 .file(command.command)
                 .about(about);
             let row = if command.busy {
                 row.doing(command.remove)
             } else {
                 let remove = QuietVerb::new("command-remove", command.remove);
-                row.quieter(remove.on_click(|_, _, cx| terminal_command::remove(cx)))
+                row.verb(remove.on_click(|_, _, cx| terminal_command::remove(cx)))
             };
             let row = notes.into_iter().fold(row, OptionRow::under);
             group("terminal-group", Group::Terminal).row(row)
@@ -126,7 +127,9 @@ impl SettingsView {
     /// The version, or how far the next one is.
     fn updates(updates: Updates, cx: &mut Context<Self>) -> OptionRow {
         let (about, notes) = sorted("updates", std::slice::from_ref(&updates.about));
-        let mut row = OptionRow::new("updates", updates.name.clone()).about(about);
+        let mut row = OptionRow::new("updates", updates.name.clone())
+            .has_verbs()
+            .about(about);
         if let Some(doing) = updates.doing {
             row = row.doing(doing);
         }
@@ -134,10 +137,7 @@ impl SettingsView {
             let verb = QuietVerb::new(("update", action as usize), label).on_click(
                 cx.listener(move |view, _, window, cx| view.run_update(action, window, cx)),
             );
-            row = match action {
-                UpdateAction::WhatsNew => row.quieter(verb),
-                _ => row.verb(verb),
-            };
+            row = row.verb(verb);
         }
         let row = notes.into_iter().fold(row, OptionRow::under);
         match updates.progress {
