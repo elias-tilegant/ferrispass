@@ -87,9 +87,20 @@ vault_settings:
     change:
       en: Change
       de: Ändern
+    # Each of the three under its field, after a press on the button.
+    current_empty:
+      en: Enter the current password.
+      de: Gib das bisherige Passwort ein.
     empty:
       en: Enter a new password.
       de: Gib ein neues Passwort ein.
+    again_empty:
+      en: Enter the new password again here.
+      de: Gib hier das neue Passwort noch einmal ein.
+    # On the button until all three have something.
+    all_three:
+      en: Fill in all three fields first.
+      de: Füll erst alle drei Felder aus.
     the_same:
       en: This is the current password.
       de: Das ist das bisherige Passwort.

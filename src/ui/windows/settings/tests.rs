@@ -10,6 +10,7 @@ use std::sync::Arc;
 use ::keepass::Database;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
+use super::steps::Pressed;
 use super::*;
 use crate::app::actions;
 use crate::app::services::clipboard::ClipboardService;
@@ -25,6 +26,7 @@ use crate::keepass::VaultDocument;
 use crate::platform::secure_input::OsStatus;
 use crate::platform::secure_input::fake::{self as secure_input, Fake, FakeApi};
 use crate::platform::{activation, finder, login_item};
+use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::heard::{self, Heard};
 use crate::ui::ds::tokens::TEXT_SIZE_LARGE;
 use crate::ui::vm::settings::new_password::{self, Field};
@@ -659,7 +661,7 @@ fn a_new_master_password_is_checked_in_its_row(cx: &mut TestAppContext) {
                 let input = view.fields.password(field).clone();
                 input.update(cx, |input, cx| input.set_value(text, window, cx));
             }
-            view.send(window, cx);
+            view.send(Pressed::Button, window, cx);
         });
     };
     send(cx, GOOD, "harbour quilt seven lamps");
@@ -689,6 +691,144 @@ fn a_new_master_password_is_checked_in_its_row(cx: &mut TestAppContext) {
     let outcome = change_of(cx).expect("it was tried");
     let said_so = new_password::outcome(outcome, &Default::default());
     assert!(says(cx, &said_so.text), "{said_so:?}");
+}
+
+/// A main button that cannot do anything yet is not copper, and a press on it
+/// says at the field what is missing. That is so for both steps with a password.
+#[gpui::test]
+fn a_button_waits_for_its_fields(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    let steps = [
+        (
+            vault("Work"),
+            Stop::Act(vault_vm::Act::ChangePassword),
+            vec![
+                (Field::Current, "Enter the current password."),
+                (Field::New, "Enter a new password."),
+                (Field::Again, "Enter the new password again here."),
+            ],
+        ),
+        (
+            Place::App(Page::Locking),
+            touch_id_of("Work"),
+            vec![(Field::Current, "Enter the master password.")],
+        ),
+    ];
+    for (page, stop, fields) in steps {
+        app.open(cx, page);
+        press_on(cx, &stop);
+        for (at, (field, words)) in fields.iter().enumerate() {
+            assert!(!is_ready(cx), "{field:?}");
+            // Return in the empty field, and a press on the button.
+            for on_the_button in [false, true] {
+                if on_the_button {
+                    with(cx, |view, window, cx| {
+                        window.focus(&view.focus, cx);
+                        view.send(Pressed::Button, window, cx);
+                    });
+                } else {
+                    press(cx, "enter");
+                }
+                assert!(says(cx, words), "{field:?}, {on_the_button}");
+                let wrong = with(cx, |view, _, _| view.wrong.take());
+                assert_eq!(wrong.and_then(|wrong| wrong.field), Some(*field));
+            }
+            // The field has the keyboard again.
+            write(cx, "something");
+            if at + 1 < fields.len() {
+                press(cx, "enter");
+                assert!(with(cx, |view, _, _| view.wrong.is_none()), "it goes on");
+            }
+        }
+        assert!(is_ready(cx), "all of them have something");
+        press(cx, "escape");
+    }
+}
+
+/// VoiceOver presses the button and leaves the keyboard in the field, where
+/// Return goes on without a word. The button says what is missing all the same.
+#[gpui::test]
+fn the_button_answers_wherever_the_keyboard_is(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.open(cx, vault("Work"));
+    press_on(cx, &Stop::Act(vault_vm::Act::ChangePassword));
+    write(cx, "something");
+    for (empty, words) in [
+        (Field::New, "Enter a new password."),
+        (Field::Again, "Enter the new password again here."),
+    ] {
+        assert!(!types_in(cx, empty), "{empty:?}");
+        assert!(with(cx, |view, window, cx| view.types_a_password(window, cx)));
+        with(cx, |view, window, cx| {
+            view.send(Pressed::Button, window, cx)
+        });
+        assert!(says(cx, words), "{empty:?}");
+        assert!(types_in(cx, empty), "{empty:?}");
+        write(cx, "something");
+    }
+}
+
+/// Return in a field with something in it goes on to the next empty one, and
+/// from the last to one before it.
+#[gpui::test]
+fn return_goes_on_from_a_filled_field(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.open(cx, vault("Work"));
+    begin_in(cx, Field::New);
+    write(cx, "something");
+    for next in [Field::Again, Field::Current] {
+        press(cx, "enter");
+        assert!(types_in(cx, next), "{next:?}");
+        assert!(with(cx, |view, _, _| view.wrong.is_none()), "{next:?}");
+        write(cx, "something");
+    }
+}
+
+/// In an empty field it says what is missing, also when that is something above
+/// it.
+#[gpui::test]
+fn return_in_an_empty_field_says_what_is_missing(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock(cx, "Work");
+    app.open(cx, vault("Work"));
+    for empty in [Field::New, Field::Again] {
+        begin_in(cx, empty);
+        press(cx, "enter");
+        assert!(says(cx, "Enter the current password."), "{empty:?}");
+        assert!(types_in(cx, Field::Current), "{empty:?}");
+        press(cx, "escape");
+    }
+}
+
+/// Unfolds the form for a new password and puts the keyboard into `field`.
+fn begin_in(cx: &mut TestAppContext, field: Field) {
+    press_on(cx, &Stop::Act(vault_vm::Act::ChangePassword));
+    with(cx, |view, window, cx| {
+        let input = view.fields.password(field).clone();
+        input.update(cx, |input, cx| input.focus(window, cx));
+    });
+}
+
+fn types_in(cx: &mut TestAppContext, field: Field) -> bool {
+    with(cx, |view, window, cx| {
+        view.fields.has_focus(field, window, cx)
+    })
+}
+
+/// Whether the one main button of the page is copper.
+fn is_ready(cx: &mut TestAppContext) -> bool {
+    let mut cx = see(cx);
+    cx.update(|window, cx| {
+        window.refresh();
+        window.draw(cx).clear(cx);
+        let copper = cx.ds().colors.button_primary_bg.hsla;
+        let quads = window.painted_quads();
+        let mut surfaces = quads.iter().filter_map(|quad| quad.background.as_solid());
+        surfaces.any(|surface| surface == copper)
+    })
 }
 
 /// The emergency sheet is where the first start says it is, for this vault and
@@ -728,7 +868,7 @@ fn a_new_password_wants_a_new_sheet(cx: &mut TestAppContext) {
             let input = view.fields.password(field).clone();
             input.update(cx, |input, cx| input.set_value(text, window, cx));
         }
-        view.send(window, cx);
+        view.send(Pressed::Button, window, cx);
     });
     assert!(says(cx, &old));
     assert!(PRINTED.take().is_empty(), "nobody has asked for one");
