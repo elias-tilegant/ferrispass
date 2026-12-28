@@ -1346,7 +1346,7 @@ fn slip(id: &'static str, on: LiesOn) -> Slip {
     .verb(Some(
         QuietVerb::new((id, 1_usize), shows).on_click(|_, _, _| {}),
     ))
-    .count(Some(say("1 von 2", "1 of 2")))
+    .count(Some(say("1 weiterer", "1 more")))
 }
 
 fn place_parts(cx: &App) -> Div {

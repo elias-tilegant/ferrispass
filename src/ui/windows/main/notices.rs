@@ -27,7 +27,6 @@ use super::on_screen::Drawn;
 use crate::app::actions::{CancelUnlock, MainEscape, notify_main_window};
 use crate::app::{About, AppState, InTheWay, Notice};
 use crate::platform::finder;
-use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{
     GROUND_MARGIN, LiesOn, QuietVerb, Slip, Tool, sidebar_width,
@@ -36,6 +35,7 @@ use crate::ui::ds::icons::FpIcon;
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::settings::vault::not_removed;
 use crate::ui::windows::press::Presses;
+use crate::{tp, tr};
 
 /// The slip of the main window, on whichever of its screens.
 pub(crate) struct Notices {
@@ -322,7 +322,7 @@ impl Notices {
         let slip = Slip::new(id, on, name, notice.text.clone(), tool)
             .read_out(is_answer || notices.new_on == Some(on))
             .verb(verb(this, on, &notice.about, cx))
-            .count((waiting > 1).then(|| tr!("notice.count", count = waiting)))
+            .count((waiting > 1).then(|| tp!("notice.more", waiting - 1)))
             .track_focus(&notices.focus);
         let height = slip.height(wide, window) + px(GROUND_MARGIN);
         let (main, locked) = (this.clone(), this.clone());

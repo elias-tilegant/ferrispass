@@ -3,7 +3,7 @@
 //! the lock screen, which has no ground, it lies on the paper with an edge.
 //!
 //! It stays until somebody closes it. One lies there at a time, and beside its
-//! cross it says how many there are.
+//! cross it says how many more wait.
 
 use gpui::{
     App, ElementId, FocusHandle, IntoElement, ParentElement as _, Pixels, RenderOnce, Role,
@@ -97,7 +97,7 @@ impl Slip {
         self
     }
 
-    /// "1 of 3", if it is not the only one.
+    /// "2 more", if others wait behind it.
     pub fn count(mut self, count: Option<SharedString>) -> Self {
         self.count = count;
         self
@@ -246,7 +246,7 @@ mod tests {
     fn slip(on: LiesOn, text: &'static str, more: bool) -> Slip {
         let close = Tool::new("close", FpIcon::Close, "Close").on_click(|_, _, _| {});
         let verb = more.then(|| QuietVerb::new("verb", "Show in Finder").on_click(|_, _, _| {}));
-        let count = more.then(|| "1 of 3".into());
+        let count = more.then(|| "2 more".into());
         Slip::new("slip", on, "Notice", text, close)
             .verb(verb)
             .count(count)
@@ -312,7 +312,7 @@ mod tests {
             let aloud = heard::read_out(&heard);
             assert_eq!(aloud.len(), usize::from(is_new));
             let texts: Vec<_> = heard.iter().map(|node| node.value.as_str()).collect();
-            assert!(texts.contains(&SHORT) && texts.contains(&"1 of 3"));
+            assert!(texts.contains(&SHORT) && texts.contains(&"2 more"));
             let around = |node: &heard::Heard| node.role == Role::Group && node.name == "Notice";
             assert!(heard.iter().any(around));
         }
