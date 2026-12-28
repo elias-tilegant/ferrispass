@@ -30,7 +30,7 @@
 //!    and start again with the next vault.
 
 use std::path::PathBuf;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use gpui::{App, AppContext as _, Context, Entity, EventEmitter, Global, Subscription, Task};
 
@@ -253,7 +253,11 @@ fn is_overdue(idle: activity::Idle, cx: &mut App) -> bool {
 /// The Mac's clock is read each time, also while it does not count: a later
 /// check may need to know what it said.
 fn look_at_the_clocks(cx: &App) -> activity::Idle {
-    activity::check(SystemTime::now(), Instant::now(), system_idle::idle_for(cx))
+    activity::check(
+        SystemTime::now(),
+        activity::Steady::now(),
+        system_idle::idle_for(cx),
+    )
 }
 
 /// The app's and the Mac's idle time from the settings, `None` for off.

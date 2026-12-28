@@ -378,18 +378,30 @@ fn auto_lock_with_mac_idle_ignores_the_app_clock(cx: &mut TestAppContext) {
 fn auto_lock_with_mac_idle_locks_when_the_mac_is_idle(cx: &mut TestAppContext) {
     mac_idle_for(cx, FIFTEEN_MINUTES - Duration::from_secs(1));
     let harness = open_vault_with(cx, AUTO_LOCK, MAC_IDLE_LOCK);
+    app_idle_for(FIFTEEN_MINUTES);
     advance(cx, IDLE_CHECK_SECS);
     assert!(
         is_open(cx, &harness),
         "locked before the Mac was idle for fifteen minutes"
     );
 
+    activity::time_passes(Duration::from_secs(1));
     mac_idle_for(cx, FIFTEEN_MINUTES);
     advance(cx, IDLE_CHECK_SECS);
     assert!(
         !is_open(cx, &harness),
         "still open after the Mac was idle for fifteen minutes"
     );
+}
+
+/// Touch ID opens the vault without a key or a click, so macOS still says that
+/// nobody has been there for a long time.
+#[gpui::test]
+fn auto_lock_with_mac_idle_leaves_a_vault_open_that_was_just_unlocked(cx: &mut TestAppContext) {
+    mac_idle_for(cx, FIFTEEN_MINUTES);
+    let harness = open_vault_with(cx, AUTO_LOCK, MAC_IDLE_LOCK);
+    advance(cx, IDLE_CHECK_SECS);
+    assert!(is_open(cx, &harness), "locked right after the unlock");
 }
 
 #[gpui::test]
@@ -424,6 +436,7 @@ fn the_auto_lock_task_runs_with_only_the_alternative_set(cx: &mut TestAppContext
     advance(cx, IDLE_CHECK_SECS);
     assert!(is_open(cx, &harness), "locked while the Mac was in use");
 
+    app_idle_for(FIFTEEN_MINUTES);
     mac_idle_for(cx, FIFTEEN_MINUTES);
     advance(cx, IDLE_CHECK_SECS);
     assert!(

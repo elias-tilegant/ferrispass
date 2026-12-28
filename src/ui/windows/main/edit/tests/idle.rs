@@ -326,5 +326,5 @@ fn changes_do_not_move_the_other_settings(cx: &mut TestAppContext) {
     assert!(app.outlasts(cx, day, day));
     set(cx, Some(240), Some(300));
     assert!(app.outlasts(cx, day, FIVE_MINUTES - SECOND));
-    assert!(!app.outlasts(cx, SECOND, FIVE_MINUTES));
+    assert!(!app.outlasts(cx, day, FIVE_MINUTES));
 }
