@@ -255,6 +255,58 @@ fn no_press_is_taken_for_a_verb_that_has_just_come(cx: &mut TestAppContext) {
     assert_eq!(app.overlay(cx), Overlay::NotSaved);
 }
 
+/// The same while the bar shows nothing of it: it asks whether to save first,
+/// or it is narrow and says "Save" for both. Then a press is meant for what
+/// stands there, and it counts.
+#[gpui::test]
+fn a_press_counts_while_the_bar_asks(cx: &mut TestAppContext) {
+    a_press_counts_where_the_verbs_stay(false, cx);
+}
+
+#[gpui::test]
+fn a_press_counts_in_a_narrow_bar(cx: &mut TestAppContext) {
+    a_press_counts_where_the_verbs_stay(true, cx);
+}
+
+fn a_press_counts_where_the_verbs_stay(is_narrow: bool, cx: &mut TestAppContext) {
+    let saved = Saved::with_a_file(cx);
+    let app = &saved.app;
+    if is_narrow {
+        cx.update(|cx| ds::apply_choice(ThemeChoice::Light, TextSize::Large, None, cx));
+        app.see(cx).simulate_resize(size(px(900.), px(600.)));
+    }
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    std::fs::remove_file(saved.there()).expect("the file goes");
+    saved.disk_works(false);
+    app.keys(cx, "cmd-s");
+    app.types_on(cx);
+    if !is_narrow {
+        app.goes_to_alarm(cx);
+    }
+    app.wait(cx, QUESTION_RESTS);
+    app.with(cx, |view, _, _| {
+        let editor = view.editor.as_ref().expect("open");
+        assert_eq!(editor.narrow, Some(is_narrow));
+        assert_eq!(editor.asks.is_some(), !is_narrow);
+    });
+
+    // The disk is back without the file.
+    saved.disk_works(true);
+    (app.state).update(cx, |state, cx| state.look_for_the_old_place(cx));
+    cx.run_until_parked();
+    app.with(cx, |view, _, _| {
+        let editor = view.editor.as_ref().expect("open");
+        assert!(editor.can_make_the_file_again);
+    });
+    app.tap(cx, if is_narrow { "cmd-s" } else { "escape" });
+    app.with(cx, |view, _, _| {
+        let editor = view.editor.as_ref().expect("open");
+        assert!(editor.asks.is_none(), "the question is answered");
+        assert_eq!(editor.touched, !is_narrow, "or the vault has it all");
+    });
+}
+
 /// Without the folder nothing but the file coming back helps, so the page keeps
 /// "Save again".
 #[gpui::test]

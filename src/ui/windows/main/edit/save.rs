@@ -195,7 +195,7 @@ impl Editor {
     /// Whether the way out of `trouble` is somewhere else, as on the page of the
     /// entry: the question about two versions, or the sheet that has the
     /// encrypted copy and makes a file again that is gone.
-    pub(super) fn has_a_way_out(&self, trouble: SaveTrouble) -> bool {
+    fn has_a_way_out(&self, trouble: SaveTrouble) -> bool {
         self.can_make_the_file_again || leads_on(trouble)
     }
 
@@ -218,6 +218,15 @@ impl Editor {
         } else {
             tr!("main.edit.save")
         }
+    }
+
+    /// What the button says in the bar as wide as it is now.
+    fn save_words_here(&self) -> Option<SharedString> {
+        let words = self.save_words()?;
+        Some(match self.narrow {
+            Some(true) => self.save_words_in_short(words),
+            _ => words,
+        })
     }
 
     /// The keyboard goes to the next step: the button that saves, or "Close"
@@ -438,7 +447,6 @@ impl MainView {
         let before = editor.state;
         let state = self.state.read(cx);
         editor.state = state.editor_state(&mut editor.session);
-        editor.can_make_the_file_again = state.the_file_can_be_made_again_for(&editor.session);
         // A sync can put something else in the place of a part of a save that
         // still waits for the file. Only the form has that part then, as if
         // somebody had just typed it.
@@ -479,6 +487,13 @@ impl MainView {
             // fails for the reason that is there already, it is news only to
             // somebody who waits for the save.
             EditorState::NotSaved(trouble) => {
+                // With another word on the button the verbs beside it move, and
+                // a press that began before is not meant for them. Without one
+                // nothing has changed for whoever presses.
+                let said = editor.save_words_here();
+                editor.can_make_the_file_again =
+                    state.the_file_can_be_made_again_for(&editor.session);
+                let says_another = editor.save_words_here() != said;
                 let is_news = editor.told.replace(trouble) != Some(trouble);
                 let was_asked = editor.asks.is_some();
                 let waits = editor.then.is_some();
@@ -491,6 +506,8 @@ impl MainView {
                     if was_asked || waits || !editor.touched {
                         editor.focus_the_next_step(window, cx);
                     }
+                } else if says_another {
+                    editor.times_asked += 1;
                 }
             }
             // Only the form has it by now, as if it had never been saved. A
