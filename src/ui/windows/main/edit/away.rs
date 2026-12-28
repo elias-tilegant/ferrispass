@@ -6,9 +6,8 @@
 
 use gpui::{App, Context, Window};
 
-use super::{Editor, MainView};
+use super::{Editor, Key, MainView};
 use crate::app::editor::Draft;
-use crate::keepass::EntryField;
 use crate::ui::vm::main::EntryKey;
 
 impl Editor {
@@ -48,8 +47,9 @@ impl MainView {
 
     /// Opens an editor with what was in one when the vault was locked. While
     /// another entry is edited or a dialog lies over the window it goes on
-    /// waiting. The keyboard goes to the first change, unless somebody writes
-    /// something else already.
+    /// waiting, and so it does while nobody is in this window: the vault can have
+    /// been unlocked in quick access. The keyboard goes to the first change,
+    /// unless somebody writes something else already.
     pub(in crate::ui::windows::main) fn bring_back_the_draft(
         &mut self,
         window: &mut Window,
@@ -58,7 +58,7 @@ impl MainView {
         let Some(vault) = self.session else {
             return;
         };
-        if self.editor.is_some() || self.covered {
+        if self.editor.is_some() || self.covered || !window.is_window_active() {
             return;
         }
         let draft = self
@@ -79,12 +79,25 @@ impl MainView {
         };
         editor.touched = true;
         editor.odd_date = odd_date;
-        if editor.odd_date.is_some() {
-            editor.judge(&EntryField::Expires.into());
-        }
-        let changes = editor.changes();
-        let first = changes.iter().find_map(|field| editor.key_of(field));
+        // Only now the form has a line for a date nobody can read.
         self.lay_out_form(window, cx);
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        let changes = editor.changes();
+        let changed: Vec<_> = (changes.iter())
+            .filter_map(|field| editor.key_of(field))
+            .collect();
+        let own: Vec<_> = editor.own.iter().map(|own| own.number).collect();
+        // Whoever comes back reads what is wrong. They have left every field.
+        for key in changed
+            .iter()
+            .cloned()
+            .chain(own.into_iter().map(Key::OwnName))
+        {
+            editor.judge(&key);
+        }
+        let first = changed.into_iter().next();
         match (keyboard, first) {
             (Some(keyboard), _) => window.focus(&keyboard, cx),
             (None, Some(first)) => self.go_to_field(&first, window, cx),

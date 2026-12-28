@@ -666,6 +666,7 @@ impl MainView {
             self.state.update(cx, |state, _| state.greeting_ages());
             // The day may be another one by now, and the evening.
             self.catch_up(window, cx);
+            self.bring_back_the_draft(window, cx);
         } else {
             self.vm.hide_secret();
             self.cover_the_editor(window, cx);

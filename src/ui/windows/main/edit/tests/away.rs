@@ -3,9 +3,11 @@
 
 use super::random::Dice;
 use super::*;
-use crate::app::actions::{self, DuplicateEntry, MoveEntryToGroup, RestartToUpdate};
-use crate::app::editor::{Addition, Draft};
+use crate::app::actions::{self, DuplicateEntry, LockVault, MoveEntryToGroup, RestartToUpdate};
+use crate::app::editor::{Addition, Draft, EditKind};
 use crate::app::services::lock::{LockReason, lock_all};
+use crate::app::unlock::failure::UnlockFailure;
+use crate::app::unlock::held::Unlocked;
 use crate::keepass::EntryFile;
 use crate::keepass::draft_key::tests::keys_there;
 use crate::keepass::repository::snapshot_from_database;
@@ -66,6 +68,30 @@ impl App {
             editor.take_all_for_a_lock(cx);
             Draft::all_of(&editor.session, &editor.odd_date)
         })
+    }
+
+    /// Changes the window without giving anything else its turn.
+    fn with_no_wait(
+        &self,
+        cx: &mut TestAppContext,
+        change: impl FnOnce(&mut MainView, &mut Window, &mut Context<MainView>),
+    ) {
+        let changed = self.window.update(cx, |_, window, cx| {
+            self.view.update(cx, |view, cx| change(view, window, cx));
+        });
+        changed.expect("the window");
+    }
+
+    /// What there is to say and to do after a lock during a save: how many
+    /// entries wait for the vault, and what a notice says.
+    fn after_the_save(
+        &self,
+        cx: &mut TestAppContext,
+        saved: &Saved,
+    ) -> (usize, Option<SharedString>) {
+        let there = saved.there();
+        let waiting = self.state.read_with(cx, |state, _| state.drafts_of(&there));
+        (waiting, self.notice(cx))
     }
 
     fn a_draft_waits(&self, cx: &mut TestAppContext) -> bool {
@@ -472,6 +498,135 @@ fn each_warning_before_quitting_is_said_once(cx: &mut TestAppContext) {
     assert!(quits(cx).0, "both are said");
 }
 
+/// A save runs while somebody goes on typing, locks, and locks once more before
+/// it has ended. Whenever that is, the entry waits once and with the last text,
+/// nothing is called lost, and nothing makes a new key behind the lock. The save
+/// can also fail.
+#[gpui::test]
+fn a_lock_during_a_save_keeps_it_once(cx: &mut TestAppContext) {
+    for works in [true, false] {
+        for (first, second) in [(0, 0), (0, 1), (1, 1), (2, 3), (5, 2), (0, 1_000)] {
+            let name = format!("{works} {first} {second}");
+            let cx = &mut cx.new_app();
+            let saved = Saved::open(cx, family());
+            let app = &saved.app;
+            app.edit_entry(cx, "Mailbox");
+            app.typed(cx, "X");
+            if !works {
+                saved.disk_works(false);
+            }
+            app.begins_to_save(cx);
+            app.with_no_wait(cx, |view, window, cx| {
+                view.type_the_name("Y", window, cx);
+            });
+            let ticks = |cx: &mut TestAppContext, count| {
+                for _ in 0..count {
+                    if !cx.executor().tick() {
+                        break;
+                    }
+                }
+            };
+            ticks(cx, first);
+            for _ in 0..2 {
+                app.with_no_wait(cx, |_, window, cx| {
+                    window.dispatch_action(Box::new(LockVault), cx);
+                });
+                ticks(cx, second);
+                assert_eq!(keys_there(), 0, "{name}: a new key behind the lock");
+            }
+            cx.run_until_parked();
+            assert!(!app.is_open(cx) && !app.is_editing(cx), "{name}");
+            assert_eq!(app.after_the_save(cx, &saved), (1, None), "{name}");
+            assert_eq!(app.unsaved(cx), usize::from(!works), "{name}");
+            let there = saved.there();
+            let unlocked = if works {
+                Unlocked::from(saved.in_file())
+            } else {
+                saved.disk_works(true);
+                Unlocked::Held
+            };
+            app.state.update(cx, |state, cx| {
+                state.unlock_unsaved_vault(cx);
+                state.begin_open(there.clone(), cx);
+                let unlocked = Ok::<_, UnlockFailure>(unlocked);
+                assert!(state.finish_open_attempt(there, unlocked, cx), "{name}");
+            });
+            app.lock_screen_is_gone(cx);
+            assert!(app.is_editing(cx), "{name}");
+            assert_eq!(app.value(cx, NAME), "MailboxXY", "{name}");
+            assert_eq!(app.after_the_save(cx, &saved), (0, None), "{name}");
+            assert_eq!(app.titles(cx), ["Alarm", "MailboxX", "Savings"], "{name}");
+        }
+    }
+}
+
+/// The same, and all that was typed is in the save. If that one works nothing is
+/// left to keep.
+#[gpui::test]
+fn a_lock_during_the_save_of_it_all_keeps_nothing(cx: &mut TestAppContext) {
+    let saved = Saved::open(cx, family());
+    let app = &saved.app;
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    app.begins_to_save(cx);
+    for _ in 0..2 {
+        cx.update(|cx| lock_all(LockReason::Menu, cx));
+    }
+    cx.run_until_parked();
+    assert_eq!(app.after_the_save(cx, &saved), (0, None));
+    assert_eq!(saved.titles(), ["Alarm", "MailboxX", "Savings"]);
+    app.unlock_again(cx, saved.in_file().database().clone());
+    assert!(!app.is_editing(cx));
+}
+
+/// What was wrong in the form when the vault was locked is said again: a month
+/// that is none, on a card, just like a date nobody can read. The line for it is
+/// not always there, and gets the cursor all the same.
+#[gpui::test]
+fn what_is_wrong_is_said_again(cx: &mut TestAppContext) {
+    for (kind, text) in [(EditKind::Card, "99/99"), (EditKind::Login, "31.2.")] {
+        let cx = &mut cx.new_app();
+        let app = open(cx, family());
+        app.edit_entry(cx, "Mailbox");
+        app.with(cx, move |view, window, cx| {
+            if kind == EditKind::Card {
+                let editor = view.editor.as_ref().expect("open");
+                let (kinds, _) = editor.kinds();
+                let at = kinds.iter().position(|it| *it == kind).expect("it");
+                view.pick_kind(KindPick::Kind(at), window, cx);
+            } else {
+                view.add_field(Addition::ValidUntil, window, cx);
+            }
+        });
+        app.go(cx, EntryField::Expires);
+        app.typed(cx, text);
+        app.go(cx, EntryField::Notes);
+        let key = Key::from(EntryField::Expires);
+        let is_said = |cx: &mut TestAppContext| app.form(cx, |form| form.judged.contains(&key));
+        assert!(is_said(cx), "{text}");
+        app.lock_and_unlock(cx);
+        assert_eq!(app.input(cx, EntryField::Expires), text);
+        assert!(is_said(cx), "{text} after the unlock");
+        if kind == EditKind::Login {
+            assert!(app.cursor_is_in(cx, EntryField::Expires), "{text}");
+        }
+    }
+    // A value whose field has no name is in no change at all.
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.with(cx, |view, window, cx| {
+        view.add_field(Addition::OwnField, window, cx);
+    });
+    let own = |cx: &mut TestAppContext| app.form(cx, |form| form.own[0].number);
+    let number = own(cx);
+    app.go(cx, Key::OwnValue(number));
+    app.typed(cx, "4711");
+    app.go(cx, EntryField::Notes);
+    app.lock_and_unlock(cx);
+    let name = Key::OwnName(own(cx));
+    assert!(app.form(cx, |form| form.judged.contains(&name)));
+}
+
 /// It waits beside an editor of another entry when the vault gets another master
 /// password. No window asks for it then, and the next lock keeps both.
 #[gpui::test]
@@ -504,6 +659,43 @@ fn it_follows_the_vault_beside_another_editor(cx: &mut TestAppContext) {
     });
     assert_eq!(app.value(cx, NAME), "MailboxX");
     assert_eq!(app.notice(cx), None);
+}
+
+/// The vault was unlocked in quick access, and nobody is in the main window. The
+/// entry stays sealed until somebody comes there, and goes on with the vault if
+/// that gets another master password meanwhile.
+#[gpui::test]
+fn it_comes_back_once_somebody_is_in_the_window(cx: &mut TestAppContext) {
+    for changes in [false, true] {
+        let cx = &mut cx.new_app();
+        let app = open(cx, family());
+        app.edit_entry(cx, "Mailbox");
+        app.typed(cx, "X");
+        let database = app.vault_on_the_disk(cx);
+        app.lock(cx);
+        app.see(cx).deactivate_window();
+        cx.run_until_parked();
+        app.unlock_again(cx, database);
+        assert!(app.is_open(cx) && !app.is_editing(cx));
+        if changes {
+            app.state.update(cx, |state, cx| {
+                let document = state.document_for_test();
+                let key = document.new_key("another");
+                document.take_key(key, false);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let database = app.vault_on_the_disk(cx);
+            app.lock(cx);
+            app.unlock(cx, "Work", read_with(database, "another"));
+            app.lock_screen_is_gone(cx);
+        }
+        assert!(app.a_draft_waits(cx) && !app.is_editing(cx));
+        app.with(cx, |_, window, _| window.activate_window());
+        assert_eq!(app.value(cx, NAME), "MailboxX", "{changes}");
+        assert!(!app.a_draft_waits(cx));
+        assert_eq!(app.notice(cx), None);
+    }
 }
 
 /// With a vault of another name on the screen nothing comes back, and nothing
