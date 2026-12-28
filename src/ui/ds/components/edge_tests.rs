@@ -18,7 +18,7 @@ use super::main_window::{
 use super::news::{NewsColumn, NewsRow, OlderVersion, OlderVersions, Picture};
 use super::security::{ListEnd, MarkedRow, RowMark};
 use super::settings::OptionRow;
-use super::start::{StartPage, StartRow, Steps, VaultRow, VaultRows, WaitingLine, Way, Ways};
+use super::start::{StartPage, StartRow, Steps, VaultRow, VaultRows, WaitingLine};
 use super::{Row, RowParts, Tile, probe};
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::TEXT_SIZE_STANDARD;
@@ -73,7 +73,7 @@ fn letters(cx: &mut TestAppContext, word: &'static str, draw: Draw) -> Vec<(f32,
 #[gpui::test]
 fn the_last_word_ends_at_the_edge(cx: &mut TestAppContext) {
     // With how far the edge is from the end of the part.
-    let parts: [(&str, f32, Draw); 30] = [
+    let parts: [(&str, f32, Draw); 29] = [
         ("setting that runs", 0., |word, _, _| {
             OptionRow::new("row", "Name").doing(word).into_any_element()
         }),
@@ -162,9 +162,6 @@ fn the_last_word_ends_at_the_edge(cx: &mut TestAppContext) {
                 |_, _, _| {},
             )
             .into_any_element()
-        }),
-        ("way in", 0., |word, _, _| {
-            Ways::new([Way::new(word.len() as u8, "Title", |_, _, _| {})]).into_any_element()
         }),
         ("wait for the sign-in", 0., |word, _, _| {
             WaitingLine::new("Waiting", word).into_any_element()

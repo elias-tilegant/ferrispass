@@ -3,7 +3,8 @@
 //!
 //! None of them is the copper one. Nothing is chosen yet, so Return does
 //! nothing here, and nobody makes a vault by pressing it once too often. The
-//! digit at the right is a key for those who look for one.
+//! digit at the right is a key for those who look for one. It stands on a cap,
+//! or it would look like the number of a step.
 
 use std::rc::Rc;
 
@@ -15,6 +16,7 @@ use gpui::{
 
 use super::super::button::{ClickHandler, PRESSED_OPACITY};
 use super::super::chest::open_chest;
+use super::super::keycap::{Keycap, parse_keys};
 use super::super::main_window::control::{Press, outside_ring};
 use super::super::main_window::nodes::spoken;
 use super::BLEED;
@@ -37,6 +39,11 @@ fn name(title: &SharedString, text: Option<&SharedString>) -> SharedString {
         Some(text) => format!("{title}. {text}").into(),
         None => title.clone(),
     }
+}
+
+/// The digit `key` as it is printed on the keyboard.
+fn cap(key: u8) -> Option<Keycap> {
+    parse_keys(&key.to_string()).first().map(Keycap::new)
 }
 
 /// The picture on a door.
@@ -137,9 +144,7 @@ impl RenderOnce for Door {
                     .absolute()
                     .top(u(DOOR_PADDING))
                     .right(u(DOOR_PADDING))
-                    .text_style(TextStyle::Caption)
-                    .text_color(colors.text_tertiary.hsla)
-                    .child(key.to_string()),
+                    .children(cap(key)),
             );
         let (door, ringed) = Press::new(
             ("start-door", key as usize),
@@ -261,14 +266,7 @@ impl RenderOnce for Ways {
                                     .child(text)
                             })),
                     )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_style(TextStyle::Caption)
-                            .text_color(colors.text_tertiary.hsla)
-                            .ends_at_edge()
-                            .child(key.to_string()),
-                    );
+                    .children(cap(key));
                 let (row, ringed) = Press::new(("start-way", key as usize), named)
                     .handler(Some(way.handler))
                     .focus(way.focus)
