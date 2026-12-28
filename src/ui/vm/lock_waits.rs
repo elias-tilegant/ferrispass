@@ -53,6 +53,9 @@ pub struct Facts {
     pub copies: Vec<SharedString>,
     /// The file of one of the vaults has another password or key file by now.
     pub another_key: bool,
+    /// How many entries with changes that are not saved wait for such a vault.
+    /// Its new key brings none of them back.
+    pub entries: usize,
 }
 
 /// What stands below the name of the vault.
@@ -136,7 +139,8 @@ impl Facts {
                 let text = match self.copies.is_empty() {
                     true => text,
                     false => {
-                        text.once_all_are_copied(trouble, self.vaults.max(1), self.another_key)
+                        let vaults = self.vaults.max(1);
+                        text.once_all_are_copied(trouble, vaults, self.another_key, self.entries)
                     }
                 };
                 text.under_the_news()
@@ -278,9 +282,25 @@ mod tests {
             trouble: Some(SaveTrouble::OtherKey),
             ..another_key(copied)
         };
-        assert!(why(of_this_vault).ends_with(
+        assert!(why(of_this_vault.clone()).ends_with(
             "Discard the changes here, then unlock the vault with the new password or key file."
         ));
+        // Nor does the new one open an entry that waits for its editor.
+        for (entries, waits, them) in [
+            (1, "an entry", "the entry"),
+            (2, "2 entries", "the entries"),
+        ] {
+            let why = why(Facts {
+                entries,
+                ..of_this_vault.clone()
+            });
+            let says = format!(
+                "Your changes are in an encrypted copy. What is still unsaved in {waits} waiting \
+                 here is not in there, and discarding loses it. First unlock with the old \
+                 password or key file, save {them}, and then save another encrypted copy."
+            );
+            assert!(why.ends_with(&says), "{why}");
+        }
         assert!(why(another_key(several)).ends_with(
             "Discard the changes here, then unlock the vaults again. Where the password or key \
              file was changed, use the new one."

@@ -7,12 +7,18 @@ use crate::app::VaultStatus;
 use crate::app::actions::{self, DuplicateEntry, LockVault, MoveEntryToGroup, RestartToUpdate};
 use crate::app::editor::{Addition, Draft, EditKind};
 use crate::app::services::lock::{LockReason, lock_all};
+use crate::app::services::save_file::system::panel;
 use crate::app::unlock::failure::UnlockFailure;
-use crate::app::unlock::held::Unlocked;
-use crate::keepass::EntryFile;
+use crate::app::unlock::held::{self, Unlocked};
+use crate::app::{EditorState, with_shared_shell};
 use crate::keepass::draft_key::tests::keys_there;
 use crate::keepass::repository::snapshot_from_database;
+use crate::keepass::{EntryFile, SaveTrouble};
 use crate::ui::ds::components::main_window::KindPick;
+use crate::ui::ds::components::main_window::heard;
+use crate::ui::vm::lock_waits::Stage;
+use crate::ui::vm::main::Unsaved;
+use crate::ui::vm::save;
 use crate::ui::windows::main::tests::change_entry;
 use crate::ui::windows::panel;
 use crate::ui::windows::panel::tests::{keys as panel_keys, run_in_own_home};
@@ -108,6 +114,61 @@ impl App {
             assert!(state.finish_open_attempt(there, unlocked, cx));
         });
         self.lock_screen_is_gone(cx);
+    }
+
+    /// The same with a password that is really tried: on what waits behind the
+    /// lock, and else on the file.
+    fn unlocks_with(&self, cx: &mut TestAppContext, saved: &Saved, password: &str) {
+        let there = saved.there();
+        let held = (self.state).read_with(cx, |state, _| state.held_key(&there));
+        let password = Zeroizing::new(password.to_string());
+        let unlocked = held::open(&there, password, None, held);
+        self.unlocks(cx, saved, unlocked.unwrap_or_else(|_| panic!("it opens")));
+    }
+
+    /// "Save an encrypted copy…" to a file with this name. Returns the titles
+    /// in it.
+    fn saves_a_copy(&self, cx: &mut TestAppContext, saved: &Saved, name: &str) -> Vec<String> {
+        let place = saved.there().with_file_name(format!("{name}.kdbx"));
+        let asked = cx.update(|cx| with_shared_shell(cx, |shell, cx| shell.save_a_copy(cx)));
+        asked.expect("the shell");
+        cx.run_until_parked();
+        panel().expect("it asks where").answer(Some(place.clone()));
+        cx.run_until_parked();
+        let copy = KeePassRepository::open_with_password(place, "pw").expect("it opens");
+        let mut titles: Vec<_> = (copy.database().iter_all_entries())
+            .filter_map(|entry| entry.get_title().map(str::to_string))
+            .collect();
+        titles.sort();
+        titles
+    }
+
+    /// The last sentence of the sheet about a vault that is not saved.
+    fn comes_next(&self, cx: &mut TestAppContext) -> SharedString {
+        let next = cx.update(|cx| {
+            with_shared_shell(cx, |shell, cx| {
+                let copy = shell.about_the_copy(cx);
+                let state = self.state.read(cx);
+                let sheet = save::sheet(state.save_advice().expect("it is not saved"), &copy);
+                sheet.sentences.last().expect("a sentence").clone()
+            })
+        });
+        next.expect("the shell")
+    }
+
+    /// Whether the line over the fields of the form ends in these words.
+    fn form_says(&self, cx: &mut TestAppContext, words: &str) -> bool {
+        let heard = heard::again(&mut self.see(cx));
+        let mut said = heard.iter().flat_map(|it| [&it.name, &it.value]);
+        self.is_editing(cx) && said.any(|it| it.ends_with(words))
+    }
+
+    fn lock_screen_says(&self, cx: &mut TestAppContext) -> SharedString {
+        let waits = cx.update(|cx| with_shared_shell(cx, |shell, cx| shell.waiting_lock(cx)));
+        match waits.flatten().expect("the lock waits").facts.stage() {
+            Stage::Failed { why, .. } => why,
+            other => panic!("{other:?}"),
+        }
     }
 
     pub(super) fn a_draft_waits(&self, cx: &mut TestAppContext) -> bool {
@@ -623,6 +684,8 @@ fn discarding_behind_the_lock_is_about_the_vault(cx: &mut TestAppContext) {
         app.lock(cx);
         assert_eq!(app.unsaved(cx), 1);
         app.state.update(cx, |state, cx| {
+            // Not for this reason: the entry comes back by itself.
+            assert_eq!(state.drafts_only_the_old_key_opens(), 0);
             assert!(state.can_discard_deferred_saves());
             state.discard_deferred_saves_and_lock(cx);
         });
@@ -646,6 +709,74 @@ fn discarding_behind_the_lock_is_about_the_vault(cx: &mut TestAppContext) {
             assert_eq!(app.titles(cx), ["Alarm", "MailboxXY", "Savings"]);
         }
     }
+}
+
+/// The vault's file has another master password by now, and an entry has changes
+/// that are in no copy yet. What the sheet says is done in its order: save the
+/// entry, then another copy. The lock screen says it too, for whoever locked
+/// before that, and the old password still leads there. The file stays as it is
+/// all the time, and once the changes are discarded nothing is lost.
+#[gpui::test]
+fn an_entry_leaves_a_vault_with_another_key_in_a_copy(cx: &mut TestAppContext) {
+    let saved = Saved::with_a_file(cx);
+    let app = &saved.app;
+    let theirs = saved.gets_another_password("another");
+    let is_untouched = || assert!(std::fs::read(saved.there()).unwrap() == theirs);
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    app.keys(cx, "cmd-s");
+    let other_key = EditorState::NotSaved(SaveTrouble::OtherKey);
+    assert_eq!(app.form(cx, |form| form.state), other_key);
+    let first = app.saves_a_copy(cx, &saved, "first");
+    assert_eq!(first, ["Alarm", "MailboxX", "Savings!"]);
+    let [entry_first, discard] = [
+        tr!("save.next.save_the_entry_first"),
+        tr!("save.next.copied_other_key"),
+    ];
+    assert_eq!(app.comes_next(cx), discard);
+    assert!(app.form_says(cx, &discard));
+
+    app.go(cx, NAME);
+    app.typed(cx, "Y");
+    assert_eq!(app.comes_next(cx), entry_first);
+    assert!(app.form_says(cx, &entry_first));
+    app.lock(cx);
+    let says = app.lock_screen_says(cx);
+    assert!(
+        says.ends_with(&*tp!("save.next.unlock_to_save_the_entry", 1)),
+        "{says}"
+    );
+    // Also while the entry is not back in its editor yet.
+    app.see(cx).deactivate_window();
+    app.unlocks_with(cx, &saved, "pw");
+    assert!(app.a_draft_waits(cx) && !app.is_editing(cx));
+    assert_eq!(app.comes_next(cx), entry_first);
+    let page = (app.view).read_with(cx, |view, _| view.vm.unsaved().map(Unsaved::in_full));
+    assert!(page.is_some_and(|page| page.ends_with(&*entry_first)));
+    app.with(cx, |_, window, _| window.activate_window());
+    assert_eq!(app.value(cx, NAME), "MailboxXY");
+    assert_eq!(app.comes_next(cx), entry_first);
+
+    app.answers(cx, "cmd-s");
+    assert_eq!(app.titles(cx), ["Alarm", "MailboxXY", "Savings!"]);
+    assert_eq!(app.form(cx, |form| form.state), other_key);
+    is_untouched();
+    let second = app.saves_a_copy(cx, &saved, "second");
+    assert_eq!(second, ["Alarm", "MailboxXY", "Savings!"]);
+    assert_eq!(app.comes_next(cx), discard);
+    app.lock(cx);
+    let says = app.lock_screen_says(cx);
+    assert!(
+        says.ends_with(&*tp!("save.next.discard_copied_other_key", 1)),
+        "{says}"
+    );
+    app.state
+        .update(cx, |state, cx| state.discard_deferred_saves_and_lock(cx));
+    cx.run_until_parked();
+    is_untouched();
+    app.unlocks_with(cx, &saved, "another");
+    assert_eq!(app.titles(cx), ["Alarm", "Mailbox", "Savings!"]);
+    assert_eq!(app.after_the_save(cx, &saved), (0, None));
 }
 
 /// Somebody unlocks two vaults in quick access and goes on from the one to the

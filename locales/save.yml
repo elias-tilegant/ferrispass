@@ -185,6 +185,12 @@ save:
     copied_other_key:
       en: Now lock the vault, choose “Discard changes” on the lock screen and unlock it with the new password or key file. Then carry over from the copy what is missing in the vault.
       de: Sperr jetzt den Tresor, wähl auf dem Sperrbildschirm „Änderungen verwerfen“ und entsperre ihn mit dem neuen Passwort oder der neuen Schlüsseldatei. Trag dann aus der Kopie nach, was im Tresor fehlt.
+    # In place of copied_other_key while an entry has changes that are not saved.
+    # The new password does not bring them back after a lock. Once the entry is
+    # saved the copy lacks something, and the way begins again at other_key.
+    save_the_entry_first:
+      en: First save the entry you are still editing, and then another encrypted copy. Only after that lock the vault and discard the changes there, or what you typed is lost.
+      de: Sichere zuerst den Eintrag, den du noch bearbeitest, und dann noch eine verschlüsselte Kopie. Sperr den Tresor und verwirf die Änderungen erst danach, sonst ist verloren, was du getippt hast.
     no_vault:
       en: Don’t quit FerrisPass now. Put a good copy of the file back, from a backup or from your cloud provider. FerrisPass keeps looking for it.
       de: Beende FerrisPass jetzt nicht. Leg eine gute Kopie der Datei zurück, aus einem Backup oder von deinem Cloud-Anbieter. FerrisPass schaut weiter danach.
@@ -250,6 +256,15 @@ save:
       other:
         en: Discard the changes here, then unlock the vaults again. Where the password or key file was changed, use the new one.
         de: Verwirf hier die Änderungen und entsperre die Tresore dann neu. Wo Passwort oder Schlüsseldatei geändert wurden, brauchst du die neuen.
+    # In place of both while entries wait for such a vault with changes that are
+    # not saved: only the old password brings them back. Counts the entries.
+    unlock_to_save_the_entry:
+      one:
+        en: What is still unsaved in an entry waiting here is not in there, and discarding loses it. First unlock with the old password or key file, save the entry, and then save another encrypted copy.
+        de: Ungesicherte Änderungen an einem Eintrag, der hier noch wartet, sind nicht darin und gehen beim Verwerfen verloren. Entsperre erst mit dem alten Passwort oder der alten Schlüsseldatei, sichere den Eintrag und dann noch eine verschlüsselte Kopie.
+      other:
+        en: What is still unsaved in %{count} entries waiting here is not in there, and discarding loses it. First unlock with the old password or key file, save the entries, and then save another encrypted copy.
+        de: Ungesicherte Änderungen an %{count} Einträgen, die hier noch warten, sind nicht darin und gehen beim Verwerfen verloren. Entsperre erst mit dem alten Passwort oder der alten Schlüsseldatei, sichere die Einträge und dann noch eine verschlüsselte Kopie.
   # The whole vault in a file of its own, where its changes do not get into the
   # vault's file. The vault still counts as not saved after that.
   copy:

@@ -60,6 +60,7 @@ impl AppShell {
                 .map(|name| display_untrusted(&name))
                 .collect(),
             another_key: state.a_vault_behind_the_lock_has_another_key(),
+            entries: state.drafts_only_the_old_key_opens(),
         };
         let vaults = vaults
             .iter()

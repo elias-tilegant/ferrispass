@@ -101,6 +101,7 @@ impl AppShell {
             saved: state.saved_copy(),
             failed,
             something_is_typed: is_open && self.main_view.read(cx).loses_at_a_lock(cx),
+            an_entry_waits: state.a_draft_waits_in_front(),
         }
     }
 }

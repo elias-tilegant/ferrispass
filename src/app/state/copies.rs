@@ -223,6 +223,16 @@ impl AppState {
         held.any(|session| self.trouble_of(*session) == Some(SaveTrouble::OtherKey))
     }
 
+    /// How many entries wait for those vaults. They were sealed for the key the
+    /// vault had, so whoever discards the changes and unlocks with the new one
+    /// loses them.
+    pub fn drafts_only_the_old_key_opens(&self) -> usize {
+        let held = self.deferred_lock_sessions.iter();
+        held.filter(|(session, _)| self.trouble_of(**session) == Some(SaveTrouble::OtherKey))
+            .map(|(_, held)| self.drafts_of(&held.path))
+            .sum()
+    }
+
     /// Where the changes are besides, if every vault that waits behind the lock
     /// has a copy with all of them, and the copy is there. One that has none
     /// makes this empty: giving the changes up gives up those of every vault.

@@ -302,6 +302,12 @@ impl AppState {
         waiting.filter(|draft| draft.path == path).count()
     }
 
+    /// Whether one waits for the vault in front: it is being opened, or a dialog
+    /// or another entry is in its way.
+    pub(crate) fn a_draft_waits_in_front(&self) -> bool {
+        matches!(&self.vault, VaultStatus::Open { path, .. } if self.has_a_draft_of(path))
+    }
+
     /// How many entries quitting loses, for somebody who has not been told yet.
     /// They are told once, until another number waits here or another entry.
     pub(crate) fn warns_of_drafts(&mut self) -> Option<usize> {

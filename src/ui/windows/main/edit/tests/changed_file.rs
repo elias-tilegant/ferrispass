@@ -53,6 +53,19 @@ impl Saved {
         std::fs::write(self.there(), bytes).expect("the file");
     }
 
+    /// Another program gives the file another password. Returns what is in the
+    /// file then.
+    pub(super) fn gets_another_password(&self, password: &str) -> Vec<u8> {
+        let bytes = std::fs::read(self.there()).expect("the file");
+        let was = DatabaseKey::new().with_password("pw");
+        let database = Database::parse(&bytes, was).expect("it opens");
+        let mut bytes = Vec::new();
+        let is = DatabaseKey::new().with_password(password);
+        database.save(&mut bytes, is).expect("the bytes");
+        std::fs::write(self.there(), &bytes).expect("the file");
+        bytes
+    }
+
     fn user_of(&self, title: &str) -> Option<String> {
         let file = self.in_file();
         let database = file.database();

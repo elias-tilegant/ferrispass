@@ -140,6 +140,8 @@ pub struct Unsaved {
     /// Something is typed into the entry that the vault does not have, and so
     /// neither has the copy. Only the form of an entry knows.
     pub something_is_typed: bool,
+    /// An entry with such changes waits for its editor, as after a lock.
+    pub an_entry_waits: bool,
 }
 
 impl Unsaved {
@@ -154,7 +156,7 @@ impl Unsaved {
         let text = save::not_saved(self.trouble, false);
         match self.copied {
             true => text
-                .once_copied(self.trouble, self.something_is_typed)
+                .once_copied(self.trouble, self.something_is_typed, self.an_entry_waits)
                 .in_full(),
             false => text.in_full(),
         }
