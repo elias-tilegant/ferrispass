@@ -71,7 +71,7 @@ pub use folders::{FolderPage, FolderRow, Goal, Holds, Naming, ToDelete, folder_n
 pub use index::{ListKind, Narrow, SignInField};
 pub use landscape::SystemRole;
 pub use menu::{MenuCommand, Subject};
-pub use pages::{NamedVault, NoMatch, NothingSelected, Offered, Page, evening};
+pub use pages::{Looked, NamedVault, NoMatch, NothingSelected, Offered, Page, evening};
 pub use rows::{
     ApartRow, EXPIRES_SOON_DAYS, EndDoes, EntryRow, Expiry, KindCount, ListEnd, ListHead, ListItem,
     ListVm, RowState, expiry,
@@ -102,7 +102,7 @@ use gpui::SharedString;
 
 use crate::app::confirmed::{Confirmed, SignInTarget};
 use crate::app::read::{KnownVault, OpenVault, SnapshotId, VaultSession};
-use crate::app::{AppState, SaveStatus};
+use crate::app::{AppState, NotWritten, SaveStatus};
 use crate::i18n::{Language, current_language};
 use crate::keepass::SaveTrouble;
 use crate::tr;
@@ -1109,6 +1109,9 @@ impl MainWindowVm {
         let unsaved = state.save_trouble_to_say().map(|trouble| Unsaved {
             trouble,
             trying: matches!(state.save_status(), SaveStatus::Saving),
+            can_make_the_file_again: state
+                .save_advice()
+                .is_some_and(NotWritten::the_file_can_be_made_again),
         });
         let open = differences::open_differences(state, index.id);
         let sync = if answers_are_saved {

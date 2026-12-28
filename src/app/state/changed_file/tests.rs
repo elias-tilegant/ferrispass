@@ -25,6 +25,7 @@ use crate::ui::windows::panel::tests::run_in_own_home;
 
 mod answer;
 mod given_up;
+mod gone_again;
 mod icons;
 mod in_the_window;
 #[cfg(target_os = "macos")]
@@ -813,7 +814,6 @@ fn a_question_waits_behind_the_lock(cx: &mut TestAppContext) {
         app.state.read_with(cx, |state, _| {
             assert!(matches!(state.vault, VaultStatus::LockedPendingSave));
             assert!(!state.saving_again_can_help());
-            assert!(state.has_to_be_unlocked_to_save());
             assert!(state.can_discard_deferred_saves());
             assert!(!state.has_to_decide(&file.path), "kept behind the lock");
         });

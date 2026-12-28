@@ -50,6 +50,7 @@ impl AppShell {
             may_discard: state.deferred_discard_is_offered(),
             discards: state.discard_deferred_armed(),
             publishing: state.deferred_save_is_publishing(),
+            written: state.changes_behind_the_lock_are_written(),
             vaults: vaults.len(),
         };
         let vaults = vaults
@@ -72,24 +73,40 @@ impl AppShell {
         waits
     }
 
-    /// Does what the one button does. Return in the question does nothing,
-    /// unless somebody went to its button with Tab.
-    pub(crate) fn help_the_waiting_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(screen) = self.waiting_lock(cx) else {
+    /// Does what Return does here: what the one button does. In the question
+    /// it does nothing, unless somebody went to its button with Tab.
+    pub(crate) fn return_on_a_waiting_lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let stage = self.waiting_lock(cx).map(|screen| screen.facts.stage());
+        if let Some(Stage::Failed { way, .. }) = stage {
+            self.help_the_waiting_save(way, window, cx);
+        }
+    }
+
+    /// Goes one of the ways the screen has at this moment.
+    pub(crate) fn help_the_waiting_save(
+        &mut self,
+        wanted: Way,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let stage = self.waiting_lock(cx).map(|screen| screen.facts.stage());
+        let Some(Stage::Failed {
+            way,
+            can_press,
+            second,
+            ..
+        }) = stage
+        else {
             return;
         };
-        match screen.facts.stage() {
-            Stage::Failed {
-                way: Way::SaveAgain,
-                can_press: true,
-                ..
-            } => self.on_action_save_vault(&SaveVault, window, cx),
-            Stage::Failed {
-                way: Way::Unlock, ..
-            } => self
+        if !(way == wanted && can_press || second == Some(wanted)) {
+            return;
+        }
+        match wanted {
+            Way::SaveAgain => self.on_action_save_vault(&SaveVault, window, cx),
+            Way::Unlock => self
                 .state
                 .update(cx, |state, cx| state.unlock_unsaved_vault(cx)),
-            Stage::Failed { .. } | Stage::Saving { .. } | Stage::Question { .. } => {}
         }
     }
 

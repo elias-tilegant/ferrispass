@@ -62,6 +62,8 @@
 //!    gets nothing of what was typed: the buffer is wiped as it opens, and
 //!    secure input goes with it.
 
+use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use gpui::{
@@ -83,10 +85,11 @@ use crate::biometric::BiometricError;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::{
-    Announced, BarNotice, BarStatus, Button, Ferris, page_notice, search_frame,
+    Announced, BarNotice, BarStatus, Button, Ferris, FerrisMoment, page_notice, search_frame,
 };
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
+use crate::ui::vm::lock::Figure;
 use crate::ui::vm::panel::{BarModel, Hint};
 
 /// How wide Ferris is on the locked panel, in points at text size 13: a
@@ -236,7 +239,7 @@ pub(super) fn allow_device_passcode(cx: &mut App) -> bool {
 }
 
 /// What the locked panel shows: the case and the number of dots. No vault is
-/// in here but the path in [`Kind::FileMissing`], which nothing reads, so
+/// in here but the path in [`Kind::FileMissing`], which nothing says, so
 /// none can be named.
 #[derive(Clone)]
 pub(super) struct Look {
@@ -252,6 +255,7 @@ pub(super) struct Look {
     pub(super) hint: Option<Hint>,
     /// Another vault is unlocked, so FerrisPass is not locked.
     pub(super) another_is_open: bool,
+    pub(super) figure: Figure,
 }
 
 impl Look {
@@ -288,12 +292,14 @@ pub(super) enum Sentence {
 }
 
 /// The title for `look`: that FerrisPass is locked, or only the vault in the
-/// main window, that a vault is being unlocked, or that there is none yet.
+/// main window, that a vault is being unlocked, or that there is none yet. Where
+/// its file is missing, that is the title: nobody can unlock it.
 pub(super) fn title(look: &Look) -> SharedString {
     match &look.kind {
         Kind::NotSetUp => tr!("quick.locked.not_set_up"),
         Kind::Unlocking => tr!("quick.locked.unlocking"),
-        Kind::TouchId { .. } | Kind::NeedsMainWindow | Kind::FileMissing(_) => {
+        Kind::FileMissing(_) => tr!("quick.locked.file_missing_title"),
+        Kind::TouchId { .. } | Kind::NeedsMainWindow => {
             if look.another_is_open {
                 tr!("quick.locked.title_of_one")
             } else {
@@ -460,7 +466,12 @@ fn placeholder_in_its_color(cx: &App) -> gpui::Div {
 /// field still holds the keyboard. The caret stands after what was typed, as
 /// in any field, while the keyboard is here. It adds nothing to the parts
 /// that assistive technology reads.
-fn assemble(built: Built, takes_keys: bool, has_keys: bool, cx: &App) -> (AnyElement, BarModel) {
+fn assemble(
+    built: Built,
+    ferris: gpui::Div,
+    (takes_keys, has_keys): (bool, bool),
+    cx: &App,
+) -> (AnyElement, BarModel) {
     let colors = cx.ds().colors;
     let Built {
         field,
@@ -499,14 +510,13 @@ fn assemble(built: Built, takes_keys: bool, has_keys: bool, cx: &App) -> (AnyEle
             .child(div().h_0().overflow_hidden().child(field))
             .into_any_element()
     };
-    let ferris = Ferris::asleep().width(FERRIS_WIDTH).into_any_element();
     let body = div()
         .size_full()
         .flex()
         .flex_col()
         .child(line)
         .child(div().flex_1().min_h(px(0.)).child(page(
-            Some(ferris),
+            Some(ferris.into_any_element()),
             title,
             match sentence {
                 Sentence::Plain(text) => text.into_any_element(),
@@ -519,6 +529,35 @@ fn assemble(built: Built, takes_keys: bool, has_keys: bool, cx: &App) -> (AnyEle
     (body, bar)
 }
 
+/// What Ferris does above the title, by the rules of the lock screen. Nobody
+/// types a password here, so there is none that he could say no to, and what
+/// Touch ID did not recognize wakes nobody. `holds_changes`: a vault waits behind
+/// the lock with changes that are in no file, whichever one the panel would
+/// open.
+fn figure(kind: &Kind, holds_changes: bool) -> Figure {
+    Figure::at_rest(holds_changes, matches!(kind, Kind::FileMissing(_)))
+}
+
+/// He, in a place that is as large for every picture.
+fn ferris(look: &Look) -> gpui::Div {
+    let place = div()
+        .debug_selector(|| "fp-locked-figure".into())
+        .w(u(FERRIS_WIDTH))
+        .h(u(FERRIS_WIDTH * 0.8));
+    match look.figure {
+        Figure::Asleep | Figure::SaysNo => place.child(Ferris::asleep().width(FERRIS_WIDTH)),
+        Figure::Beside(snag) => {
+            // What somebody set off here does not go on for another file.
+            let file: Arc<Path> = match &look.kind {
+                Kind::FileMissing(path) => path.as_path().into(),
+                _ => Path::new("panel-ferris").into(),
+            };
+            place.child(FerrisMoment::beside(file, snag).width(FERRIS_WIDTH))
+        }
+        Figure::Away => place,
+    }
+}
+
 impl PanelView {
     /// Whether no vault is open, which is when the panel is locked.
     pub(super) fn is_locked(&self, cx: &App) -> bool {
@@ -527,8 +566,11 @@ impl PanelView {
 
     /// What the locked panel shows now.
     pub(super) fn look(&self, cx: &App) -> Look {
+        let holds_changes = self.state.read(cx).changes_wait_behind_the_lock();
+        let kind = self.locked.kind();
         Look {
-            kind: self.locked.kind(),
+            figure: figure(&kind, holds_changes),
+            kind,
             dots: self.locked.dots,
             asks: self.locked.prompt_up,
             reads: self.waits_for_the_header(cx),
@@ -941,10 +983,11 @@ impl PanelView {
     /// The locked panel: the field with its dots, the page for the case, and
     /// what the bar says.
     pub(super) fn render_locked(&mut self, cx: &mut Context<Self>) -> (AnyElement, BarModel) {
-        let takes_keys = self.look(cx).collects();
+        let look = self.look(cx);
         // The Touch ID dialog has the keyboard while it is up.
         let has_keys = !self.locked.prompt_up;
-        assemble(self.locked_parts(cx), takes_keys, has_keys, cx)
+        let keys = (look.collects(), has_keys);
+        assemble(self.locked_parts(cx), ferris(&look), keys, cx)
     }
 }
 

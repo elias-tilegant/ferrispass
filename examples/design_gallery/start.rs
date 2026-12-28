@@ -15,7 +15,7 @@ use ferrispass::ui::ds::components::start::{
     VaultRows, WaitingLine, Way, Ways, WordSlots, WordTiles, WrittenPassword,
 };
 use ferrispass::ui::ds::components::{
-    Button, CapsuleField, Ferris, FerrisMoment, NoteTone, Switch, TextField, field_note,
+    Button, CapsuleField, Ferris, FerrisMoment, NoteTone, Snag, Switch, TextField, field_note,
 };
 use ferrispass::ui::ds::icons::FpIcon;
 use ferrispass::ui::ds::typography::u;
@@ -314,7 +314,10 @@ fn sheet_page(to_copy: Option<SharedString>, shown: bool) -> StartPage {
         }))
         .action(main_action(tr!("start.sheet.print")))
         .other(verb("start-pdf", tr!("start.sheet.save_pdf")))
-        .other(verb("start-later", tr!("common.later")))
+        .other(verb(
+            "start-without-the-sheet",
+            tr!("start.sheet.go_without"),
+        ))
 }
 
 fn unlock(samples: &Samples, wrong: bool, cx: &App) -> StartPage {
@@ -870,7 +873,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 .action(main_action(tr!("join.which.paste_link")))
                 .other(verb("start-again", tr!("join.which.none.again")))
                 .other(verb("start-account", tr!("join.no_access.use_another")));
-            StartFrame::new(Stage::Low, page)
+            Stage::beside("start-ferris", Snag::Nothing, page)
         }
         Moment::Blocked => {
             let letter = Letter::new(
@@ -936,7 +939,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 .facts(facts)
                 .action(main_action(tr!("join.no_access.again")))
                 .other(verb("start-account", tr!("join.no_access.use_another")));
-            StartFrame::new(Stage::Low, page)
+            Stage::beside("start-ferris", Snag::NoAccess, page)
         }
     };
     let without_a_way_back = matches!(

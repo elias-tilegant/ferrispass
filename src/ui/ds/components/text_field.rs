@@ -291,6 +291,9 @@ impl RenderOnce for CapsuleField {
 pub enum NoteTone {
     /// What went wrong.
     Error,
+    /// Why something went wrong that a title has named already, and what helps.
+    /// It has the glyph of an error and is read like any other text.
+    Reason,
     /// What to look out for while typing, such as Caps Lock.
     Attention,
     /// What may help. It has no glyph, so it stays behind the other two.
@@ -300,7 +303,7 @@ pub enum NoteTone {
 impl NoteTone {
     fn glyph(self) -> Option<Icon> {
         match self {
-            Self::Error => Some(Icon::new(IconName::CircleX)),
+            Self::Error | Self::Reason => Some(Icon::new(IconName::CircleX)),
             Self::Attention => Some(Icon::new(FpIcon::StatusAttention)),
             Self::Hint => None,
         }
@@ -308,6 +311,7 @@ impl NoteTone {
 
     fn color(self, colors: &ColorSet) -> Hsla {
         match self {
+            Self::Reason => colors.text_primary.hsla,
             Self::Error => colors.status_danger_text.hsla,
             Self::Attention => colors.status_attention_text.hsla,
             Self::Hint => colors.text_secondary.hsla,
@@ -345,8 +349,21 @@ fn error_line(field: ElementId, sentence: SharedString, cx: &App) -> Stateful<Di
     note_line((field, "error").into(), NoteTone::Error, sentence, cx)
 }
 
+/// What stands before the first line, for those that have a sign.
+fn sign(tone: NoteTone, colors: &ColorSet) -> Option<Div> {
+    let color = match tone {
+        // Under a title that has the news, only the sign is red.
+        NoteTone::Reason => NoteTone::Error.color(colors),
+        _ => tone.color(colors),
+    };
+    let glyph = tone.glyph()?;
+    let sign = div().debug_selector(|| "fp-text-field-error-glyph".into());
+    // The glyph has the color of the text around it.
+    Some(sign.text_color(color).child(glyph.size(u(ERROR_GLYPH))))
+}
+
 fn note_line(id: ElementId, tone: NoteTone, sentence: SharedString, cx: &App) -> Stateful<Div> {
-    let color = tone.color(cx.ds().colors);
+    let colors = cx.ds().colors;
     div()
         .id(id)
         .debug_selector(|| "fp-text-field-error".into())
@@ -356,7 +373,7 @@ fn note_line(id: ElementId, tone: NoteTone, sentence: SharedString, cx: &App) ->
         .items_start()
         .gap(u(dimension::SPACE_4))
         .text_style(TextStyle::Callout)
-        .text_color(color)
+        .text_color(tone.color(colors))
         .child(
             // As high as a line, so the glyph stays with the first one, and
             // as wide as a glyph without one, so sentences line up.
@@ -366,11 +383,7 @@ fn note_line(id: ElementId, tone: NoteTone, sentence: SharedString, cx: &App) ->
                 .items_center()
                 .w(u(ERROR_GLYPH))
                 .h(u(TextStyle::Callout.line_height()))
-                .children(tone.glyph().map(|glyph| {
-                    div()
-                        .debug_selector(|| "fp-text-field-error-glyph".into())
-                        .child(glyph.size(u(ERROR_GLYPH)).text_color(color))
-                })),
+                .children(sign(tone, colors)),
         )
         // Without a minimum of zero, a flex item is as wide as its longest
         // line and a long sentence runs out of the field.
@@ -897,10 +910,15 @@ mod tests {
 
     #[gpui::test]
     fn a_note_below_a_field_is_read_as_text(cx: &mut TestAppContext) {
-        for (tone, glyph) in [
-            (NoteTone::Error, true),
-            (NoteTone::Attention, true),
-            (NoteTone::Hint, false),
+        // The words, and the sign before them. Under a title that has the news,
+        // only the sign is red.
+        let red = LIGHT.status_danger_text.hsla;
+        let amber = LIGHT.status_attention_text.hsla;
+        for (tone, words, glyph) in [
+            (NoteTone::Error, red, Some(red)),
+            (NoteTone::Reason, LIGHT.text_primary.hsla, Some(red)),
+            (NoteTone::Attention, amber, Some(amber)),
+            (NoteTone::Hint, LIGHT.text_secondary.hsla, None),
         ] {
             let (role, node) = probe::in_frame(cx, move |_, cx| {
                 probe::node(note_line("note".into(), tone, text("Caps Lock is on."), cx))
@@ -909,7 +927,30 @@ mod tests {
             assert_eq!(node.value(), Some("Caps Lock is on."));
             // Color alone tells nothing: what went wrong and what to look
             // out for have a shape as well.
-            assert_eq!(tone.glyph().is_some(), glyph, "{tone:?}");
+            let mut colors = |shows: fn(NoteTone, &App) -> Option<AnyElement>| {
+                let cx = probe::window(cx, move |_, cx| {
+                    div()
+                        .underline()
+                        .children(shows(tone, cx))
+                        .into_any_element()
+                });
+                let lines = probe::painted_lines(cx).into_iter();
+                let mut colors: Vec<Hsla> = lines.map(|(_, color)| color).collect();
+                colors.dedup();
+                let has_sign = cx.debug_bounds("fp-text-field-error-glyph").is_some();
+                assert_eq!(has_sign, glyph.is_some(), "{tone:?}");
+                colors
+            };
+            let note = |tone: NoteTone, cx: &App| {
+                let note = note_line("note".into(), tone, text("Caps Lock is on."), cx);
+                Some(note.into_any_element())
+            };
+            assert_eq!(colors(note), [words], "{tone:?}");
+            // Only text tells its color, so a letter stands beside the glyph.
+            let sign = |tone: NoteTone, cx: &App| {
+                sign(tone, cx.ds().colors).map(|sign| sign.child(text("letter")).into_any_element())
+            };
+            assert_eq!(colors(sign), Vec::from_iter(glyph), "{tone:?}");
         }
     }
 }

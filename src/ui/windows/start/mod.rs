@@ -46,9 +46,9 @@ use crate::app::{AppState, Held};
 use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::ds::a11y_prefs;
-use crate::ui::ds::components::forget_refused_paste;
 use crate::ui::ds::components::main_window::{EntryShape, MainAction, QuietVerb};
 use crate::ui::ds::components::start::{DropArea, StartFrame};
+use crate::ui::ds::components::{after_the_caret, forget_refused_paste};
 use crate::ui::ds::{ActiveTokens as _, DsTokens};
 use crate::ui::vm::panel::vault_name;
 use crate::ui::widgets::secret_input::SecretInput;
@@ -155,6 +155,10 @@ impl StartView {
         let (name, link, search) = (plain(window, cx), plain(window, cx), plain(window, cx));
         let (own, again) = (secret(window, cx), secret(window, cx));
         let lock = Lock::new(secret(window, cx));
+        lock.password.update(cx, |password, cx| {
+            let words = after_the_caret(tr!("glossary.password.master"));
+            password.set_placeholder(words, window, cx);
+        });
         search.update(cx, |search, cx| {
             search.set_placeholder(tr!("join.which.search"), window, cx);
         });
@@ -172,6 +176,9 @@ impl StartView {
             // Whatever fills or empties it: the idle lock takes it away.
             cx.observe(&lock.password, |view, password, cx| {
                 let is_typed = !password.read(cx).value().is_empty();
+                if is_typed && view.lock.stops_saying_no() {
+                    cx.notify();
+                }
                 view.state.update(cx, |state, cx| {
                     state.set_held(Held::Typed, is_typed, cx);
                 });

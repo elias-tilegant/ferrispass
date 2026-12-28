@@ -154,7 +154,7 @@ fn a_lock_says_it_once_its_save_has_ended(cx: &mut TestAppContext) {
             assert!(matches!(state.vault, VaultStatus::LockedPendingSave));
             assert_eq!(state.save_trouble_to_say(), says);
             assert_eq!(state.save_trouble(), both_changed);
-            assert!(state.has_to_be_unlocked_to_save());
+            assert!(!state.saving_again_can_help());
             assert!(state.can_discard_deferred_saves());
             assert!(!state.deferred_save_is_stuck());
             assert_eq!(state.stalled_vaults().len(), 1);

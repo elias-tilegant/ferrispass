@@ -1,11 +1,11 @@
-//! What Ferris does in the main window and in the first start, and how he
-//! falls asleep on the lock screen: every picture is a function of the time
-//! since it began.
+//! What Ferris does on a page, and how he falls asleep on the lock screen and
+//! says no there: every picture is a function of the time since it began.
 //!
 //! The numbers are those the scenes were drawn with. Lengths are units of
 //! the canvas, angles are degrees, clockwise, and times are milliseconds. A
 //! motion begins and ends with the same picture, the still one, except for
-//! the ride on the lid, which ends asleep.
+//! the ride on the lid, which ends asleep, and his "no", which begins asleep
+//! and ends with one eye open.
 
 use std::f32::consts::{PI, TAU};
 use std::time::Duration;
@@ -27,6 +27,14 @@ pub(super) const LIFT: Duration = motion::figure_time(640);
 pub(super) const SWEEP: Duration = motion::figure_time(640);
 /// The key goes round in his claw.
 pub(super) const TURN: Duration = motion::figure_time(720);
+/// He tries the plug twice.
+pub(super) const TRY: Duration = motion::figure_time(640);
+/// He turns the key over and back.
+pub(super) const TURN_OVER: Duration = motion::figure_time(720);
+/// He pulls at the lid twice.
+pub(super) const HEAVE: Duration = motion::figure_time(820);
+/// He opens one eye and shakes his head. The field below him shakes as long.
+pub(super) const NO: Duration = motion::figure_time(320);
 /// He rides the lid down, sits and falls asleep.
 pub(super) const RIDE: Duration = motion::figure_time(640);
 
@@ -211,6 +219,35 @@ fn head(x: f32, y: f32, look: Look) -> impl Iterator<Item = Part> {
         })
 }
 
+/// The middle of his mouth. Its sprite is as large as the canvas.
+const MOUTH: (f32, f32) = (500.0, 352.0);
+
+/// Gives the face in `picture` another mouth than the smile: scaled and turned
+/// around its own middle.
+fn mouth(mut picture: Vec<Part>, scale: (f32, f32), turn: f32) -> Vec<Part> {
+    for (sprite, place) in &mut picture {
+        if *sprite != Sprite::Mouth {
+            continue;
+        }
+        let (x, y) = sprite.middle();
+        let away = (MOUTH.0 - x, MOUTH.1 - y);
+        let (dx, dy) = turned(away.0 * scale.0, away.1 * scale.1, turn);
+        *place = Place {
+            x: place.x + away.0 - dx,
+            y: place.y + away.1 - dy,
+            turn,
+            scale,
+            ..*place
+        };
+    }
+    picture
+}
+
+/// He does not get on and wonders why.
+fn puzzled(picture: Vec<Part>) -> Vec<Part> {
+    mouth(picture, (0.9, -0.6), -14.0)
+}
+
 /// How far down he stands when there is no chest under him.
 const FLOOR: f32 = 270.0;
 /// How far up his body is on the chest, with his eyes open.
@@ -258,14 +295,22 @@ pub(super) const AHEAD: Look = (0.45, 0.35);
 /// Where the one eye looks in a picture that nobody points at.
 pub(super) const PEEKS_AT: Look = (-0.7, 0.4);
 
-/// He sits on his chest and holds what was used last.
-pub(super) fn waiting(holds: Holds, look: Look, at: f32) -> Vec<Part> {
-    let (left, right) = (SHOULDER_LEFT, SHOULDER_RIGHT);
+/// The chest, and his legs as he sits on it with his eyes open.
+fn on_the_chest() -> Vec<Part> {
     let mut picture = CHEST.to_vec();
     picture.extend([
         (Sprite::Legs, Place::REST),
         (Sprite::LegLeft, Place::lifted(UPRIGHT).turned(-LEGS_OUT)),
         (Sprite::LegRight, Place::lifted(UPRIGHT).turned(LEGS_OUT)),
+    ]);
+    picture
+}
+
+/// He sits on his chest and holds what was used last.
+pub(super) fn waiting(holds: Holds, look: Look, at: f32) -> Vec<Part> {
+    let (left, right) = (SHOULDER_LEFT, SHOULDER_RIGHT);
+    let mut picture = on_the_chest();
+    picture.extend([
         arm(Side::Left, left.0, left.1 + UPRIGHT, 102.0 + wave(at)),
         held(holds, right.0, right.1 + UPRIGHT, -102.0),
         arm(Side::Right, right.0, right.1 + UPRIGHT, -102.0),
@@ -536,6 +581,117 @@ pub(super) fn upside_down(at: f32) -> Vec<Part> {
     picture
 }
 
+/// He sits on his chest with a plug that is in no socket, and looks at its
+/// end. He tries it twice.
+pub(super) fn tries_the_plug(at: f32) -> Vec<Part> {
+    let (left, right) = (SHOULDER_LEFT, SHOULDER_RIGHT);
+    let reaches = hop(at, 40.0, 280.0) + 0.8 * hop(at, 270.0, 540.0);
+    let turn = -102.0 - 13.0 * reaches;
+    let mut picture = on_the_chest();
+    picture.extend([
+        arm(Side::Left, left.0, left.1 + UPRIGHT, 102.0),
+        held(Holds::Plug, right.0, right.1 + UPRIGHT, turn),
+        arm(Side::Right, right.0, right.1 + UPRIGHT, turn),
+    ]);
+    picture.extend(head(0.0, UPRIGHT, (1.0, -0.5)));
+    puzzled(picture)
+}
+
+/// The hole of the key, where he holds the one that does not fit.
+const BOW: (f32, f32) = (200.0, 110.0);
+
+/// He sits on the chest that stays shut, scratches his head and looks at the
+/// teeth of a key that does not fit. He turns it over and back.
+pub(super) fn looks_at_the_key(at: f32) -> Vec<Part> {
+    let whole = TURN_OVER.as_millis() as f32;
+    let (left, right) = (SHOULDER_LEFT, SHOULDER_RIGHT);
+    let turn = -80.0;
+    // Around its long side, so it is narrow as the edge comes to the front.
+    let over = (TAU * ease_in_out(between(at, 0.0, whole))).cos();
+    let scratches = 8.0 * swing(at, 3.0, whole);
+    let (claw_x, claw_y) = turned(75.7, 162.0, turn);
+    let (reach_x, reach_y) = turned(10.0, 0.0, 42.0 + turn);
+    let (middle_x, middle_y) = Sprite::Key.middle();
+    // With its teeth up, and leaning to him.
+    let upside = 175.0;
+    let (dx, dy) = turned(BOW.0 - middle_x, BOW.1 - middle_y, upside);
+    let key = Place::at(
+        right.0 + claw_x + reach_x - dx - middle_x,
+        right.1 + UPRIGHT + claw_y + reach_y - dy - middle_y,
+    );
+    let mut picture = on_the_chest();
+    picture.extend([
+        arm(Side::Left, left.0, left.1 + UPRIGHT, 135.0 + scratches),
+        (Sprite::Key, key.turned(upside).scaled(over, 1.0)),
+        arm(Side::Right, right.0, right.1 + UPRIGHT, turn),
+    ]);
+    picture.extend(head(0.0, UPRIGHT, (1.0, -0.8)));
+    puzzled(picture)
+}
+
+/// How far from the middle of an arm its claw closes, down the arm.
+const CLAW: f32 = 148.5;
+
+/// He pulls at the lid with both claws, his eyes shut, and it does not come
+/// up. He pulls twice, and nothing of the chest moves.
+pub(super) fn pulls_at_the_lid(at: f32) -> Vec<Part> {
+    let pulls = hop(at, 40.0, 360.0) + 0.8 * hop(at, 400.0, 740.0);
+    let y = -54.0 - 30.0 * pulls;
+    // The claws stay at the edge of the lid, and the arms get longer.
+    let long = 1.14 + 0.1 * pulls;
+    let holds = |x| Place::at(x, CLAW * (1.05 - long)).scaled(1.0, long);
+    let mut picture = CHEST.to_vec();
+    picture.extend([
+        (Sprite::Legs, Place::REST),
+        (Sprite::LegLeft, Place::lifted(y).turned(-LEGS_OUT)),
+        (Sprite::LegRight, Place::lifted(y).turned(LEGS_OUT)),
+        (Sprite::ArmLeft, holds(-52.0)),
+        (Sprite::ArmRight, holds(52.0)),
+        (Sprite::Shell, Place::lifted(y)),
+    ]);
+    let shut = face((0.0, 0.6), None).into_iter().flatten();
+    picture.extend(shut.map(|(sprite, place)| {
+        let place = Place {
+            y: place.y + y,
+            ..place
+        };
+        (sprite, place)
+    }));
+    mouth(picture, (1.0, -1.0), 0.0)
+}
+
+/// The eye that opens as he says no, and where it looks: ahead, and a little
+/// down at the field.
+const SEES: Look = (0.0, 0.3);
+
+/// Asleep on the chest, he opens one eye and shakes his head, once and short.
+/// The eye stays open: from [`NO`] on this is the still picture.
+pub(super) fn says_no(at: f32) -> Vec<Part> {
+    let shakes = swing(at, 2.0, NO.as_millis() as f32);
+    let open = between(at, 0.0, 110.0);
+    let picture = sleeping(Some(Peek {
+        side: Side::Left,
+        open,
+        look: SEES,
+    }));
+    // The face goes further than the shell, as that of a head that turns.
+    let along = |sprite| match sprite {
+        Sprite::Shell => 7.0,
+        Sprite::Cheeks => 27.0,
+        Sprite::Mouth
+        | Sprite::EyeClosedLeft
+        | Sprite::EyeClosedRight
+        | Sprite::EyeOpenLeft
+        | Sprite::GlintLeft => 30.0,
+        _ => 0.0,
+    };
+    let picture = picture.into_iter().map(|(sprite, place)| {
+        let x = place.x + along(sprite) * shakes;
+        (sprite, Place { x, ..place })
+    });
+    picture.collect()
+}
+
 /// His pillow and his mug stand outside, the chest is open and empty, and he
 /// holds the key to it.
 pub(super) fn made_room(at: f32) -> Vec<Part> {
@@ -733,7 +889,7 @@ mod tests {
     type Motion = (&'static str, Duration, fn(f32) -> Vec<Part>);
 
     /// Every motion that begins and ends with the still picture.
-    const MOTIONS: [Motion; 10] = [
+    const MOTIONS: [Motion; 13] = [
         ("moved house", LIFT, moved_house),
         ("sweeps", SWEEP, sweeps),
         ("turns the key", TURN, |at| turns_the_key(AT_THE_PAGE, at)),
@@ -744,6 +900,9 @@ mod tests {
         ("made room", WAVE, made_room),
         ("star", WOBBLE, star_is_taken),
         ("glad", HOPS, glad),
+        ("tries the plug", TRY, tries_the_plug),
+        ("looks at the key", TURN_OVER, looks_at_the_key),
+        ("pulls at the lid", HEAVE, pulls_at_the_lid),
     ];
 
     /// The one without him.
@@ -803,6 +962,7 @@ mod tests {
         let mut motions = MOTIONS.to_vec();
         motions.push(FIRST_STAR);
         motions.push(("the ride", RIDE - Duration::from_millis(1), riding));
+        motions.push(("no", NO, says_no));
         for (name, time, picture) in motions {
             for at in 0..time.as_millis() as u32 + 2 {
                 let before = picture(at as f32);
@@ -821,7 +981,9 @@ mod tests {
                         }
                         None => assert!(
                             after.1.opacity < 0.05
-                                || matches!(sprite, Sprite::EyeClosedLeft | Sprite::EyeClosedRight),
+                                || matches!(sprite, Sprite::EyeClosedLeft | Sprite::EyeClosedRight)
+                                // The eye begins to open.
+                                || (name == "no" && at == 0),
                             "{name}: {sprite:?} comes out of nowhere at {at}"
                         ),
                     }
@@ -863,7 +1025,12 @@ mod tests {
                     let moved = apart(shoulder(&picture(at as f32), side), still);
                     // Shaking the chest lifts and drops his shoulders, by
                     // less than the arm reaches behind the shell.
-                    let gives = if name == "upside down" { 21.5 } else { 0.1 };
+                    // As he pulls, his arms get longer under the shell.
+                    let gives = match name {
+                        "upside down" => 21.5,
+                        "pulls at the lid" => 35.0,
+                        _ => 0.1,
+                    };
                     assert!(moved < gives, "{name}, {side:?} at {at}: {moved}");
                 }
             }
@@ -884,6 +1051,84 @@ mod tests {
             let away = apart(closes, grip);
             assert!((away - reach.abs()).abs() < 0.5, "{holds:?}: {away}");
         }
+    }
+
+    /// So does the plug while he tries it, and the key while he turns it over.
+    #[test]
+    fn what_does_not_work_stays_in_the_claw_too() {
+        let (middle_x, middle_y) = Sprite::ArmRight.middle();
+        let closes = (middle_x - 174.6 + 75.7, middle_y - 13.5 + 162.0);
+        let cases: [(Motion, Sprite, (f32, f32)); 2] = [
+            (("plug", TRY, tries_the_plug), Sprite::Plug, (200.0, 200.0)),
+            (("key", TURN_OVER, looks_at_the_key), Sprite::Key, BOW),
+        ];
+        for ((name, time, picture), thing, grip) in cases {
+            for at in 0..time.as_millis() as u32 {
+                let picture = picture(at as f32);
+                let claw = seen(part(&picture, Sprite::ArmRight), closes);
+                let away = apart(claw, seen(part(&picture, thing), grip));
+                assert!((away - 10.0).abs() < 0.1, "{name} at {at}: {away}");
+            }
+        }
+    }
+
+    /// He pulls, and the chest stays shut: nothing of it moves, his claws stay
+    /// where they hold it, and his arms never end below the shell.
+    #[test]
+    fn the_lid_does_not_come_up() {
+        let still = pulls_at_the_lid(0.0);
+        let (middle_x, middle_y) = Sprite::ArmRight.middle();
+        for at in 0..HEAVE.as_millis() as u32 {
+            let picture = pulls_at_the_lid(at as f32);
+            for chest in CHEST {
+                assert_eq!(part(&picture, chest.0), chest, "at {at}");
+            }
+            for sprite in [Sprite::ArmLeft, Sprite::ArmRight] {
+                let claw = (sprite.middle().0, middle_y + CLAW);
+                let moved = apart(
+                    seen(part(&picture, sprite), claw),
+                    seen(part(&still, sprite), claw),
+                );
+                assert!(moved < 0.01, "{sprite:?} at {at}: {moved}");
+            }
+            // Where the arm ends above, and the lower edge of the shell there.
+            let arm = seen(
+                part(&picture, Sprite::ArmRight),
+                (middle_x - 174.6, middle_y - 13.5),
+            );
+            let shell = part(&picture, Sprite::Shell).1.y + 448.0;
+            assert!(arm.1 < shell, "at {at}: {} and {shell}", arm.1);
+        }
+    }
+
+    /// He begins asleep, and one eye stays open. It is a short no: he comes
+    /// back to the middle, and nothing but his face and his shell moves.
+    #[test]
+    fn he_says_no_once_and_keeps_one_eye_open() {
+        assert!(NO < Duration::from_millis(500), "well under half a second");
+        assert_eq!(says_no(0.0), sleeping(None));
+        let still = says_no(whole(NO));
+        assert_eq!(says_no(whole(NO) + 5000.0), still);
+        let open = Peek {
+            side: Side::Left,
+            open: 1.0,
+            look: SEES,
+        };
+        assert_eq!(still, sleeping(Some(open)));
+        for at in 0..NO.as_millis() as u32 {
+            let picture = says_no(at as f32);
+            for sprite in [
+                Sprite::ChestLid,
+                Sprite::Legs,
+                Sprite::ArmLeft,
+                Sprite::FirstZ,
+            ] {
+                assert_eq!(part(&picture, sprite).1, Place::REST, "{sprite:?} at {at}");
+            }
+        }
+        // To both sides.
+        let mouth = |at: f32| part(&says_no(at), Sprite::Mouth).1.x;
+        assert!(mouth(40.0) > 20.0 && mouth(115.0) < -15.0);
     }
 
     /// The key goes round where the claw holds it.

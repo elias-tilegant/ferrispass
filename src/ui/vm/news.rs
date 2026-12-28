@@ -37,7 +37,9 @@ pub struct NewsPage {
     pub earlier: Vec<Earlier>,
 }
 
-/// What Ferris does in the head. He is there when all is well.
+/// What Ferris does in the head. He is there when all is well, and beside an
+/// update that did not go through for a harmless reason, see
+/// [`Ferris::beside`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ferris {
     /// He sits on the closed chest and holds the key.
@@ -46,6 +48,25 @@ pub enum Ferris {
     CarriesTheChest,
     /// He holds a broom.
     Sweeps,
+    /// He looks at a plug that is in no socket.
+    TriesThePlug,
+}
+
+impl Ferris {
+    /// Beside what went wrong with an update. Not where the release that came is
+    /// not the one that was signed, or where nobody knows which version is on
+    /// the disk: that is no matter for a smile, and neither is a release that
+    /// closes a hole.
+    fn beside(trouble: &Trouble) -> Option<Self> {
+        match trouble {
+            Trouble::NotReached => Some(Self::TriesThePlug),
+            // The app has to move first.
+            Trouble::WrongPlace => Some(Self::CarriesTheChest),
+            // It is as it was, and he sweeps up.
+            Trouble::NotReplaced => Some(Self::Sweeps),
+            Trouble::NotVerified | Trouble::Unresolved { .. } => None,
+        }
+    }
 }
 
 /// A download. `percent` is missing while nobody knows how much there is.
@@ -173,7 +194,18 @@ impl NewsPage {
         });
         let has_copy = status.kept().is_some_and(can_show);
         let head = Self::head_of(&offer, &shown_text(&info.version), has_copy);
+        // What is known of a release that has changed is about the one before it.
+        // After a look that failed nobody knows whether there is still one.
+        let ferris = match status {
+            UpdateStatus::InstallFailed {
+                trouble,
+                release_changed: false,
+                ..
+            } => Ferris::beside(trouble),
+            _ => None,
+        };
         Some(Self {
+            ferris: ferris.filter(|_| holes == 0 && left.is_empty()),
             to_do: if notice.is_some() { None } else { to_do(&left) },
             notices: notice.into_iter().collect(),
             rows: rows.into_iter().map(Row::of).collect(),

@@ -70,7 +70,7 @@ fn the_list_stays_once_all_is_decided() {
     let page = window.decided().expect("the page");
     assert_eq!(page.title, "All decided");
     assert_eq!(page.says, "Your 7 answers are saved.");
-    assert_eq!(page.goes_on, "To all entries");
+    assert_eq!(page.goes_on, "Go to all entries");
     assert_eq!(window.lines(), lines);
     for item in window.list().items.iter() {
         let ListItem::Difference(row) = item else {
@@ -178,7 +178,10 @@ fn one_entry_goes_on_with_that_entry() {
     assert!(!window.vm.comes_from(&entry), "from no entry");
     window.answers_everything(Side::Local);
     window.is_saved();
-    assert_eq!(window.decided().expect("the page").goes_on, "To the entry");
+    assert_eq!(
+        window.decided().expect("the page").goes_on,
+        "Go to the entry"
+    );
     assert_eq!(window.vm.decided_entry(), Some(&entry));
     assert_eq!(window.vm.selected(), None, "the page is about no row");
     let row = window.list().keys().next().expect("a row").clone();
@@ -188,7 +191,7 @@ fn one_entry_goes_on_with_that_entry() {
     window.delete(SHOP);
     window.refresh();
     let page = window.decided().expect("the page");
-    assert_eq!(page.goes_on, "To all entries", "it is in the trash");
+    assert_eq!(page.goes_on, "Go to all entries", "it is in the trash");
     assert_eq!(window.vm.decided_entry(), None);
     assert!(window.vm.go_back());
     window.refresh();

@@ -2,8 +2,9 @@
 //! becomes of the change where the password would be.
 //!
 //! What shows is decided in `ui::vm::lock_waits`; this file only draws it. The
-//! figure, the title, the name and the button stand where they do on the lock
-//! screen, and a sentence grows downwards from there. The other way out is in
+//! title, the name and the button stand where they do on the lock screen, and a
+//! sentence grows downwards from there. The place of the figure above them is
+//! empty: something can still be lost here, and Ferris is not where that is. The other way out is in
 //! the strip at the bottom, so neither a try nor a longer reason moves it.
 
 use gpui::{
@@ -12,15 +13,15 @@ use gpui::{
 };
 
 use super::unlock::{
-    BUTTON_WIDTH, action, content, frame, pending, place, said_below, scrolls, spoken_heading,
-    strip,
+    BUTTON_WIDTH, action, content, frame, nobody, pending, place, said_below, scrolls,
+    spoken_heading, strip,
 };
 use crate::tr;
 use crate::ui::app_shell::{AppShell, WaitingLock};
 use crate::ui::ds::ActiveTokens as _;
-use crate::ui::ds::components::{Button, ButtonSize, Ferris, NoteTone};
+use crate::ui::ds::components::{Button, ButtonSize, NoteTone};
+use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
-use crate::ui::vm::lock::title;
 use crate::ui::vm::lock_waits::{Stage, Way};
 
 pub fn render(
@@ -30,10 +31,11 @@ pub fn render(
     cx: &mut Context<AppShell>,
 ) -> AnyElement {
     let place = place(None, window);
-    let figure = Ferris::asleep().after(shell.ride()).width(place.figure);
+    // The next lock screen begins with him asleep.
+    shell.ride().end();
     let names = screen.names();
     let names = names.as_ref().map(|(names, paths)| (names, paths));
-    let heading = spoken_heading(title(false), names, screen.waits_for_several(), cx);
+    let heading = spoken_heading(screen.facts.title(), names, screen.waits_for_several(), cx);
     let (action, back) = match screen.facts.stage() {
         Stage::Saving { slow } => {
             let line = pending(tr!("lock.waiting.saving"), cx);
@@ -43,11 +45,13 @@ pub fn render(
         Stage::Failed {
             way,
             can_press,
+            second,
             why,
         } => {
-            let reason = ("locked-reason", NoteTone::Error, screen.whose(why));
+            let reason = ("locked-reason", NoteTone::Reason, screen.whose(why));
             let action = action()
                 .child(help(way, can_press, cx))
+                .children(second.map(|second| other_way(second, cx)))
                 .child(said_below([reason], cx));
             (action, None)
         }
@@ -70,7 +74,7 @@ pub fn render(
         let said = ("locked-answer", NoteTone::Attention, words);
         said_below([said], cx)
     });
-    let content = content(&place, figure, heading)
+    let content = content(&place, nobody(&place), heading)
         .child(action)
         .children(answer)
         .id("locked-content");
@@ -84,18 +88,36 @@ pub fn render(
 
 /// The one thing that can help.
 fn help(way: Way, can_press: bool, cx: &mut Context<AppShell>) -> Div {
-    let id = match way {
-        Way::SaveAgain => "locked-retry-save",
-        Way::Unlock => "locked-unlock-unsaved",
-    };
+    let id = id(way);
     wide(id).child(
         Button::large(id, way.button())
             .default_button()
             .disabled(!can_press)
-            .on_click(cx.listener(|shell, _: &ClickEvent, window, cx| {
-                shell.help_the_waiting_save(window, cx);
+            .on_click(cx.listener(move |shell, _: &ClickEvent, window, cx| {
+                shell.help_the_waiting_save(way, window, cx);
             })),
     )
+}
+
+/// The quiet way below it. It stands above the reason, where the lock screen
+/// has its own, so a longer reason does not move it.
+fn other_way(way: Way, cx: &mut Context<AppShell>) -> Div {
+    let id = id(way);
+    let button = Button::quiet(id, way.button()).on_click(cx.listener(
+        move |shell, _: &ClickEvent, window, cx| shell.help_the_waiting_save(way, window, cx),
+    ));
+    div()
+        .debug_selector(move || id.into())
+        .flex_none()
+        .pt(u(dimension::SPACE_12))
+        .child(button)
+}
+
+fn id(way: Way) -> &'static str {
+    match way {
+        Way::SaveAgain => "locked-retry-save",
+        Way::Unlock => "locked-unlock-unsaved",
+    }
 }
 
 /// Gives the changes up. Return does only for somebody who went to this button

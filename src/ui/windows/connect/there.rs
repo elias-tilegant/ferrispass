@@ -2,7 +2,7 @@
 //!
 //! - A copy whose name is taken turns to the file that has it. Once somebody wants a
 //!   second copy or another folder, it goes on with the copy.
-//! - "It is there already…" leads to the files the account can open. The one that is
+//! - "Use existing file…" leads to the files the account can open. The one that is
 //!   chosen is looked into, and whoever goes back from there is where they chose it.
 //! - What signs in is the account of the copy. If that has run out, the pages it came
 //!   from ask for another sign-in.
@@ -128,7 +128,7 @@ impl ConnectView {
         };
     }
 
-    /// "It is there already…".
+    /// "Use existing file…".
     pub(super) fn choose_a_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Steps::Copy(copy) = &self.steps else {
             return;

@@ -84,7 +84,7 @@ fn the_panel_asks_and_the_file_is_there(cx: &mut TestAppContext) {
     app.cx.run_until_parked();
     let asks = panel().expect("the panel");
     assert_eq!(asks.name, "-Vertrag- neu.pdf");
-    let says = "The vault does not protect the saved file any more.";
+    let says = "Outside the vault, the file is no longer protected.";
     assert_eq!(asks.message, says);
     assert!(heard.borrow().is_empty());
     let place = app.folder.path().join("Mein Vertrag.pdf");

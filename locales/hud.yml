@@ -68,11 +68,11 @@ hud:
   no_window:
     what:
       en: No window is in front.
-      de: Vorn ist kein Fenster.
+      de: Gerade ist kein Fenster im Vordergrund.
   own_window:
     what:
       en: FerrisPass itself is in front.
-      de: FerrisPass ist selbst vorn.
+      de: Im Vordergrund ist gerade FerrisPass selbst.
   quick_access_is_open:
     what:
       en: Nothing was typed, because Quick Access was open.
@@ -158,7 +158,7 @@ hud:
       de: Sieh nach, was im Fenster steht, und versuch es noch einmal.
   stopped_by:
     en: Typing stopped, because “%{app}” came to the front.
-    de: Eintippen abgebrochen, weil „%{app}“ nach vorn kam.
+    de: Eintippen abgebrochen, weil „%{app}“ in den Vordergrund kam.
   stopped:
     en: Typing stopped, because the window changed.
     de: Eintippen abgebrochen, weil das Fenster gewechselt hat.

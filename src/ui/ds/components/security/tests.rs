@@ -39,7 +39,7 @@ fn notice(shape: EntryShape) -> Advice {
         )
         .step(
             AdviceStep::new("two", 2, "Enter the new one here", "Step 2 of 2, Enter it")
-                .why("Save it only once BRQ 200 has accepted it."),
+                .why("Wait until BRQ 200 has accepted it, then save it here."),
         )
         .action(act(shape))
 }
@@ -84,7 +84,7 @@ fn a_notice_says_all_of_its_words(cx: &mut TestAppContext) {
             "Label: Step 1 of 2, Change it",
             "Button: Type in…",
             "Button: Sign in",
-            "Label: Step 2 of 2, Enter it. Save it only once BRQ 200 has accepted it.",
+            "Label: Step 2 of 2, Enter it. Wait until BRQ 200 has accepted it, then save it here.",
             "Button: Change password",
         ],
     );

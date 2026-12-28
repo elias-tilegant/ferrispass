@@ -398,8 +398,8 @@ impl StartView {
             )
         } else {
             self.verb(
-                "start-later",
-                tr!("common.later"),
+                "start-without-the-sheet",
+                tr!("start.sheet.go_without"),
                 |view, _, cx| view.sheet_done(cx),
                 cx,
             )

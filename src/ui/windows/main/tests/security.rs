@@ -121,6 +121,33 @@ fn the_overview_begins_and_return_goes_through_the_list(cx: &mut TestAppContext)
 }
 
 /// The entry stays with a check mark, and the next one is a key away.
+/// Ferris is on the page while there is nothing to do, and has no part in
+/// anything it lists.
+#[gpui::test]
+fn ferris_is_there_when_there_is_nothing_to_do(cx: &mut TestAppContext) {
+    let well = vault(|root| {
+        new("Bank").login("nora", STRONG[0]).add(root);
+    });
+    let app = open(cx, well);
+    app.go_to_security(cx);
+    assert_eq!(app.lines(cx).len(), 0);
+    let him = app.at(cx, "fp-ferris").expect("he");
+    let head = app.at(cx, "fp-page-head").expect("the head");
+    assert!(him.right() < head.left(), "beside the words");
+    assert!(
+        (him.bottom() - head.bottom()).abs() <= px(1.),
+        "on the line"
+    );
+
+    app.state.update(cx, |state, cx| {
+        state.remember_for_test("/tmp/Archive.kdbx");
+        cx.notify();
+    });
+    cx.run_until_parked();
+    let locked = app.at(cx, "fp-line-verbs").is_some();
+    assert!(locked && app.at(cx, "fp-ferris").is_none(), "not all of it");
+}
+
 #[gpui::test]
 fn after_a_new_password_it_goes_on(cx: &mut TestAppContext) {
     let app = open(cx, two_weak_ones());

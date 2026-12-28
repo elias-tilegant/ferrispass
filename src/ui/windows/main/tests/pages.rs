@@ -5,6 +5,7 @@ use super::*;
 use crate::app::settings::{TextSize, ThemeChoice};
 use crate::i18n::{Language, shown_in};
 use crate::keepass::SaveTrouble;
+use crate::ui::ds::components::FerrisMoment;
 use crate::ui::ds::{self, A11yPrefs, Appearance};
 use crate::ui::vm::save;
 
@@ -74,6 +75,33 @@ fn ferris_waits_until_the_typing_rests(cx: &mut TestAppContext) {
     assert!(app.at(cx, "fp-ferris").is_none());
     app.wait(cx, Duration::from_millis(150));
     assert!(rested(cx) && app.at(cx, "fp-ferris").is_some());
+}
+
+/// What was searched for may be in a vault that is locked. He has not looked
+/// everywhere then, and sleeps on a chest that is shut. The page says the rest,
+/// and the sentence is the plain one.
+#[gpui::test]
+fn beside_a_locked_vault_he_does_not_say_he_looked_everywhere(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let sentence = |cx: &mut TestAppContext| {
+        app.view.read_with(cx, |view, _| match view.vm.page() {
+            Some(Page::NoMatch(page)) => page.sentence.to_string(),
+            page => panic!("{page:?}"),
+        })
+    };
+    app.keys(cx, "cmd-f z z q");
+    app.wait(cx, Duration::from_millis(450));
+    assert!(FerrisMoment::upside_down("").rests_there());
+    let looked = sentence(cx);
+    app.state.update(cx, |state, cx| {
+        state.remember_for_test("/tmp/Archive.kdbx");
+        cx.notify();
+    });
+    app.keys(cx, "z");
+    app.wait(cx, Duration::from_millis(450));
+    assert!(app.at(cx, "fp-ferris").is_some());
+    assert!(FerrisMoment::turned_in("").rests_there());
+    assert_ne!(sentence(cx), looked);
 }
 
 /// Whoever may have lost something does not want to be cheered up. The pages

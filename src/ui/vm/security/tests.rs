@@ -166,6 +166,13 @@ fn list(page: &SecurityPage) -> Vec<String> {
     lines
 }
 
+fn is_well(page: &SecurityPage) -> bool {
+    match &vm(page).beside {
+        Beside::Overview(overview) => overview.all_is_well(),
+        Beside::Entry { .. } => panic!("an entry is selected"),
+    }
+}
+
 fn overview(page: &SecurityPage) -> Vec<String> {
     let Beside::Overview(overview) = &vm(page).beside else {
         panic!("an entry is selected");
@@ -323,7 +330,7 @@ fn the_list_says_every_reason() {
         assert_eq!(
             list(&page(&state)),
             [
-                "Sicherheit 7 / Das Dringende zuerst",
+                "Sicherheit 7 / Das Dringendste zuerst",
                 "[Abgelaufen]",
                 "NHP 100 (Prd) / seit 3 Tagen",
                 "Passport / seit gestern",
@@ -355,7 +362,7 @@ fn the_overview_says_what_comes_first() {
             "2 Expired. The date in the entry has passed.",
             "1 Expires soon. Within the next 14 days.",
             "3 Reused. If one gets out, it opens the others too.",
-            "1 Easy to guess. A program would find it quickly.",
+            "1 Easy to guess. A program could guess it quickly.",
         ]
     );
     german(|| {
@@ -368,8 +375,8 @@ fn the_overview_says_what_comes_first() {
                 "„Attic“ ist gesperrt. Die Einträge darin sind nicht geprüft. > Entsperren …",
                 "2 Abgelaufen. Das Datum im Eintrag ist vorbei.",
                 "1 Läuft bald ab. In den nächsten 14 Tagen.",
-                "3 Mehrfach benutzt. Wird eins davon bekannt, passt es auch anderswo.",
-                "1 Leicht zu erraten. Ein Programm fände es schnell heraus.",
+                "3 Mehrfach benutzt. Wer eins davon kennt, kommt auch in die anderen Zugänge.",
+                "1 Leicht zu erraten. Ein Programm hätte es schnell erraten.",
             ]
         );
     });
@@ -388,7 +395,7 @@ fn a_notice_has_its_two_steps() {
         [
             "Password expired 3 days ago",
             "1. Change it in NHP 100 > Type in…",
-            "2. Enter the new one here / Save it only once NHP 100 has accepted it.",
+            "2. Enter the new one here / Wait until NHP 100 has accepted it, then save it here.",
             ">> Change password",
         ]
     );
@@ -398,7 +405,7 @@ fn a_notice_has_its_two_steps() {
             "The same password in three places",
             "Also for Movie night and Shop.",
             "1. Change it on the website > Open website",
-            "2. Enter the new one here / Save it only once the website has accepted it.",
+            "2. Enter the new one here / Wait until the website has accepted it, then save it here.",
             ">> Change password",
         ]
     );
@@ -406,9 +413,9 @@ fn a_notice_has_its_two_steps() {
         shown("Radio"),
         [
             "Easy to guess",
-            "A program would find it quickly.",
+            "A program could guess it quickly.",
             "1. Change it where you sign in with it",
-            "2. Enter the new one here / Save only after it has been accepted there.",
+            "2. Enter the new one here / Wait until it has been accepted there, then save it here.",
             ">> Change password",
         ]
     );
@@ -418,7 +425,7 @@ fn a_notice_has_its_two_steps() {
             "Password expires in 8 days",
             "This affects everyone in “Team Harbor”.",
             "1. Change it where you sign in with it",
-            "2. Enter the new one here / Save only after it has been accepted there.",
+            "2. Enter the new one here / Wait until it has been accepted there, then save it here.",
             ">> Change password",
         ]
     );
@@ -600,6 +607,7 @@ fn with_nothing_left_every_check_is_named() {
     let state = opened(&vault("calm"), &[held("One", STRONG[0])]);
     let calm = page(&state);
     assert_eq!(list(&calm), ["Security / No notices"]);
+    assert!(is_well(&calm));
     assert_eq!(
         overview(&calm),
         [
@@ -635,6 +643,7 @@ fn a_hidden_notice_takes_the_place_of_its_check() {
     let state = opened(&vault("calm-hidden"), &[entry, held("One", STRONG[0])]);
     let mut page = page(&state);
     assert_eq!(list(&page), ["Security / 1 hidden"]);
+    assert!(!is_well(&page), "somebody knows of two things");
     assert_eq!(
         overview(&page),
         [
@@ -663,6 +672,7 @@ fn a_hidden_notice_takes_the_place_of_its_check() {
 fn with_a_locked_vault_it_is_nothing_else() {
     let mut state = opened(&vault("calm-locked"), &[held("One", STRONG[0])]);
     state.remember_for_test(vault("Attic"));
+    assert!(!is_well(&page(&state)), "not all of it is checked");
     let lines = overview(&page(&state));
     assert_eq!(lines[0], "Nothing else to do");
     assert!(lines[2].starts_with("“Attic” is locked."), "{lines:?}");
@@ -683,6 +693,7 @@ fn while_it_is_checking_nothing_is_called_done() {
     let nothing_yet = page(&state);
     assert_eq!(list(&nothing_yet), ["Security / Still checking…"]);
     assert_eq!(overview(&nothing_yet), ["Still checking…"]);
+    assert!(!is_well(&nothing_yet));
 
     state.open_in_front_for_test(&vault("checking-too"), database(&entries[2..]));
     state.estimate_for_test(1);
@@ -1084,6 +1095,7 @@ fn nothing_is_called_done_while_a_vault_is_not_in_its_file() {
     let lines = overview(&page);
     assert_eq!(lines[0], "Nothing else to do");
     assert!(!lines.iter().any(|line| line.starts_with('+')), "{lines:?}");
+    assert!(!is_well(&page));
 }
 
 /// With several open vaults "Not saved" alone does not say where.

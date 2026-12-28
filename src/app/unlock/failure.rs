@@ -107,6 +107,15 @@ impl UnlockFailure {
         matches!(self, Self::WrongPassword { .. })
     }
 
+    /// What was typed or chosen does not fit, or a cost has to be allowed
+    /// first. Everything else is about the file.
+    pub(super) fn is_about_the_key(self) -> bool {
+        matches!(
+            self,
+            Self::WrongPassword { .. } | Self::KeyFile | Self::CostQuestion
+        )
+    }
+
     /// FerrisPass does not open this file, whatever password comes with it,
     /// for as long as the file stays as it is.
     pub fn is_about_the_vault(self) -> bool {
@@ -128,6 +137,15 @@ pub struct Refusal {
     pub failure: UnlockFailure,
     /// The cost to ask about, when the vault would open once it is allowed.
     pub cost: Option<KdfCost>,
+}
+
+impl From<UnlockFailure> for Refusal {
+    fn from(failure: UnlockFailure) -> Self {
+        Self {
+            failure,
+            cost: None,
+        }
+    }
 }
 
 impl Refusal {

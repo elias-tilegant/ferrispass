@@ -65,7 +65,7 @@ lock:
       de: Entsperren dauert länger als eine Minute.
     exact:
       en: This vault is protected more strongly than usual. If these settings change, you are asked again.
-      de: Dieser Tresor ist stärker gesichert als üblich. Ändern sich diese Einstellungen, wirst du wieder gefragt.
+      de: Dieser Tresor ist stärker geschützt als üblich. Wenn sich diese Einstellungen ändern, wirst du wieder gefragt.
     allow:
       en: Allow and unlock
       de: Erlauben und entsperren
@@ -104,6 +104,15 @@ lock:
   written_down:
     en: The master password can’t be reset. Check whether you wrote it down.
     de: Das Master-Passwort lässt sich nicht zurücksetzen. Sieh nach, ob du es notiert hast.
+  # Below that. A wrong key is far more common than a broken file, so the first
+  # tries do not say it.
+  maybe_damaged:
+    en: If you are sure it is right, the file may be damaged.
+    de: Wenn es sicher stimmt, ist vielleicht die Datei beschädigt.
+  # The same where a key file belongs to the vault.
+  maybe_damaged_with_key_file:
+    en: If both are right, the vault file may be damaged.
+    de: Wenn beides sicher stimmt, ist vielleicht die Tresor-Datei beschädigt.
   touch_id:
     enable:
       en: Enable Touch ID for this vault
@@ -132,6 +141,11 @@ lock:
   # While a change is not in its file yet: the lock waits for the save, and
   # nobody can see the vault. Why a save failed is in save.yml.
   waiting:
+    # In the place of `title` once a save has failed: that is the news then,
+    # and not that FerrisPass is locked.
+    not_saved_title:
+      en: Your changes are not saved yet
+      de: Deine Änderungen sind noch nicht gesichert
     saving:
       en: Saving your last changes…
       de: Deine letzten Änderungen werden gesichert …
@@ -169,14 +183,20 @@ lock:
   saved_meanwhile:
     en: Your changes are saved now. Unlock the vault once more.
     de: Deine Änderungen sind jetzt gesichert. Entsperre den Tresor noch einmal.
+  # The file is not there, and the vault opens from memory, with changes that
+  # are nowhere else. Its disk may only be unplugged, so this does not say that
+  # the file is gone. A hint, not an error.
+  changes_without_file:
+    en: This vault is still in FerrisPass with your changes, but its file can’t be found.
+    de: Dieser Tresor ist mit deinen Änderungen noch in FerrisPass, aber seine Datei ist nicht zu finden.
   # One sentence each, next to the field or the button it is about.
   error:
     nothing_entered:
       en: Enter the master password.
       de: Gib das Master-Passwort ein.
     with_key_file:
-      en: The password or the key file doesn’t match. If you are sure both are right, the vault file may be damaged.
-      de: Das Passwort oder die Schlüsseldatei passt nicht. Bist du sicher, dass beides stimmt, ist vielleicht die Tresor-Datei beschädigt.
+      en: The password or the key file doesn’t match.
+      de: Das Passwort oder die Schlüsseldatei passt nicht.
     saved_password:
       en: The password saved for Touch ID no longer matches. Enter the master password.
       de: Das für Touch ID gespeicherte Passwort passt nicht mehr. Gib das Master-Passwort ein.

@@ -2243,9 +2243,9 @@ mod tests {
             seen,
             [
                 ("Password, hidden, changed", ""),
-                ("Take this change back: Password", ""),
+                ("Undo this change: Password", ""),
                 ("Role", "changed"),
-                ("Take this change back: Role", ""),
+                ("Undo this change: Role", ""),
                 ("Line", "changed"),
                 ("Access", ""),
             ]
@@ -2302,7 +2302,7 @@ mod tests {
                 .into_any_element()
         });
         assert_eq!(heard::read_out(&said), [(STAYS, Live::Polite)]);
-        assert_eq!(heard::names(&said), ["", "Take this change back: File"]);
+        assert_eq!(heard::names(&said), ["", "Undo this change: File"]);
     }
 
     /// Everything under a field is read out once when it comes up, after what

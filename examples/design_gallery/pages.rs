@@ -33,8 +33,8 @@ use ferrispass::ui::ds::components::{
 };
 // What the page "Ferris" shows.
 use ferrispass::ui::ds::components::{
-    BreathPhase, Chest, DieFace, Ferris, FerrisMoment, Holds, LOCK_SCREEN_WIDTH, LockButton, Ride,
-    RollButton, WakeUp,
+    BreathPhase, Chest, DieFace, Ferris, FerrisMoment, Holds, LOCK_SCREEN_WIDTH, LockButton, No,
+    Ride, RollButton, Snag, WakeUp,
 };
 use ferrispass::ui::ds::icons::{self, FpIcon, IconSize, glyph};
 use ferrispass::ui::ds::motion::{HOLD_COPY_CHECK, HOLD_COPY_FLASH, Moment, input_of, note_input};
@@ -617,7 +617,7 @@ fn button_label(kind: ButtonKind) -> SharedString {
     match kind {
         ButtonKind::Primary => tr!("action.sap_login.label"),
         ButtonKind::Secondary => tr!("common.cancel"),
-        ButtonKind::Quiet => tr!("common.later"),
+        ButtonKind::Quiet => tr!("common.back"),
         ButtonKind::Ghost => tr!("action.copy_password.label"),
         ButtonKind::Danger => tr!("action.quit.label"),
         ButtonKind::Large => tr!("quick.locked.unlock_touch_id"),
@@ -771,6 +771,7 @@ fn text_fields(samples: &Samples, cx: &App) -> Div {
         "sentence below a field",
         [
             (NoteTone::Error, tr!("msg.wrong_master_password")),
+            (NoteTone::Reason, tr!("save.why.no_room")),
             (NoteTone::Attention, tr!("lock.caps_lock")),
             (NoteTone::Hint, tr!("lock.written_down")),
         ]
@@ -1814,12 +1815,20 @@ struct Night {
     ride: Ride,
     breath: BreathPhase,
     wakes: Rc<Cell<Option<WakeUp>>>,
+    no: Rc<RefCell<Option<No>>>,
 }
 
 impl Night {
+    /// A wrong password, or somebody who types again.
+    fn answer(&self, no: Option<No>, window: &mut Window) {
+        self.no.replace(no);
+        window.refresh();
+    }
+
     fn lock(&self, click: &ClickEvent, window: &mut Window, cx: &mut App) {
         self.open.set(false);
         self.wakes.set(None);
+        self.no.replace(None);
         self.ride.begin(input_of(click), cx);
         window.refresh();
     }
@@ -1854,7 +1863,8 @@ impl RenderOnce for Stage {
         if !night.open.get() {
             let figure = Ferris::breathing("ferris-night")
                 .noting(&night.breath)
-                .after(&night.ride);
+                .after(&night.ride)
+                .saying(night.no.borrow().clone());
             return sheet.child(middle(figure.into_any_element()));
         }
         sheet
@@ -1905,12 +1915,14 @@ fn ferris(samples: &Samples) -> Div {
     let night = &samples.night;
     let locks = night.clone();
     let unlocks = night.clone();
+    let (wrong, types) = (night.clone(), night.clone());
     let vaults = samples.new_vaults.clone();
     let lock_screen = section(
         "lock screen",
         [cell(
             "click the chest: he rides the lid down. Click the button: he wakes up. \
-             With Space both are over at once",
+             With Space both are over at once. A wrong password: he says no, and \
+             keeps an eye open until somebody types",
             div()
                 .flex()
                 .flex_col()
@@ -1932,6 +1944,16 @@ fn ferris(samples: &Samples) -> Div {
                                 tr!("quick.locked.unlock_touch_id"),
                             )
                             .on_click(move |click, window, cx| unlocks.unlock(click, window, cx)),
+                        )
+                        .child(
+                            Button::new("ferris-no", ButtonKind::Secondary, "Wrong password")
+                                .on_click(move |_, window, cx| {
+                                    wrong.answer(Some(No::begin(cx)), window)
+                                }),
+                        )
+                        .child(
+                            Button::new("ferris-types", ButtonKind::Secondary, "Types again")
+                                .on_click(move |_, window, _| types.answer(None, window)),
                         ),
                 ),
         )],
@@ -1995,6 +2017,19 @@ fn ferris(samples: &Samples) -> Div {
             ),
         ]),
     );
+    let snags = [
+        ("nothing is there", Snag::Nothing),
+        ("nobody answers", Snag::NoConnection),
+        ("a file does not open", Snag::Shut),
+        ("somebody may not", Snag::NoAccess),
+    ];
+    let went_wrong = section(
+        "beside what did not work",
+        snags.map(|(name, snag)| {
+            let moment = FerrisMoment::beside(id(format_args!("ferris-{snag:?}")), snag);
+            cell(format!("{name}: point at him"), OnASheet(moment, 240.0))
+        }),
+    );
     let steps = |name: &str, times: &[u64], draw: &dyn Fn(Duration) -> AnyElement| {
         section(
             name.to_string(),
@@ -2008,6 +2043,7 @@ fn ferris(samples: &Samples) -> Div {
     sections([
         lock_screen,
         main_window,
+        went_wrong,
         section(
             "the chest and the die",
             [
@@ -2064,11 +2100,31 @@ fn ferris(samples: &Samples) -> Div {
             &[0, 40, 80, 120, 160, 200, 240, 280, 320],
             &|at| Ferris::waking(at).into_any_element(),
         ),
+        steps(
+            "saying no",
+            &[0, 40, 80, 120, 160, 200, 240, 280, 320],
+            &|at| Ferris::says_no(at).into_any_element(),
+        ),
+        steps(
+            "nobody answers",
+            &[0, 80, 160, 240, 320, 400, 480, 560, 640],
+            &|at| moment(FerrisMoment::beside("", Snag::NoConnection), at),
+        ),
+        steps(
+            "a file does not open",
+            &[0, 100, 200, 300, 400, 500, 600, 700, 820],
+            &|at| moment(FerrisMoment::beside("", Snag::Shut), at),
+        ),
+        steps(
+            "somebody may not",
+            &[0, 90, 180, 270, 360, 450, 540, 630, 720],
+            &|at| moment(FerrisMoment::beside("", Snag::NoAccess), at),
+        ),
         steps("waving", &[0, 80, 160, 240, 320, 480, 640], &|at| {
             moment(FerrisMoment::back_to_where_you_were("", Holds::Globe), at)
         }),
         steps(
-            "nothing found",
+            "nothing found, nothing is there",
             &[0, 40, 120, 200, 320, 420, 620, 860, 1200],
             &|at| moment(FerrisMoment::upside_down(""), at),
         ),

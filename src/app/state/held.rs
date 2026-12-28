@@ -1,29 +1,21 @@
-//! The way back to a vault that waits behind the lock with changes only the
-//! person can bring into the file.
+//! The way back to a vault that waits behind the lock with changes that did
+//! not get into its file.
 //!
 //! The lock keeps such a vault in memory until it is saved or given up, and
 //! nobody can see it. "Unlock…" leads from there to the ordinary lock
-//! screen. The key the vault had at the lock opens it again, with its changes
-//! and as the same session: a second copy, read from the file, would have to
-//! overwrite the one or the other. Locking again leads back here.
+//! screen, whatever the reason was. The key the vault had at the lock opens it
+//! again, with its changes and as the same session: a second copy, read from
+//! the file, would have to overwrite the one or the other. The file is not
+//! needed for that, so it may be gone. Locking again leads back here.
 
 use super::*;
 
 impl AppState {
-    /// Whether the vault the screen behind the lock speaks of needs somebody
-    /// to look at it.
-    pub fn has_to_be_unlocked_to_save(&self) -> bool {
-        matches!(self.vault, VaultStatus::LockedPendingSave)
-            && self
-                .save_trouble()
-                .is_some_and(|trouble| !trouble.remedy().saving_again_helps())
-    }
-
     /// Asks for the password of the vault the screen behind the lock speaks
-    /// of. Until it comes, the vault stays as inaccessible as it was, and so
-    /// does every other one that waits there.
+    /// of: one whose save has failed. Until it comes, the vault stays as
+    /// inaccessible as it was, and so does every other one that waits there.
     pub fn unlock_unsaved_vault(&mut self, cx: &mut Context<Self>) {
-        if !self.has_to_be_unlocked_to_save() {
+        if !matches!(self.vault, VaultStatus::LockedPendingSave) {
             return;
         }
         let Some(held) = self

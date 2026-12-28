@@ -810,13 +810,9 @@ impl AppState {
                                 SyncStatus::Failed(SyncFailure::Other.into()),
                                 cx,
                             );
-                            if let Some(pending_session) = queued.pending_session {
-                                state.request_save_for_session(
-                                    callback_path.clone(),
-                                    pending_session,
-                                    true,
-                                    cx,
-                                );
+                            if queued.pending_session.is_some() {
+                                forget_the_warning_before_quitting();
+                                state.start_what_waited(callback_path.clone(), &queued, true, cx);
                             }
                             state.go_on_with_the_new_key(&callback_path, true, cx);
                             return None;

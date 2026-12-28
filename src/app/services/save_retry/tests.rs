@@ -296,7 +296,6 @@ fn a_file_with_another_password_is_never_written_over(cx: &mut TestAppContext) {
     assert!(app.unsaved(cx)[0].is_the_same_failure(&asked[0]));
     app.state.read_with(cx, |state, _| {
         assert!(!state.saving_again_can_help(), "a button that can't help");
-        assert!(state.has_to_be_unlocked_to_save());
         assert!(state.can_discard_deferred_saves(), "and no way out");
     });
     app.state.update(cx, |state, cx| state.save_on_request(cx));

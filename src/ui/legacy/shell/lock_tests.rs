@@ -6,13 +6,16 @@ use crate::app::services::clipboard::ClipboardService;
 use crate::app::services::lock::{IDLE_CHECK_SECS, fake_session_lock::FakeSessionLock};
 use crate::app::services::settings::change_in_memory;
 use crate::app::services::{activity, launches, menubar};
+use crate::app::settings::{TextSize, ThemeChoice};
 use crate::app::{SaveStatus, VaultStatus};
 use crate::clipboard::fake::FakePasteboard;
 use crate::domain::{VaultGroup, VaultSnapshot};
+use crate::i18n::{Language, shown_in};
 use crate::keepass::{SaveTrouble, VaultDocument};
 use crate::launch::{LaunchHandle, TempLaunchFile};
 use crate::platform::key_repeat;
 use crate::platform::secure_input::fake::{Fake, FakeApi};
+use crate::ui::ds::{self, typography::TextStyle};
 use crate::ui::vm::lock_waits::{Stage, Way};
 use crate::ui::vm::switcher::Stop;
 use crate::ui::windows::panel::{
@@ -437,7 +440,12 @@ fn the_buttons_behind_the_lock_stay_in_place_while_a_try_runs(cx: &mut TestAppCo
     lock_over_a_save_that_fails(&app, cx);
     let buttons = |cx: &mut TestAppContext| {
         let mut window = gpui::VisualTestContext::from_window(main, cx);
-        ["locked-retry-save", "locked-discard-arm"].map(|id| window.debug_bounds(id))
+        let buttons = [
+            "locked-retry-save",
+            "locked-unlock-unsaved",
+            "locked-discard-arm",
+        ];
+        buttons.map(|id| window.debug_bounds(id))
     };
     let before = buttons(cx);
     assert!(before.iter().all(Option::is_some), "{before:?}");
@@ -457,9 +465,61 @@ fn the_buttons_behind_the_lock_stay_in_place_while_a_try_runs(cx: &mut TestAppCo
     app.state.update(cx, |state, cx| {
         state.pretend_the_reason_is(crate::keepass::SaveTrouble::ChangedElsewhere, cx);
     });
-    let [again, discard] = buttons(cx);
+    let [again, unlock, discard] = buttons(cx);
     assert_eq!(again, None, "a button that can't help");
+    assert_eq!(unlock, before[0], "the one that does stands in its place");
     assert!(discard.is_some(), "and no way out");
+}
+
+/// That the changes are not saved is the title, and that FerrisPass is locked is
+/// none then. It is longer than the usual one and takes one line all the same, or
+/// the button under it would move once a save has failed.
+#[gpui::test]
+fn the_title_of_a_failed_save_takes_one_line(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    app.unlock(cx);
+    lock_over_a_save_that_fails(&app, cx);
+    for (language, title, usual) in [
+        (
+            Language::English,
+            "lock-title Your changes are not saved yet",
+            "lock-title FerrisPass is locked",
+        ),
+        (
+            Language::German,
+            "lock-title Deine Änderungen sind noch nicht gesichert",
+            "lock-title FerrisPass ist gesperrt",
+        ),
+    ] {
+        for text in [TextSize::Standard, TextSize::Large] {
+            shown_in::with(language, || {
+                cx.update(|cx| {
+                    ds::apply_choice(ThemeChoice::Light, text, None, cx);
+                    cx.refresh_windows();
+                });
+                let mut window = gpui::VisualTestContext::from_window(main, cx);
+                window.simulate_resize(gpui::size(gpui::px(900.), gpui::px(600.)));
+                window.run_until_parked();
+                let title = window.debug_bounds(title).expect("what is wrong");
+                let line = TextStyle::Display.line_height() * ds::text_size_points(text)
+                    / ds::text_size_points(TextSize::Standard);
+                assert!(
+                    (f32::from(title.size.height) - line).abs() < 1.5,
+                    "{language:?} {text:?}"
+                );
+                assert_eq!(window.debug_bounds(usual), None, "{language:?} {text:?}");
+            });
+        }
+    }
+    // What is in the file already is not called unsaved.
+    app.state.update(cx, |state, cx| {
+        state.pretend_the_reason_is(crate::keepass::SaveTrouble::Unconfirmed, cx);
+    });
+    cx.run_until_parked();
+    let mut window = gpui::VisualTestContext::from_window(main, cx);
+    let usual = window.debug_bounds("lock-title FerrisPass is locked");
+    assert!(usual.is_some());
 }
 
 /// The person is about to confirm the discard, and just then a try gets past
@@ -709,6 +769,57 @@ fn a_waiting_lock_over_one_vault_says_its_name_once(cx: &mut TestAppContext) {
     assert_eq!(screen.whose("No room.".into()), "No room.");
 }
 
+/// Something can still be lost here, so Ferris is not on the screen: neither
+/// while it saves, nor once that has failed, nor while it asks, nor on the
+/// lock screen that leads back to the changes. What stands below his place
+/// stands where it does with him.
+#[gpui::test]
+fn ferris_is_not_beside_changes_that_can_be_lost(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    let at = |cx: &mut TestAppContext, id: &'static str| {
+        gpui::VisualTestContext::from_window(main, cx).debug_bounds(id)
+    };
+    app.unlock(cx);
+    lock_over_a_save_that_fails(&app, cx);
+    let place = at(cx, "lock-figure").expect("his place");
+    let nobody = |cx: &mut TestAppContext, when: &str| {
+        assert_eq!(at(cx, "fp-ferris"), None, "{when}");
+        assert_eq!(at(cx, "lock-figure"), Some(place), "{when}");
+    };
+    nobody(cx, "the save has failed");
+    app.state.update(cx, |state, cx| state.save_on_request(cx));
+    let facts = shell(main, cx, |shell, _, cx| shell.waiting_lock(cx));
+    assert!(facts.is_some());
+    nobody(cx, "it tries again");
+    app.state
+        .update(cx, |state, cx| state.arm_discard_deferred(true, cx));
+    cx.run_until_parked();
+    nobody(cx, "it asks whether they are to go");
+    app.state.update(cx, |state, cx| {
+        state.arm_discard_deferred(false, cx);
+        state.pretend_the_reason_is(SaveTrouble::BothChanged, cx);
+        state.unlock_unsaved_vault(cx);
+    });
+    cx.run_until_parked();
+    assert!(shell(main, cx, |shell, window, cx| shell.lock_screen(window, cx)).is_some());
+    nobody(cx, "the way back to them");
+    // Its file does not exist in this test, and the field is there.
+    cx.simulate_input(main, "pw");
+    // A press on the button is what wakes him over any other vault.
+    let button = at(cx, "unlock-submit").expect("the field");
+    let button = gpui::point(button.right() - px(30.), button.center().y);
+    gpui::VisualTestContext::from_window(main, cx).simulate_click(button, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(app.state.read_with(cx, |state, _| state.has_any_unlocked()));
+    assert!(shell(main, cx, |shell, _, _| shell.leaving.is_none()));
+    // Another vault has nothing to do with it.
+    app.state
+        .update(cx, |state, cx| state.request_password(vault("Second"), cx));
+    cx.run_until_parked();
+    assert!(at(cx, "fp-ferris").is_some());
+}
+
 /// Both sides have changed the same thing, and a save looks at it once more.
 /// Perhaps nothing is left to choose, so the screen only says that it saves.
 /// What was changed can still be given up: this is no save that takes long.
@@ -779,11 +890,15 @@ fn a_held_return_presses_no_button_of_a_waiting_lock(cx: &mut TestAppContext) {
         "a button that cannot be pressed for a while keeps the keyboard"
     );
 
-    tap(cx, "tab");
-    key_repeat::fake::set_held(true);
-    tap(cx, "enter");
-    key_repeat::fake::set_held(false);
-    assert!(!armed(cx), "it was held");
+    for stop in ["Unlock…", "Discard changes…"] {
+        tap(cx, "tab");
+        key_repeat::fake::set_held(true);
+        tap(cx, "enter");
+        key_repeat::fake::set_held(false);
+        assert!(!armed(cx), "it was held on {stop}");
+        let waits = shell(main, cx, |shell, _, cx| shell.waiting_lock(cx).is_some());
+        assert!(waits, "it was held on {stop}");
+    }
     tap(cx, "enter");
     assert!(armed(cx), "a press of its own");
 }

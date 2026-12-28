@@ -343,7 +343,7 @@ mod tests {
 
     const WHY: [&str; 2] = [
         "Changed on this Mac today at 10:42, in iCloud Drive today at 9:15.",
-        "The later one need not be the right one.",
+        "The newer one isn’t always the right one.",
     ];
 
     fn parts(shape: EntryShape) -> gpui::Div {

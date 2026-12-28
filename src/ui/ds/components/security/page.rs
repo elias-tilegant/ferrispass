@@ -2,11 +2,11 @@
 //! beside a label.
 
 use gpui::{
-    App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _, RenderOnce, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
+    RenderOnce, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
 };
 
-use super::super::main_window::axis::{Hairline, label, line};
+use super::super::main_window::axis::{Hairline, beside_the_labels, label, line};
 use super::super::main_window::nodes::spoken;
 use super::super::main_window::prose;
 use super::super::main_window::{BlankTitle, EntryShape};
@@ -28,6 +28,7 @@ pub struct PageHead {
     shape: EntryShape,
     title: SharedString,
     text: Option<SharedString>,
+    figure: Option<AnyElement>,
 }
 
 impl PageHead {
@@ -41,11 +42,19 @@ impl PageHead {
             shape,
             title: title.into(),
             text: None,
+            figure: None,
         }
     }
 
     pub fn text(mut self, text: impl Into<SharedString>) -> Self {
         self.text = Some(text.into());
+        self
+    }
+
+    /// Somebody who stands on the line under the head, see
+    /// [`beside_the_labels`].
+    pub fn figure(mut self, figure: Option<impl IntoElement>) -> Self {
+        self.figure = figure.map(IntoElement::into_any_element);
         self
     }
 }
@@ -72,7 +81,8 @@ impl RenderOnce for PageHead {
             .pb(u(under))
             .child(BlankTitle::new(self.id, self.title))
             .children(text);
-        line(self.shape, None, 0., words, Hairline::None, cx)
+        let head = line(self.shape, None, 0., words, Hairline::None, cx);
+        beside_the_labels(head, self.shape, self.figure, cx)
     }
 }
 

@@ -23,6 +23,7 @@ use crate::sync::config::CloudPlace;
 use crate::sync::graph::DriveItemHit;
 use crate::sync::link::Keeper;
 use crate::sync::shared_vault::{Account, RemotePlace, Stop, place_of};
+use crate::ui::ds::components::Snag;
 use crate::ui::vm::panel::{display_untrusted, vault_name, web_url};
 use crate::{tp, tr};
 
@@ -157,6 +158,9 @@ pub struct LookingPage {
     /// Why there is no answer. Then the button is "Try once more", and before
     /// that there is nothing to press.
     pub trouble: Option<SharedString>,
+    /// What Ferris shows beside it. He stays while the same is tried once more,
+    /// or the page would go up and down with every try.
+    pub snag: Option<Snag>,
 }
 
 pub fn looking_page(join: &Join) -> LookingPage {
@@ -168,6 +172,21 @@ pub fn looking_page(join: &Join) -> LookingPage {
             (None, false) => tr!("join.looking.for_the_list"),
         },
         trouble: join.trouble().map(trouble),
+        snag: join.trouble_so_far().and_then(nobody_answers),
+    }
+}
+
+/// The one trouble of that page with a picture: nobody answers at the other
+/// end. What else it can be, nobody knows, and a picture would only guess.
+fn nobody_answers(stop: Stop) -> Option<Snag> {
+    match stop {
+        Stop::Offline | Stop::Busy => Some(Snag::NoConnection),
+        Stop::Blocked
+        | Stop::NoAccess
+        | Stop::NoVault
+        | Stop::CodeExpired
+        | Stop::Declined
+        | Stop::Other => None,
     }
 }
 

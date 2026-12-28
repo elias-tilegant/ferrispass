@@ -14,6 +14,7 @@ use super::{StartView, two_lines};
 use crate::app::start::join::{Ask, Join, Page as JoinPage};
 use crate::sync::shared_vault::Stop;
 use crate::tr;
+use crate::ui::ds::components::Snag;
 use crate::ui::ds::components::main_window::SearchCapsule;
 use crate::ui::ds::components::start::{
     CodeKeys, Hint, LargeField, Letter, Stage, StartFacts, StartFrame, StartPage, VaultRow,
@@ -299,6 +300,7 @@ impl StartView {
         let Some(looking) = self.joins(cx).map(vm::looking_page) else {
             return self.link(window, cx);
         };
+        let snag = looking.snag;
         let page = StartPage::new(tr!("join.looking.title")).lead(looking.text);
         let page = match looking.trouble {
             Some(trouble) => page
@@ -307,7 +309,10 @@ impl StartView {
                 .other(self.account_verb(tr!("join.no_access.use_another"), cx)),
             None => page.action(self.asks(tr!("join.looking.again"), window, cx)),
         };
-        StartFrame::new(Stage::Low, page)
+        match snag {
+            Some(snag) => beside(snag, page),
+            None => StartFrame::new(Stage::Low, page),
+        }
     }
 
     fn found(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
@@ -478,7 +483,7 @@ impl StartView {
             .action(self.main_action(tr!("join.which.paste_link"), window, cx))
             .other(self.search_again(cx))
             .other(self.account_verb(tr!("join.no_access.use_another"), cx));
-        StartFrame::new(Stage::Low, page)
+        beside(Snag::Nothing, page)
     }
 
     fn blocked(&mut self, window: &Window, cx: &mut Context<Self>) -> StartFrame {
@@ -531,13 +536,17 @@ impl StartView {
             .facts(facts)
             .action(self.main_action(on, window, cx))
             .other(self.account_verb(tr!("join.no_access.use_another"), cx));
-        StartFrame::new(Stage::Low, page)
+        beside(Snag::NoAccess, page)
     }
 
     fn needs_a_link(&self, cx: &App) -> bool {
         let refused = self.joins(cx).and_then(vm::no_access_page);
         refused.is_some_and(|page| page.needs_a_link)
     }
+}
+
+fn beside(snag: Snag, page: StartPage) -> StartFrame {
+    Stage::beside("join-ferris", snag, page)
 }
 
 /// Another account, or the same one once more.

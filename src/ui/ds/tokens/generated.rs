@@ -1248,6 +1248,9 @@ pub struct ColorSet {
     pub brand_ferris_key: Color,
     /// Bands, fittings and lock plate of the chest
     pub brand_ferris_metal: Color,
+    /// What stands beside Ferris on the page itself and is drawn in thin lines: the
+    /// Zzz, the moth and the stick of the broom
+    pub brand_ferris_quiet: Color,
     /// Ferris, shell
     pub brand_ferris_shell: Color,
     /// App icon, bottom of the background gradient
@@ -1465,6 +1468,7 @@ pub static LIGHT: ColorSet = ColorSet {
     brand_ferris_hollow: primitive::PATINA_401,
     brand_ferris_key: primitive::PATINA_576,
     brand_ferris_metal: primitive::SAND_893,
+    brand_ferris_quiet: primitive::SAND_414,
     brand_ferris_shell: primitive::BRAND_653,
     brand_icon_bg_bottom: primitive::SAND_893,
     brand_icon_bg_top: primitive::SAND_953,
@@ -1786,6 +1790,7 @@ pub static DARK: ColorSet = ColorSet {
     brand_ferris_hollow: primitive::PATINA_401,
     brand_ferris_key: primitive::PATINA_576,
     brand_ferris_metal: primitive::SAND_893,
+    brand_ferris_quiet: primitive::SAND_866,
     brand_ferris_shell: primitive::BRAND_653,
     brand_icon_bg_bottom: primitive::SAND_197,
     brand_icon_bg_top: primitive::SAND_272,
@@ -2107,6 +2112,7 @@ pub static LIGHT_HC: ColorSet = ColorSet {
     brand_ferris_hollow: primitive::PATINA_401,
     brand_ferris_key: primitive::PATINA_576,
     brand_ferris_metal: primitive::SAND_893,
+    brand_ferris_quiet: primitive::SAND_343,
     brand_ferris_shell: primitive::BRAND_653,
     brand_icon_bg_bottom: primitive::SAND_893,
     brand_icon_bg_top: primitive::SAND_953,
@@ -2380,6 +2386,7 @@ pub static DARK_HC: ColorSet = ColorSet {
     brand_ferris_hollow: primitive::PATINA_401,
     brand_ferris_key: primitive::PATINA_576,
     brand_ferris_metal: primitive::SAND_893,
+    brand_ferris_quiet: primitive::SAND_909,
     brand_ferris_shell: primitive::BRAND_653,
     brand_icon_bg_bottom: primitive::SAND_197,
     brand_icon_bg_top: primitive::SAND_272,
@@ -2656,6 +2663,7 @@ impl ColorSet {
             "brand.ferris.hollow" => self.brand_ferris_hollow,
             "brand.ferris.key" => self.brand_ferris_key,
             "brand.ferris.metal" => self.brand_ferris_metal,
+            "brand.ferris.quiet" => self.brand_ferris_quiet,
             "brand.ferris.shell" => self.brand_ferris_shell,
             "brand.icon.bg.bottom" => self.brand_icon_bg_bottom,
             "brand.icon.bg.top" => self.brand_icon_bg_top,

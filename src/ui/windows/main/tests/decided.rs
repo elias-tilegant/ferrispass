@@ -169,7 +169,7 @@ fn the_page_says_that_the_file_has_it(cx: &mut TestAppContext) {
         entries.first().expect("the entry").username.clone()
     };
     assert_eq!(saved(), "theirs");
-    let says = ["Your answer is saved.", "To the entry"].map(str::to_string);
+    let says = ["Your answer is saved.", "Go to the entry"].map(str::to_string);
     assert_eq!(app.is_all_decided(cx), Some(says));
     assert!(app.is_on_the_list(cx), "the answers are gone");
     assert_eq!(
@@ -198,7 +198,7 @@ fn all_decided_leads_on(cx: &mut TestAppContext) {
         app.goes_to_the_differences(cx);
         assert!(app.is_all_decided(cx).is_none());
         app.made_up_is_saved(cx);
-        let says = ["Your 7 answers are saved.", "To all entries"].map(str::to_string);
+        let says = ["Your 7 answers are saved.", "Go to all entries"].map(str::to_string);
         assert_eq!(app.is_all_decided(cx), Some(says));
         app.wait(cx, QUESTION_RESTS);
     };
@@ -282,7 +282,7 @@ fn a_double_click_on_the_way_on_goes_one_step(cx: &mut TestAppContext) {
     assert_eq!(launches().len(), 1);
 }
 
-/// "To the entry" leads there also when the answer has given it another folder
+/// "Go to the entry" leads there also when the answer has given it another folder
 /// or name, and the list somebody came from does not have it any more.
 #[gpui::test]
 fn the_button_leads_to_the_entry_wherever_it_is(cx: &mut TestAppContext) {
@@ -332,7 +332,7 @@ fn the_button_leads_to_the_entry_wherever_it_is(cx: &mut TestAppContext) {
         app.made_up_is_saved(cx);
         app.wait(cx, QUESTION_RESTS);
         let [_, goes_on] = app.is_all_decided(cx).expect("it says so");
-        assert_eq!(goes_on, "To the entry", "{way}");
+        assert_eq!(goes_on, "Go to the entry", "{way}");
         app.click_on(cx, "fp-main-action");
         assert_eq!(app.shown(cx), Some(entry), "{way}");
         assert_eq!(app.apart(cx), None, "{way}");
@@ -541,7 +541,7 @@ fn no_form_opens_for_what_is_in_the_trash(cx: &mut TestAppContext) {
     });
     app.made_up_is_saved(cx);
     assert!(!app.is_editing(cx));
-    let says = ["Your answer is saved.", "To all entries"].map(str::to_string);
+    let says = ["Your answer is saved.", "Go to all entries"].map(str::to_string);
     assert_eq!(app.is_all_decided(cx), Some(says));
 }
 
@@ -559,7 +559,7 @@ fn the_form_does_not_open_under_a_dialog(cx: &mut TestAppContext) {
     app.open_dialog(cx);
     app.close_dialog(cx);
     assert!(!app.is_editing(cx));
-    let says = ["Your answer is saved.", "To the entry"].map(str::to_string);
+    let says = ["Your answer is saved.", "Go to the entry"].map(str::to_string);
     assert_eq!(app.is_all_decided(cx), Some(says));
 }
 

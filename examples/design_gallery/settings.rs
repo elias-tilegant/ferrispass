@@ -149,7 +149,7 @@ fn sentence(samples: &Samples) -> PickSentence {
                 .name(tr!("app_settings.locking.time_label"))
                 .on_choose(keeps(&samples.after)),
         )
-        .words(say("ohne Eingabe", "without input"))
+        .words(say("ohne Eingabe", "of inactivity"))
         .pick(
             Pick::new("counts", counts, samples.counts.get())
                 .name(tr!("app_settings.locking.where_label"))

@@ -490,15 +490,16 @@ fn when(at: Option<DateTime<Utc>>, now: DateTime<Local>) -> (SharedString, Optio
 }
 
 fn now_line(changed_at: Option<DateTime<Utc>>, now: DateTime<Local>) -> NowLine {
-    let what = tr!("versions.as_it_is");
+    let as_it_is = tr!("versions.as_it_is");
     let (day, time) = when(changed_at, now);
-    let parts = [Some(&what), Some(&day), time.as_ref()];
+    let parts = [Some(&as_it_is), Some(&day), time.as_ref()];
     let parts: Vec<&str> = parts.into_iter().flatten().map(|it| it.as_ref()).collect();
     NowLine {
         says: parts.join(", ").into(),
         day,
         time,
-        what,
+        // Under "Changed after that".
+        what: tr!("versions.now"),
     }
 }
 

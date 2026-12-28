@@ -128,7 +128,7 @@ differences:
   # side.
   entry:
     verb:
-      en: Look at it
+      en: Review
       de: Ansehen
     cloud:
       password:
@@ -347,7 +347,7 @@ differences:
       en: FerrisPass can’t tell which came last.
       de: Was zuletzt passiert ist, weiß FerrisPass nicht.
     later:
-      en: The later one need not be the right one.
+      en: The newer one isn’t always the right one.
       de: Die spätere Änderung muss nicht die richtige sein.
     deleted:
       en: "%{on_first} it was deleted forever %{when}."
@@ -623,13 +623,13 @@ differences:
   # After it: when it is saved. Not as long as the answers wait.
   saved:
     at_once:
-      en: Your click saves it.
-      de: Mit dem Klick wird gesichert.
+      en: Your answer will be saved right away.
+      de: Deine Antwort wird sofort gesichert.
     at_once_for:
-      en: Your click saves it, for everyone in “%{vault}”.
-      de: Mit dem Klick wird gesichert, für alle in „%{vault}“.
+      en: Your answer will be saved right away, for everyone in “%{vault}”.
+      de: Deine Antwort wird sofort gesichert, für alle in „%{vault}“.
     after_the_last:
-      en: It is saved after the last answer.
+      en: All answers are saved after the last one.
       de: Gesichert wird nach der letzten Antwort.
     all:
       en: With this answer FerrisPass saves all %{count}.
@@ -650,13 +650,13 @@ differences:
         en: Your %{count} answers are saved.
         de: Deine %{count} Antworten sind gesichert.
     to_all:
-      en: To all entries
+      en: Go to all entries
       de: Zu allen Einträgen
     to_the_entry:
-      en: To the entry
+      en: Go to the entry
       de: Zum Eintrag
     look_up:
-      en: To look up
+      en: For reference
       de: Zum Nachsehen
     # About one password.
     if_it_fails:
@@ -817,10 +817,10 @@ differences:
           de: Geheimnisse ansehen
     # The number and "Passwords" stand before these.
     sign_in:
-      en: You notice a wrong one only when you sign in.
+      en: You only notice a wrong one when you sign in.
       de: Ein falsches merkst du erst beim Anmelden.
     afterwards:
-      en: You answer these all at once afterwards.
+      en: You can answer these all at once afterwards.
       de: Die beantwortest du danach auf einmal.
     # Labels. A sentence with names stands beside each.
     one_by_one:

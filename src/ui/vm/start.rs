@@ -363,7 +363,7 @@ pub struct SheetPage {
     /// why it is gone.
     pub cleared: Option<SharedString>,
     /// The sheet is printed or saved, so the main action goes on. Before that
-    /// it prints, and going on is called "Later".
+    /// it prints, and going on says that it is without the sheet.
     pub goes_on: bool,
     pub error: Option<SharedString>,
 }
