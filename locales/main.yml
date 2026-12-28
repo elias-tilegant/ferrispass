@@ -209,18 +209,38 @@ main:
     not_saved:
       en: Not saved
       de: Nicht gesichert
-    # The same at the foot of the sidebar where that has no room: with large
-    # text it is about fifteen letters wide.
+    # The same at the foot of the sidebar where that has no room: beside the
+    # settings and the lock it is about ten letters wide with large text.
     short:
       up_to_date:
         en: Up to date
         de: Aktuell
+      running:
+        en: Syncing…
+        de: Gleicht ab …
+      saving:
+        en: Saving…
+        de: Sichert …
+      sign_in:
+        en: Sign in
+        de: Anmelden
       decision:
-        en: Decision needed
+        en: Question
         de: Frage offen
       failed:
         en: Not synced
         de: Abgleich hakt
+      waiting:
+        en: Waiting
+        de: Wartet
+      not_saved:
+        en: Not saved
+        de: Ungesichert
+    # Where even that is too long.
+    shortest:
+      failed:
+        en: Not synced
+        de: Es hakt
     # The page over the foot of the sidebar when the sync needs somebody.
     popover:
       name:

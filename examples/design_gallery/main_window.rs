@@ -630,6 +630,15 @@ fn sidebar_of(samples: &Samples, shown: Places, cx: &App) -> Sidebar {
                 place("trash", say("Papierkorb", "Trash")).glyph(FpIcon::Trash),
             ]),
         )
+        .settings(
+            Tool::new(
+                "settings",
+                FpIcon::Settings,
+                say("Einstellungen …", "Settings…"),
+            )
+            .keys("cmd-,")
+            .on_click(|_, _, _| {}),
+        )
         .lock(lock("lock", cx));
     match shown.sync {
         Some((state, words)) => {

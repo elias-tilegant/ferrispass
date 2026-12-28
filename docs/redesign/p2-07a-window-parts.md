@@ -11,7 +11,7 @@ One sheet of paper lies on a colored ground. The sidebar stands on the ground; t
 | Part | For | Not for |
 |---|---|---|
 | `WindowGround` | The whole window: ground, margin of 8, sheet with round corners in one or two tones | A popover or a dialog. It fills the window |
-| `Sidebar` | The three zones, the foot with sync and lock, the tool that hides it | A list of entries |
+| `Sidebar` | The three zones, the foot with sync, settings and lock, the tool that hides it | A list of entries |
 | `PlaceZone` | Rows that belong together, with one stop for Tab. The middle one scrolls, brings the row the keys come to into view and keeps it clear of the fade. `brings` does the same once for a row that was marked anew | Rows on paper: its colors are made for the ground |
 | `PlaceRow` | One place: a glyph or a vault mark, the name, and at the end a count, words or a sign. Of words with a number, such as "10 notices", the number stands alone before the name is cut. It folds, and takes what is dropped on it. `current` is the place the list shows, `has_match` the one the selected match of a search is in | An entry, for which there is `EntryRow` |
 | `SyncLine` | How the sync stands, in the foot. Each state has a glyph of its own | A message about one entry, for which there is `Notice` |

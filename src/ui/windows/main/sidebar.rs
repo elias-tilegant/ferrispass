@@ -19,7 +19,8 @@ use super::folders::KeysAt;
 use super::on_screen::{Drawn, TheKeys, ThePlaces};
 use super::{MainView, on};
 use crate::app::actions::{
-    InstallUpdate, MainToggleSidebar, OpenSyncSettings, RestartToUpdate, SaveVault, SyncNow,
+    InstallUpdate, MainToggleSidebar, OpenSettings, OpenSyncSettings, RestartToUpdate, SaveVault,
+    SyncNow,
 };
 use crate::app::read::VaultStanding;
 use crate::app::{SyncFailure, SyncQuestion};
@@ -739,6 +740,15 @@ impl Render for SidebarPane {
             .top(zone(Zone::Top, tr!("main.region.overview")))
             .middle(zone(Zone::Middle, tr!("main.region.folders_and_vaults")).scrolls(&self.scroll))
             .bottom(zone(Zone::Foot, tr!("glossary.trash")))
+            .settings(
+                // What the menu calls it, and what it does there.
+                Tool::new("main-settings", FpIcon::Settings, tr!("menu.app.settings"))
+                    .keys("cmd-,")
+                    .on_click(on(&this, |main, click: &ClickEvent, window, cx| {
+                        window.dispatch_action(Box::new(OpenSettings), cx);
+                        main.back_to_the_list(click, window, cx);
+                    })),
+            )
             .lock(
                 Tool::drawn("main-lock", chest, tr!("main.sidebar.lock_all"))
                     .keys("cmd-l")
@@ -777,7 +787,7 @@ impl Render for SidebarPane {
                 SyncState::NotSaved => Mark::NotSaved,
             };
             let line = SyncLine::new("main-sync", mark, words.clone());
-            let mut line = line.or_short(vm.sync.in_short());
+            let mut line = line.or_shorter(vm.sync.shorter());
             if let Some(press) = MainView::sync_press(vm.sync) {
                 line = line.on_click(on(&this, move |main, click: &ClickEvent, window, cx| {
                     press(main, click, window, cx);

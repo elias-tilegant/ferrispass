@@ -282,19 +282,25 @@ impl SyncState {
         })
     }
 
-    /// The same in fewer words, for large text in a small window. `None` is
-    /// for what is short enough.
-    pub fn in_short(self) -> Option<SharedString> {
-        Some(match self {
-            Self::UpToDate(_) => tr!("main.sync.short.up_to_date"),
-            Self::Asks(SyncQuestion::Cost { .. }) => tr!("main.sync.short.decision"),
-            Self::Failed(_) | Self::Asks(SyncQuestion::OtherPassword) => {
-                tr!("main.sync.short.failed")
+    /// The same in fewer words, the longest first. Beside the two tools at the
+    /// foot not all of [`Self::text`] fits at every size.
+    pub fn shorter(self) -> Vec<SharedString> {
+        match self {
+            Self::UpToDate(_) => vec![tr!("main.sync.short.up_to_date")],
+            Self::Running => vec![tr!("main.sync.short.running")],
+            Self::Saving => vec![tr!("main.sync.short.saving")],
+            Self::SignInNeeded => vec![tr!("main.sync.short.sign_in")],
+            Self::Asks(SyncQuestion::Cost { .. }) => vec![tr!("main.sync.short.decision")],
+            Self::Failed(_) | Self::Asks(SyncQuestion::OtherPassword) => vec![
+                tr!("main.sync.short.failed"),
+                tr!("main.sync.shortest.failed"),
+            ],
+            Self::Waiting | Self::Undecided => {
+                vec![tr!("main.sync.undecided"), tr!("main.sync.short.waiting")]
             }
-            Self::Waiting => tr!("main.sync.undecided"),
-            Self::Silent | Self::Running | Self::Saving | Self::SignInNeeded => return None,
-            Self::Undecided | Self::Offline | Self::NotSaved => return None,
-        })
+            Self::NotSaved => vec![tr!("main.sync.short.not_saved")],
+            Self::Silent | Self::Offline => Vec::new(),
+        }
     }
 }
 
