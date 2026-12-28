@@ -25,12 +25,12 @@ pub use state::{
     EditorDiscard, EditorSave, EditorState, EntryInVault, FaviconDownloadStatus, FileState,
     HealthStamp, HideError, InTheWay, LibrarySelection, NotSynced, NotWritten, Notice, OpenVaultId,
     Overlay, PasswordChange, PasswordRefused, PreviousCopy, PutTogether, RemovalRefused,
-    SaveStatus, SignInAfterwards, StoredForVault, SyncActivity, SyncBinding, SyncFailure,
-    SyncNeeds, SyncOverview, SyncQuestion, SyncStage, SyncStatus, SyncTrouble, TouchIdAfterwards,
-    TouchIdRefused, UnlockPrompt, UnlockedVault, VaultHealth, VaultIcons, VaultPasswords,
-    VaultStatus, VaultSync, VaultToCheck, Version,
+    SaveStatus, SavedCopy, SignInAfterwards, StoredForVault, SyncActivity, SyncBinding,
+    SyncFailure, SyncNeeds, SyncOverview, SyncQuestion, SyncStage, SyncStatus, SyncTrouble,
+    TouchIdAfterwards, TouchIdRefused, UnlockPrompt, UnlockedVault, VaultHealth, VaultIcons,
+    VaultPasswords, VaultStatus, VaultSync, VaultToCheck, Version,
 };
-pub(crate) use state::{FileAt, Held};
+pub(crate) use state::{CopyOf, FileAt, Held, NeedsAKey};
 
 use crate::ui::AppShell;
 use crate::ui::ds::ActiveTokens as _;
@@ -51,8 +51,8 @@ struct SharedAppState(Entity<AppState>);
 impl gpui::Global for SharedAppState {}
 
 /// The one `AppShell`. Cmd+W and Cmd+Q are app-level actions with no view in
-/// hand, and both throw away an unsaved entry draft, which lives in the
-/// shell's inputs rather than in `AppState`.
+/// hand. The first has to seal an unsaved entry and the second to ask about it,
+/// and it lives in the shell's inputs rather than in `AppState`.
 ///
 /// Weak, so the shell goes with its window, and what was typed into it too.
 struct SharedAppShell(WeakEntity<AppShell>);
@@ -130,8 +130,9 @@ pub fn run() {
         .with_quit_mode(QuitMode::Explicit)
         .with_assets(assets::AppAssets::new());
 
-    // Cmd+W locks the vault and closes the window without ending the process,
-    // so clicking the Dock icon has to bring it back.
+    // Cmd+W closes the window without ending the process, so clicking the Dock
+    // icon has to bring it back. With the icon in the menu bar switched off it
+    // is the way back that is always there.
     application.on_reopen(show_main_window);
     let incoming = services::incoming::listen(&application);
 

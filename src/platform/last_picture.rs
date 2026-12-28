@@ -3,8 +3,11 @@
 //! GPUI draws a window when the display asks for a frame, and it asks for none
 //! while other windows cover all of it, or it is in the Dock or on another
 //! Space. macOS goes on showing the picture from before that: in Mission
-//! Control, in the Dock, to a program that records the screen, and for a
-//! moment when the window comes back. After a lock that was the open vault.
+//! Control, to a program that records the screen, and for a moment when the
+//! window comes back. After a lock that was the open vault.
+//!
+//! The Dock is not helped by it. It keeps the picture from when the window went
+//! there and takes no new one, so a lock gives it one: `dock_picture`.
 //!
 //! [`renew`] asks for the frame the display does not ask for. Every window
 //! calls it as it goes out of sight and as another window comes to the front

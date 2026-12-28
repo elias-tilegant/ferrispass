@@ -39,7 +39,7 @@ use crate::app::OpenVaultId;
 use crate::app::kinds::Sid;
 use crate::app::read::OpenVault;
 use crate::app::settings::ListDensity;
-use crate::domain::FaviconImage;
+use crate::domain::{ByName, FaviconImage};
 use crate::keepass::EntryTimes;
 use crate::tr;
 use crate::ui::ds::components::RowParts;
@@ -119,6 +119,8 @@ pub struct EntryRow {
 pub struct ApartRow {
     /// The vault the entry is in, which need not be the one that is shown.
     pub vault: SharedString,
+    /// Others get to that vault as well.
+    pub shared: bool,
     /// The row shows it. Most entries of the list are in another one.
     pub names_vault: bool,
     /// Why the entry is in the list, for VoiceOver.
@@ -160,8 +162,14 @@ impl EntryRow {
         if let Some(user) = &self.user {
             parts = parts.user(user.clone());
         }
-        let own = self.apart.as_ref().map(|apart| &apart.vault);
-        parts.vault(own.unwrap_or(vault).clone())
+        parts.vault(match &self.apart {
+            // The row draws it as a shared one, to the eye alone.
+            Some(apart) if apart.names_vault && apart.shared => {
+                tr!("main.place.in_shared_vault", vault = apart.vault)
+            }
+            Some(apart) => apart.vault.clone(),
+            None => vault.clone(),
+        })
     }
 
     /// What VoiceOver reads after the name: the state, or why the entry is in
@@ -463,7 +471,7 @@ fn more_choices(listed: &[&Indexed], filter: Option<&Narrow>) -> (Vec<KindCount>
         .into_iter()
         .filter(|(tag, count)| *count < listed.len() || is_chosen(*tag))
         .collect();
-    tags.sort_by_cached_key(|(tag, _)| tag.to_lowercase());
+    tags.sort_by_cached_key(|(tag, _)| ByName::of(tag));
     let count = tags.len();
     let first = tags.into_iter().enumerate();
     // The one that is chosen is there, or nobody could take it back.

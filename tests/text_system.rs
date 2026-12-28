@@ -1,7 +1,9 @@
 //! Checks that need the real macOS text system: the bundled mono font loads
 //! and sets every digit at the same width, Medium of the system font is a
 //! face of its own rather than Regular again, and without the bundled fonts
-//! secrets and the Kit theme fall back to Menlo.
+//! secrets and the Kit theme fall back to Menlo. The tile that a locked window
+//! has in the Dock is here too, because its title is set by macOS. No window is
+//! made for that, and nothing gets to the Dock.
 //!
 //! The test platform behind `#[gpui::test]` has a text system that knows no
 //! fonts and gives every font the same id, so these checks build the macOS
@@ -32,7 +34,9 @@ mod macos {
 
     use ferrispass::app::assets::font_bytes;
     use ferrispass::app::settings::{TextSize, ThemeChoice};
+    use ferrispass::platform::dock_picture::{Shows, tile};
     use ferrispass::ui::ds;
+    use ferrispass::ui::ds::Mode;
     use ferrispass::ui::ds::components::main_window::{LiesOn, Slip, Tool};
     use ferrispass::ui::ds::icons::FpIcon;
     use ferrispass::ui::ds::typography::{
@@ -44,6 +48,9 @@ mod macos {
         Styled as _, TestAppContext, TestDispatcher, Window, div, px,
     };
     use gpui_component::Theme;
+    use objc2::{AnyThread as _, MainThreadMarker};
+    use objc2_app_kit::{NSImage, NSView};
+    use objc2_foundation::{NSRect, NSSize};
 
     /// One check: its name, the reason it is ignored if it is, and the code.
     struct Check {
@@ -52,7 +59,7 @@ mod macos {
         run: fn(&mut TestAppContext, &Arc<dyn PlatformTextSystem>),
     }
 
-    const CHECKS: [Check; 4] = [
+    const CHECKS: [Check; 7] = [
         Check {
             name: "atkinson_loads_and_digits_are_tabular",
             ignored: None,
@@ -72,6 +79,21 @@ mod macos {
             name: "a_notice_is_as_high_as_it_says",
             ignored: None,
             run: a_notice_is_as_high_as_it_says,
+        },
+        Check {
+            name: "the_title_in_the_dock_is_whole_and_clear_of_the_icon",
+            ignored: None,
+            run: |_, _| the_title_in_the_dock_is_whole_and_clear_of_the_icon(),
+        },
+        Check {
+            name: "the_tile_is_drawn_with_its_title",
+            ignored: None,
+            run: |_, _| the_tile_is_drawn_with_its_title(),
+        },
+        Check {
+            name: "a_view_of_ours_is_told_from_others",
+            ignored: None,
+            run: |_, _| a_view_of_ours_is_told_from_others(),
         },
     ];
 
@@ -205,6 +227,92 @@ mod macos {
         if !failed.is_empty() {
             std::process::exit(101);
         }
+    }
+
+    fn locked(mode: Mode, language: &str) -> Shows {
+        rust_i18n::set_locale(language);
+        let title = ferrispass::tr!("lock.title");
+        rust_i18n::set_locale("en");
+        Shows { mode, title }
+    }
+
+    /// Where the title and the icon are in the tile, from below. There is no
+    /// title if only the icon is there.
+    fn title_and_icon(shows: &Shows) -> (Option<NSRect>, NSRect) {
+        let mtm = MainThreadMarker::new().expect("the main thread");
+        let icon = NSImage::initWithSize(NSImage::alloc(), NSSize::new(64.0, 64.0));
+        let parts = tile::view(shows, Some(&icon), mtm).subviews().to_vec();
+        match &parts[..] {
+            [_, title, icon] => (Some(title.frame()), icon.frame()),
+            [_, icon] => (None, icon.frame()),
+            parts => panic!("{} parts", parts.len()),
+        }
+    }
+
+    /// In both languages, with the font macOS really takes. The window reaches
+    /// from 16 to 496 of the 512 units a tile is wide.
+    fn the_title_in_the_dock_is_whole_and_clear_of_the_icon() {
+        let titles = ["en", "de"].map(|language| locked(Mode::Light, language));
+        assert_ne!(titles[0].title, titles[1].title, "one for each language");
+        for shows in &titles {
+            let (title, icon) = title_and_icon(shows);
+            let title = title.expect("both titles fit");
+            assert!(title.origin.y >= icon.max().y, "{title:?} and {icon:?}");
+            assert!(title.min().x >= 30.0 && title.max().x <= 482.0, "{title:?}");
+            let middle = title.mid().x;
+            assert!((middle - 256.0).abs() < 1.0, "{middle}");
+            assert!(title.size.height > 30.0, "at its full size: {title:?}");
+        }
+        // One that is a little too long is smaller, and one that nobody could
+        // read any more is left out.
+        let long = |title: &'static str| Shows {
+            mode: Mode::Dark,
+            title: title.into(),
+        };
+        let (title, icon) = title_and_icon(&long("FerrisPass ist im Moment gesperrt"));
+        let title = title.expect("it fits when it is smaller");
+        assert!(title.min().x >= 30.0 && title.max().x <= 482.0, "{title:?}");
+        assert!(title.origin.y >= icon.max().y);
+        let endless = "FerrisPass ist im Moment gesperrt, weil lange nichts passiert ist";
+        assert_eq!(title_and_icon(&long(endless)).0, None);
+    }
+
+    /// macOS sets the title into the line that the drawing leaves free, in the
+    /// color of the look: dark on light, and light on dark.
+    fn the_tile_is_drawn_with_its_title() {
+        let mtm = MainThreadMarker::new().expect("the main thread");
+        for mode in Mode::ALL {
+            let view = tile::view(&locked(mode, "de"), None, mtm);
+            let picture = view.bitmapImageRepForCachingDisplayInRect(view.bounds());
+            let picture = picture.expect("a picture");
+            view.cacheDisplayInRect_toBitmapImageRep(view.bounds(), &picture);
+            let unit = picture.pixelsWide() as f64 / 512.0;
+            // How bright it is at a place in units, from above. `None` where
+            // nothing is drawn.
+            let at = |x: f64, y: f64| {
+                let color = picture.colorAtX_y((x * unit) as isize, (y * unit) as isize);
+                let color = color.expect("inside");
+                (color.alphaComponent() > 0.9).then(|| color.greenComponent())
+            };
+            assert_eq!(at(256.0, 40.0), None, "above the window");
+            let ground = at(24.0, 275.0).expect("the ground of the window");
+            assert_eq!(ground < 0.5, mode.is_dark(), "{mode:?}: {ground}");
+            let line = (0..240).map(|step| at(16.0 + 2.0 * f64::from(step), 275.0));
+            let ink = line.flatten().filter(|it| (it - ground).abs() > 0.4);
+            let ink = ink.count();
+            assert!((20..160).contains(&ink), "{mode:?}: {ink} of 240");
+        }
+    }
+
+    /// A tile is covered if it has one of these views. The tile itself is part of
+    /// the Dock, which no test may reach.
+    fn a_view_of_ours_is_told_from_others() {
+        let mtm = MainThreadMarker::new().expect("the main thread");
+        for mode in Mode::ALL {
+            let ours = tile::view(&locked(mode, "de"), None, mtm);
+            assert!(tile::is_ours(&ours), "{mode:?}");
+        }
+        assert!(!tile::is_ours(&NSView::new(mtm)));
     }
 
     fn font(family: &str, weight: FontWeight, features: FontFeatures) -> Font {

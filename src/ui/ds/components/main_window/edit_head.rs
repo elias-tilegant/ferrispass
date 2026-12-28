@@ -1,17 +1,16 @@
 //! The head of the editor: the tile, the name in its field, the kind and the
 //! place under it, and one sentence about the whole entry.
 //!
-//! Everything stands where the head of the reading view has it. The room of
-//! the main action holds the sentence, [`EditSays`], or nothing: it is there
-//! anyway, so that the user and the password stay where they are when
-//! somebody starts to edit, and when the sentence comes up.
+//! The head stands where the reading view has it. Under it comes the sentence,
+//! [`EditSays`], where there is one. Without one the fields begin right there:
+//! an empty line in its place looked as if something was missing.
 
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement as _, IntoElement,
-    ParentElement as _, RenderOnce, SharedString, Styled as _, Window, accesskit::Live, div,
-    prelude::FluentBuilder as _, px,
+    ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Window, accesskit::Live, div, prelude::FluentBuilder as _, px,
 };
 
 use super::EntryShape;
@@ -98,10 +97,21 @@ impl RenderOnce for EditTitle {
 /// What is between the tile and the texts where the tile stands beside them.
 pub(super) const BESIDE_TILE: f32 = 14.;
 
+/// Over and under the sentence about the whole entry, and the line of one that
+/// is short, in points. The first field has some room over it as well.
+const OVER_SAYS: f32 = dimension::SPACE_12;
+const UNDER_SAYS: f32 = dimension::SPACE_4;
+const A_LINE: f32 = 16.;
+
+/// Between the head and the first line without a sentence, in points. With what
+/// a field has over it that is as much as the reading view has between the head
+/// and the main action.
+const NO_SAYS: f32 = 18.;
+
 /// How the sentence about the whole entry is meant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Tone {
-    /// What there is to know: whom the change reaches.
+    /// What there is to know.
     Soft,
     /// Something happened elsewhere while the entry is edited.
     Elsewhere,
@@ -109,18 +119,16 @@ enum Tone {
     Failed,
 }
 
-/// Which room of the reading view the sentence takes.
+/// Whether the sentence has its room while it says nothing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SaysRoom {
-    /// The one of the main action, before a line that stands over the user:
-    /// a website, a network.
+    /// It has none. The sentence is there from the start, or it comes for
+    /// something that happened to the entry.
     #[default]
-    Action,
-    /// The one of the first step and the main action, less the two lines of an
-    /// SAP system or a server over the user.
-    Steps,
-    /// The one before the text of a note, which has no main action.
-    Note,
+    Open,
+    /// It has, in an entry with room for it: the sentence comes and goes with
+    /// what somebody types, and the fields stay where they are.
+    Kept,
 }
 
 type Handler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -134,6 +142,7 @@ pub struct EditSays {
     room: SaysRoom,
     tone: Tone,
     parts: Vec<Part>,
+    reaches: Option<SharedString>,
 }
 
 /// A part of the sentence as it is written.
@@ -165,11 +174,19 @@ impl EditSays {
             room,
             tone: Tone::Soft,
             parts: Vec::new(),
+            reaches: None,
         }
     }
 
-    /// What there is to know: "Once saved, this applies to everyone in
-    /// “Team Beratung”."
+    /// Whom the change reaches: "Once saved, this applies to everyone in “Team
+    /// Beratung”." It is there as long as the editor is, on a line of its own below
+    /// the sentence, whatever that says.
+    pub fn reaches(mut self, words: impl Into<SharedString>) -> Self {
+        self.reaches = Some(words.into());
+        self
+    }
+
+    /// What there is to know about the entry as it is in the form.
     pub fn note(self, words: impl Into<SharedString>) -> Self {
         self.of(Tone::Soft, words)
     }
@@ -213,15 +230,19 @@ impl EditSays {
         self
     }
 
-    /// The least room, in points, and what of it is over the sentence.
-    fn rooms(&self) -> (f32, f32) {
-        match (self.room, self.shape.narrow()) {
-            (SaysRoom::Action, false) => (51., dimension::SPACE_8),
-            // The room of a capsule and of what stands under it.
-            (SaysRoom::Action, true) => (57., 0.),
-            (SaysRoom::Steps, false) => (31., dimension::SPACE_8),
-            (SaysRoom::Note, false) => (15., 0.),
-            (SaysRoom::Steps | SaysRoom::Note, true) => (17., 0.),
+    /// What is over and under the sentence and the least room for it, and the
+    /// least room of the whole, in points.
+    fn rooms(&self) -> (f32, f32, f32, f32) {
+        let kept = self.room == SaysRoom::Kept && !self.shape.narrow();
+        let line = if kept || !self.parts.is_empty() {
+            A_LINE
+        } else {
+            0.
+        };
+        if line > 0. || self.reaches.is_some() {
+            (OVER_SAYS, UNDER_SAYS, line, 0.)
+        } else {
+            (0., 0., 0., NO_SAYS)
         }
     }
 }
@@ -329,7 +350,7 @@ impl RenderOnce for EditSays {
             .any(|part| matches!(part, Part::Field { .. }));
         let says: String = self.parts.iter().map(Part::text).collect();
         let says = (!says.is_empty()).then(|| SharedString::from(says));
-        let (least, over) = self.rooms();
+        let (over, below, line, least) = self.rooms();
         let tells = says.is_some();
         let (style, ink, sign) = match self.tone {
             Tone::Soft => (TextStyle::Callout, colors.text_secondary.hsla, None),
@@ -381,7 +402,6 @@ impl RenderOnce for EditSays {
             .text_color(ink)
             .children(read)
             .children(shown);
-        let narrow = shape.narrow();
         let (sign, sentence) = if shape.stacked() {
             // Without a column for labels the glyph stands before the words.
             let both = div()
@@ -394,18 +414,35 @@ impl RenderOnce for EditSays {
         } else {
             (sign, sentence)
         };
-        let row = edit_line(shape, sign, 0., sentence, cx);
+        let row = tells.then(|| edit_line(shape, sign, 0., sentence, cx));
+        let reaches = self.reaches.map(|words| {
+            let said = div()
+                .id("reaches")
+                .debug_selector(|| "fp-edit-reaches".into())
+                .role(Role::Label)
+                .aria_value(words.clone())
+                .mr(u(-dimension::SPACE_4))
+                .text_style(TextStyle::Callout)
+                .text_color(colors.text_secondary.hsla)
+                .child(prose(words).min_w(px(0.)));
+            edit_line(shape, None, 0., div().child(spoken(said)), cx)
+        });
         div()
             .debug_selector(|| "fp-edit-says-room".into())
             .flex()
             .flex_col()
-            .justify_center()
             .min_h(u(least))
             .pt(u(over))
-            .when(narrow && tells, |this| {
-                this.pt(u(10.)).pb(u(dimension::SPACE_4))
-            })
-            .child(row)
+            .pb(u(below))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_none()
+                    .min_h(u(line))
+                    .children(row),
+            )
+            .children(reaches)
     }
 }
 
@@ -421,7 +458,7 @@ mod tests {
     use super::*;
 
     fn says(shape: EntryShape) -> EditSays {
-        EditSays::new("says", shape, SaysRoom::Action)
+        EditSays::new("says", shape, SaysRoom::Open)
     }
 
     type Pressed = Rc<RefCell<Vec<usize>>>;
@@ -553,7 +590,7 @@ mod tests {
     #[gpui::test]
     fn only_a_failure_interrupts(cx: &mut TestAppContext) {
         let said = heard::of(cx, |_, _| {
-            let says = |id: &'static str| EditSays::new(id, EntryShape::default(), SaysRoom::Note);
+            let says = |id: &'static str| EditSays::new(id, EntryShape::default(), SaysRoom::Open);
             div()
                 .child(says("empty"))
                 .child(says("note").note("Applies to all."))
@@ -582,40 +619,66 @@ mod tests {
         (room.size.height, sign)
     }
 
-    /// A wide entry has the room of the main action, so nothing under it moves
-    /// when a sentence of one or two lines comes up or goes.
+    /// Without a sentence the fields begin right under the head, whatever kind
+    /// of entry it is. With one there is as much over it as under it, with what
+    /// the first field has over itself.
     #[gpui::test]
-    fn a_sentence_moves_nothing(cx: &mut TestAppContext) {
-        for (room, points) in [
-            (SaysRoom::Action, 51.),
-            (SaysRoom::Steps, 31.),
-            (SaysRoom::Note, 15.),
-        ] {
-            let says = move || EditSays::new("says", EntryShape::default(), room);
-            assert_eq!(height(cx, says), (px(points), false), "{room:?}");
-            let one = move || says().note("Applies to all.");
-            let (height, sign) = height(cx, one);
-            assert!(!sign);
-            // The room of a note is as high as a line less one.
-            assert!(
-                (height - px(points)).abs() <= px(1.),
-                "{room:?}: {height:?}"
-            );
+    fn a_sentence_has_room_only_while_it_says_something(cx: &mut TestAppContext) {
+        for step in [EntryStep::Full, EntryStep::Narrow, EntryStep::Stacked] {
+            let nothing = move || says(EntryShape::of(step));
+            assert_eq!(height(cx, nothing), (px(18.), false), "{step:?}");
+            let one = move || nothing().note("Applies to all.");
+            assert_eq!(height(cx, one), (px(32.), false), "{step:?}");
         }
-        let two = || {
-            let long = "Not saved: there is no room left on this Mac.";
-            says(EntryShape::default()).failed(long)
+        let long = "Not saved: there is no room left on this Mac. Your changes are still here.";
+        let two = move || says(EntryShape::default()).failed(long);
+        let (height, sign) = height(cx, two);
+        assert!(sign && height > px(32.), "{height:?}");
+    }
+
+    /// The sentence of an SAP system comes and goes with what somebody types.
+    /// In a wide entry nothing under it moves by that.
+    #[gpui::test]
+    fn a_sentence_that_comes_and_goes_moves_nothing(cx: &mut TestAppContext) {
+        let kept = |step| EditSays::new("says", EntryShape::of(step), SaysRoom::Kept);
+        let nothing = move || kept(EntryStep::Full);
+        let one = move || nothing().note("Everything is there.");
+        assert_eq!(height(cx, nothing).0, height(cx, one).0);
+        // A narrow one has no line to spare.
+        assert_eq!(height(cx, move || kept(EntryStep::Narrow)).0, px(18.));
+    }
+
+    /// Whom the change reaches stands there all the time, in the same place
+    /// whatever the sentence of an SAP system says, and VoiceOver finds it
+    /// without being told about it again and again.
+    #[gpui::test]
+    fn whom_it_reaches_has_a_line_of_its_own(cx: &mut TestAppContext) {
+        const REACHES: &str = "Once saved, this applies to everyone in “Team”.";
+        let mut at = |room: SaysRoom, tells: bool| {
+            let cx = probe::window(cx, move |window, _| {
+                window.set_rem_size(px(13.));
+                let says = EditSays::new("says", EntryShape::default(), room).reaches(REACHES);
+                let says = if tells {
+                    says.note("Fill in the server.")
+                } else {
+                    says
+                };
+                div().w(px(540.)).child(says).into_any_element()
+            });
+            let line = cx.debug_bounds("fp-edit-reaches").expect("the line");
+            let room = cx.debug_bounds("fp-edit-says-room").expect("the room");
+            (line.top() - room.top(), room.size.height)
         };
-        assert_eq!(height(cx, two), (px(51.), true));
-        // A narrow one has it too, unless its first lines take the room.
-        let narrow = |room| EditSays::new("says", EntryShape::of(EntryStep::Narrow), room);
-        let action = move || narrow(SaysRoom::Action);
-        assert_eq!(height(cx, action).0, px(57.));
-        let one = move || action().note("Applies to all.");
-        assert_eq!(height(cx, one).0, px(57.));
-        let steps = move || narrow(SaysRoom::Steps);
-        assert_eq!(height(cx, steps).0, px(17.));
-        let one = move || steps().note("Applies to all.");
-        assert!(height(cx, one).0 > px(17.));
+        assert_eq!(at(SaysRoom::Kept, false), at(SaysRoom::Kept, true));
+        assert_eq!(at(SaysRoom::Kept, true).1, px(48.));
+        assert_eq!(at(SaysRoom::Open, false).1, px(32.), "one line");
+
+        let said = heard::of(cx, |_, _| {
+            let says = EditSays::new("says", EntryShape::default(), SaysRoom::Open);
+            says.reaches(REACHES).into_any_element()
+        });
+        assert_eq!(heard::read_out(&said), []);
+        assert_eq!(said.len(), 1);
+        assert_eq!(said[0].value, REACHES);
     }
 }

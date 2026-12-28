@@ -531,11 +531,11 @@ fn assemble(
 
 /// What Ferris does above the title, by the rules of the lock screen. Nobody
 /// types a password here, so there is none that he could say no to, and what
-/// Touch ID did not recognize wakes nobody. `holds_changes`: a vault waits behind
+/// Touch ID did not recognize wakes nobody. `can_be_lost`: a vault waits behind
 /// the lock with changes that are in no file, whichever one the panel would
-/// open.
-fn figure(kind: &Kind, holds_changes: bool) -> Figure {
-    Figure::at_rest(holds_changes, matches!(kind, Kind::FileMissing(_)))
+/// open, or somebody was told that an entry is lost.
+fn figure(kind: &Kind, can_be_lost: bool) -> Figure {
+    Figure::at_rest(can_be_lost, matches!(kind, Kind::FileMissing(_)))
 }
 
 /// He, in a place that is as large for every picture.
@@ -566,10 +566,11 @@ impl PanelView {
 
     /// What the locked panel shows now.
     pub(super) fn look(&self, cx: &App) -> Look {
-        let holds_changes = self.state.read(cx).changes_wait_behind_the_lock();
+        let state = self.state.read(cx);
+        let can_be_lost = state.changes_wait_behind_the_lock() || state.speaks_of_a_lost_draft();
         let kind = self.locked.kind();
         Look {
-            figure: figure(&kind, holds_changes),
+            figure: figure(&kind, can_be_lost),
             kind,
             dots: self.locked.dots,
             asks: self.locked.prompt_up,

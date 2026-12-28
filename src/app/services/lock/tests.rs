@@ -578,8 +578,6 @@ fn a_window_out_of_sight_gets_a_new_picture(cx: &mut TestAppContext) {
     assert!(!asked(cx), "nothing happened");
     cx.update(|cx| lock_all(LockReason::Idle, cx));
     assert!(asked(cx), "a lock");
-    cx.update(lock_waits);
-    assert!(asked(cx), "a lock that asks first");
     app.unlock("Work", cx);
     assert!(!asked(cx), "an unlock");
     app.unlock("Private", cx);
@@ -590,6 +588,51 @@ fn a_window_out_of_sight_gets_a_new_picture(cx: &mut TestAppContext) {
     assert!(asked(cx), "a lock that did not come through `lock_all`");
     cx.update(wipe);
     assert!(!asked(cx), "as on quitting");
+}
+
+/// The Dock keeps the picture a window went there with. Whatever locks, it gets
+/// another one, and no unlock brings the old one back.
+#[gpui::test]
+fn a_window_in_the_dock_shows_no_open_vault_after_a_lock(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    app.unlock("Work", cx);
+    let locks: [fn(&Bench, &mut TestAppContext); 2] = [
+        |_, cx| cx.update(|cx| lock_all(LockReason::Idle, cx)),
+        |app, cx| {
+            app.state.update(cx, |state, cx| {
+                let _ = state.lock_vault(cx);
+            });
+        },
+    ];
+    let wait = |cx: &mut TestAppContext, secs: u64| {
+        cx.executor().advance_clock(Duration::from_secs(secs));
+        cx.run_until_parked();
+    };
+    for lock in locks {
+        dock_picture::fake::clear();
+        dock_picture::fake::put("main", true);
+        wait(cx, 60);
+        assert!(dock_picture::fake::covered().is_empty(), "it is open");
+        lock(&app, cx);
+        assert_eq!(dock_picture::fake::covered(), ["main"], "no time goes by");
+        // It says that FerrisPass is locked, and not which vault was open.
+        let shows = dock_picture::fake::shown("main").expect("it is covered");
+        assert_eq!(shows.title, "FerrisPass is locked");
+        assert!(!format!("{shows:?}").contains("Work"));
+        app.unlock("Work", cx);
+        wait(cx, 60);
+        assert_eq!(dock_picture::fake::covered(), ["main"], "it is still there");
+    }
+
+    // One that goes there with a vault that was opened after the lock.
+    dock_picture::fake::clear();
+    dock_picture::fake::put("main", false);
+    cx.update(|cx| lock_all(LockReason::Idle, cx));
+    wait(cx, 0);
+    app.unlock("Work", cx);
+    dock_picture::fake::put("main", true);
+    wait(cx, 60);
+    assert!(dock_picture::fake::covered().is_empty());
 }
 
 /// The last unlocked vault is taken off the list while another one waits behind

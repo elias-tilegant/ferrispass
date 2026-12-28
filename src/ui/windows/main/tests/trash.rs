@@ -123,7 +123,7 @@ fn the_menu_of_a_suggested_entry_takes_it_to_the_trash(cx: &mut TestAppContext) 
     app.keys(cx, "cmd-f n h d");
     let found = app.shown(cx).expect("the test system");
     app.open_menu(cx, MenuKind::Entry);
-    app.click_on(cx, "fp-main-menu-row-2");
+    app.click_on(cx, "fp-main-menu-row-3");
     assert_eq!(app.in_trash(cx, &found), Some(true));
 }
 
@@ -197,10 +197,10 @@ fn without_a_trash_the_page_asks_first(cx: &mut TestAppContext) {
         assert!(!app.asks_for_good(cx, &key), "Escape takes it back");
 
         app.keys(cx, "cmd-backspace");
-        app.click_on(cx, "fp-main-action");
+        app.click_on(cx, "fp-for-good");
         assert_eq!(app.in_trash(cx, &key), Some(false), "nobody has read it");
         app.wait(cx, Duration::from_millis(300));
-        app.click_on(cx, "fp-main-action");
+        app.click_on(cx, "fp-for-good");
         assert_eq!(app.in_trash(cx, &key), None, "{title} is gone for good");
         assert!(!app.offers_undo(cx));
     }
@@ -219,7 +219,7 @@ fn the_menu_says_that_there_is_no_trash(cx: &mut TestAppContext) {
     });
     assert_eq!(row, tr!("main.action.delete_forever"));
     app.open_menu(cx, MenuKind::Entry);
-    app.click_on(cx, "fp-main-menu-row-2");
+    app.click_on(cx, "fp-main-menu-row-3");
     assert!(app.asks_for_good(cx, &key));
 
     app.state.update(cx, |state, cx| {

@@ -16,6 +16,7 @@ use crate::app::health::leaving::{Standing, end_of};
 use crate::app::health::{Due, Finding, Findings, Reason, SOON_DAYS, Shared};
 use crate::app::kinds::{EntryKind, classify};
 use crate::app::{AppState, EntryInVault, FileState, OpenVaultId, VaultHealth};
+use crate::domain::ByName;
 use crate::i18n::fmt;
 use crate::keepass::SaveTrouble;
 use crate::ui::vm::save::{InTheBar, not_saved};
@@ -232,7 +233,7 @@ fn someone_leaves(health: &VaultHealth<'_>, names: &Names) -> Vec<EndRow> {
     let mut shared: Vec<_> = shared
         .map(|vault| (names.vault(vault.path), vault.path, vault.id))
         .collect();
-    shared.sort_by_cached_key(|(name, path, _)| (name.to_lowercase(), *path));
+    shared.sort_by_cached_key(|(name, path, _)| (ByName::of(name), *path));
     let several = shared.len() > 1;
     let rows = shared
         .into_iter()
@@ -570,6 +571,7 @@ fn plain_row(health: &VaultHealth<'_>, names: &Names, at: usize, says: SharedStr
         folder: names.folder(entry),
         names_folder: names.needs_folder(at),
         vault: names.vault(vault.path),
+        shared: vault.others_get_to_it,
         names_vault: false,
         hidden: false,
         at,

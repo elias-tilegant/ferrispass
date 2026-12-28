@@ -11,12 +11,12 @@ One sheet of paper lies on a colored ground. The sidebar stands on the ground; t
 | Part | For | Not for |
 |---|---|---|
 | `WindowGround` | The whole window: ground, margin of 8, sheet with round corners in one or two tones | A popover or a dialog. It fills the window |
-| `Sidebar` | The three zones, the foot with sync and lock, the tool that hides it | A list of entries |
+| `Sidebar` | The three zones, the foot with sync, settings and lock, the tool that hides it | A list of entries |
 | `PlaceZone` | Rows that belong together, with one stop for Tab. The middle one scrolls, brings the row the keys come to into view and keeps it clear of the fade. `brings` does the same once for a row that was marked anew | Rows on paper: its colors are made for the ground |
 | `PlaceRow` | One place: a glyph or a vault mark, the name, and at the end a count, words or a sign. Of words with a number, such as "10 notices", the number stands alone before the name is cut. It folds, and takes what is dropped on it. `current` is the place the list shows, `has_match` the one the selected match of a search is in | An entry, for which there is `EntryRow` |
 | `SyncLine` | How the sync stands, in the foot. Each state has a glyph of its own | A message about one entry, for which there is `Notice` |
 | `Slip` | Something that came by itself and that somebody has to know, on a slip of paper under the sheet or at the foot of the lock screen. It stays until it is closed. One lies there at a time | The answer to something somebody has just done. That stands where it was done |
-| `VaultMark` | Which vault: a dot in the color of a team, a ring for one's own, a dashed ring for any other | A status. The colors mean a vault and nothing else |
+| `VaultMark` | Which vault: a dot in the color of a team, a ring for one's own, two linked rings for one that others get to as well, a dashed ring for any other | A status. The colors mean a vault and nothing else |
 
 GPUI clips to plain rectangles, so a row at the edge of the sheet would stick out at its round corners. The two tones are square, and the ground lies over them as a frame that is round inside. What is drawn on the sheet ends under the frame, and no part has to know a corner.
 
@@ -52,7 +52,7 @@ Everything stands on one axis: labels end on its left, values start on its right
 | `EntryTitle` | Tile, title, what it is with the folder it is in, who can see it. A title of more than 24 characters is smaller and takes up to two lines. An entry whose kind is not certain has no word for it | The title while it is edited, for which there is `EditTitle` |
 | `Notice` | One sentence about the entry with one verb | The result of a press, which belongs under the button |
 | `FirstStep` | What has to happen before the main action, with the entry that does it | Advice. Without the step the action fails |
-| `MainAction` with a `StateLine` | The one thing the entry is for, a second way to do it, and what became of it or what is missing. The room for the line is always there, one line in a wide entry and two in a narrow one, so a question moves nothing. Only in the stacked entry can the sentence of a question be longer than its line; it is never cut and takes a second one, and what is below moves down. `StateLine::confirms` is the question before a production system: its first word stands where labels do, and the system with the user stands behind it | A second main action. It is the one copper surface of the window |
+| `MainAction` with a `StateLine` | The one thing the entry is for, a second way to do it, and what became of it or what is missing. The room for the line is always there, one line in a wide entry and two in a narrow one, so a question moves nothing. Only in the stacked entry can the sentence of a question be longer than its line; it is never cut and takes a second one, and what is below moves down. `StateLine::confirms` is the question before a production system: its first word stands where labels do, and the system with the user stands behind it. `MainAction::asks_first` is the question before something is gone for good: it stands where the buttons were, the button below it is the way out, and the answer is a word in red beside that. What is below moves down for it | A second main action. It is the one copper surface of the window |
 | `FieldLine` | One value to copy: plain text, an identifier, a secret or a code. A text or an identifier that is cut has a tooltip with all of it, a secret never. A website and a user name are texts; an identifier, in the monospaced font, is the host of a server, an id or a code | A value nobody copies, for which there is `Facts` |
 | `SystemLine` | The systems of a landscape by role, up to three beside each other, more in a second row. A role without an entry says so. A system that opens something is a button in the primary color, with a line under it while the pointer is on it, any other only an item of the list | Folders or tags |
 | `Facts` | Short values to read, one line each. The last row of an entry is one too | Secrets |
@@ -91,7 +91,7 @@ Names come from people and labels in several languages, so any of them can be to
 | The ring of a code | Is left out whole, before anything beside it is cut | `Yielding` |
 | The verb that clears a copy | Is cut at its end, with a tooltip. Beside a shown secret it is left out whole, so that the secret does not move | `FieldLine` |
 
-A part never lies on another, and nothing reaches out of its line. Where a line has room for some of its parts, the rest goes on below: the fields of an `EditLine`, each with its label, the words of an `AddLine`, and the question of an `EditBar` under its answers. In a narrow entry the verbs of that bar lose their keys, the count its long words.
+A part never lies on another, and nothing reaches out of its line. Where a line has room for some of its parts, the rest goes on below: the fields of an `EditLine`, each with its label, the buttons of an `AddLine`, and the question of an `EditBar` under its answers. In a narrow entry the verbs of that bar lose their keys, the count its long words.
 
 A name written from right to left starts at the right and fades at the left.
 
@@ -101,7 +101,7 @@ A control without a handler is no stop for Tab and has no hand for a pointer.
 
 ## The editor
 
-The same axis. A field starts 11 before the axis, so a value stays where it is when somebody starts to edit. Tile, name, user and password do not move; `nothing_jumps_when_somebody_starts_to_edit` measures it.
+The same axis. A field starts 11 before the axis, so a value does not move sideways when somebody starts to edit. Tile and name keep their height. The fields come up into the room of the main action, all by the same amount; `only_the_fields_come_up_when_somebody_starts_to_edit` measures it.
 
 | Part | For | Not for |
 |---|---|---|
@@ -110,7 +110,7 @@ The same axis. A field starts 11 before the axis, so a value stays where it is w
 | `EditTitle` | Tile and name, and under it a word for the kind and one for the place | A third word, which gets an `EditLine` |
 | `KindWords` | What the entry is. A new one has the kinds as words while they fit beside the axis, otherwise one word opens a list of them | Deciding which kinds there are: it shows what it is given |
 | `PlaceWord` with a `PlaceList` | The vault and the folder in one word, with a plain list, or with a tree and a line to search in | Moving the entry: the caller does that when it saves |
-| `EditSays` | One sentence about the whole entry, in the room the main action has while it is read: what is missing, that it changed elsewhere, that saving failed. The names in it lead to their fields | A wrong value, which says so under its field |
+| `EditSays` | One sentence about the whole entry between its head and its fields: what is missing, that it changed elsewhere, that saving failed. Without one the fields begin right under the head. An SAP system keeps the line, because there it comes and goes while somebody types. The names in it lead to their fields | A wrong value, which says so under its field |
 | `EditLine` | A label with one field, or a few short ones beside each other, which close up first and then go on in a second line | Two long fields: each needs its line |
 | `EditField` | Typing: one line, several lines, or a frame around an input of the caller's. A press anywhere in the frame is one in the field | A password, for which there is `PasswordField` |
 | `HiddenField` | A hidden secret with tools of the caller's, such as the key of a one-time code. Typing or pasting replaces all of it | A password or a number, for which there is `PasswordField` |
@@ -120,7 +120,7 @@ The same axis. A field starts 11 before the axis, so a value stays where it is w
 | `SelectField` | A value to pick. It opens nothing itself | Free text |
 | `EditNote` | A line under a field: a hint, what was rolled, or what is wrong with the value | A failure to save, for which there is `EditSays::failed` |
 | `RemovedField` | What becomes of a value somebody removed, where its field was, with the arrow that brings it back. Is another field with the same label left, an `EditNote` under that one says it | A question whether to remove it |
-| `AddLine` | What the entry can have besides, a word each | What it has already |
+| `AddLine` | What the entry can have besides, a small button each | What it has already |
 
 A changed value has a dark, heavier label and an arrow in its field that takes this one change back: `changed` and `on_undo` of every field, and of the words under the name. Color is not needed to see it.
 
@@ -265,7 +265,7 @@ Names, hosts and icons are made up. The lock button is the chest, `Chest`, whose
 | The middle is cut cleanly, and as little of it as possible | `nothing_stands_beside_the_ellipsis`, `a_value_without_its_middle_fills_its_room` |
 | The sidebar takes no room from the entry | `the_sidebar_grows_into_free_room_only` |
 | The samples of a private person say nothing about work | `a_private_vault_says_nothing_about_work` |
-| From reading to editing nothing moves | `nothing_jumps_when_somebody_starts_to_edit`, `a_value_stays_where_it_was`, `a_line_is_as_high_as_one_that_is_read`, `a_sentence_moves_nothing` |
+| From reading to editing only the fields come up, all by the same amount, and nothing moves sideways | `only_the_fields_come_up_when_somebody_starts_to_edit`, `a_value_stays_where_it_was`, `a_line_is_as_high_as_one_that_is_read`, `a_sentence_moves_nothing` |
 | One change can be taken back | `the_arrow_takes_one_change_back`, `the_tools_of_two_fields_are_apart` |
 | What was removed says what becomes of it, in its place | `a_removed_field_leaves_its_line` |
 | The number of a card has groups of four, and any other is shown as it was typed | `the_number_of_a_card_has_groups_of_four`, `the_number_of_a_card_shows_in_groups`, `the_number_of_a_card_is_read_in_groups` |

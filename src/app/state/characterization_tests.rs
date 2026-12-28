@@ -11,6 +11,10 @@ use gpui::TestAppContext;
 pub(super) struct WipeWitness(Arc<dyn Fn() + Send + Sync>);
 
 impl WipeWitness {
+    pub(super) fn new(sees: impl Fn() + Send + Sync + 'static) -> Self {
+        Self(Arc::new(sees))
+    }
+
     pub(super) fn observe(witness: Option<&Self>) {
         if let Some(witness) = witness {
             (witness.0)();

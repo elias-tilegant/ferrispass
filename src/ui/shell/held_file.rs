@@ -14,7 +14,7 @@ use crate::app::services::incoming;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::GROUND_MARGIN;
 use crate::ui::ds::typography::u;
-use crate::ui::windows::held_file::HeldFile;
+use crate::ui::windows::held_file::{HeldFile, key_file_among};
 use crate::ui::windows::main::STRIP;
 
 impl AppShell {
@@ -32,13 +32,14 @@ impl AppShell {
     fn hold_files(
         &mut self,
         moved: &DragMoveEvent<ExternalPaths>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self.takes_a_held_file(cx) {
             return;
         }
-        let held = Some(HeldFile::of(moved.drag(cx)));
+        let asks = self.takes_a_key_file(window, cx);
+        let held = Some(HeldFile::of(moved.drag(cx), asks));
         if self.held_file != held {
             self.held_file = held;
             cx.notify();
@@ -53,7 +54,11 @@ impl AppShell {
 
     fn drop_files(&mut self, files: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
         self.let_go(cx);
-        if let Some(file) = incoming::one_of(files.paths()) {
+        if let Some(file) = key_file_among(files)
+            && self.takes_a_key_file(window, cx)
+        {
+            self.drop_a_key_file(file.clone(), window, cx);
+        } else if let Some(file) = incoming::one_of(files.paths()) {
             self.open_vault_from_outside(file.clone(), window, cx);
         }
     }

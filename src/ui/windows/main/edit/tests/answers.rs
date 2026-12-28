@@ -109,14 +109,14 @@ fn a_key_that_was_on_its_way_answers_nothing(cx: &mut TestAppContext) {
     app.edit_entry(cx, "Mailbox");
     app.typed(cx, "X");
     for key in ["escape", "enter", "cmd-backspace", "cmd-s"] {
-        app.keys(cx, "cmd-l");
+        app.wants_another_vault(cx);
         app.tap(cx, key);
         assert!(app.asks_to_save(cx), "{key} is too early");
         assert_eq!(app.titles(cx), ["Alarm", "Mailbox", "Savings"], "{key}");
     }
     app.wait(cx, QUESTION_RESTS);
     app.keys(cx, "cmd-backspace");
-    assert!(!app.is_open(cx), "it locks");
+    assert!(app.chooses_a_vault(cx), "they get there");
 }
 
 /// The bar has three other verbs once a save has failed. Nobody has pressed
@@ -238,16 +238,16 @@ fn going_on_takes_the_question_back(cx: &mut TestAppContext) {
         app.unlock(cx, "Other", family());
         app.edit_entry(cx, "Mailbox");
         app.typed(cx, "X");
-        app.keys(cx, "cmd-l");
+        app.wants_another_vault(cx);
         assert!(app.asks_to_save(cx), "{name}");
         goes_on(&app, cx);
         assert!(app.is_editing(cx), "{name}");
         assert!(!app.asks_to_save(cx), "{name}");
-        // What would have been the answer locks nothing now.
+        // What would have been the answer leads nowhere now.
         app.wait(cx, QUESTION_RESTS);
         app.with(cx, |view, window, cx| view.close_list(true, window, cx));
         app.dispatch(cx, &crate::app::actions::SaveVault);
-        assert!(app.is_open(cx), "{name}");
+        assert!(!app.chooses_a_vault(cx), "{name}");
         app.wait(cx, QUESTION_RESTS);
         app.leave_the_editor(cx);
     }
@@ -269,7 +269,7 @@ fn the_keyboard_outlives_every_verb_of_the_question(cx: &mut TestAppContext) {
         app.unlock(cx, "Other", family());
         app.edit_entry(cx, "Mailbox");
         app.with(cx, |view, window, cx| view.roll(window, cx));
-        app.keys(cx, "cmd-l");
+        app.wants_another_vault(cx);
         app.answers(cx, "shift-tab");
         assert!(app.asks_to_save(cx), "{name}");
         let on = |focus: fn(&Handles) -> &FocusHandle, cx: &mut _| app.focus_of(cx, focus);
@@ -311,7 +311,7 @@ fn the_trash_is_no_answer(cx: &mut TestAppContext) {
     app.typed(cx, "X");
     app.dispatch(cx, &DeleteEntry);
     assert_eq!(app.value(cx, EntryField::Title), "MailboxX");
-    app.keys(cx, "cmd-l");
+    app.wants_another_vault(cx);
     app.wait(cx, QUESTION_RESTS);
     app.dispatch(cx, &DeleteEntry);
     assert!(app.is_editing(cx) && app.asks_to_save(cx));
@@ -322,12 +322,12 @@ fn the_trash_is_no_answer(cx: &mut TestAppContext) {
     assert!(app.is_open(cx) && app.is_editing(cx));
     assert_eq!(app.value(cx, EntryField::Title), "");
 
-    app.keys(cx, "cmd-l");
+    app.wants_another_vault(cx);
     app.wait(cx, QUESTION_RESTS);
     app.repeat(cx, "cmd-backspace", 9);
-    assert!(app.is_open(cx), "a held key is no answer");
+    assert!(!app.chooses_a_vault(cx), "a held key is no answer");
     app.keys(cx, "cmd-backspace");
-    assert!(!app.is_open(cx));
+    assert!(app.chooses_a_vault(cx));
 }
 
 /// Backspace takes the dots away. It goes on coming while it is held, and

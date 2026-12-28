@@ -60,7 +60,7 @@ use std::sync::{Arc, OnceLock};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
 use crate::app::kinds::KEY_SSID;
-use crate::domain::{self, VaultEntry, VaultGroup, VaultSnapshot};
+use crate::domain::{self, ByName, VaultEntry, VaultGroup, VaultSnapshot};
 pub(crate) use crate::domain::{start_of, start_of_tags, whole};
 
 const SCORE_EXACT: u32 = 1000;
@@ -262,15 +262,17 @@ impl SearchTexts {
     }
 }
 
-/// What entries that match equally well are sorted by: the title ignoring case,
-/// then the id, so the order never depends on where the entries sit in the
-/// vault. For `sort_by_cached_key`, which asks once for each entry.
-fn by_title(entry: &VaultEntry) -> (String, &str) {
-    (searched(&entry.title), &entry.id)
+/// What entries that match equally well are sorted by: the title, then the id,
+/// so the order never depends on where the entries sit in the vault. For
+/// `sort_by_cached_key`, which asks once for each entry.
+fn by_title(entry: &VaultEntry) -> (ByName, &str) {
+    (ByName::of(&entry.title), &entry.id)
 }
 
 struct Haystacks {
     title: String,
+    /// The place of the title among others that match equally well.
+    by_name: ByName,
     url_host: Option<String>,
     url_full: String,
     username: String,
@@ -282,8 +284,10 @@ struct Haystacks {
 
 fn build_haystacks(entry: &VaultEntry) -> Haystacks {
     let url = searched(&entry.url);
+    let title = searched(&entry.title);
     Haystacks {
-        title: searched(&entry.title),
+        by_name: ByName::of_lowercase(&title),
+        title,
         url_host: extract_host(&url),
         url_full: url,
         username: searched(&entry.username),

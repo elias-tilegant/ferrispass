@@ -72,6 +72,9 @@ const BESIDE: f32 = 10.;
 /// entry, in points. It has as much as elsewhere where that fits.
 const BESIDE_LEAST: f32 = 6.;
 
+/// From the edge of a text area to the label beside its first line, in points.
+const AREA_LABEL: f32 = 9.;
+
 /// Between a field and the sentence under it, in points.
 const UNDER: f32 = 6.;
 
@@ -1340,11 +1343,11 @@ fn one_line(shape: EntryShape, line: Vec<Part>, below: bool, window: &Window, cx
     let colors = cx.ds().colors;
     // The text of an area begins on the line of its label.
     let area = line.first().is_some_and(|part| part.area);
-    let (top, over, below_it) = if area {
-        (14., 5., 10.)
+    let over = over_field(shape);
+    let top = if area {
+        over + AREA_LABEL
     } else {
-        let over = over_field(shape);
-        (label_top(shape), over, over)
+        label_top(shape)
     };
     let mut under = Vec::new();
     let mut label_of_line = None;
@@ -1422,7 +1425,7 @@ fn one_line(shape: EntryShape, line: Vec<Part>, below: bool, window: &Window, cx
                     .border_color(transparent_black())
                     .pt(u(over))
                     // A sentence under the field brings its own room.
-                    .when(under.is_empty(), |this| this.pb(u(below_it)))
+                    .when(under.is_empty(), |this| this.pb(u(over)))
             }
         })
         .child(fields)
@@ -1616,9 +1619,11 @@ impl RenderOnce for EditNote {
             .font_features(tabular_figures())
             .text_color(ink)
             .children(sign.map(|(icon, color)| {
-                glyph(icon, IconSize::Standard16)
+                let sign = glyph(icon, IconSize::Standard16).text_color(color);
+                div()
+                    .debug_selector(|| "fp-edit-sign".into())
                     .flex_none()
-                    .text_color(color)
+                    .child(sign)
             }))
             .child(words);
         if self.away {
@@ -1932,8 +1937,8 @@ mod tests {
         }
     }
 
-    /// The line of a field is as high as one of the reading view, so a value
-    /// stands where it stood before somebody edits.
+    /// The line of a field is as high as one of the reading view, so the values
+    /// stay as far apart as they were before somebody edits.
     #[gpui::test]
     fn a_line_is_as_high_as_one_that_is_read(cx: &mut TestAppContext) {
         for (step, height) in [(EntryStep::Full, 48.), (EntryStep::Narrow, 44.)] {
@@ -2135,6 +2140,46 @@ mod tests {
         let edge = gpui::point(area.left() + px(3.), area.top() - px(8.));
         cx.simulate_click(edge, Modifiers::default());
         assert!(cx.update(|window, cx| line.focus_handle(cx).is_focused(window)));
+    }
+
+    /// Every field has the same room over it and under it, notes as well, so the
+    /// fields stand evenly.
+    #[gpui::test]
+    fn the_notes_stand_as_far_from_the_others_as_these_do(cx: &mut TestAppContext) {
+        for step in [EntryStep::Full, EntryStep::Narrow] {
+            let shape = EntryShape::of(step);
+            let rooms = [false, true].map(|notes| {
+                let (line, area): (Kept<InputState>, Kept<TextareaState>) = Default::default();
+                let cx = probe::window(cx, move |window, cx| {
+                    let (mut line, mut area) = (line.borrow_mut(), area.borrow_mut());
+                    let field = if notes {
+                        let state =
+                            area.get_or_insert_with(|| cx.new(|cx| TextareaState::new(window, cx)));
+                        EditField::area("field", "Notes", state)
+                    } else {
+                        let state =
+                            line.get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx)));
+                        EditField::new("field", "User", state)
+                    };
+                    let line = EditLine::new(shape, "Label").field(field);
+                    div().w(px(600.)).child(line).into_any_element()
+                });
+                let [line, field] = ["fp-edit-line", "fp-edit-field"]
+                    .map(|name| cx.debug_bounds(name).expect(name));
+                (field.top() - line.top(), line.bottom() - field.bottom())
+            });
+            let [(over, under), notes] = rooms;
+            assert_eq!(over, notes.0, "{step:?}");
+            // Only the line of one field has a height of its own, in whole pixels.
+            assert!(
+                (under - notes.1).abs() < px(1.),
+                "{step:?}: {under:?}, {notes:?}"
+            );
+            assert!(
+                (over - under).abs() <= px(1.),
+                "{step:?}: {over:?}, {under:?}"
+            );
+        }
     }
 
     /// Notes have room for two lines before anybody writes, and the text of an

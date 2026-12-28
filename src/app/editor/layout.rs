@@ -269,10 +269,20 @@ impl Place {
 }
 
 impl Addition {
-    /// The word in the line "Add", and the name of the field it brings.
+    /// The word in the line "Add". It names what somebody gets.
     pub fn label(self) -> String {
         match self {
-            Self::OneTimeCode => tr!("glossary.one_time_code"),
+            Self::OneTimeCode => tr!("glossary.one_time_code").to_string(),
+            _ => self.field_label(),
+        }
+    }
+
+    /// The name of the field it brings, for what goes into it. What an entry
+    /// has of one-time codes is their key, and six digits typed into a field
+    /// called "One-time code" would be the wrong thing.
+    pub fn field_label(self) -> String {
+        match self {
+            Self::OneTimeCode => tr!("editor.label.key_for_codes"),
             Self::ValidUntil => tr!("editor.label.valid_until"),
             Self::Tags => tr!("editor.label.tags"),
             Self::OwnField => tr!("editor.label.own_field"),
@@ -456,7 +466,7 @@ impl EditSession {
             }
             Some(Slot {
                 field,
-                label: addition.label(),
+                label: addition.field_label(),
                 own: None,
                 removable: true,
             })

@@ -40,6 +40,13 @@ pub struct AppSettings {
     /// off. Older builds ignore it.
     #[serde(default)]
     pub mac_idle_lock_secs: Option<u64>,
+    /// Whether closing the main window locks. Off, the window goes and the
+    /// vaults stay open for quick access and the menu bar.
+    ///
+    /// A settings.json without the field reads it as on: closing always locked
+    /// before. Older builds ignore it and lock.
+    #[serde(default = "default_true")]
+    pub lock_on_close: bool,
     pub clipboard_clear_secs: Option<u64>,
     /// When `true`, FerrisPass quietly checks GitHub Releases on app start
     /// (rate-limited to ~1×/24h) and says so in the sidebar if a newer build
@@ -380,6 +387,7 @@ impl Default for AppSettings {
         Self {
             auto_lock_secs: Some(240),
             mac_idle_lock_secs: None,
+            lock_on_close: true,
             clipboard_clear_secs: Some(10),
             auto_update_check_enabled: true,
             launch_cleanup_secs: DEFAULT_LAUNCH_CLEANUP_SECS,
@@ -741,6 +749,24 @@ mod tests {
         let parsed: AppSettings = serde_json::from_str(older).expect("older file parses");
         assert_eq!(parsed.mac_idle_lock_secs, None);
         assert_eq!(parsed.auto_lock_secs, Some(240));
+    }
+
+    /// Closing the window has always locked, so it goes on for whoever has
+    /// said nothing about it.
+    #[test]
+    fn an_older_settings_file_locks_when_the_window_closes() {
+        assert!(AppSettings::default().lock_on_close);
+        let older = r#"{"auto_lock_secs":240,"clipboard_clear_secs":10}"#;
+        let parsed: AppSettings = serde_json::from_str(older).expect("older file parses");
+        assert!(parsed.lock_on_close);
+
+        let dir = TempDir::new().unwrap();
+        let settings = AppSettings {
+            lock_on_close: false,
+            ..AppSettings::default()
+        };
+        save_in(dir.path(), &settings).unwrap();
+        assert_eq!(load_in(dir.path()).unwrap(), settings);
     }
 
     /// Settings files written before these fields existed have to keep

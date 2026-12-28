@@ -7,7 +7,8 @@
 //!
 //! The name is written when it is kept and never before, so there is nothing
 //! to take back. While a dialog lies over the window, or another app is in
-//! front of it, the name waits.
+//! front of it, the name waits. When quick access leads to another vault from
+//! there, it is kept first.
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable as _,
@@ -25,7 +26,6 @@ use crate::tr;
 use crate::ui::ds::components::after_the_caret;
 use crate::ui::ds::components::main_window::{
     EntryColumn, EntryShape, EntryTile, EntryTitle, EntryTop, Fact, Facts, MainAction, QuietVerb,
-    VaultMark,
 };
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::vm::main::{
@@ -306,28 +306,43 @@ impl MainView {
 
     /// Ends the naming of a folder. With `keep` it gets the name that is
     /// written, if there is one. When the field had the keyboard, that goes
-    /// on to the row of the folder, or back to where it was.
-    pub(super) fn end_name(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// on to the row of the folder, or back to where it was. `false`: the
+    /// vault did not take the name, and the head of the list says why.
+    pub(super) fn end_name(
+        &mut self,
+        keep: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let had_focus = self.name_has_focus(window, cx);
         let Some(field) = self.naming.take() else {
-            return;
+            return true;
         };
         let naming = self.vm.naming().cloned();
         self.vm.name_folder(None);
         let name = field.input.read(cx).value().trim().to_string();
-        let named = naming
-            .filter(|_| keep && !name.is_empty())
-            .and_then(|naming| self.name_it(naming, &name, cx));
+        let naming = naming.filter(|_| keep && !name.is_empty());
+        let to_name = naming.is_some();
+        let named = naming.and_then(|naming| self.name_it(naming, &name, cx));
+        let is_kept = named.is_some() || !to_name;
         self.settle(window, cx);
         self.draw_sidebar(cx);
         self.draw_rows(cx);
-        if !had_focus {
-            return;
+        if had_focus {
+            let there = named.is_some_and(|folder| self.keys_go_to(&folder, window, cx));
+            if !there {
+                self.give_back(field.came_from.as_ref(), window, cx);
+            }
         }
-        let there = named.is_some_and(|folder| self.keys_go_to(&folder, window, cx));
-        if !there {
-            self.give_back(field.came_from.as_ref(), window, cx);
-        }
+        is_kept
+    }
+
+    /// Another window leads to another vault now, and the field goes with
+    /// this one. A press in this window would have taken the keyboard out of
+    /// it and so kept the name. From elsewhere it still waits, and is kept
+    /// here, also under a dialog. `false` as for [`Self::end_name`].
+    pub(crate) fn keep_the_name(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.end_name(true, window, cx)
     }
 
     /// Writes the name into the vault, and returns the folder that has it.
@@ -430,22 +445,24 @@ pub(super) fn page(
     shape: EntryShape,
     scroll: &ScrollHandle,
 ) -> AnyElement {
+    let (mark, vault) = main.who_sees_it(&page.vault);
     let title = EntryTitle::new(
         "main-title",
         shape,
         EntryTile::new(FpIcon::Folder),
         page.name.clone(),
     )
-    .who(VaultMark::own(), page.vault.clone())
+    .who(mark, vault)
     .what(page.what());
     let pressed = |button| pressed(this, &page.key, button);
     let action = if main.asks_to_delete(&page.key) {
-        answers_for_good(this, shape, page.question(), pressed)
+        answers_for_good(main, this, shape, page.question(), pressed)
     } else {
         MainAction::new("main-action", shape, tr!("main.action.restore"))
             .on_click(pressed(Button::Main))
             .second(
                 QuietVerb::new("main-second", tr!("main.action.delete_forever"))
+                    .focus_handle(main.second_focus.clone())
                     .on_click(pressed(Button::Second)),
             )
     };

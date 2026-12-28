@@ -1,4 +1,4 @@
-//! Typing the new master password once from memory: five fields for the
+//! Typing the new master password once, as a try: five fields for the
 //! words, or one for an own password.
 //!
 //! - A space goes on to the next word, and after the fifth it checks. In a

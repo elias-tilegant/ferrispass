@@ -2,15 +2,16 @@
 //!
 //! GPUI cuts a line that is too long at its start, at its end or in its
 //! middle, whatever stands there. In "petra.engel@nordhafen.example" the
-//! middle is the domain, which says whose address it is, and at the end of
-//! "Sign in to NHP 100 Nordhafen as N.WEISS" stands the user. A
-//! [`FittedText`] is told which parts give way, and in which order, each down
-//! to its first character. What is left when none of them can get any
-//! shorter is cut in its middle.
+//! person stands at the start, and at the end of "Sign in to NHP 100
+//! Nordhafen as N.WEISS" stands the user. A [`FittedText`] is told which
+//! parts give way, and in which order, each down to its first character. What
+//! is left when none of them can get any shorter is cut in its middle.
 //!
 //! It asks its box for the width of the whole text and says that it can do
 //! with the width it has once every part has given way, so a box around it
-//! that shrinks to its content never cuts the rest.
+//! that shrinks to its content never cuts the rest. Of an address the box
+//! leaves the person: the part before the `@` gets shorter only where there is
+//! no more room at all.
 //!
 //! The text is drawn with the style of the element around it. It has no id
 //! and no role, so GPUI writes no node for it: the row, the card or the bar
@@ -22,6 +23,7 @@ use gpui::{
     App, AvailableSpace, Bounds, Element, ElementId, GlobalElementId, InspectorElementId, LayoutId,
     Pixels, ShapedLine, SharedString, Size, Style, TextAlign, TextStyle, Window, px, size,
 };
+use nucleo_matcher::chars::graphemes;
 
 /// What stands for the characters that are left out.
 const LEFT_OUT: char = '\u{2026}';
@@ -44,6 +46,8 @@ enum Cut {
 pub struct GivesWay {
     range: Range<usize>,
     cut: Cut,
+    /// How many of its characters a box that shrinks to its content leaves.
+    keeps: usize,
 }
 
 impl GivesWay {
@@ -53,18 +57,21 @@ impl GivesWay {
         Self {
             range,
             cut: Cut::Middle,
+            keeps: 1,
         }
     }
 
     /// For `user`, which stands at `start` of the text: when it is an
-    /// address, the part before its `@`, so that the domain stays whole.
-    /// `None` for any other user name.
+    /// address, its end, as in the main window. Who it is stands before the
+    /// `@`, and that stays for as long as it can. `None` for any other user
+    /// name.
     pub fn user(user: &str, start: usize) -> Option<Self> {
         let at = user.rfind('@')?;
         let is_address = at > 0 && at + 1 < user.len() && !user.contains(char::is_whitespace);
         is_address.then(|| Self {
-            range: start..start + at,
+            range: start..start + user.len(),
             cut: Cut::End,
+            keeps: signs(&user[..at]).len(),
         })
     }
 
@@ -112,22 +119,48 @@ impl FittedText {
     }
 }
 
+/// `text` in the characters somebody sees. A letter and an accent of its own
+/// are one, as in the names of files on a Mac, and so is an emoji that is made
+/// of several. Nothing is cut between them.
+fn signs(text: &str) -> Vec<&str> {
+    // Nothing below this joins the character before it.
+    const FIRST_ACCENT: char = '\u{300}';
+    let mut chars = text.char_indices().map(|(at, c)| (at, at + c.len_utf8()));
+    if text.chars().all(|c| c < FIRST_ACCENT) {
+        return chars.map(|(at, end)| &text[at..end]).collect();
+    }
+    let mut signs = Vec::new();
+    let mut from = 0;
+    chars.next();
+    for (at, end) in chars {
+        // `graphemes` has only the first `char` of each, so where the next one
+        // begins shows in how many there are up to here.
+        if graphemes(&text[from..end]).nth(1).is_some() {
+            signs.push(&text[from..at]);
+            from = at;
+        }
+    }
+    signs.push(&text[from..]);
+    signs
+}
+
 /// `part` with `kept` of its characters and the sign for the rest. A cut end
 /// takes a full stop or a hyphen in front of it along.
 fn shortened(part: &str, kept: usize, cut: Cut) -> String {
-    let count = part.chars().count();
+    let signs = signs(part);
     match cut {
         Cut::End => {
-            let head: String = part.chars().take(kept).collect();
-            let head = match head.trim_end_matches(|c: char| !c.is_alphanumeric()) {
-                "" => &head,
-                trimmed => trimmed,
-            };
-            format!("{head}{LEFT_OUT}")
+            let head = &signs[..kept.min(signs.len())];
+            let ends_a_word = |sign: &&str| sign.starts_with(char::is_alphanumeric);
+            let word = head
+                .iter()
+                .rposition(ends_a_word)
+                .map(|last| &head[..=last]);
+            format!("{}{LEFT_OUT}", word.unwrap_or(head).concat())
         }
         Cut::Middle => {
-            let head: String = part.chars().take(kept.div_ceil(2)).collect();
-            let tail: String = part.chars().skip(count - kept / 2).collect();
+            let head = signs[..kept.div_ceil(2)].concat();
+            let tail = signs[signs.len() - kept / 2..].concat();
             format!("{}{LEFT_OUT}{}", head.trim_end(), tail.trim_start())
         }
     }
@@ -164,18 +197,21 @@ fn fitted(text: &str, gives: &[GivesWay], mut fits: impl FnMut(&str) -> bool) ->
     // The parts that are down to one character each, by where they begin.
     let mut spent: Vec<&GivesWay> = Vec::new();
     for part in gives {
-        let chars = text[part.range.clone()].chars().count();
+        let chars = signs(&text[part.range.clone()]).len();
         // Without one of two characters there is nothing to gain.
         if chars > 2 {
             spent.retain(|earlier| !earlier.is_inside(part));
-            let made = |kept| with_shortened(text, &spent, Some((part, kept)));
+            let made = |kept| {
+                let parts = spent.iter().map(|part| (*part, 1));
+                with_shortened(text, parts.chain([(part, kept)]))
+            };
             if let Some(found) = longest(chars - 2, made, &mut fits) {
                 return found;
             }
             spent.push(part);
         }
     }
-    let count = text.chars().count();
+    let count = signs(text).len();
     longest(
         count.saturating_sub(1),
         |kept| shortened(text, kept, Cut::Middle),
@@ -184,11 +220,12 @@ fn fitted(text: &str, gives: &[GivesWay], mut fits: impl FnMut(&str) -> bool) ->
     .unwrap_or_else(|| LEFT_OUT.to_string())
 }
 
-/// `text` with the parts in `spent` down to one character and `part`, if
-/// there is one, down to as many as it is given.
-fn with_shortened(text: &str, spent: &[&GivesWay], part: Option<(&GivesWay, usize)>) -> String {
-    let mut parts: Vec<(&GivesWay, usize)> = spent.iter().map(|part| (*part, 1)).collect();
-    parts.extend(part);
+/// `text` with each of `parts` down to as many characters as stand next to it.
+fn with_shortened<'a>(
+    text: &str,
+    parts: impl IntoIterator<Item = (&'a GivesWay, usize)>,
+) -> String {
+    let mut parts: Vec<(&GivesWay, usize)> = parts.into_iter().collect();
     parts.sort_by_key(|(part, _)| part.range.start);
     let mut shown = String::new();
     let mut from = 0;
@@ -201,17 +238,16 @@ fn with_shortened(text: &str, spent: &[&GivesWay], part: Option<(&GivesWay, usiz
     shown
 }
 
-/// The text with every part down to its first character: what it cannot do
-/// without.
+/// The text with every part down to what it keeps: what it cannot do without.
 fn smallest(text: &str, gives: &[GivesWay]) -> String {
     let mut spent: Vec<&GivesWay> = Vec::new();
     for part in gives {
-        if text[part.range.clone()].chars().count() > 2 {
+        if signs(&text[part.range.clone()]).len() > 2 {
             spent.retain(|earlier| !earlier.is_inside(part));
             spent.push(part);
         }
     }
-    with_shortened(text, &spent, None)
+    with_shortened(text, spent.iter().map(|part| (*part, part.keeps)))
 }
 
 /// `text` as a line in `style`.
@@ -345,19 +381,21 @@ pub(crate) mod tests {
         fitted(text, gives, |shown| shown.chars().count() <= room)
     }
 
-    /// An address keeps its domain whole for as long as that fits, and loses
-    /// the end of what stands before it.
+    /// An address loses its end and keeps the person in front of the `@` whole
+    /// for as long as that fits. Nothing is cut out of its middle.
     #[test]
-    fn an_address_keeps_its_domain_whole() {
+    fn an_address_keeps_the_person() {
         let gives: Vec<GivesWay> = GivesWay::user(ADDRESS, 0).into_iter().collect();
         for (room, shown) in [
             (42, ADDRESS),
-            (41, "petra.eng…@nordhafen-logistik.example.com"),
-            (38, "petra…@nordhafen-logistik.example.com"),
-            (36, "petr…@nordhafen-logistik.example.com"),
-            (33, "p…@nordhafen-logistik.example.com"),
-            // There is no room for the domain any more.
-            (20, "petra.enge…ample.com"),
+            (41, "petra.engel@nordhafen-logistik.example.c…"),
+            (30, "petra.engel@nordhafen-logisti…"),
+            (14, "petra.engel@n…"),
+            (12, "petra.engel…"),
+            // There is no room for the person any more.
+            (10, "petra.eng…"),
+            (7, "petra…"),
+            (2, "p…"),
         ] {
             assert_eq!(in_room(ADDRESS, &gives, room), shown, "{room}");
         }
@@ -367,8 +405,8 @@ pub(crate) mod tests {
             .into_iter()
             .collect();
         assert_eq!(
-            in_room(&text, &gives, 50),
-            "Client 100 · petra…@nordhafen-logistik.example.com"
+            in_room(&text, &gives, 40),
+            "Client 100 · petra.engel@nordhafen-logi…"
         );
     }
 
@@ -380,6 +418,44 @@ pub(crate) mod tests {
         }
         assert_eq!(in_room("ADMINISTRATOR_01", &[], 9), "ADMI…R_01");
         assert_eq!(in_room("ADMINISTRATOR_01", &[], 0), "…");
+    }
+
+    /// A letter stays with an accent of its own, and an emoji that is made of
+    /// several stays whole, wherever the room ends and wherever the cut is.
+    #[test]
+    fn nothing_is_cut_inside_a_character() {
+        const FAMILY: &str = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+        const FLAGS: [&str; 2] = ["\u{1f1e9}\u{1f1ea}", "\u{1f1eb}\u{1f1f7}"];
+        let name = format!(
+            "Zoe\u{308}{FAMILY}{FAMILY}So\u{308}hne{}{}",
+            FLAGS[0], FLAGS[1]
+        );
+        let seen = [
+            "Z", "o", "e\u{308}", FAMILY, FAMILY, "S", "o\u{308}", "h", "n", "e", FLAGS[0],
+            FLAGS[1],
+        ];
+        assert_eq!(signs(&name), seen);
+        assert_eq!(signs("Nora"), ["N", "o", "r", "a"]);
+        assert_eq!(signs(""), [""; 0]);
+
+        let begins = |head: &str| (0..=seen.len()).any(|at| seen[..at].concat() == head);
+        let ends = |tail: &str| (0..=seen.len()).any(|at| seen[at..].concat() == tail);
+        let whole = name.chars().count();
+        for room in 1..whole {
+            for gives in [vec![], vec![GivesWay::name(0..name.len())]] {
+                let shown = in_room(&name, &gives, room);
+                let (head, tail) = shown.split_once(LEFT_OUT).expect("a cut");
+                assert!(begins(head) && ends(tail), "{room}: {shown}");
+            }
+        }
+
+        // The end of an address, with the person cut as well.
+        let address = "zoe\u{308}.so\u{308}hne\u{308}@nordhafen.example";
+        let gives: Vec<GivesWay> = GivesWay::user(address, 0).into_iter().collect();
+        assert_eq!(smallest(address, &gives), "zoe\u{308}.so\u{308}hne\u{308}…");
+        for (room, shown) in [(8, "zoe\u{308}.s…"), (6, "zoe\u{308}…"), (4, "zo…")] {
+            assert_eq!(in_room(address, &gives, room), shown, "{room}");
+        }
     }
 
     /// The parts give way one after the other. What stands between them, the
@@ -402,13 +478,10 @@ pub(crate) mod tests {
             format!("Sign in to NHP 100 Nord…ktion Europa as {ADDRESS}")
         );
         assert_eq!(
-            in_room(&text, &gives, whole - 35),
-            "Sign in to N… as petra.en…@nordhafen-logistik.example.com"
+            in_room(&text, &gives, whole - 40),
+            "Sign in to N… as petra.engel@nordhafen-logistik.exa…"
         );
-        assert_eq!(
-            smallest(&text, &gives),
-            "Sign in to N… as p…@nordhafen-logistik.example.com"
-        );
+        assert_eq!(smallest(&text, &gives), "Sign in to N… as petra.engel…");
     }
 
     /// A part inside a later one goes first. When that is not enough, the
@@ -422,9 +495,10 @@ pub(crate) mod tests {
         let whole = text.chars().count();
         assert_eq!(
             in_room(&text, &gives, whole - 5),
-            "NHP 100 as petra…@nordhafen-logistik.example.com"
+            "NHP 100 as petra.engel@nordhafen-logistik.examp…"
         );
-        assert_eq!(in_room(&text, &gives, 26), "NHP 100 as petra.e…ple.com");
+        assert_eq!(in_room(&text, &gives, 26), "NHP 100 as petra.engel@no…");
+        assert_eq!(in_room(&text, &gives, 18), "NHP 100 as petra…");
         assert_eq!(smallest(&text, &gives), "NHP 100 as p…");
     }
 
@@ -452,9 +526,9 @@ pub(crate) mod tests {
             widths.push(bounds.size.width);
             let drawn = drawn_texts();
             let last = drawn.last().expect("a text");
-            assert!(last.ends_with("@nordhafen-logistik.example.com"), "{last}");
+            assert!(last.starts_with("petra.engel"), "{last}");
         }
         assert!(widths[0] > widths[2], "{widths:?}");
-        assert!(widths[2] > px(20.), "the domain was cut: {widths:?}");
+        assert!(widths[2] > px(20.), "the person was cut: {widths:?}");
     }
 }

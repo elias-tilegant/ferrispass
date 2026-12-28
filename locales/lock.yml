@@ -28,17 +28,33 @@ lock:
   use_password:
     en: Unlock with master password
     de: Mit Master-Passwort entsperren
+  # The same on the lock screen and in the first start.
   key_file:
-    # The button that brings up the field, for a vault that may need one.
+    # The button that asks macOS for one, for a vault that may need it.
     use:
       en: Choose key file…
       de: Schlüsseldatei wählen …
-    label:
-      en: Key file
-      de: Schlüsseldatei
-    placeholder:
-      en: Path to the key file
-      de: Pfad zur Schlüsseldatei
+    # Below the password, while there is one: chosen, found beside the vault or
+    # the one of Touch ID.
+    name:
+      en: "Key file: %{name}"
+      de: "Schlüsseldatei: %{name}"
+    # A file with the ending of a key file is held over the lock screen. Its
+    # name stands below.
+    let_go:
+      en: Let go to use it as the key file
+      de: Loslassen, um sie als Schlüsseldatei zu nehmen
+    # The two buttons below that, beside each other.
+    another:
+      en: Choose another…
+      de: Andere wählen …
+    # What VoiceOver reads on the first one, where the name is out of sight.
+    another_key_file:
+      en: Choose another key file…
+      de: Andere Schlüsseldatei wählen …
+    without:
+      en: Unlock without a key file
+      de: Ohne Schlüsseldatei entsperren
   # While macOS asks. Its dialog says the rest.
   confirm:
     touch_id:
@@ -167,6 +183,30 @@ lock:
       other:
         en: The changes that aren’t saved are lost forever, in %{count} vaults.
         de: Die nicht gesicherten Änderungen gehen endgültig verloren, in %{count} Tresoren.
+    # In its place, if every one of the vaults has a copy with these changes.
+    copied:
+      one:
+        en: The changes disappear from this vault forever. You saved them in the copy “%{file}”.
+        de: Die Änderungen verschwinden endgültig aus diesem Tresor. Du hast sie in der Kopie „%{file}“ gesichert.
+      other:
+        en: The changes disappear from %{count} vaults forever. You saved them in your encrypted copies.
+        de: Die Änderungen verschwinden endgültig aus %{count} Tresoren. Du hast sie in deinen verschlüsselten Kopien gesichert.
+    # After lost, and after copied. Only where the entry does not come back with
+    # the vault. They count the entries.
+    the_entry_too:
+      one:
+        en: So are your changes to the entry you were still editing.
+        de: Auch deine Änderungen an dem Eintrag, den du noch bearbeitet hast, gehen verloren.
+      other:
+        en: So are your changes to %{count} entries you were still editing.
+        de: Auch deine Änderungen an %{count} Einträgen, die du noch bearbeitet hast, gehen verloren.
+    not_in_the_copy:
+      one:
+        en: Your changes to the entry you were still editing are not in there and are lost.
+        de: Deine Änderungen an dem Eintrag, den du noch bearbeitet hast, sind nicht darin und gehen verloren.
+      other:
+        en: Your changes to %{count} entries you were still editing are not in there and are lost.
+        de: Deine Änderungen an %{count} Einträgen, die du noch bearbeitet hast, sind nicht darin und gehen verloren.
     discard_now:
       en: Discard changes
       de: Änderungen verwerfen
@@ -176,8 +216,17 @@ lock:
       en: The file is being written right now, and that can’t be stopped. If its storage no longer answers, only “Force Quit” in the Apple menu helps. The changes may be in the file by then.
       de: Die Datei wird gerade geschrieben, das lässt sich nicht abbrechen. Antwortet ihr Speicherort nicht mehr, hilft nur „Sofort beenden“ im Apple-Menü. Die Änderungen können dann schon in der Datei sein.
   choose_vault:
-    en: Choose another vault
-    de: Anderen Tresor wählen
+    en: Choose another vault…
+    de: Anderen Tresor wählen …
+  # Below it while the vault's file is not in its place. For whoever has just
+  # put it back or connected its disk.
+  look_again:
+    en: Look again
+    de: Erneut prüfen
+  # What a press on it says, if nothing has changed.
+  still_missing:
+    en: The file is still not there.
+    de: Die Datei ist noch nicht da.
   # No error: the changes that waited went into the file while the password was
   # being checked. Once more, and the vault opens from its file.
   saved_meanwhile:
@@ -189,6 +238,11 @@ lock:
   changes_without_file:
     en: This vault is still in FerrisPass with your changes, but its file can’t be found.
     de: Dieser Tresor ist mit deinen Änderungen noch in FerrisPass, aber seine Datei ist nicht zu finden.
+  # What somebody typed into an entry before the lock and did not save. The entry
+  # is not named: anybody can read this.
+  draft_waits:
+    en: An entry with unsaved changes is waiting here, encrypted. Unlock to go on.
+    de: Ein Eintrag mit ungesicherten Änderungen wartet hier verschlüsselt. Nach dem Entsperren geht es weiter.
   # One sentence each, next to the field or the button it is about.
   error:
     nothing_entered:

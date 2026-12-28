@@ -15,8 +15,8 @@
 //!   None of them does nothing.
 //! - What somebody has to know before a step stands beside that step, and how
 //!   it went below its row ([`Row::result`]).
-//! - Neither answer of a question is on Return, and Escape is the harmless
-//!   one.
+//! - The keyboard begins on the answer of a question that changes nothing. So
+//!   Return is harmless, and so is Escape.
 //!
 //! Every vault counts as somebody's own. Who else has access, a team password
 //! and the color of a vault come once FerrisPass knows that a vault is shared.
@@ -72,6 +72,8 @@ pub struct Facts {
     pub password_change: Option<PasswordChange>,
     /// It is locked with changes that are not in its file.
     pub unsaved_behind_the_lock: bool,
+    /// How many entries in it wait for the unlock with what somebody typed.
+    pub drafts: usize,
     /// Something about it waits on the page "Differences".
     pub decides: bool,
     pub stored: StoredForVault,
@@ -234,7 +236,7 @@ impl Act {
         match self {
             Self::Unlock => tr!("vault_settings.locked.unlock"),
             Self::ChangePassword => tr!("vault_settings.password.change"),
-            Self::PrintSheet => tr!("start.sheet.print"),
+            Self::PrintSheet => tr!("vault_settings.sheet.print"),
             Self::ShowKeyFile | Self::ShowFile => tr!("vault_settings.file.show"),
             Self::SetUpSync => tr!("vault_settings.sync.set_up"),
             Self::ShowTheWindow => tr!("vault_settings.sync.show_the_window"),
@@ -376,6 +378,7 @@ impl Facts {
             open,
             password_change: state.password_change(path),
             unsaved_behind_the_lock: state.holds_unsaved_changes_of(path),
+            drafts: state.drafts_of(path),
             decides: state.has_to_decide(path),
             touch_id_is_outdated: state.touch_id_is_outdated(path),
             sensor: touch_id::has_sensor(state),
@@ -990,8 +993,10 @@ impl Facts {
     }
 
     /// What "Remove…" asks. It names what is deleted, and only what there
-    /// is.
+    /// is. First comes what nobody can get back.
     pub fn remove(&self) -> Question {
+        let waits = self.drafts;
+        let lost = (waits > 0).then(|| tp!("vault_settings.remove.loses_a_draft", waits));
         let goes = match (self.stored.touch_id, self.stored.sync) {
             (true, true) => Some(tr!("vault_settings.remove.both")),
             (true, false) => Some(tr!("vault_settings.remove.touch_id")),
@@ -1000,7 +1005,7 @@ impl Facts {
         };
         let hidden = self.stored.hidden_notices;
         let hidden = hidden.then(|| tr!("vault_settings.remove.hidden_notices"));
-        let says = [self.stays(), goes, hidden, self.sign_in_afterwards()];
+        let says = [lost, self.stays(), goes, hidden, self.sign_in_afterwards()];
         Question {
             says: say_if_any(says.into_iter().flatten())
                 .unwrap_or_else(|| tr!("vault_settings.remove.only_the_list")),

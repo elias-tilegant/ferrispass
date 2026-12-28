@@ -135,6 +135,7 @@ macos-accessibility-client = "0.0"
 
 # Local fuzzy search ranker for the entry list. Pure in-memory, no index on
 # disk - keeps with the rule that no plaintext vault metadata may be persisted.
+# It also tells where a text that is too long may be cut (`fitted_text.rs`).
 nucleo-matcher = "0.3"
 
 # Biometric unlock. `zeroize` is used only on the cleartext-password buffer
@@ -143,6 +144,10 @@ nucleo-matcher = "0.3"
 # is macOS-only; non-Apple targets fall back to the noop store in
 # `src/biometric/noop.rs`, so cargo check still passes on Linux/Windows.
 zeroize = { version = "1", features = ["derive"] }
+# Seals an entry somebody still edits while the vault is locked
+# (`src/keepass/draft_key.rs`). From the makers of the `chacha20` that keepass
+# brings, and in the version that uses the same one. The feature wipes the key.
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["zeroize"] }
 # Raw descriptor calls. Every Unix needs them for `ferrispass-cli run`
 # (src/platform/secret_fd.rs), not only macOS.
 libc = "0.2"
@@ -171,7 +176,7 @@ core-foundation = "0.10"
 # the NSError deref in the reply block); that's why the workspace lint
 # is `unsafe_code = "deny"` rather than `forbid`.
 objc2-local-authentication = "0.3"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSBitmapImageRep", "NSButton", "NSControl", "NSEvent", "NSFont", "NSFontDescriptor", "NSImage", "NSImageRep", "NSImageView", "NSMenu", "NSMenuItem", "NSPanel", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "NSPasteboard", "NSPasteboardItem", "NSWorkspace", "block2", "libc", "objc2-quartz-core"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSBitmapImageRep", "NSButton", "NSCell", "NSColor", "NSControl", "NSDockTile", "NSEvent", "NSFont", "NSFontDescriptor", "NSImage", "NSImageRep", "NSImageView", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSTextField", "NSView", "NSWindow", "NSPasteboard", "NSPasteboardItem", "NSWorkspace", "block2", "libc", "objc2-quartz-core"] }
 objc2-foundation = "0.3"
 # The layer a window draws in (`src/platform/last_picture.rs`). GPUI brings it.
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer"] }

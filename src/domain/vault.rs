@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use super::ByName;
+
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct VaultSnapshot {
     pub root: VaultGroup,
@@ -481,7 +483,9 @@ impl VaultGroup {
                 }
             }
         }
-        rows.into_values().collect()
+        let mut rows: Vec<TagRow> = rows.into_values().collect();
+        rows.sort_by_cached_key(|row| ByName::of(&row.key));
+        rows
     }
 
     /// Every entry below this group that is not in the Recycle Bin.

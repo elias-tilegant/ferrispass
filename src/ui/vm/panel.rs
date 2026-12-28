@@ -70,6 +70,10 @@
 //!   with Escape, another selection, a new search, another copy, also one
 //!   made outside the panel, a lock and when the panel closes. When the next
 //!   code starts, [`PanelVm::may_run`] is asked before it is copied.
+//! - A copy is what somebody came for: after one, Escape closes the panel and
+//!   keeps the search ([`PanelVm::escape_empties_the_search`]), whichever row
+//!   is selected by then. The last try counts, so a copy that was refused
+//!   leaves Escape as it was. Typing and an empty search do too.
 //! - The selected entry shows in a preview next to the list
 //!   ([`PanelVm::preview`]), from the first row on, so that nothing moves
 //!   when something is typed. The model holds which entry and what of it may
@@ -79,8 +83,8 @@
 //!   or the question, or what failed; after it one short state. While that
 //!   state is news, such as a copy or a copy that did not happen, the action
 //!   stands there in its short word and leaves it the room. Otherwise a
-//!   sentence too long for the bar loses the end of a title and of the name
-//!   before an `@`, never the system, the client or the user. What failed
+//!   sentence too long for the bar loses the middle of a title and the end of
+//!   an address, never the system, the client or the person. What failed
 //!   ([`PanelError`]) is set by the action and gone with the next key. Its
 //!   texts name no entry.
 //! - The action list is the command table's view of the selected row
@@ -93,7 +97,11 @@
 //! - When the panel closes, the entries it listed are dropped. Only the
 //!   search and the id of the selected entry are kept, for [`MEMORY`]. When
 //!   another vault takes the place of the open one, the panel closes and
-//!   forgets both (`state_changed` in `ui::windows::panel`).
+//!   forgets both (`state_changed` in `ui::windows::panel`), unless it was the
+//!   panel that went on to it.
+//! - A search without a match can go on in another vault that is unlocked
+//!   ([`other_vaults`]). The words of the search go along and nothing else
+//!   does ([`PanelVm::go_on_in_the_vault_that_is_shown`]).
 //! - Nothing here writes to a log, and no text here holds a password or a
 //!   one-time code.
 
@@ -125,9 +133,14 @@ use crate::ui::ds::components::{
     RowParts, Shortcut, ThreadState, move_selection, select_by_number, without_password,
 };
 use crate::ui::shown::{joined, line};
+use crate::ui::vm::lock::shown_name;
 use crate::ui::vm::question::Question;
 use crate::ui::vm::readable::{entry_title_in_words, looks_like, readable, readable_up_to};
 use crate::{tp, tr};
+
+pub mod other_vaults;
+
+use other_vaults::{OtherVault, OtherVaults};
 
 /// The most rows the panel lists, one for each of ⌘1 to ⌘9.
 pub const MAX_HITS: usize = 9;
@@ -609,6 +622,25 @@ impl BarNote {
             Self::WaitingForCode | Self::TypedDropped => Some(BarStatus::Note(self.text())),
         }
     }
+
+    /// Whether the last press put on the clipboard what somebody asked for.
+    /// `None` for a note that says nothing about that. A press that came too
+    /// early did not, whatever it was for.
+    fn was_copied(self) -> Option<bool> {
+        match self {
+            Self::CopiedPassword
+            | Self::CopiedUser
+            | Self::CopiedCode
+            | Self::CopiedAddress
+            | Self::CopiedNetwork
+            | Self::CopiedCardNumber
+            | Self::CopiedPin
+            | Self::CopiedSecurityCode
+            | Self::CopiedText => Some(true),
+            Self::CopyAgain | Self::PressAgain => Some(false),
+            Self::WaitingForCode | Self::TypedDropped => None,
+        }
+    }
 }
 
 /// What the panel copies.
@@ -835,6 +867,7 @@ pub struct PanelVm {
     /// The production systems a sign-in was confirmed for, here or in the
     /// main window, until their vault locks.
     confirmed: Confirmed,
+    /// When the results came on the screen, or the ways on in their place.
     drawn: ResultsDrawn,
     /// Since when the selected row has been fully in view.
     in_view: RowInView,
@@ -853,10 +886,13 @@ pub struct PanelVm {
     read_from: Weak<VaultSnapshot>,
     /// The name of the open vault, or `None` while no vault is open.
     vault_name: Option<SharedString>,
-    /// Vaults unlocked besides the open one. The panel searches the open
-    /// one only.
-    parked_vaults: usize,
+    /// Those unlocked besides the open one. The panel searches the open one
+    /// only.
+    others: OtherVaults,
     bar_note: Option<BarNote>,
+    /// Something was copied since the search was typed, and the last try to
+    /// copy worked.
+    copied: bool,
     /// Counts what the bar had to say, so that VoiceOver reads the same words
     /// again when the same thing happens again.
     said: usize,
@@ -866,9 +902,9 @@ pub struct PanelVm {
     error: Option<PanelError>,
     /// The action list, while it is open.
     actions: Option<Actions>,
-    /// The vault was unlocked from the panel for this query, which was typed
-    /// while it was locked: it was not open before the search.
-    unlocked_for_query: bool,
+    /// The query was there before the vault it is searched in: the vault was
+    /// unlocked from the panel for it, or somebody went on to it.
+    vault_came_after_query: bool,
 }
 
 impl std::fmt::Debug for PanelVm {
@@ -883,11 +919,12 @@ impl std::fmt::Debug for PanelVm {
             .field("waiting_code", &self.waiting_code.is_some())
             .field("remembered_at", &self.remembered_at)
             .field("vault_open", &self.vault_name.is_some())
-            .field("parked_vaults", &self.parked_vaults)
+            .field("other_vaults", &self.others.rows().len())
             .field("bar_note", &self.bar_note)
+            .field("copied", &self.copied)
             .field("error", &self.error)
             .field("actions_open", &self.actions.is_some())
-            .field("unlocked_for_query", &self.unlocked_for_query)
+            .field("vault_came_after_query", &self.vault_came_after_query)
             .finish_non_exhaustive()
     }
 }
@@ -911,13 +948,14 @@ impl Default for PanelVm {
             vault: VaultSession::default(),
             read_from: Weak::new(),
             vault_name: None,
-            parked_vaults: 0,
+            others: OtherVaults::default(),
             bar_note: None,
+            copied: false,
             said: 0,
             flashing: None,
             error: None,
             actions: None,
-            unlocked_for_query: false,
+            vault_came_after_query: false,
         }
     }
 }
@@ -968,8 +1006,40 @@ impl PanelVm {
         self.vault_path.as_deref()
     }
 
-    pub fn parked_vaults(&self) -> usize {
-        self.parked_vaults
+    /// The other vaults that are unlocked, with a row for each on the page of a
+    /// search without a match.
+    pub fn other_vaults(&self) -> &OtherVaults {
+        &self.others
+    }
+
+    /// The vault Return goes on in, while the search finds nothing in this one.
+    pub fn next_vault(&self) -> Option<&OtherVault> {
+        let waits = self.no_match() && self.actions.is_none();
+        let at = self.others.selected().filter(|_| waits)?;
+        self.others.rows().get(at)
+    }
+
+    /// Whether a press at `now` may go on to another vault: its row has to be
+    /// on the screen for a moment, as a result has.
+    pub fn may_go_on(&self, unlock_under_way: bool, now: Instant) -> bool {
+        return_accepted(&self.return_gate(unlock_under_way), now)
+    }
+
+    /// The state shows another vault now, because somebody wants the search to
+    /// go on in it. The search, where it has been and the guidance for this
+    /// opening stay. All else was about the vault before.
+    pub fn go_on_in_the_vault_that_is_shown(&mut self, state: &AppState) {
+        let before = std::mem::take(self);
+        let mut others = before.others;
+        if let Some(path) = before.vault_path {
+            others.went_on_from(path);
+        }
+        self.query = before.query;
+        self.others = others;
+        self.hint = before.hint;
+        self.said = before.said;
+        self.vault_came_after_query = true;
+        self.refresh(state);
     }
 
     /// Reads the open vault again for the current query. The selected entry
@@ -978,9 +1048,10 @@ impl PanelVm {
         let VaultStatus::Open { path, document, .. } = state.vault_status() else {
             self.vault_name = None;
             self.vault_path = None;
-            self.parked_vaults = 0;
+            self.others = OtherVaults::default();
             self.actions = None;
             self.question = None;
+            self.copied = false;
             self.set_results(Vec::new());
             return;
         };
@@ -997,12 +1068,9 @@ impl PanelVm {
             .map(|vault| vault.id().session())
             .unwrap_or_default();
         self.confirmed = state.confirmed();
-        let name = vault_name(path);
-        self.parked_vaults = state
-            .unlocked_paths()
-            .iter()
-            .filter(|unlocked| *unlocked != path)
-            .count();
+        let unlocked = state.unlocked_paths();
+        let name = shown_name(path, unlocked.iter().map(PathBuf::as_path));
+        let others_changed = self.others.read(path, &unlocked);
         let mut hits: Vec<Hit> = state
             .ranked_for_panel(&self.query, MAX_HITS)
             .iter()
@@ -1014,6 +1082,10 @@ impl PanelVm {
         tell_apart(&mut hits);
         self.vault_name = Some(name);
         self.set_results(hits);
+        // Return would mean another row than the one somebody has seen.
+        if others_changed && self.results.is_empty() {
+            self.drawn.clear();
+        }
         // The main window has asked the same by now, and somebody said yes.
         let asks = |question: &Question<Asked>| self.asks_first(question.about().command);
         if self.question.as_ref().is_some_and(|q| asks(q).is_none()) {
@@ -1028,6 +1100,8 @@ impl PanelVm {
             return;
         }
         self.query = query;
+        self.others.begin_again();
+        self.drawn.clear();
         self.results.clear();
         self.selection = ListSelection::first(0);
         self.explicit = false;
@@ -1037,16 +1111,17 @@ impl PanelVm {
         self.in_view.reveal();
         self.waiting_code = None;
         self.bar_note = None;
+        self.copied = false;
         self.actions = None;
         self.question = None;
-        self.unlocked_for_query = false;
+        self.vault_came_after_query = false;
         self.refresh(state);
     }
 
     /// The query was typed while the vault was locked, and the panel has
     /// just unlocked it: the vault was not open before this search.
     pub fn note_unlocked_for_query(&mut self) {
-        self.unlocked_for_query = true;
+        self.vault_came_after_query = true;
     }
 
     /// What Return has to pass for the results on screen, when what it runs
@@ -1061,7 +1136,11 @@ impl PanelVm {
             single_exact_hit_in_open_vault_not_production: self.selected().is_some_and(|hit| {
                 hit.exact
                     && !hit.production
-                    && exact_hit_takes_return_at_once(exact, !self.unlocked_for_query, &hit.kind)
+                    && exact_hit_takes_return_at_once(
+                        exact,
+                        !self.vault_came_after_query,
+                        &hit.kind,
+                    )
             }),
         }
     }
@@ -1286,9 +1365,11 @@ impl PanelVm {
             None => {
                 self.selection = ListSelection::first(self.results.len());
                 self.explicit = false;
-                // What the bar said was about the entry that is gone.
+                // What the bar said was about the entry that is gone, and so
+                // was what failed.
                 if shown.is_some() {
                     self.bar_note = None;
+                    self.error = None;
                 }
             }
         }
@@ -1313,13 +1394,18 @@ impl PanelVm {
         }
     }
 
-    /// ↑ (`-1`) or ↓ (`1`): in the open action list its next row, and
-    /// otherwise [`Self::move_selection`].
+    /// ↑ (`-1`) or ↓ (`1`): in the open action list its next row, on the page
+    /// without a match the next vault, and otherwise [`Self::move_selection`].
     pub fn arrow(&mut self, delta: isize) {
+        let finds_nothing = self.no_match();
         match &mut self.actions {
             Some(actions) => {
                 actions.press(&key(if delta < 0 { "up" } else { "down" }));
                 self.question = None;
+            }
+            None if finds_nothing => {
+                self.others.step(delta);
+                self.bar_note = None;
             }
             None => self.move_selection(delta),
         }
@@ -1367,22 +1453,23 @@ impl PanelVm {
         }
     }
 
-    /// Counts `parked` vaults as unlocked besides the open one, for tests
-    /// that cannot park a vault in `AppState`.
-    #[cfg(test)]
-    pub(crate) fn assume_parked_vaults(&mut self, parked: usize) {
-        self.parked_vaults = parked;
-    }
-
     /// Shows `note` in the bar until the selection or the query changes.
     /// An earlier failure is over then, and so is a wait for a one-time
     /// code: the last copy is the one that counts.
     pub fn note(&mut self, note: BarNote) {
+        self.copied = note.was_copied().unwrap_or(self.copied);
         self.bar_note = Some(note);
         self.said += 1;
         self.error = None;
         self.waiting_code = None;
         self.question = None;
+    }
+
+    /// Whether Escape empties the search before it closes the panel. After a
+    /// copy it closes and the search stays, as with ⌘W. Without a row the
+    /// page in its place says that Escape empties the search, and it does.
+    pub fn escape_empties_the_search(&self) -> bool {
+        !self.query.is_empty() && (!self.copied || self.results.is_empty())
     }
 
     /// The row of the entry with this id shows the color of the copy flash,
@@ -1401,6 +1488,12 @@ impl PanelVm {
     /// before is no longer the latest news and goes, and so does the action
     /// list, in whose place the bar says it.
     pub fn fail(&mut self, error: PanelError) {
+        if matches!(
+            error,
+            PanelError::CopyFailed(_) | PanelError::NothingToCopy(_)
+        ) {
+            self.copied = false;
+        }
         self.error = Some(error);
         self.said += 1;
         self.actions = None;
@@ -1544,8 +1637,10 @@ impl PanelVm {
         // The timer that ends the flash went with the panel's view.
         self.flashing = None;
         self.hint = None;
+        self.others.begin_again();
         self.remembered_at = Some(now);
         self.bar_note = None;
+        self.copied = false;
         self.error = None;
         self.actions = None;
     }
@@ -1620,7 +1715,7 @@ impl PanelVm {
             })
             .or_else(|| {
                 // Without a row the page in its place says it.
-                let other = self.parked_vaults > 0 && !self.results.is_empty();
+                let other = !self.others.rows().is_empty() && !self.results.is_empty();
                 other.then(|| tr!("quick.footer.other_vaults"))
             })
             .map(BarStatus::Note)
@@ -1668,7 +1763,11 @@ impl PanelVm {
         if let Some(error) = self.error {
             return (None, Some(BarNotice::Failed(error.text())));
         }
-        (self.selected().map(main_words), None)
+        let goes_on = || {
+            let (words, gives) = self.next_vault()?.label();
+            Some(Sentence { words, gives })
+        };
+        (self.selected().map(main_words).or_else(goes_on), None)
     }
 
     /// The question in words: what the same press does when it comes again,
@@ -1847,8 +1946,8 @@ impl Login<'_> {
 
     /// `sentence` with the target and the user in it, such as "Sign in to NHP
     /// 100 Nordhafen as N.WEISS". Where that is too long, first the words
-    /// that are more than the system give way, then the part of a user name
-    /// before its `@`.
+    /// that are more than the system give way, then the end of a user name
+    /// that is an address.
     fn in_words(&self, sentence: impl Fn(char, char) -> SharedString) -> Sentence {
         // Stand-ins, since each language puts the two where it needs them.
         const TARGET: char = '\u{E000}';

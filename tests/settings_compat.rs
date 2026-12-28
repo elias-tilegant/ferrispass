@@ -111,6 +111,7 @@ fn every_field_set(theme: ThemeChoice) -> AppSettings {
     AppSettings {
         auto_lock_secs: Some(60),
         mac_idle_lock_secs: Some(1800),
+        lock_on_close: false,
         clipboard_clear_secs: Some(25),
         auto_update_check_enabled: false,
         launch_cleanup_secs: 45,

@@ -19,7 +19,7 @@ use gpui::{
 use super::EntryShape;
 use super::axis::{Hairline, label, line};
 use super::control::QuietVerb;
-use super::editor::edit_line;
+use super::editor::{INSET, edit_line};
 use super::main_action::StateLine;
 use super::name::{CutValue, wrapped};
 use super::nodes::{announced, spoken};
@@ -184,8 +184,8 @@ impl Facts {
         }
     }
 
-    /// The facts stand under the fields of the editor, whose edges part them
-    /// already: there is no hairline over them.
+    /// The facts stand under the fields of the editor, which begin before the
+    /// axis. So does the hairline over the facts.
     pub fn edited(mut self) -> Self {
         self.edited = true;
         self
@@ -324,16 +324,15 @@ impl RenderOnce for Facts {
                 };
                 let first = at == 0;
                 let value = div()
-                    .when(first && !stacked && !edited, |this| {
-                        this.pt(u(dimension::SPACE_8))
-                    })
+                    .when(first && !stacked, |this| this.pt(u(dimension::SPACE_8)))
                     .when(at == last, |this| this.pb(u(10.)))
                     .child(value);
                 let label = label(shape, words)
                     .when(!stacked, |this| this.py(u(LEVEL)))
                     .when(stacked && !first, |this| this.pt(u(dimension::SPACE_4)));
                 if edited {
-                    return edit_line(shape, has_label.then_some(label), 0., value, cx);
+                    let top = if first { dimension::SPACE_8 } else { 0. };
+                    return edit_line(shape, has_label.then_some(label), top, value, cx);
                 }
                 line(
                     shape,
@@ -354,7 +353,20 @@ impl RenderOnce for Facts {
             .flex()
             .flex_col()
             .w_full()
-            .when(edited, |this| this.pt(u(dimension::SPACE_8)))
+            .when(edited, |this| {
+                let hairline = div()
+                    .debug_selector(|| "fp-edit-hairline".into())
+                    .when(!stacked, |this| this.ml(px(-INSET)))
+                    .h(px(1.))
+                    .bg(cx.ds().colors.entry_line.hsla);
+                this.pt(u(dimension::SPACE_20)).child(edit_line(
+                    shape,
+                    None,
+                    0.,
+                    div().child(hairline),
+                    cx,
+                ))
+            })
             .text_style(TextStyle::Body)
             .children(rows)
     }

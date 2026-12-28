@@ -1416,11 +1416,85 @@ fn nothing_brings_up_a_toast() {
     assert!(found.is_empty(), "a toast comes up at {found:?}");
 }
 
+/// "Room 10" stands behind "Room 9" in every list, or in none. Whoever sorts by
+/// a name asks `ByName` in `src/domain/by_name.rs`, and compares neither the
+/// names themselves nor what they are in lowercase.
+///
+/// The merge does once, where nobody sees it: it puts the files of an entry in
+/// the same order on both sides and then compares what is in them.
+#[test]
+fn lists_ask_one_place_for_the_order_of_names() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found = Vec::new();
+    for (rel, path) in rust_sources(root) {
+        let is_ours = rel.starts_with("src/") && !rel.contains("tests");
+        if !is_ours || rel.starts_with("src/ui/ds/") {
+            continue;
+        }
+        let source = fs::read_to_string(&path).expect("a source file");
+        let lines = own_orders_of_names(&source)
+            .unwrap_or_else(|err| panic!("cannot tokenize {rel}: {err}"));
+        found.extend(lines.into_iter().map(|line| format!("{rel}:{line}")));
+    }
+    let is_the_merge = |at: &String| at.starts_with("src/keepass/merge.rs:");
+    let (compared, found): (Vec<_>, Vec<_>) = found.into_iter().partition(is_the_merge);
+    assert!(found.is_empty(), "names sorted by themselves: {found:?}");
+    assert_eq!(compared.len(), 1, "{compared:?}");
+}
+
+/// The lines of the calls that sort by `to_lowercase`, `.name.cmp(` or
+/// `.title.cmp(`, except inside items switched off by `#[cfg(test)]`.
+fn own_orders_of_names(source: &str) -> Result<Vec<usize>, String> {
+    let p = parse(source)?;
+    let test_items = cfg_test_items(&p);
+    let t = &p.tokens;
+    let is_own = |i: usize| {
+        let compares = || {
+            let ends = [".", "cmp", "("].iter().zip(&t[i + 1..]);
+            let mut ends = ends.map(|(want, token)| match token.tok {
+                Tok::Punct(c) => want.starts_with(c),
+                _ => token.name() == Some(want),
+            });
+            ends.all(|fits| fits)
+        };
+        match t[i].name() {
+            Some("to_lowercase") => true,
+            Some("name" | "title") => compares(),
+            _ => false,
+        }
+    };
+    let sorts = (1..t.len()).filter(|&open| {
+        let is_sort = t[open - 1].name().is_some_and(|name| {
+            name.starts_with("sort") || name.starts_with("select_nth") || name == "then_with"
+        });
+        t[open].is_punct('(') && is_sort
+    });
+    Ok(sorts
+        .filter(|open| !test_items.iter().any(|item| item.contains(open)))
+        .filter(|&open| (open..p.partner[open].expect("balanced")).any(is_own))
+        .map(|open| t[open].line)
+        .collect())
+}
+
+#[test]
+fn an_order_of_its_own_is_found() {
+    let source = r##"
+        fn a() { rows.sort_by_key(|row| row.name.to_lowercase()); }
+        fn b() { rows.sort_by(|a, b| a.title.cmp(&b.title)); }
+        fn c() { rows.sort_by_cached_key(|row| ByName::of(&row.name)); }
+        fn d() { rows.sort_by(|a, b| a.at.cmp(&b.at)); let key = name.to_lowercase(); }
+        #[cfg(test)]
+        mod tests { fn e() { rows.sort_by_key(|row| row.name.to_lowercase()); } }
+    "##;
+    assert_eq!(own_orders_of_names(source).expect("scan"), [2, 3]);
+}
+
 /// Where Ferris is drawn, or where it is decided that he is. Each place was
 /// chosen one by one, by the rule in `src/ui/ds/components/ferris.rs`: he may
 /// stand where nothing is lost, nobody is to blame and the way on is right
 /// beside him.
 const FERRIS_PLACES: &[&str] = &[
+    "src/platform/dock_picture/drawing.rs",
     "src/ui/screens/unlock.rs",
     "src/ui/shell/lock_screen.rs",
     "src/ui/vm/connect.rs",
@@ -2057,12 +2131,6 @@ const LOCK_CALL_SITES: &[(&str, &str, &str)] = &[
     // its row in the action list call the panel's function of the same name,
     // and that one calls the menu bar item's.
     ("src/app/services/menubar/mod.rs", "run", "lock_all"),
-    // The same, once the editor in the window has its answer.
-    (
-        "src/app/services/menubar/mod.rs",
-        "an_unsaved_entry_blocks_it",
-        "lock_all",
-    ),
     ("src/ui/windows/panel/view.rs", "on_lock_all", "lock_all"),
     ("src/ui/windows/panel/view.rs", "perform", "lock_all"),
     ("src/ui/windows/panel/view.rs", "lock_all", "lock_all"),

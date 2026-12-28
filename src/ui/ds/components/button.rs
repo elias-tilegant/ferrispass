@@ -19,22 +19,24 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, App, Bounds, ClickEvent, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    Keystroke, ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
-    Styled, Window, accesskit, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Bounds, ClickEvent, ElementId, FocusHandle, Hsla, InteractiveElement as _,
+    IntoElement, Keystroke, ParentElement as _, RenderOnce, Role, SharedString,
+    StatefulInteractiveElement as _, Styled, Window, accesskit, div, prelude::FluentBuilder as _,
+    px,
 };
 use gpui_component::Icon;
 use gpui_component::spinner::Spinner;
 
 use self::default_role::DefaultRole;
 use super::AccessibilityId;
-use super::focus_ring::{Outline, keyboard_focus_ring};
+use super::focus_ring::{Outline, focus_ring, keyboard_focus_ring};
 use super::keycap::{Keycap, keys_text, parse_keys};
+use super::main_window::name::tip;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::aid::AidAction as _;
 use crate::ui::ds::icons::IconSize;
-use crate::ui::ds::tokens::{ColorSet, dimension};
+use crate::ui::ds::tokens::{ColorSet, Mode, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 
 /// Opacity of a button while it is held down.
@@ -215,6 +217,8 @@ pub struct Button {
     kind: ButtonKind,
     size: ButtonSize,
     content: Content,
+    /// What stands there instead of the label.
+    shown: Option<SharedString>,
     /// A glyph before the label. The label names the button.
     icon: Option<Box<Icon>>,
     keys: Vec<Keystroke>,
@@ -233,6 +237,9 @@ pub struct Button {
     toggled: Option<bool>,
     expanded: Option<bool>,
     accessibility_id: Option<AccessibilityId>,
+    /// Where the keyboard is when the page with it comes up.
+    begins_with: Option<FocusHandle>,
+    why_not: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
 
@@ -274,6 +281,7 @@ impl Button {
             kind,
             size: kind.default_size(),
             content,
+            shown: None,
             icon: None,
             keys: Vec::new(),
             edged: false,
@@ -287,12 +295,21 @@ impl Button {
             toggled: None,
             expanded: None,
             accessibility_id: None,
+            begins_with: None,
+            why_not: None,
             on_click: None,
         }
     }
 
     pub fn size(mut self, size: ButtonSize) -> Self {
         self.size = size;
+        self
+    }
+
+    /// What is seen of the label, where the page around it says the rest.
+    /// VoiceOver goes from button to button without that, and reads all of it.
+    pub fn shows(mut self, words: impl Into<SharedString>) -> Self {
+        self.shown = Some(words.into());
         self
     }
 
@@ -384,6 +401,29 @@ impl Button {
         self
     }
 
+    /// It cannot do anything yet, and `why` is what VoiceOver and the tooltip
+    /// say about that, as with
+    /// [`MainAction::why_not`](super::main_window::MainAction::why_not). It
+    /// takes a press all the same, and the page then says at its place what is
+    /// missing.
+    pub fn why_not(mut self, why: Option<SharedString>) -> Self {
+        if let Some(why) = why {
+            // It is not the copper surface of the page then.
+            self.kind = ButtonKind::Secondary;
+            self.description = Some(why.clone());
+            self.why_not = Some(why);
+        }
+        self
+    }
+
+    /// The page gives it `focus` when it comes up, as the answer that changes
+    /// nothing. Its ring shows then however the page was opened, or Return
+    /// would take an answer nobody sees.
+    pub(super) fn begins_with(mut self, focus: &FocusHandle) -> Self {
+        self.begins_with = Some(focus.clone());
+        self
+    }
+
     /// Whether the list or the menu the button opens is open.
     pub(super) fn expanded(mut self, open: bool) -> Self {
         self.expanded = Some(open);
@@ -416,7 +456,11 @@ impl Button {
         window: &mut Window,
         cx: &mut App,
     ) -> gpui_base::Button {
-        let colors = cx.ds().colors;
+        let ds = cx.ds();
+        let colors = ds.colors;
+        // A neutral surface in the dark is close to the paper behind it.
+        let is_dark = matches!(ds.mode, Mode::Dark | Mode::DarkHc);
+        let waits_in_the_dark = self.why_not.is_some() && is_dark;
         #[cfg(debug_assertions)]
         if self.kind.is_copper() && !self.disabled {
             super::copper::note(window, cx);
@@ -434,6 +478,10 @@ impl Button {
                 let paper = colors.bg_entry_hover.hsla;
                 surface = Some(paper);
                 hover = paper.blend(text.opacity(0.06));
+            }
+            if self.why_not.is_some() {
+                surface = Some(colors.bg_entry_hover.hsla);
+                hover = colors.bg_entry_hover.hsla;
             }
             if self.floating {
                 let paper = colors.bg_keycap.hsla;
@@ -462,26 +510,29 @@ impl Button {
             .iter()
             .map(|keystroke| Keycap::new(keystroke).on_accent(keycaps_on_copper))
             .collect();
-        let focus = window
+        let own = window
             .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
             .read(cx)
             .clone();
-        let ring = keyboard_focus_ring(
-            !self.disabled && focus.is_focused(window),
-            if capsule {
-                Outline::Capsule
-            } else {
-                Outline::Rounded
-            },
-            window,
-            cx,
-        );
+        let outline = if capsule {
+            Outline::Capsule
+        } else {
+            Outline::Rounded
+        };
+        let was_given = self.begins_with.is_some();
+        let focus = self.begins_with.unwrap_or(own);
+        let focused = !self.disabled && focus.is_focused(window);
+        let ring = if was_given {
+            focused.then(|| focus_ring(outline, cx))
+        } else {
+            keyboard_focus_ring(focused, outline, window, cx)
+        };
 
         let glyph = self
             .icon
             .map(|icon| icon.size(u(self.size.icon_size())).text_color(text));
         let content: AnyElement = match self.content {
-            Content::Label(label) => label.into_any_element(),
+            Content::Label(label) => self.shown.unwrap_or(label).into_any_element(),
             Content::Icon { icon, .. } => (*icon)
                 .size(u(ICON_SIZE))
                 .text_color(text)
@@ -508,6 +559,7 @@ impl Button {
             })
             .when_some(self.expanded, |this, open| this.aria_expanded(open))
             .when_some(keys, |this, keys| this.aria_keyshortcuts(keys))
+            .when_some(self.why_not, |this, why| this.tooltip(tip(why)))
             .when_some(handler, |this, handler| {
                 this.on_aid_action(accesskit::Action::Click, voiceover_press(handler.clone()))
                     .on_click(move |event, window, cx| handler(event, window, cx))
@@ -547,14 +599,16 @@ impl Button {
             .children(glyph)
             .child(content)
             .children(keycaps)
-            .when(self.edged || self.boxed, |this| {
+            .when(self.edged || self.boxed || waits_in_the_dark, |this| {
                 // Over the surface, so that it takes no room.
                 let edge = div()
                     .debug_selector(|| "fp-button-edge".into())
                     .absolute()
                     .inset_0()
                     .border_1()
-                    .border_color(if self.boxed {
+                    .border_color(if waits_in_the_dark {
+                        colors.border_separator.hsla
+                    } else if self.boxed {
                         colors.entry_line.hsla
                     } else {
                         colors.border_control.hsla
@@ -802,6 +856,29 @@ mod tests {
         assert_eq!(node.description(), Some("Production system"));
     }
 
+    /// The page around a button can say a part of what VoiceOver has to hear.
+    #[gpui::test]
+    fn a_button_can_show_less_than_it_is_called(cx: &mut TestAppContext) {
+        let button = || Button::quiet("other", label("Choose another key file"));
+        let (_, node) = node_of(cx, move || button().shows(label("Another")));
+        assert_eq!(node.label(), Some("Choose another key file"));
+        let cx = probe::window(cx, move |_, _| {
+            let named = |name: &'static str, button: Button| {
+                let row = div().debug_selector(move || name.into());
+                row.flex_none().child(button)
+            };
+            let all = div().flex().items_start();
+            all.child(named("all", button()))
+                .child(named("less", button().shows(label("Another"))))
+                .child(named("alone", Button::quiet("alone", label("Another"))))
+                .into_any_element()
+        });
+        let [all, less, alone] =
+            ["all", "less", "alone"].map(|name| cx.debug_bounds(name).expect(name).size.width);
+        assert_eq!(less, alone);
+        assert!(less < all);
+    }
+
     #[gpui::test]
     fn return_button_is_the_default_button(cx: &mut TestAppContext) {
         let (role, node) = node_of(cx, || {
@@ -932,6 +1009,36 @@ mod tests {
         );
         #[cfg(debug_assertions)]
         assert_eq!(cx.update(|window, cx| copper::surfaces(window, cx)), 0);
+    }
+
+    /// It is no copper and says why, and unlike a disabled one it takes the
+    /// press, so that the page can say what is missing.
+    #[gpui::test]
+    fn a_waiting_button_says_why_and_takes_the_click(cx: &mut TestAppContext) {
+        let waiting = || Button::primary("save", label("Save")).why_not(Some(label("No name yet")));
+        assert_eq!(
+            clicks_reaching(cx, move |clicks| waiting().on_click(counting(clicks))),
+            1
+        );
+        let (_, node) = node_of(cx, move || waiting().on_click(|_, _, _| {}));
+        assert_eq!(node.label(), Some("Save"));
+        assert_eq!(node.description(), Some("No name yet"));
+        assert!(node.supports_action(accesskit::Action::Click));
+        // The pointer is on it, so these are the surfaces under a pointer.
+        for (why, surface) in [
+            (Some(label("No name yet")), LIGHT.bg_entry_hover.hsla),
+            (None, LIGHT.button_primary_hover.hsla),
+        ] {
+            let cx = probe::window(cx, move |_, _| {
+                Button::primary("save", label("Save"))
+                    .why_not(why.clone())
+                    .into_any_element()
+            });
+            let quads = cx.update(|window, _| window.painted_quads());
+            let surfaces = quads.iter().filter_map(|quad| quad.background.as_solid());
+            let surfaces: Vec<Hsla> = surfaces.collect();
+            assert!(surfaces.contains(&surface), "{surface:?}: {surfaces:?}");
+        }
     }
 
     #[gpui::test]

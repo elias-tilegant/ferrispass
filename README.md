@@ -35,7 +35,7 @@ For scripts and local AI agents there is a command line tool, see the [FerrisPas
 
 **Locking and copying**
 
-- FerrisPass locks after four minutes without input in FerrisPass, or after the time you choose, and at once when the screen of the Mac locks, when the Mac sleeps and when you close the main window.
+- FerrisPass locks after four minutes without input in FerrisPass, or after the time you choose, and at once when the screen of the Mac locks, when the Mac sleeps and when you close the main window. You can switch off that closing the window locks.
 - What you copy is cleared after ten seconds, or after the time you choose, and when FerrisPass locks.
 
 **Several Macs and several people**

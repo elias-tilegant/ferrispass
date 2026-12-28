@@ -6,7 +6,9 @@
 //! the tests read the same ones the window draws. The handlers come from
 //! `view.rs`, which decides what a click does.
 
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
@@ -21,15 +23,15 @@ use crate::app::kinds::EntryKind;
 use crate::app::registry::{self, CommandId, SelectedKind, UrlKind};
 use crate::app::services::one_time_code;
 use crate::keepass::OtpDisplay;
-use crate::tr;
 use crate::ui::ds::components::{
-    AccessibilityId, ActionBar, Button, CopyState, CopyThread, FieldCard, ResultList, Row,
-    RowDensity, SearchGroup, SearchLine, Shortcut, Tile,
+    AccessibilityId, ActionBar, Button, CopyState, CopyThread, FieldCard, PageRow, PageRows,
+    ResultList, Row, RowDensity, SearchGroup, SearchLine, Shortcut, Tile,
 };
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::{ColorSet, dimension};
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use crate::ui::vm::panel::{BarModel, Hit, PanelVm, PreviewModel, Value};
+use crate::{tp, tr};
 
 /// The widest the title of a page gets, in points.
 const PAGE_TITLE_WIDTH: f32 = 400.0;
@@ -143,7 +145,7 @@ fn description(vm: &PanelVm, bar: &BarModel) -> SharedString {
 pub(super) fn search_group(
     vm: &PanelVm,
     search: &Entity<InputState>,
-    vault: &SharedString,
+    missing: Option<&Missing>,
     bar: &BarModel,
     thread: CopyThread,
     view: &WeakEntity<PanelView>,
@@ -180,6 +182,7 @@ pub(super) fn search_group(
     })
     .report_drawn(vm.drawn())
     .report_in_view(vm.in_view());
+    let vault = vm.vault_name().cloned().unwrap_or_default();
     let line = SearchLine::new(
         "panel-search",
         search,
@@ -189,12 +192,16 @@ pub(super) fn search_group(
     .accessibility_id(AccessibilityId::new("panel", "search", 0));
     let group = SearchGroup::new("panel-search-group", tr!("a11y.search"), line, list);
     // No row can carry a description while there is none: the search says what
-    // the page says, and what the bar does.
-    match missing(vm, vault) {
+    // the page says, and what the bar does. With a row for each other vault
+    // the selected one says it (`vault_rows`), and saying it here as well would
+    // have it read out twice.
+    match missing {
         Some(missing) if vm.actions().is_none() => {
-            let page = format!("{}. {}", missing.title, missing.text);
-            let bar = Some(description).filter(|bar| !bar.is_empty());
-            group.description(bar.map_or(page.clone(), |bar| format!("{page} {bar}")))
+            if missing.goes_on {
+                group
+            } else {
+                group.description(missing.description(&description))
+            }
         }
         None if count == 0 && !description.is_empty() => group.description(description),
         _ => group,
@@ -448,19 +455,34 @@ fn card_selector(value: Value) -> &'static str {
 }
 
 /// What stands in the place of an empty list: what is the matter, what helps,
-/// and the buttons for it. The button that goes to the other vaults is there
-/// only while another vault is unlocked besides the open one.
+/// and the buttons for it. While other vaults are unlocked, a search without a
+/// match has a row for each of them, or says what has to be done first.
 pub(super) struct Missing {
     pub(super) title: SharedString,
     pub(super) text: SharedString,
-    pub(super) unlock: Option<Button>,
+    /// The rows for the other vaults are there.
+    pub(super) goes_on: bool,
+    pub(super) open_app: Option<Button>,
     pub(super) new_entry: Option<Button>,
 }
 
+impl Missing {
+    /// What VoiceOver reads of the page, and then what the `bar` says.
+    fn description(&self, bar: &str) -> SharedString {
+        let page = format!("{}. {}", self.title, self.text);
+        if bar.is_empty() {
+            page.into()
+        } else {
+            format!("{page} {bar}").into()
+        }
+    }
+}
+
 /// For a search without a match, or a vault without an entry. `None` while
-/// there are rows to show.
-pub(super) fn missing(vm: &PanelVm, vault: &SharedString) -> Option<Missing> {
-    let parked = vm.parked_vaults() > 0;
+/// there are rows to show. `entry_waits`: the main window has an entry that is
+/// not saved yet, and it would be lost if another vault was shown there.
+pub(super) fn missing(vm: &PanelVm, vault: &SharedString, entry_waits: bool) -> Option<Missing> {
+    let others = vm.other_vaults();
     let new_entry = registry::command(CommandId::APP_NEW_ENTRY).map(|spec| {
         let button = Button::secondary("panel-new-entry", (spec.label)()).edged();
         spec.keys
@@ -469,15 +491,17 @@ pub(super) fn missing(vm: &PanelVm, vault: &SharedString) -> Option<Missing> {
             .fold(button, |button, keys| button.shortcut(keys))
     });
     if vm.no_match() {
+        let entry_waits = entry_waits && !others.rows().is_empty();
         Some(Missing {
             title: tr!("quick.no_match.text", vault = vault),
-            text: if parked {
-                tr!("quick.no_match.open_vault_only")
-            } else {
-                tr!("quick.no_match.hint")
+            text: match others.more() {
+                _ if entry_waits => tr!("quick.no_match.entry_waits"),
+                0 => tr!("quick.no_match.hint"),
+                more => tp!("quick.no_match.more_vaults", more),
             },
-            unlock: parked.then(|| {
-                Button::secondary("panel-no-match-unlock", tr!("quick.no_match.unlock")).edged()
+            goes_on: !entry_waits && !others.rows().is_empty(),
+            open_app: entry_waits.then(|| {
+                Button::secondary("panel-no-match-open", tr!("quick.locked.open_app")).edged()
             }),
             new_entry,
         })
@@ -485,12 +509,52 @@ pub(super) fn missing(vm: &PanelVm, vault: &SharedString) -> Option<Missing> {
         Some(Missing {
             title: tr!("quick.empty.text", vault = vault),
             text: tr!("quick.empty.hint"),
-            unlock: None,
+            goes_on: false,
+            open_app: None,
             new_entry,
         })
     } else {
         None
     }
+}
+
+/// The rows for the other vaults, without what a press on one does. The one
+/// Return takes has the page and the bar in its description, as a selected
+/// result has the bar: that row is what VoiceOver reads. Its name is what the
+/// bar says Return does, so of the bar only the rest is in there.
+pub(super) fn vault_rows(
+    vm: &PanelVm,
+    missing: &Missing,
+    bar: &BarModel,
+    on_press: impl Fn(&Path, &ClickEvent, &mut Window, &mut App) + 'static,
+) -> PageRows {
+    let besides = BarModel {
+        action: None,
+        ..bar.clone()
+    };
+    let about = missing.description(&description(vm, &besides));
+    let others = vm.other_vaults().rows();
+    let rows = others.iter().map(|vault| {
+        let (label, gives) = vault.label();
+        PageRow {
+            id: Arc::<Path>::from(vault.path.as_path()).into(),
+            icon: FpIcon::Search,
+            label,
+            gives,
+        }
+    });
+    let rows = rows.collect();
+    // What was drawn is what the press means, whatever is there by then.
+    let paths: Vec<PathBuf> = others.iter().map(|vault| vault.path.clone()).collect();
+    PageRows::new(
+        "panel-other-vaults",
+        tr!("quick.no_match.other_vaults"),
+        rows,
+        move |at, click, window, cx| on_press(&paths[at], click, window, cx),
+    )
+    .selected(vm.other_vaults().selected(), about)
+    .covered(vm.actions().is_some())
+    .report_drawn(vm.drawn())
 }
 
 /// A page in the middle of the panel: a picture, a title, a sentence and
@@ -503,6 +567,18 @@ pub(super) fn page(
     picture: Option<AnyElement>,
     title: impl IntoElement,
     sentence: impl IntoElement,
+    buttons: Vec<Button>,
+    colors: &ColorSet,
+) -> Stateful<Div> {
+    page_with_rows(picture, title, sentence, None, buttons, colors)
+}
+
+/// The same with `rows` between the sentence and the buttons.
+pub(super) fn page_with_rows(
+    picture: Option<AnyElement>,
+    title: impl IntoElement,
+    sentence: impl IntoElement,
+    rows: Option<PageRows>,
     buttons: Vec<Button>,
     colors: &ColorSet,
 ) -> Stateful<Div> {
@@ -545,6 +621,7 @@ pub(super) fn page(
                 .text_color(colors.text_secondary.hsla)
                 .child(sentence),
         )
+        .children(rows)
         .child(
             div()
                 .debug_selector(|| "fp-panel-page-buttons".into())

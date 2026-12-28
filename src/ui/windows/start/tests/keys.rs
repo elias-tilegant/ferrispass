@@ -161,6 +161,62 @@ fn the_focus_does_not_stay_on_what_is_gone(cx: &mut TestAppContext) {
     assert!(on_the_page(cx), "so that Return is the button again");
 }
 
+/// Nobody has to say that they know five new words by heart. The page says what
+/// cannot be undone and that it may be written down, and so does the one for a
+/// password of their own.
+#[gpui::test]
+fn a_new_password_may_be_written_down(cx: &mut TestAppContext) {
+    let app = start(cx);
+    app.up_to_the_words(cx, "Aufgeschrieben");
+    app.with(cx, |view, _, cx| view.act(cx, FirstStart::look_again));
+    for step in [Step::Words, Step::Own] {
+        app.on(cx, step);
+        let said = heard::again(&mut app.see(cx));
+        let warns = "Nobody can reset it. Feel free to write it down. \
+                     In a moment you can print an emergency sheet for it.";
+        assert!(said.iter().any(|it| it.value == warns), "{step:?}");
+        assert!(heard::names(&said).contains(&"Continue"), "{step:?}");
+        app.with(cx, |view, _, cx| view.act(cx, FirstStart::make_up_own));
+    }
+}
+
+/// The page that asks for the new password comes after one that says it may be
+/// written down. So it asks nobody to know it, neither the words nor a password
+/// of their own.
+#[gpui::test]
+fn nobody_has_to_know_the_password_by_heart(cx: &mut TestAppContext) {
+    for (language, title) in [
+        (Language::English, "Give it a try"),
+        (Language::German, "Einmal zur Probe"),
+    ] {
+        shown_in::with(language, || {
+            let app = start(cx);
+            app.up_to_the_words(cx, "Vom Zettel");
+            app.with(cx, |view, _, cx| view.act(cx, FirstStart::words_done));
+            for own in [false, true] {
+                app.on(cx, Step::Confirm);
+                assert_eq!(app.flow(cx, FirstStart::takes_own), own);
+                let said = heard::again(&mut app.see(cx));
+                assert!(heard::names(&said).contains(&title), "{title}, {own}");
+                for text in said.iter().flat_map(heard::Heard::texts) {
+                    let asks = ["memory", "by heart", "Kopf", "auswendig"];
+                    assert!(!asks.iter().any(|it| text.contains(it)), "{text}");
+                }
+                if own {
+                    break;
+                }
+                app.with(cx, |view, _, cx| {
+                    view.act(cx, FirstStart::look_again);
+                    view.act(cx, FirstStart::make_up_own);
+                    view.act(cx, |flow| flow.type_own("Regen tuba blechdach sieben"));
+                    view.act(cx, FirstStart::own_done);
+                });
+            }
+            app.close(cx);
+        });
+    }
+}
+
 /// The page shows the password for the last time, so the way on says that it is
 /// one without the sheet, and nothing on the page is for later.
 #[gpui::test]
@@ -176,6 +232,40 @@ fn nobody_leaves_the_sheet_for_later(cx: &mut TestAppContext) {
     assert!(buttons.contains(&&*without), "{buttons:?}");
     let later = |it: &&str| it.to_lowercase().contains("later");
     assert!(!buttons.iter().any(later), "{buttons:?}");
+}
+
+/// While the words are open for everybody to see, Escape covers them. It is no
+/// way back from here, with the words or without.
+#[gpui::test]
+fn escape_covers_the_words(cx: &mut TestAppContext) {
+    let app = start(cx);
+    app.with_a_vault(cx, "Schnell weg");
+    let are_open = |cx: &mut TestAppContext| app.flow(cx, |flow| flow.secret_to_copy().is_some());
+    app.with(cx, |view, _, cx| {
+        view.act(cx, |flow| flow.show_secret(true));
+    });
+    assert!(are_open(cx));
+    for _ in 0..2 {
+        app.keys(cx, "escape");
+        assert!(!are_open(cx));
+        app.on(cx, Step::Sheet);
+    }
+}
+
+/// There is one more page after "All done", and the button says what is on it.
+#[gpui::test]
+fn the_last_button_says_where_it_leads(cx: &mut TestAppContext) {
+    let app = start(cx);
+    app.with_a_vault(cx, "Fast fertig");
+    app.with(cx, |view, _, cx| view.act(cx, FirstStart::sheet_done));
+    app.on(cx, Step::Ready);
+    let said = heard::again(&mut app.see(cx));
+    let names = heard::names(&said);
+    for name in ["Get to know Quick Access", "Go to the vault"] {
+        assert!(names.contains(&name), "{names:?}");
+    }
+    app.keys(cx, "enter");
+    app.on(cx, Step::Reach);
 }
 
 /// "Go on without the sheet" goes once there is one, and it may be what Tab

@@ -21,8 +21,12 @@ use crate::keepass::{
     FieldWrite, OpenedEntry, is_star, merge_edit,
 };
 
+mod kept;
 #[cfg(test)]
 mod tests;
+
+pub use kept::Draft;
+pub(in crate::app) use kept::NoDraft;
 
 /// A place in the form that can be changed and taken back by itself.
 #[derive(Clone, PartialEq, Eq)]

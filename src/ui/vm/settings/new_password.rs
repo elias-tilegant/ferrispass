@@ -38,6 +38,20 @@ pub fn change() -> SharedString {
     tr!("vault_settings.new_password.change")
 }
 
+/// Why that button cannot do anything yet: not all of the fields have something.
+pub fn why_not(all_have_something: bool) -> Option<SharedString> {
+    (!all_have_something).then(|| tr!("vault_settings.new_password.all_three"))
+}
+
+/// What a press says at a field that has nothing in it.
+pub fn missing(field: Field) -> SharedString {
+    match field {
+        Field::Current => tr!("vault_settings.new_password.current_empty"),
+        Field::New => tr!("vault_settings.new_password.empty"),
+        Field::Again => tr!("vault_settings.new_password.again_empty"),
+    }
+}
+
 /// The two new passwords are the same, or this is what to say.
 pub fn typed_twice(new: &str, again: &str) -> Result<(), (Field, SharedString)> {
     if new == again {
@@ -352,7 +366,10 @@ mod tests {
         };
         assert_eq!(
             outcome(PasswordChange::Failed(SaveTrouble::OtherKey), &unsaved).text,
-            format!("{other} Unlock the vault to see your changes, or discard them.")
+            format!(
+                "{other} Unlock the vault and save your changes in an encrypted copy, or discard \
+                 them."
+            )
         );
     }
 }

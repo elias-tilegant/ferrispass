@@ -55,6 +55,10 @@ main:
     vaults:
       en: Vaults
       de: Tresore
+    # Over the vaults that are not shown. The one that is stands at the top.
+    other_vaults:
+      en: Other vaults
+      de: Weitere Tresore
     security:
       en: Security
       de: Sicherheit
@@ -68,6 +72,14 @@ main:
     personal:
       en: Personal
       de: Persönlich
+    # Others get to the vault as well: beside its name on the page of an entry,
+    # and what VoiceOver says after its name everywhere else.
+    in_shared_vault:
+      en: "%{vault}, shared"
+      de: "%{vault}, geteilt"
+    vault_shared:
+      en: shared
+      de: geteilt
     # What VoiceOver says after the name of a vault.
     vault_locked:
       en: locked
@@ -148,6 +160,11 @@ main:
     lock_all:
       en: Lock everything
       de: Alles sperren
+    # What VoiceOver says at the end of the row of the shown vault, which leads
+    # to the others.
+    switches_the_vault:
+      en: shows the list of vaults
+      de: zeigt die Liste der Tresore
     # The plus at the head of the vaults, and the menu it opens.
     add_vault:
       en: Add vault
@@ -209,18 +226,38 @@ main:
     not_saved:
       en: Not saved
       de: Nicht gesichert
-    # The same at the foot of the sidebar where that has no room: with large
-    # text it is about fifteen letters wide.
+    # The same at the foot of the sidebar where that has no room: beside the
+    # settings and the lock it is about ten letters wide with large text.
     short:
       up_to_date:
         en: Up to date
         de: Aktuell
+      running:
+        en: Syncing…
+        de: Gleicht ab …
+      saving:
+        en: Saving…
+        de: Sichert …
+      sign_in:
+        en: Sign in
+        de: Anmelden
       decision:
-        en: Decision needed
+        en: Question
         de: Frage offen
       failed:
         en: Not synced
         de: Abgleich hakt
+      waiting:
+        en: Waiting
+        de: Wartet
+      not_saved:
+        en: Not saved
+        de: Ungesichert
+    # Where even that is too long.
+    shortest:
+      failed:
+        en: Not synced
+        de: Es hakt
     # The page over the foot of the sidebar when the sync needs somebody.
     popover:
       name:
@@ -978,13 +1015,14 @@ main:
       other:
         en: in %{count} days
         de: in %{count} Tagen
-    # The key of a one-time code.
+    # The key of a one-time code: in the field, and below it as long as the
+    # entry has none.
     key_empty:
-      en: Key or link next to the QR code
-      de: Schlüssel oder Link beim QR-Code
-    key_empty_short:
       en: Key or link
       de: Schlüssel oder Link
+    key_where:
+      en: Next to the QR code there is also a long key, for everyone who can’t scan it. Paste it here.
+      de: Beim QR-Code steht auch ein langer Schlüssel, für alle, die nicht scannen können. Füg ihn hier ein.
     go_to:
       en: Go to %{field}
       de: Zum Feld %{field}

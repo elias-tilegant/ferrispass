@@ -1,9 +1,8 @@
 //! The places at the side, the state of the sync, and the lock.
 //!
 //! The model says which rows there are. A row shows the number of its entries
-//! nowhere: the head of the list does, for the place that is shown. Nothing
-//! says whether a vault belongs to a team or to one person, so each has the
-//! mark of an own one.
+//! nowhere: the head of the list does, for the place that is shown. A vault
+//! that others get to has two rings, and everybody's own has one.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -19,7 +18,8 @@ use super::folders::KeysAt;
 use super::on_screen::{Drawn, TheKeys, ThePlaces};
 use super::{MainView, on};
 use crate::app::actions::{
-    InstallUpdate, MainToggleSidebar, OpenSyncSettings, RestartToUpdate, SaveVault, SyncNow,
+    InstallUpdate, MainToggleSidebar, OpenSettings, OpenSyncSettings, OpenVaultSwitcher,
+    RestartToUpdate, SaveVault, SyncNow,
 };
 use crate::app::read::VaultStanding;
 use crate::app::{SyncFailure, SyncQuestion};
@@ -261,7 +261,7 @@ fn subject(item: &SidebarItem) -> Option<Subject> {
     match item {
         SidebarItem::Place(Place::Group(id)) => Some(Subject::Folder(id.clone().into())),
         SidebarItem::Head(Some(Adds::Folder(Some(id)))) => Some(Subject::Folder(id.clone())),
-        SidebarItem::Head(Some(Adds::Vault)) => Some(Subject::NewVault),
+        SidebarItem::Head(Some(Adds::Vault)) | SidebarItem::AddVault => Some(Subject::NewVault),
         SidebarItem::Vault { path, .. } => Some(Subject::Vault(path.clone())),
         _ => None,
     }
@@ -307,9 +307,28 @@ impl MainView {
         if by_key && self.the_keys_mean(window, cx) == TheKeys::Nothing {
             return;
         }
+        // What these two open lies over the window. Whoever came by key is at the
+        // row again afterwards.
+        match item {
+            SidebarItem::AddVault => {
+                self.back_to_the_list(click, window, cx);
+                self.menu_of_a_new_vault(click, window, cx);
+                return;
+            }
+            SidebarItem::Vault {
+                standing: VaultStanding::Shown,
+                ..
+            } if self.leads_to_other_vaults() => {
+                self.back_to_the_list(click, window, cx);
+                self.came_from = window.focused(cx).filter(|_| by_key);
+                window.dispatch_action(Box::new(OpenVaultSwitcher), cx);
+                return;
+            }
+            _ => {}
+        }
         self.cursors = [None; 3];
         match item {
-            SidebarItem::Head(_) | SidebarItem::Draft => return,
+            SidebarItem::Head(_) | SidebarItem::Draft | SidebarItem::AddVault => return,
             // The keyboard goes to its name.
             SidebarItem::NewFolder => {
                 self.begin_folder(None, window, cx);
@@ -326,6 +345,12 @@ impl MainView {
         }
         self.draw_sidebar(cx);
         self.back_to_the_list(click, window, cx);
+    }
+
+    /// Whether the row of the shown vault leads to other ones.
+    fn leads_to_other_vaults(&self) -> bool {
+        let sidebar = self.vm.sidebar();
+        sidebar.is_some_and(|sidebar| sidebar.rows.iter().any(|row| row.shown))
     }
 
     /// Folds a folder of the middle zone, or unfolds it. Rows come and go
@@ -428,7 +453,9 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
             move |main, click, window, cx| main.open_row(&item, click, window, cx)
         }));
     if row.shown {
-        drawn = drawn.shown(tr!("main.line.shown"));
+        drawn = drawn
+            .shown(tr!("main.line.shown"))
+            .chooses(tr!("main.sidebar.switches_the_vault"));
     }
     if mark == Some(RowMark::HasTheMatch) {
         drawn = drawn.has_match(tr!("main.place.has_match"));
@@ -445,8 +472,11 @@ fn place_row(main: &MainView, this: &WeakEntity<MainView>, row: &SidebarRow, cx:
         SidebarItem::Place(Place::Trash) => drawn.glyph(FpIcon::Trash),
         SidebarItem::Differences => drawn.glyph(FpIcon::StatusDecision),
         SidebarItem::Security => drawn.glyph(FpIcon::Security),
+        SidebarItem::Vault { .. } if row.shared => {
+            drawn.shared_vault(tr!("main.place.vault_shared"))
+        }
         SidebarItem::Vault { .. } => drawn.vault(VaultMark::own()),
-        SidebarItem::NewFolder => drawn.glyph(FpIcon::Plus),
+        SidebarItem::NewFolder | SidebarItem::AddVault => drawn.glyph(FpIcon::Plus),
         SidebarItem::Place(_) | SidebarItem::Head(_) | SidebarItem::Draft => drawn,
     };
     if let Some(words) = &row.words {
@@ -648,9 +678,9 @@ fn place_zone(
     if let Some(row) = marked.filter(|_| comes && rested) {
         drawn = drawn.brings(row, &pane.another_mark);
     }
-    // Only the zone in the middle scrolls. The three places at the top and the
-    // two at the foot are so few that all are drawn, wherever that one is
-    // scrolled to.
+    // Only the zone in the middle scrolls. The vault and the three places at
+    // the top and the two at the foot are so few that all are drawn, wherever
+    // that one is scrolled to.
     let to_draw = places_to_draw(&heights, cursor, named, &pane.scroll, window);
     let has_keys = main.zone_focus[zone as usize].is_focused(window);
     let mut before = 0;
@@ -670,6 +700,9 @@ fn place_zone(
             }
             if has_keys && number == cursor {
                 drawn = drawn.measured(&pane.at_the_keys);
+            }
+            if row.item == SidebarItem::AddVault {
+                drawn = drawn.measured(&pane.new_vault_at);
             }
             (number - before, drawn)
         });
@@ -739,6 +772,15 @@ impl Render for SidebarPane {
             .top(zone(Zone::Top, tr!("main.region.overview")))
             .middle(zone(Zone::Middle, tr!("main.region.folders_and_vaults")).scrolls(&self.scroll))
             .bottom(zone(Zone::Foot, tr!("glossary.trash")))
+            .settings(
+                // What the menu calls it, and what it does there.
+                Tool::new("main-settings", FpIcon::Settings, tr!("menu.app.settings"))
+                    .keys("cmd-,")
+                    .on_click(on(&this, |main, click: &ClickEvent, window, cx| {
+                        window.dispatch_action(Box::new(OpenSettings), cx);
+                        main.back_to_the_list(click, window, cx);
+                    })),
+            )
             .lock(
                 Tool::drawn("main-lock", chest, tr!("main.sidebar.lock_all"))
                     .keys("cmd-l")
@@ -777,7 +819,7 @@ impl Render for SidebarPane {
                 SyncState::NotSaved => Mark::NotSaved,
             };
             let line = SyncLine::new("main-sync", mark, words.clone());
-            let mut line = line.or_short(vm.sync.in_short());
+            let mut line = line.or_shorter(vm.sync.shorter());
             if let Some(press) = MainView::sync_press(vm.sync) {
                 line = line.on_click(on(&this, move |main, click: &ClickEvent, window, cx| {
                     press(main, click, window, cx);

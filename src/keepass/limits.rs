@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) const MAX_KDBX_BYTES: u64 = 250_000_000;
 
+/// A key file can be any file, a film as well, and all of it is read. The ones
+/// that KeePass programs make have less than a kilobyte.
+pub(crate) const MAX_KEY_FILE_BYTES: u64 = MAX_KDBX_BYTES;
+
 /// A file that is added to an entry can have this much. All of a vault is read
 /// and written at once, on every device it is synced to, and it keeps the file
 /// in the earlier versions of the entry as well. What a vault already has can

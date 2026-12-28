@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use gpui::{AppContext as _, Context, Entity, Subscription};
 
 use super::device_code::{self, Step};
-use super::lock::{self, LockWaits, Locked};
+use super::lock::{self, Locked};
 use crate::app::AppState;
 use crate::app::connect::copy::{Ask, Cloud, FirstCopy, Page};
 use crate::app::start::places::Places;
@@ -35,7 +35,7 @@ pub struct CopyService {
     signed_in: Option<(AccessToken, Account)>,
     /// The copy this has asked for last.
     number: Option<CopyNumber>,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 2],
 }
 
 impl CopyService {
@@ -47,7 +47,6 @@ impl CopyService {
             number: None,
             _subscriptions: [
                 cx.subscribe(&locks, |service, _, _: &Locked, cx| service.forget(cx)),
-                cx.subscribe(&locks, |service, _, _: &LockWaits, cx| service.forget(cx)),
                 cx.observe(&state, |service, _, cx| service.look(cx)),
             ],
             state,

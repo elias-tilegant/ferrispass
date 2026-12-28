@@ -10,21 +10,26 @@ use gpui::{
     prelude::FluentBuilder as _,
 };
 
+use super::differences::{Press, Stops};
 use super::{MainView, on};
 use crate::keepass::merge::Side;
 use crate::tr;
 use crate::ui::ds::components::main_window::{
-    Answer, Answers, Edge, EntryColumn, EntryShape, HeldBlock, QuietVerb,
+    Answer, Answers, Edge, EntryColumn, EntryShape, HeldBlock, MoreBelow, QuietVerb,
 };
 use crate::ui::ds::components::security::{PageHead, SideNote, Tallies, Tally};
 use crate::ui::vm::main::differences::Counted;
 
-/// The page, while it is asked for.
+/// The page, while it is asked for. What it says over its answers can be longer
+/// than there is room, and a verb on the line leads on then, as on the page
+/// about one.
 pub(super) fn page(
     main: &MainView,
     this: &WeakEntity<MainView>,
     shape: EntryShape,
     scroll: &ScrollHandle,
+    edge: &Edge,
+    stops: &Stops,
 ) -> Option<AnyElement> {
     let page = main.vm.all_at_once()?;
     let back = QuietVerb::new("differences-back", tr!("common.back"))
@@ -44,10 +49,14 @@ pub(super) fn page(
             Side::Local => (Side::Local, "differences-all-here"),
             Side::Remote => (Side::Remote, "differences-all-there"),
         };
-        Answer::new(id, answer.label.clone(), answer.says.clone())
-            .on_click(on(this, move |main, click: &ClickEvent, window, cx| {
-                main.answer_all(side, click, window, cx)
-            }))
+        let drawn = Answer::new(id, answer.label.clone(), answer.says.clone());
+        let drawn = match side {
+            Side::Local => drawn.focus_handle(stops.first_answer.clone()),
+            Side::Remote => drawn,
+        };
+        drawn.on_click(on(this, move |main, click: &ClickEvent, window, cx| {
+            main.answer_all(side, click, window, cx)
+        }))
     });
     let answers = Answers::new("differences-answers", shape, page.asks.clone(), two);
     let fate = if shape.narrow() {
@@ -56,15 +65,31 @@ pub(super) fn page(
     } else {
         page.fate.to_vec()
     };
-    let edge = Edge::default();
+    let more = MoreBelow::new(
+        |_| {
+            let words = tr!("differences.at_once.read_on");
+            (words.clone(), words)
+        },
+        on(this, |main, click: &ClickEvent, window, cx| {
+            main.press_in_question(Press::ReadOn, click, window, cx);
+        }),
+    );
+    let main = this.clone();
+    let more = more.when_gone(stops.more.clone(), move |window, cx| {
+        let _ = main.update(cx, |main, cx| main.go_to_the_answers(window, cx));
+    });
     let column = EntryColumn::new("main-differences", tr!("differences.name"), shape)
         .verbs([back.into_any_element()])
         .scroll(scroll)
-        .edge(&edge)
+        .edge(edge)
         .child(head)
-        .child(tallies(shape, &page.kinds))
-        .when_some(stays_open, |column, note| column.child(note))
-        .child(HeldBlock::new(&edge, shape).child(answers.fate(fate)));
+        .child(tallies(shape, &page.kinds).edge(edge))
+        .when_some(stays_open, |column, note| column.child(note.edge(edge)))
+        .child(
+            HeldBlock::new(edge, shape)
+                .child(answers.fate(fate))
+                .more(more),
+        );
     Some(column.into_any_element())
 }
 

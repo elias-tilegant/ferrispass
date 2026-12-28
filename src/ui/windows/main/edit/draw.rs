@@ -28,10 +28,10 @@ use crate::platform::key_repeat;
 use crate::ui::ds::components::main_window::{
     AddLine, EditBar, EditField, EditLine, EditNote, EditSays, EditTitle, EntryColumn, EntryShape,
     EntryTile, Fact, Facts, KindChoice, KindWords, PlaceChoice, PlaceList, PlaceWord, QuietVerb,
-    RemovedField, SaveButton, SaysRoom, TileLetter, VaultMark,
+    RemovedField, SaveButton, SaysRoom, TileLetter,
 };
 use crate::ui::ds::icons::FpIcon;
-use crate::ui::vm::main::{DetailVm, ListKind, Page, field_name, file_name, folder_name};
+use crate::ui::vm::main::{DetailVm, ListKind, Page, Unsaved, field_name, file_name, folder_name};
 use crate::ui::vm::question_text;
 use crate::ui::vm::readable::{cleaned, entry_title};
 use crate::ui::windows::main::list::tile;
@@ -501,20 +501,26 @@ impl Form<'_> {
         let folder = editor.session.folder();
         let name = self.main.folder_name(folder, self.cx);
         let vault = self.main.vault_name();
-        let mut word = PlaceWord::new("edit-place", self.shape, VaultMark::own(), vault, name)
-            .open(self.places())
-            .hangs_in(&editor.room)
-            .focus_handle(editor.focus.place.clone())
-            .list_focus(editor.focus.place_list.clone())
-            .on_pick(with(self.this, MainView::pick_place))
-            .on_open(with(self.this, |main, open, window, cx| {
-                if open {
-                    main.open_places(window, cx);
-                } else {
-                    main.close_list(true, window, cx);
-                }
-            }))
-            .on_move(moves(self.this, MainView::move_in_places));
+        let mut word = PlaceWord::new(
+            "edit-place",
+            self.shape,
+            self.main.vault_mark(),
+            vault,
+            name,
+        )
+        .open(self.places())
+        .hangs_in(&editor.room)
+        .focus_handle(editor.focus.place.clone())
+        .list_focus(editor.focus.place_list.clone())
+        .on_pick(with(self.this, MainView::pick_place))
+        .on_open(with(self.this, |main, open, window, cx| {
+            if open {
+                main.open_places(window, cx);
+            } else {
+                main.close_list(true, window, cx);
+            }
+        }))
+        .on_move(moves(self.this, MainView::move_in_places));
         let field = FormField::from(EntryField::Folder);
         if self.is_changed(&field) {
             word = word.on_undo(self.takes_back(field));
@@ -534,7 +540,7 @@ impl Form<'_> {
         let searches = !names && !query.trim().is_empty();
         let current = editor.session.folder();
         let vault = (!searches && !names).then(|| {
-            PlaceChoice::vault(VaultMark::own(), self.main.vault_name())
+            PlaceChoice::vault(self.main.vault_mark(), self.main.vault_name())
                 .current(folders.top == current)
         });
         let of_folders = folders.folders.iter().filter(|_| !names).map(|folder| {
@@ -565,14 +571,18 @@ impl Form<'_> {
         let editor = self.editor;
         let session = &editor.session;
         let room = match session.kind() {
-            EditKind::Note => SaysRoom::Note,
-            EditKind::Server | EditKind::Sap => SaysRoom::Steps,
-            EditKind::Login | EditKind::Wifi | EditKind::Card | EditKind::Remote => {
-                SaysRoom::Action
-            }
+            EditKind::Sap => SaysRoom::Kept,
+            _ => SaysRoom::Open,
         };
-        let says = EditSays::new("edit-says", self.shape, room);
-        if let Some(words) = editor.failure() {
+        let mut says = EditSays::new("edit-says", self.shape, room);
+        if let Some(reaches) = &editor.reaches {
+            says = says.reaches(reaches.clone());
+        }
+        let unsaved = self.main.vm.unsaved().map(|unsaved| Unsaved {
+            something_is_typed: unsaved.copied && self.main.loses_at_a_lock(self.cx),
+            ..unsaved
+        });
+        if let Some(words) = editor.failure(unsaved) {
             return says.failed(words);
         }
         match editor.deleted {
@@ -732,7 +742,7 @@ impl Editor {
             FormField::Entry(EntryField::Username) => tr!("editor.label.user"),
             FormField::Entry(EntryField::Password) => tr!("editor.label.password"),
             FormField::Entry(EntryField::Url) => tr!("editor.label.address"),
-            FormField::Entry(EntryField::OneTimeCode) => tr!("glossary.one_time_code"),
+            FormField::Entry(EntryField::OneTimeCode) => tr!("editor.label.key_for_codes"),
             FormField::Entry(EntryField::Expires) => tr!("editor.label.valid_until"),
             FormField::Tags => tr!("editor.label.tags"),
             FormField::File(_) => tr!("editor.label.file"),

@@ -4,7 +4,9 @@ use crate::domain::{CustomField, VaultSnapshot};
 use crate::keepass::history::{self, archive};
 use crate::keepass::merge::ApplyError;
 use crate::keepass::merge::deleted::{self, Record};
-use crate::keepass::repository::{find_entry_id, find_group_id, snapshot_with_icons};
+use crate::keepass::repository::{
+    find_entry_id, find_group_id, snapshot_with_icons, with_key_file,
+};
 use crate::keepass::save_trouble::SaveTrouble;
 use chrono::{DateTime, Utc};
 use keepass::{
@@ -26,6 +28,7 @@ use zeroize::Zeroizing;
 
 mod changed_file;
 mod clock;
+mod copy;
 mod editing;
 mod entry_edit;
 mod files;
@@ -41,6 +44,8 @@ mod versions;
 pub(crate) use changed_file::{ChangedFile, Unmergeable};
 #[cfg(test)]
 pub(crate) use clock::stopped::Clock as StoppedClock;
+pub use copy::VaultCopy;
+pub(crate) use copy::is_the_same_place;
 use editing::Unsaved;
 pub use editing::{Editing, EntryCopy, GivenUp};
 pub use entry_edit::{
@@ -293,8 +298,7 @@ pub(crate) fn key_from_sources(
         key = key.with_password(password);
     }
     if let Some(path) = keyfile_path {
-        let mut file = fs::File::open(path)?;
-        key = key.with_keyfile(&mut file)?;
+        key = with_key_file(key, path)?;
     }
     Ok(key)
 }
@@ -1333,6 +1337,20 @@ pub struct EntryDraft {
     /// it: an edit leaves the icon as it is.
     pub standard_icon: Option<usize>,
 }
+
+super::packed::packed!(EntryDraft {
+    title,
+    username,
+    password,
+    url,
+    notes,
+    tags,
+    otp,
+    expires,
+    custom_fields,
+    files,
+    standard_icon
+});
 
 /// The password must stay in a zeroizing container. A plain `String`
 /// compiles just as well, and the editor rebuilds a draft on every keystroke

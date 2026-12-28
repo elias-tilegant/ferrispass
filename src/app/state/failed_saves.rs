@@ -11,6 +11,7 @@ use gpui::Task;
 
 use super::save::Onto;
 use super::*;
+use crate::keepass::merge::ApplyError;
 use crate::keepass::{SaveError, SaveTrouble};
 use crate::platform::finder;
 
@@ -23,6 +24,8 @@ pub struct NotWritten {
     exactly: Option<String>,
     /// See [`Self::the_file_can_be_made_again`].
     can_make_the_file_again: bool,
+    /// See [`Self::a_discard_takes_the_entry`].
+    is_another_vault: bool,
 }
 
 impl NotWritten {
@@ -30,8 +33,29 @@ impl NotWritten {
         Self {
             trouble,
             exactly: (trouble == SaveTrouble::Other).then(|| error.to_string()),
-            can_make_the_file_again: false,
+            ..trouble.into()
         }
+    }
+
+    /// The file opens with the key of the vault and cannot be put together with
+    /// it. It may be another vault.
+    pub(crate) fn not_merged(error: &ApplyError) -> Self {
+        Self {
+            is_another_vault: matches!(error, ApplyError::DifferentRoots),
+            ..SaveTrouble::ChangedElsewhere.into()
+        }
+    }
+
+    /// Whether an entry with changes that are not saved is lost with those of
+    /// the vault. The discard itself leaves it where it waits, and it comes back
+    /// with the vault. But it is sealed for the key the vault has now, and only
+    /// for this vault. So it does not if the file has another key by now or is
+    /// another vault.
+    ///
+    /// Only what a save has seen counts. After any other failure nobody has
+    /// opened the file, and then it is taken for the vault it was.
+    pub fn a_discard_takes_the_entry(&self) -> bool {
+        self.trouble == SaveTrouble::OtherKey || self.is_another_vault
     }
 
     /// Whether the file is gone while its folder is there and takes a new one.
@@ -60,6 +84,7 @@ impl From<SaveTrouble> for NotWritten {
             trouble,
             exactly: None,
             can_make_the_file_again: false,
+            is_another_vault: false,
         }
     }
 }
@@ -402,6 +427,7 @@ impl AppState {
     /// had failed, or somebody has waited for it.
     pub(super) fn save_worked(&mut self, session_id: VaultSessionId) -> bool {
         let had_failed = self.failed_saves.remove(&session_id).is_some();
+        self.saved_copies.remove(&session_id);
         self.drop_outdated_advice();
         self.answers_are_saved(session_id) || had_failed
     }
@@ -529,7 +555,7 @@ impl AppState {
     }
 
     /// Only the status knows it of a vault that had nothing unsaved.
-    fn why_not_saved(&self, session: VaultSessionId) -> Option<&NotWritten> {
+    pub(super) fn why_not_saved(&self, session: VaultSessionId) -> Option<&NotWritten> {
         if let Some(failed) = self.failed_saves.get(&session) {
             return Some(&failed.why);
         }
@@ -592,6 +618,24 @@ mod tests {
         state.open_for_test(path.clone(), document);
         let session = state.active_vault_session_id.expect("the vault is open");
         (path, session)
+    }
+
+    /// The same vault takes the entry back whatever its merge fails at, and only
+    /// another one does not.
+    #[test]
+    fn only_another_vault_does_not_take_the_entry_back() {
+        for error in [
+            ApplyError::CustomIconUnrecoverable { id: String::new() },
+            ApplyError::DatabaseMerge(String::new()),
+            ApplyError::DatabaseMergeWarnings(String::new()),
+        ] {
+            let why = NotWritten::not_merged(&error);
+            assert_eq!(why, SaveTrouble::ChangedElsewhere.into(), "{error}");
+            assert!(!why.a_discard_takes_the_entry(), "{error}");
+        }
+        let why = NotWritten::not_merged(&ApplyError::DifferentRoots);
+        assert_eq!(why.trouble, SaveTrouble::ChangedElsewhere);
+        assert!(why.a_discard_takes_the_entry());
     }
 
     /// A vault with a writer waits for nothing else, and a try that comes

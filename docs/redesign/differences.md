@@ -164,7 +164,7 @@ Return never answers from the list. ⌘E, ⌘⌫ and the other keys for an entry
 
 From two open entries on, "All at once…" stands over the list. It answers nothing. It opens a page with one question for all of them, counts what they are about and marks their rows in the list. The two answers there count after 300 ms, like any other. The model is in `src/ui/vm/main/differences/at_once.rs`, the page in `src/ui/windows/main/at_once.rs`.
 
-The page is only about open entries where the other side stays among the earlier versions, whichever side somebody takes. So it leaves out folders and settings, an entry that one side has deleted or that lies in two folders, and one whose vault keeps too few versions. It names what it leaves out, and those are asked about one by one. An answer that was given before stays.
+The page is only about open entries where the other side stays among the earlier versions, whichever side somebody takes. So it leaves out folders and settings, an entry that one side has deleted or that lies in two folders, and one whose vault keeps too few versions. It names what it leaves out, and those are asked about one by one. Where there is no room for that over the answers, "Read on" stands on the line and leads there. An answer that was given before stays.
 
 "Back", Escape and a row in the list lead back to the single questions. While the page is there the verb is marked and does nothing. The page ends by itself when fewer than two entries are left for it, and it is never the first thing somebody sees: a lock, another place and a second visit begin with a question, or with the page below.
 

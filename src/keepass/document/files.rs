@@ -15,7 +15,9 @@ use zeroize::Zeroizing;
 
 use super::VaultDocument;
 use super::editing::Unsaved;
+use crate::domain;
 use crate::keepass::limits::{MAX_FILES_OF_AN_ENTRY, MAX_NEW_FILE_BYTES};
+use crate::keepass::packed::{Packed, Packer, Unpacker};
 
 mod of_an_entry;
 #[cfg(test)]
@@ -41,6 +43,27 @@ impl PartialEq for EntryFile {
 }
 
 impl Eq for EntryFile {}
+
+impl Packed for EntryFile {
+    fn pack(&self, to: &mut Packer) {
+        let Self {
+            name,
+            contents,
+            is_protected,
+        } = self;
+        name.pack(to);
+        is_protected.pack(to);
+        to.put_shared(contents);
+    }
+
+    fn unpack(from: &mut Unpacker<'_>) -> Option<Self> {
+        Some(Self {
+            name: Packed::unpack(from)?,
+            is_protected: Packed::unpack(from)?,
+            contents: from.take_shared()?,
+        })
+    }
+}
 
 /// The name is the person's own text, so only the size is printed.
 impl std::fmt::Debug for EntryFile {
@@ -286,7 +309,7 @@ pub(super) fn are_exactly(files: &[EntryFile], others: &[EntryFile]) -> bool {
 
 /// The vault has them in no order.
 pub(super) fn sort(files: &mut [EntryFile]) {
-    files.sort_by(|one, other| one.name.cmp(&other.name));
+    files.sort_by_cached_key(|file| (domain::ByName::of(&file.name), file.name.clone()));
 }
 
 /// Contents somebody holds already. A file is large, and all the versions of an

@@ -273,7 +273,7 @@ fn a_row_with_verbs_reads_its_words(cx: &mut TestAppContext) {
                 OptionRow::new("sync", "Up to date, 10:42")
                     .sign(RowSign::Good)
                     .about("With iCloud Drive.")
-                    .quieter(QuietVerb::new("ends", "Disconnect …"))
+                    .verb(QuietVerb::new("ends", "Disconnect …"))
                     .verb(QuietVerb::new("syncs", "Sync now")),
             )
             .child(OptionRow::new("loads", "Getting version 1.1").doing("42 %"))
@@ -419,6 +419,8 @@ fn a_question_says_all_of_it(cx: &mut TestAppContext) {
             "Cancel"
         ],
     );
+    // The keyboard goes past the group to its answer.
+    assert_eq!(said[1].description, said[0].name);
 }
 
 // What the keys and the pointer do.
@@ -824,10 +826,10 @@ fn a_recorder_shows_that_it_listens(cx: &mut TestAppContext) {
     }
 }
 
-/// Escape is the way back from a question, and Return answers nothing: the
-/// focus is on what it says. An answer takes a key of its own.
+/// The keyboard begins on the way back, so Return and Escape both take it. The
+/// other answer takes a step of its own.
 #[gpui::test]
-fn return_answers_no_question(cx: &mut TestAppContext) {
+fn return_takes_a_question_back(cx: &mut TestAppContext) {
     let did = Rc::new(RefCell::new(Vec::new()));
     let focus = cx.update(|cx| cx.focus_handle());
     let (log, handle) = (did.clone(), focus.clone());
@@ -839,18 +841,56 @@ fn return_answers_no_question(cx: &mut TestAppContext) {
             .into_any_element()
     });
     cx.update(|window, cx| window.focus(&focus, cx));
+    // Whatever opened the question, it shows where the keyboard is.
+    cx.update(|_, cx| motion::note_input(Input::Pointer, cx));
     draw(cx);
+    let (ring, back) = (at(cx, "fp-focus-ring"), at(cx, "fp-quiet-verb"));
+    assert_eq!(ring, back.dilate(px(3.)));
+    let ends = at(cx, "fp-button-edge");
+    assert_eq!(ring.left() - ends.right(), px(5.), "it stands clear");
+    for key in ["enter", "space", "escape"] {
+        press(cx, key);
+        assert_eq!(did.take(), ["goes back"], "{key}");
+    }
+    press(cx, "shift-tab");
     press(cx, "enter");
-    press(cx, "space");
-    assert!(did.borrow().is_empty(), "{did:?}");
+    assert_eq!(did.take(), ["ends"]);
+    // Escape works from there as well.
     press(cx, "escape");
     assert_eq!(did.take(), ["goes back"]);
+}
+
+/// Where both answers do something the keyboard begins on the first one, which
+/// leaves everything as it is.
+#[gpui::test]
+fn without_a_way_back_the_verb_is_the_harmless_one(cx: &mut TestAppContext) {
+    let did = Rc::new(RefCell::new(Vec::new()));
+    let focus = cx.update(|cx| cx.focus_handle());
+    let build = |focus: &FocusHandle, did: &Rc<RefCell<Vec<&'static str>>>| {
+        let (leaves, changes) = (did.clone(), did.clone());
+        Question::new("asks", focus, "Slower from now on?")
+            .verb("Leave it", move |_, _, _| {
+                leaves.borrow_mut().push("leaves")
+            })
+            .other("Accept", move |_, _, _| {
+                changes.borrow_mut().push("changes")
+            })
+    };
+    let (log, handle) = (did.clone(), focus.clone());
+    let cx = window(cx, move |_, _| {
+        let asks = build(&handle, &log);
+        div().size_full().p(px(20.)).child(asks).into_any_element()
+    });
+    cx.update(|window, cx| window.focus(&focus, cx));
+    cx.update(|_, cx| motion::note_input(Input::Pointer, cx));
+    draw(cx);
+    let (ring, leave) = (at(cx, "fp-focus-ring"), at(cx, "fp-button-edge"));
+    assert_eq!(ring, leave.dilate(px(3.)));
+    press(cx, "enter");
+    assert_eq!(did.take(), ["leaves"]);
     tab(cx);
     press(cx, "enter");
-    assert_eq!(did.take(), ["ends"], "the first stop after the words");
-    // Escape works from the answers as well.
-    press(cx, "escape");
-    assert_eq!(did.take(), ["goes back"]);
+    assert_eq!(did.take(), ["changes"]);
 }
 
 /// An Escape that is still held from something else takes no question back,
@@ -946,26 +986,25 @@ fn everything_stands_on_the_axis(cx: &mut TestAppContext) {
     const AXIS: Pixels = px(168.);
     const END: Pixels = px(552.);
     type Build = fn(OptionRow) -> OptionRow;
-    let rows: [(&str, &str, f32, Build); 5] = [
-        ("a switch", "fp-toggle", 0., |row| {
+    let rows: [(&str, &str, Build); 5] = [
+        ("a switch", "fp-toggle", |row| {
             row.control(Toggle::new("a", true).on_flip(|_, _, _| {}))
         }),
-        ("segments", "fp-segments", 0., |row| {
+        ("segments", "fp-segments", |row| {
             row.control(Segments::new("a", words(["One", "Two"]), 0).on_choose(|_, _, _| {}))
         }),
-        ("a pick", "fp-pick", 0., |row| {
+        ("a pick", "fp-pick", |row| {
             row.control(Pick::new("a", words(["One", "Two"]), 0).on_choose(|_, _, _| {}))
         }),
-        ("a recorder", "fp-recorder", 0., |row| {
+        ("a recorder", "fp-recorder", |row| {
             let keys = RecorderShows::Keys(words(["⌘", "P"]).into());
             row.control(Recorder::new("a", keys, "Change").on_record(|_, _, _| {}))
         }),
-        // Its word ends on the edge, and its surface 8 after it.
-        ("a verb", "fp-quiet-verb", 8., |row| {
+        ("a verb", "fp-verb-edge", |row| {
             row.verb(QuietVerb::new("a", "Check now").on_click(|_, _, _| {}))
         }),
     ];
-    for (what, control, beyond, build) in rows {
+    for (what, control, build) in rows {
         let scroll = ScrollHandle::new();
         let cx = window(cx, move |_, _| {
             let row = OptionRow::new("row", "Open at login").about("It is there right away.");
@@ -980,13 +1019,63 @@ fn everything_stands_on_the_axis(cx: &mut TestAppContext) {
         assert_eq!(name.left(), AXIS, "{what}");
         assert_eq!(at(cx, "fp-option-about").left(), AXIS, "{what}");
         let operates = at(cx, control);
-        assert_eq!(operates.right(), END + px(beyond), "{what}");
+        assert_eq!(operates.right(), END, "{what}");
         // Level with the first line of the words, whatever its height.
         let off = operates.center().y - name.center().y;
         assert!(off.abs() <= px(0.5), "{what}: {off:?}");
         // And so does the word of the group.
         let off = at(cx, "fp-option-word").center().y - name.center().y;
         assert!(off.abs() <= px(0.5), "{what}: the word: {off:?}");
+    }
+}
+
+/// Everything somebody presses in the settings ends on one line, whatever it
+/// says and however large the text is. Two verbs stand apart from each other,
+/// and no button touches the sentence under its row.
+#[gpui::test]
+fn the_buttons_of_a_page_end_on_one_line(cx: &mut TestAppContext) {
+    for size in [TEXT_SIZE_STANDARD, 15.] {
+        let ends = |cx: &mut TestAppContext, verbs: &'static [&'static str]| {
+            let cx = window(cx, move |window, _| {
+                window.set_rem_size(px(size));
+                let row = OptionRow::new("row", "Up to date").about("With iCloud Drive.");
+                let row = match verbs {
+                    [] => row
+                        .control(Pick::new("often", words(["1 hour"]), 0).on_choose(|_, _, _| {})),
+                    _ => verbs.iter().fold(row, |row, says| {
+                        row.verb(QuietVerb::new(*says, *says).on_click(|_, _, _| {}))
+                    }),
+                };
+                let row = div().w(px(500.)).p(px(20.)).child(row);
+                row.into_any_element()
+            });
+            let line = |cx: &mut VisualTestContext, what| {
+                let at = at(cx, what);
+                (at.right(), at.top(), at.bottom())
+            };
+            let control = if verbs.is_empty() {
+                "fp-pick"
+            } else {
+                "fp-verb-edge"
+            };
+            let (end, about) = (line(cx, control), at(cx, "fp-option-about"));
+            assert!(
+                end.2 <= about.top() + px(3.),
+                "{verbs:?}: {end:?} {about:?}"
+            );
+            (end, at(cx, "fp-option-end").size.width)
+        };
+        let (pick, _) = ends(cx, &[]);
+        assert_eq!(pick.0, px(480.));
+        let (one, short) = ends(cx, &["Show"]);
+        assert_eq!(one, pick);
+        let (_, long) = ends(cx, &["Disconnect …"]);
+        let (last, both) = ends(cx, &["Disconnect …", "Show"]);
+        assert_eq!(last, pick);
+        assert_eq!(
+            both - long - short,
+            px(8. * size / TEXT_SIZE_STANDARD).round()
+        );
     }
 }
 
@@ -1431,22 +1520,25 @@ fn long_words_take_more_lines(cx: &mut TestAppContext) {
     assert!((top - px(9.)).abs() <= px(1.), "{top:?}");
 }
 
-/// The rings and the edge of a question take no room from its words.
+/// The ring and the edge of a question take no room from its words.
 #[gpui::test]
 fn a_ring_moves_nothing(cx: &mut TestAppContext) {
     let focus = cx.update(|cx| cx.focus_handle());
     let mut before = None;
     for ringed in [false, true] {
-        let focus = focus.clone();
+        let (handle, focus) = (focus.clone(), focus.clone());
         let cx = window(cx, move |_, _| {
             div()
                 .w(px(384.))
-                .child(asks(&focus, &Rc::default()).ringed(ringed))
+                .child(asks(&handle, &Rc::default()))
                 .into_any_element()
         });
-        let ring = cx.debug_bounds("fp-focus-ring-inside");
+        if ringed {
+            cx.update(|window, cx| window.focus(&focus, cx));
+            draw(cx);
+        }
+        assert_eq!(cx.debug_bounds("fp-focus-ring").is_some(), ringed);
         let asks = at(cx, "fp-question");
-        assert_eq!(ring, ringed.then_some(asks), "around the whole box");
         assert_eq!(at(cx, "fp-question-edge"), asks);
         let places = [asks, at(cx, "fp-question-answers")];
         assert_eq!(*before.get_or_insert(places), places);

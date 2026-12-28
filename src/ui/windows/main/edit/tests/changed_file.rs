@@ -53,6 +53,29 @@ impl Saved {
         std::fs::write(self.there(), bytes).expect("the file");
     }
 
+    /// Another program gives the file another password. Returns what is in the
+    /// file then.
+    pub(super) fn gets_another_password(&self, password: &str) -> Vec<u8> {
+        let bytes = std::fs::read(self.there()).expect("the file");
+        let was = DatabaseKey::new().with_password("pw");
+        let database = Database::parse(&bytes, was).expect("it opens");
+        let mut bytes = Vec::new();
+        let is = DatabaseKey::new().with_password(password);
+        database.save(&mut bytes, is).expect("the bytes");
+        std::fs::write(self.there(), &bytes).expect("the file");
+        bytes
+    }
+
+    /// Somebody puts another vault in the place of the file. It has entries with
+    /// the same names and opens with the same password.
+    pub(super) fn gets_another_vault(&self) {
+        let mut bytes = Vec::new();
+        let key = DatabaseKey::new().with_password("pw");
+        let another = family().database().clone();
+        another.save(&mut bytes, key).expect("the bytes");
+        std::fs::write(self.there(), bytes).expect("the file");
+    }
+
     fn user_of(&self, title: &str) -> Option<String> {
         let file = self.in_file();
         let database = file.database();
@@ -71,7 +94,7 @@ impl Saved {
 
     /// Types a name for "Mailbox" and saves it, while the other program gives
     /// it another one in the same second. So nothing says which is newer.
-    fn both_name_it(&self, cx: &mut TestAppContext) {
+    pub(super) fn both_name_it(&self, cx: &mut TestAppContext) {
         self.app.edit_entry(cx, "Mailbox");
         self.app.typed(cx, "X");
         self.app.begins_to_save(cx);
@@ -161,7 +184,7 @@ fn nothing_asks_for_a_choice_once_there_is_none(cx: &mut TestAppContext) {
                 let is_asked = state.differences(vault).is_some();
                 let foot = view.vm.sidebar().expect("a sidebar").sync;
                 sees.borrow_mut()
-                    .push((is_asked, form.failure().is_some(), foot));
+                    .push((is_asked, form.failure(None).is_some(), foot));
             }
         })
     });
@@ -212,7 +235,7 @@ fn the_question_waits_for_who_types_on(cx: &mut TestAppContext) {
     assert_eq!(app.overlay(cx), Overlay::None);
     assert_eq!(app.form(cx, |form| form.state), BOTH_CHANGED);
     assert_eq!(app.value(cx, EntryField::Username), "nora");
-    assert!(app.form(cx, Editor::failure).is_some());
+    assert!(app.form(cx, |form| form.failure(None)).is_some());
 
     // The button in the sidebar leads to the question, and not over the form
     // while that has something to lose.

@@ -234,7 +234,7 @@ impl FieldBox {
 
     /// What the input stands for: the text that was put into it as long as it
     /// shows that, and otherwise what somebody typed.
-    fn means(&self, cx: &App) -> Zeroizing<String> {
+    pub fn means(&self, cx: &App) -> Zeroizing<String> {
         let typed = self.typed(cx);
         if *typed == *self.put.shown {
             self.put.text.clone()
@@ -447,9 +447,6 @@ impl Editor {
             FormField::Entry(EntryField::Username) if is_login => tr!("main.edit.user_empty"),
             FormField::Entry(EntryField::Password) if narrow => tr!("main.password.empty_short"),
             FormField::Entry(EntryField::Password) => tr!("main.password.empty"),
-            FormField::Entry(EntryField::OneTimeCode) if narrow => {
-                tr!("main.edit.key_empty_short")
-            }
             FormField::Entry(EntryField::OneTimeCode) => tr!("main.edit.key_empty"),
             FormField::Entry(EntryField::Extra(name)) if name == KEY_HOST => {
                 tr!("entry.sap.server_empty")
@@ -551,7 +548,7 @@ impl Editor {
     }
 
     /// Writes `text` into the form.
-    fn write(&mut self, key: &Key, text: &str) {
+    pub(super) fn write(&mut self, key: &Key, text: &str) {
         let extra = |editor: &Self, number| {
             let row = editor.row(number)?;
             Some((row, editor.session.fields().custom_fields.get(row)?.clone()))
@@ -1036,7 +1033,7 @@ impl MainView {
         }));
     }
 
-    pub(super) fn hide_in_the_editor(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn hide_in_the_editor(&mut self, cx: &mut Context<Self>) {
         if let Some(editor) = &mut self.editor {
             editor.hide();
         }

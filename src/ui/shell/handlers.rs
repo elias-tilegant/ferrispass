@@ -9,6 +9,7 @@ use crate::platform::key_repeat;
 use crate::tr;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::vm::lock::Stage;
+use crate::ui::vm::save;
 use crate::ui::windows::connect;
 use crate::ui::windows::{about, settings};
 
@@ -203,12 +204,8 @@ impl AppShell {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let lock = |cx: &mut App| lock_service::lock_all(LockReason::Key, cx);
-        if self.draft_holds_up_a_lock(lock, cx) {
-            return;
-        }
-        self.note_vault_on_screen(cx);
-        lock(cx);
+        self.before_lock(cx);
+        lock_service::lock_all(LockReason::Key, cx);
     }
 
     /// The window that signs in again for the vault that is shown.
@@ -398,6 +395,7 @@ impl AppShell {
             failed
         });
         if opened {
+            self.forget_the_failed_copy();
             window.focus(&self.save_advice_focus, cx);
         }
     }
@@ -412,11 +410,18 @@ impl AppShell {
 
     /// Does what the default button of the sheet does.
     fn take_save_advice(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let about_the_copy = self.about_the_copy(cx);
         let advice = self.state.read(cx).save_advice();
-        let action = advice.and_then(|why| crate::ui::vm::save::action(why.trouble));
-        match action {
-            Some(_) => self.on_action_save_vault(&SaveVault, window, cx),
-            None => self.close_save_advice(cx),
+        let sheet = advice.map(|why| save::sheet(why, &about_the_copy));
+        match sheet {
+            Some(save::Sheet {
+                action: Some(_), ..
+            }) => self.on_action_save_vault(&SaveVault, window, cx),
+            Some(save::Sheet {
+                copy: Some(save::CopyButton::IsTheWay),
+                ..
+            }) => self.save_a_copy(cx),
+            _ => self.close_save_advice(cx),
         }
     }
 }

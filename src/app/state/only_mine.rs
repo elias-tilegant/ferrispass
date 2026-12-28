@@ -49,6 +49,13 @@ impl AppState {
         matches!(self.access(target), Some(Access::Known { .. }))
     }
 
+    /// The same, for a vault that others get to: the look at the file or the answer has
+    /// said so. An answer that nobody does is kept with the settings of the sync.
+    pub(super) fn has_seen_others(&self, target: &Path) -> bool {
+        let access = self.access(target);
+        matches!(access, Some(Access::SeenShared | Access::Known { .. }))
+    }
+
     /// Asks if nobody has yet, or if a mark has come in since. Nothing waits for the
     /// answer, and without one the next sync or look that works asks again.
     pub(super) fn ask_who_gets_to_it(&mut self, target: &Path, cx: &mut Context<Self>) {

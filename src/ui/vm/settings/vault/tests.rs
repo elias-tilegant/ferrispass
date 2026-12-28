@@ -56,6 +56,7 @@ fn private() -> Facts {
         key_file_is_there: false,
         password_change: None,
         unsaved_behind_the_lock: false,
+        drafts: 0,
         decides: false,
         stored: StoredForVault::default(),
         touch_id_is_outdated: false,
@@ -1067,6 +1068,39 @@ fn removing_names_what_goes_and_what_stays() {
     assert_eq!(nothing.page().end.about, None);
 }
 
+/// An entry that waits behind the lock with what somebody typed goes with the
+/// vault. That is the first thing they read.
+#[test]
+fn removing_says_that_an_entry_is_lost() {
+    for (drafts, english, german) in [
+        (
+            1,
+            "The unsaved changes to an entry in this vault are lost. The file stays",
+            "Die ungesicherten Änderungen an einem Eintrag in diesem Tresor gehen verloren. Die Datei",
+        ),
+        (
+            2,
+            "The unsaved changes to 2 entries in this vault are lost. The file stays",
+            "Die ungesicherten Änderungen an 2 Einträgen in diesem Tresor gehen verloren. Die Datei",
+        ),
+    ] {
+        let facts = Facts {
+            drafts,
+            ..private()
+        };
+        assert!(facts.remove().says.starts_with(english));
+        shown_in::with(Language::German, || {
+            assert!(facts.remove().says.starts_with(german));
+        });
+        // Also where nothing else goes with it.
+        let gone = Facts {
+            file_is_there: false,
+            ..facts
+        };
+        assert!(gone.remove().says.ends_with("vault are lost."));
+    }
+}
+
 /// Whoever gives the vault a new password reads beside the fields who else
 /// needs it.
 #[test]
@@ -1363,6 +1397,7 @@ fn every_vault(mut look: impl FnMut(&Facts)) {
                                     open,
                                     key_file_is_there: key_file == Some(true),
                                     password_change,
+                                    drafts: pick(number, &[0, 1, 2]),
                                     stored: StoredForVault {
                                         touch_id,
                                         sync: is_synced,

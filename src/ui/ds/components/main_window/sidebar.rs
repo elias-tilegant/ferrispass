@@ -2,7 +2,12 @@
 //!
 //! It has three zones and only the middle one scrolls: places that are always
 //! there, then folders and vaults with a head each, then the rest. Below them
-//! stands one line with the state of the sync and the lock.
+//! stands one line with the state of the sync, the settings and the lock.
+//!
+//! The vault that all of this is about stands over everything, in the zone at
+//! the top, so that no folder scrolls it away. Where there are others its name
+//! stands out ([`PlaceRow::shown`]) and a press on it leads to them
+//! ([`PlaceRow::chooses`]).
 //!
 //! A place is one row of 28: a glyph or the mark of a vault, or neither, the
 //! name, and on the right one thing at most, a count, a few words, or a sign.
@@ -90,6 +95,10 @@ const HEAD_ROOM: (f32, f32) = (dimension::SPACE_20, dimension::SPACE_6);
 const ADDS_EDGE: f32 = 10. + 6. - dimension::HEIGHT_CONTROL_SM / 2.;
 const ADDS_ROOM: f32 = ADDS_EDGE + dimension::HEIGHT_CONTROL_SM + dimension::SPACE_4;
 
+/// The room between two groups of a zone that does not scroll, in points. None
+/// of them has a head.
+const GROUP_ROOM: f32 = dimension::SPACE_8;
+
 /// Between the parts of a name VoiceOver reads.
 const SEPARATOR: &str = ", ";
 
@@ -149,7 +158,9 @@ pub struct PlaceRow {
     depth: usize,
     fold: Option<Fold>,
     current: bool,
+    shared: Option<SharedString>,
     shown: Option<SharedString>,
+    chooses: Option<SharedString>,
     has_match: Option<SharedString>,
     held: bool,
     dropping: bool,
@@ -161,7 +172,7 @@ pub struct PlaceRow {
     place: Option<(usize, usize)>,
     on_open: Option<ClickHandler>,
     on_menu: Option<MenuHandler>,
-    measured: Option<Measured>,
+    measured: Vec<Measured>,
     naming: Option<Entity<InputState>>,
     accessibility_id: Option<AccessibilityId>,
 }
@@ -180,7 +191,9 @@ impl PlaceRow {
             depth: 0,
             fold: None,
             current: false,
+            shared: None,
             shown: None,
+            chooses: None,
             has_match: None,
             held: false,
             dropping: false,
@@ -192,7 +205,7 @@ impl PlaceRow {
             place: None,
             on_open: None,
             on_menu: None,
-            measured: None,
+            measured: Vec::new(),
             naming: None,
             accessibility_id: None,
         }
@@ -214,6 +227,13 @@ impl PlaceRow {
     pub fn vault(mut self, mark: VaultMark) -> Self {
         self.lead = Lead::Vault(mark);
         self
+    }
+
+    /// A vault that others get to as well. `says` is what VoiceOver reads after
+    /// the name, since the mark says it to the eye alone.
+    pub fn shared_vault(mut self, says: impl Into<SharedString>) -> Self {
+        self.shared = Some(says.into());
+        self.vault(VaultMark::shared())
     }
 
     /// How many there are. Without a source for the number, leave it out.
@@ -280,11 +300,19 @@ impl PlaceRow {
         self
     }
 
-    /// The vault whose places the sidebar shows. Its name stands out, and a
-    /// check stands at the end unless a sign does. The surface is for the
-    /// place in it. `says` is what VoiceOver reads after the name.
+    /// The vault whose places the sidebar shows. Its name stands out. The
+    /// surface is for the place in it. `says` is what VoiceOver reads after the
+    /// name.
     pub fn shown(mut self, says: impl Into<SharedString>) -> Self {
         self.shown = Some(says.into());
+        self
+    }
+
+    /// A press leads to others that can stand here instead. The sign for that
+    /// is the last one of the row, behind what needs somebody. `says` is what
+    /// VoiceOver reads at the end.
+    pub fn chooses(mut self, says: impl Into<SharedString>) -> Self {
+        self.chooses = Some(says.into());
         self
     }
 
@@ -390,9 +418,10 @@ impl PlaceRow {
         self
     }
 
-    /// Writes into `at` where the row is drawn.
+    /// Writes into `at` where the row is drawn, as into every other one it was
+    /// given.
     pub fn measured(mut self, at: &Measured) -> Self {
-        self.measured = Some(at.clone());
+        self.measured.push(at.clone());
         self
     }
 
@@ -417,7 +446,13 @@ impl PlaceRow {
             End::Words(says, _) | End::Attention(says) | End::Drawn(_, says) => Some(says),
             End::Nothing => None,
         };
-        let says = [self.shown.as_ref(), self.has_match.as_ref(), end];
+        let says = [
+            self.shared.as_ref(),
+            self.shown.as_ref(),
+            self.has_match.as_ref(),
+            end,
+            self.chooses.as_ref(),
+        ];
         let says: Vec<&str> = std::iter::once(Some(&self.name))
             .chain(says)
             .flatten()
@@ -576,13 +611,7 @@ impl RenderOnce for PlaceRow {
             return naming_row(self.id, self.name, lead, field, window, cx);
         }
         let end = match self.end {
-            End::Nothing => self.shown.as_ref().map(|_| {
-                div()
-                    .debug_selector(|| "fp-place-shown".into())
-                    .flex_none()
-                    .child(glyph(FpIcon::Check, IconSize::Standard16).text_color(quiet))
-                    .into_any_element()
-            }),
+            End::Nothing => None,
             End::Words(words, short) => {
                 let words = match short {
                     Some(short) => {
@@ -629,6 +658,12 @@ impl RenderOnce for PlaceRow {
             ),
             End::Drawn(drawing, _) => Some(div().flex_none().child(drawing).into_any_element()),
         };
+        let chooses = self.chooses.map(|_| {
+            div()
+                .debug_selector(|| "fp-place-chooses".into())
+                .flex_none()
+                .child(glyph(FpIcon::ChevronDown, IconSize::Chip12).text_color(quiet))
+        });
         let unfolds = self.fold.as_ref().map(|(open, _)| *open);
         let toggle = self.fold.as_ref().map(|(_, toggle)| toggle.clone());
         let zone = self.zone;
@@ -709,7 +744,7 @@ impl RenderOnce for PlaceRow {
                     .on_click(move |event, window, cx| open(event, window, cx))
             })
             .map(|this| opens_menu(this, self.on_menu))
-            .children(self.measured.map(measure))
+            .children(self.measured.into_iter().map(measure))
             .child(lead)
             .child(
                 div()
@@ -726,6 +761,7 @@ impl RenderOnce for PlaceRow {
                     .child(name),
             )
             .children(end)
+            .children(chooses)
             .children(chevron)
             .when(self.dropping, |this| {
                 this.child(
@@ -1204,7 +1240,14 @@ impl RenderOnce for PlaceZone {
                     )
                     .into_any_element(),
                 ),
-                None => content.extend(group),
+                None => {
+                    // What scrolls has a head over every group but the first,
+                    // which `span` counts on.
+                    let apart = index > 0 && self.scroll.is_none();
+                    let room = div().flex_none().h(u(GROUP_ROOM));
+                    content.extend(apart.then(|| room.into_any_element()));
+                    content.extend(group);
+                }
             }
         }
         let on_move = self.on_move;
@@ -1330,7 +1373,7 @@ impl SyncState {
 pub struct SyncLine {
     press: Press,
     state: SyncState,
-    short: Option<SharedString>,
+    shorter: Vec<SharedString>,
     open: bool,
     measured: Option<Measured>,
 }
@@ -1341,17 +1384,19 @@ impl SyncLine {
         Self {
             press: Press::new(id, words),
             state,
-            short: None,
+            shorter: Vec::new(),
             open: false,
             measured: None,
         }
     }
 
-    /// What the line says where the whole words have no room, which the
-    /// tooltip and VoiceOver still have. Some words are short enough in one
-    /// language and not in the other.
-    pub fn or_short(mut self, words: Option<SharedString>) -> Self {
-        self.short = words.filter(|words| *words != self.press.name);
+    /// What the line says where the whole words have no room, the longest
+    /// first. The tooltip and VoiceOver still have the whole ones. Some words
+    /// are short enough in one language and not in the other.
+    pub fn or_shorter(mut self, words: impl IntoIterator<Item = SharedString>) -> Self {
+        self.shorter = words.into_iter().collect();
+        self.shorter.dedup();
+        self.shorter.retain(|words| *words != self.press.name);
         self
     }
 
@@ -1429,7 +1474,9 @@ impl RenderOnce for SyncLine {
             .items_center()
             .gap(u(10.))
             .h(u(ROW))
-            .px(u(10.))
+            .pl(u(10.))
+            // The glyph of the tool after it has room of its own.
+            .pr(u(dimension::SPACE_4))
             .rounded(px(dimension::RADIUS_MD))
             .text_style(TextStyle::Callout)
             .font_features(tabular_figures())
@@ -1439,16 +1486,14 @@ impl RenderOnce for SyncLine {
             .when(pressable, |this| this.hover(move |style| style.bg(hover)))
             .children(self.measured.map(measure))
             .child(glyph(self.state.glyph(), IconSize::Standard16).text_color(ink))
-            .map(|this| match self.short {
-                Some(short) => {
-                    let line = u(TextStyle::Callout.line_height());
-                    this.child(Fitting::new([words, short], line).saying_less())
+            .map(|this| {
+                if self.shorter.is_empty() {
+                    let words = FadingName::new(words, surface);
+                    return this.child(words.hover("fp-sync-line", hover).fill());
                 }
-                None => this.child(
-                    FadingName::new(words, surface)
-                        .hover("fp-sync-line", hover)
-                        .fill(),
-                ),
+                let line = u(TextStyle::Callout.line_height());
+                let words = std::iter::once(words).chain(self.shorter);
+                this.child(Fitting::new(words, line).saying_less())
             });
         if !pressable {
             // While it syncs there is nothing to press, so it is a line of
@@ -1684,6 +1729,7 @@ pub struct Sidebar {
     hint: Option<HintLine>,
     bottom: Option<PlaceZone>,
     sync: Option<SyncLine>,
+    settings: Option<Tool>,
     lock: Option<Tool>,
 }
 
@@ -1702,6 +1748,7 @@ impl Sidebar {
             hint: None,
             bottom: None,
             sync: None,
+            settings: None,
             lock: None,
         }
     }
@@ -1743,7 +1790,13 @@ impl Sidebar {
         self
     }
 
-    /// The button beside the sync line that locks everything.
+    /// The button before the lock that opens the settings.
+    pub fn settings(mut self, tool: Tool) -> Self {
+        self.settings = Some(tool.on(Underlay::Ground));
+        self
+    }
+
+    /// The button at the end of the foot that locks everything.
     pub fn lock(mut self, tool: Tool) -> Self {
         self.lock = Some(tool.on(Underlay::Ground));
         self
@@ -1779,7 +1832,16 @@ impl RenderOnce for Sidebar {
                 Some(line) => this.child(line),
                 None => this.child(div().flex_1()),
             })
-            .children(self.lock);
+            .children(self.settings.map(|tool| {
+                let place = div().flex_none();
+                place
+                    .debug_selector(|| "fp-foot-settings".into())
+                    .child(tool)
+            }))
+            .children(self.lock.map(|tool| {
+                let place = div().flex_none();
+                place.debug_selector(|| "fp-foot-lock".into()).child(tool)
+            }));
         spoken(
             div()
                 .id(self.id)
@@ -1837,6 +1899,34 @@ mod tests {
         assert_eq!(shown.spoken_name(), "Personal, shown");
         let asked = shown.attention("needs you");
         assert_eq!(asked.spoken_name(), "Personal, shown, needs you");
+        let all = asked.shared_vault("shared").chooses("opens the list");
+        assert_eq!(
+            all.spoken_name(),
+            "Personal, shared, shown, needs you, opens the list"
+        );
+    }
+
+    /// The way to the others is the last thing of the row, with what needs
+    /// somebody before it, and both stand in the row to the pixel.
+    #[gpui::test]
+    fn the_way_to_the_others_is_the_end_of_the_row(cx: &mut TestAppContext) {
+        let cx = probe::window(cx, |_, _| {
+            let sign = div().debug_selector(|| "sign".into()).size(px(16.));
+            let row = PlaceRow::new("own", "Musterhandel Verwaltungsgesellschaft mbH")
+                .vault(VaultMark::own())
+                .shown("shown")
+                .sign(sign, "needs you")
+                .chooses("opens the list");
+            div().w(px(224.)).child(row).into_any_element()
+        });
+        let [row, sign, chevron] =
+            ["fp-place", "sign", "fp-place-chooses"].map(|it| cx.debug_bounds(it).expect(it));
+        assert!(sign.right() <= chevron.left(), "{sign:?} {chevron:?}");
+        assert!(chevron.right() <= row.right());
+        for it in [sign, chevron] {
+            let off = it.center().y - row.center().y;
+            assert!(off.abs() <= px(0.5), "{off:?}");
+        }
     }
 
     /// The place of a match is not the one the list shows: it is not raised,
@@ -2439,11 +2529,12 @@ mod tests {
     /// VoiceOver have the whole words.
     #[gpui::test]
     fn the_line_of_the_sync_says_less_without_room(cx: &mut TestAppContext) {
-        const WORDS: [&str; 2] = ["Up to date, 10:20", "Up to date"];
-        for (wide, whole) in [(200., true), (130., false)] {
+        const WORDS: [&str; 3] = ["Up to date, 10:20", "Up to date", "Now"];
+        for (wide, wording) in [(200., 0), (130., 1), (70., 2)] {
             let line = move || {
                 let line = SyncLine::new("sync", SyncState::UpToDate, WORDS[0]);
-                let line = line.or_short(Some(WORDS[1].into()));
+                // What says the same as the whole is no shorter one.
+                let line = line.or_shorter([WORDS[0], WORDS[1], WORDS[2]].map(Into::into));
                 div().flex().w(px(wide)).child(line).into_any_element()
             };
             let said = heard::of(cx, move |_, _| line());
@@ -2452,11 +2543,12 @@ mod tests {
                 window.set_rem_size(px(13.));
                 line()
             });
-            let shown = cx.debug_bounds("fp-wording-0");
-            assert_eq!(shown.is_some(), whole, "{wide}");
-            let words = shown.or(cx.debug_bounds("fp-wording-last"));
-            let at = words.expect("the words").center();
-            assert_eq!(heard::tooltip_at(cx, at).is_none(), whole, "{wide}");
+            let wordings = ["fp-wording-0", "fp-wording-1", "fp-wording-last"];
+            let shown = wordings.map(|words| cx.debug_bounds(words));
+            assert_eq!(shown.iter().flatten().count(), 1, "{wide}");
+            let at = shown[wording].expect("the words").center();
+            let is_whole = wording == 0;
+            assert_eq!(heard::tooltip_at(cx, at).is_none(), is_whole, "{wide}");
         }
     }
 
@@ -2687,6 +2779,56 @@ mod tests {
         cx.update(|window, cx| window.blur(cx));
         draw(cx);
         assert_eq!(-scroll.offset().y, keys, "and it does not come later");
+    }
+
+    /// The settings stand right before the lock, as large as it and with the
+    /// gap of the foot between them. Neither moves the lock, nor does the line
+    /// of the sync: without one the two stand where they stand with it.
+    #[gpui::test]
+    fn the_two_tools_of_the_foot_keep_their_places(cx: &mut TestAppContext) {
+        for text in [13., 15.] {
+            let foot = |sync: bool, settings: bool, cx: &mut TestAppContext| {
+                let cx = probe::window(cx, move |window, _| {
+                    window.set_rem_size(px(text));
+                    let mut side = Sidebar::new("side", "Places").lock(Tool::new(
+                        "lock",
+                        FpIcon::Trash,
+                        "Lock everything",
+                    ));
+                    if sync {
+                        side = side.sync(SyncLine::new("sync", SyncState::Offline, "Offline"));
+                    }
+                    if settings {
+                        let tool = Tool::new("settings", FpIcon::Settings, "Settings");
+                        side = side.settings(tool);
+                    }
+                    let room = div().w(px(224.)).h(px(300.));
+                    room.child(side).into_any_element()
+                });
+                draw(cx);
+                let gear = cx.debug_bounds("fp-foot-settings");
+                let lock = cx.debug_bounds("fp-foot-lock").expect("the lock");
+                (gear, lock, cx.debug_bounds("fp-sync-line"))
+            };
+            let (none, alone, _) = foot(true, false, cx);
+            assert!(none.is_none());
+            let scale = text / 13.;
+            assert_eq!(alone.right(), px((224. - 12. * scale).round()), "{text}");
+            for sync in [true, false] {
+                let (gear, lock, line) = foot(sync, true, cx);
+                let gear = gear.expect("the settings");
+                assert_eq!(lock, alone, "{text}, {sync}: the lock moved");
+                assert_eq!(gear.size, lock.size, "{text}, {sync}");
+                assert_eq!(gear.top(), lock.top(), "{text}, {sync}");
+                let gap = lock.left() - gear.right();
+                assert!((gap - px(2. * scale)).abs() <= px(0.5), "{text}: {gap:?}");
+                assert_eq!(line.is_some(), sync);
+                if let Some(line) = line {
+                    let before = gear.left() - line.right();
+                    assert!((before - gap).abs() <= px(0.5), "{text}: {before:?}");
+                }
+            }
+        }
     }
 
     /// The fixed zones and the foot keep their height in a low window, and

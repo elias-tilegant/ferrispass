@@ -225,6 +225,8 @@ fn a_late_close_of_an_old_panel_leaves_the_new_one_open(cx: &mut TestAppContext)
 /// takes it from every `PopUp` window: the panel, and the display after typing.
 /// That one is shown over a hidden FerrisPass too, by `platform::floating`,
 /// whose own test looks at how.
+/// The dialog of macOS for a file is no window of the app. It can lie behind one,
+/// and `platform::open_panel` brings it back when somebody asks for it again.
 /// Before the panel was exempt from hiding, it took all of these to keep
 /// the main window off the screen. Only Cmd+W hides the app.
 #[test]
@@ -235,6 +237,11 @@ fn no_code_orders_windows_or_unhides_the_app() {
     let mut found = Vec::new();
     let mut hides = Vec::new();
     let floats = |file: &Path| file.ends_with("src/platform/floating.rs");
+    let may = |file: &Path, call: &str| match call {
+        "orderFront" => floats(file),
+        "OrderFront" => file.ends_with("src/platform/open_panel.rs"),
+        _ => false,
+    };
     for file in files.iter().filter(|file| !is_test_source(file)) {
         let code = probe::code_only(&std::fs::read_to_string(file).expect("read source"));
         for call in [
@@ -248,7 +255,7 @@ fn no_code_orders_windows_or_unhides_the_app() {
             "isHidden",
             "setAlphaValue",
         ] {
-            if code.contains(call) && !(call == "orderFront" && floats(file)) {
+            if code.contains(call) && !may(file, call) {
                 found.push(format!("{}: {call}", file.display()));
             }
         }
@@ -264,12 +271,20 @@ fn no_code_orders_windows_or_unhides_the_app() {
         if panels != expected {
             found.push(format!("{}: {panels} PopUp windows", file.display()));
         }
-        if code.contains("cx.hide(") {
-            hides.push(file.strip_prefix(root).expect("in the repo").to_path_buf());
+        for call in ["cx.hide(", "activation::hide("] {
+            if code.contains(call) {
+                let file = file.strip_prefix(root).expect("in the repo");
+                hides.push((call, file.to_path_buf()));
+            }
         }
     }
     assert!(found.is_empty(), "{found:#?}");
-    assert_eq!(hides, [Path::new("src/app/actions.rs")]);
+    hides.sort();
+    let expected = [
+        ("activation::hide(", "src/app/actions.rs"),
+        ("cx.hide(", "src/platform/activation.rs"),
+    ];
+    assert_eq!(hides, expected.map(|(call, file)| (call, file.into())));
     let activation = std::fs::read_to_string(root.join("src/platform/activation.rs")).unwrap();
     assert!(probe::code_only(&activation).contains("#![forbid(unsafe_code)]"));
 }
@@ -477,7 +492,7 @@ fn no_match_and_an_empty_vault_say_what_helps(cx: &mut TestAppContext, empty: &m
     assert!(vm.read_with(cx, |vm, _| vm.nothing_saved() && !vm.no_match()));
     assert!(drawn(cx, panel, "fp-panel-page"));
     let said = vm.read_with(cx, |vm, _| {
-        missing(vm, &"team-beratung".into()).map(|m| m.title)
+        missing(vm, &"team-beratung".into(), false).map(|m| m.title)
     });
     assert_eq!(said, Some(tr!("quick.empty.text", vault = "team-beratung")));
 }
@@ -822,7 +837,7 @@ fn the_thread_shows_the_copy_under_the_search_field(cx: &mut TestAppContext) {
     assert!(later.size.width < line.size.width, "it gets shorter");
 
     // The panel goes and comes back; the copy is still there.
-    keys(cx, panel, "escape escape");
+    keys(cx, panel, "escape");
     assert!(!panel_is_open(cx));
     panel = app.open_panel(cx);
     activate(cx, panel);
@@ -1091,13 +1106,13 @@ fn only_an_entry_with_nothing_but_a_text_is_a_note(cx: &mut TestAppContext) {
     assert_eq!(super::super::parts::glyph(&hit), FpIcon::TypeRemote);
 }
 
-/// A user name that is an address loses letters before its `@` and keeps the
-/// domain whole, on the row, on the card and in the bar. The title in the
-/// bar gives way before it, but never the system and the client.
+/// A user name that is an address loses its end and keeps the person whole, on
+/// the row, on the card and in the bar. The title in the bar gives way before
+/// it, but never the system and the client.
 #[gpui::test]
-fn an_address_keeps_its_domain_on_the_row_the_card_and_in_the_bar(cx: &mut TestAppContext) {
-    const DOMAIN: &str = "@nordhafen.example";
-    let address = "technischer.benutzer.integration.logistik.europa@nordhafen.example";
+fn an_address_keeps_the_person_on_the_row_the_card_and_in_the_bar(cx: &mut TestAppContext) {
+    const PERSON: &str = "petra.engel";
+    let address = "petra.engel@integration.logistik.europa.nordhafen.example";
     let system = |title| {
         entry(title)
             .user(address)
@@ -1123,24 +1138,23 @@ fn an_address_keeps_its_domain_on_the_row_the_card_and_in_the_bar(cx: &mut TestA
         texts
     };
     let shortened = |text: &str| {
-        let before = text
-            .strip_suffix(DOMAIN)
-            .and_then(|text| text.strip_suffix('…'));
-        before.is_some_and(|before| before.starts_with("te"))
+        text.strip_suffix('…')
+            .is_some_and(|text| address.starts_with(text) && text.starts_with(PERSON))
     };
     let portal = texts("portal");
-    // The card has less room than the row, so it shows less of the name.
+    // The card has less room than the row, so it shows less of the domain.
     let shown: Vec<&String> = portal.iter().filter(|text| shortened(text)).collect();
     let shorter = shown.iter().any(|text| text.len() < shown[0].len());
     let longer = shown.iter().any(|text| text.len() > shown[0].len());
     assert!(shorter || longer, "on the row and on the card: {portal:?}");
-    let name = portal.iter().filter(|text| text.starts_with("tech"));
+    let name = portal.iter().filter(|text| text.starts_with("pe"));
     let cut: Vec<&String> = name.filter(|text| text.contains('…')).collect();
     assert_eq!(cut, shown, "nothing is shortened in another place");
     let bar = texts("nhq 100");
     let bar = bar.iter().rfind(|text| text.contains("NHQ 100"));
     let bar = bar.expect("the sentence of the bar");
-    assert!(bar.contains(&format!("…{DOMAIN}")), "{bar}");
+    assert!(bar.contains(&format!(" as {PERSON}@")), "{bar}");
+    assert!(bar.ends_with('…'), "{bar}");
     assert!(!bar.contains("Bremerhaven"), "{bar}");
 }
 
@@ -1297,7 +1311,7 @@ fn what_just_happened_is_never_cut(cx: &mut TestAppContext, large: &mut TestAppC
                     seen.push((what, language, model, parts));
                 };
                 if !app.query(cx).is_empty() {
-                    keys(cx, panel, "escape");
+                    empty_the_search(cx, panel);
                 }
                 type_into(cx, panel, "s4q");
                 keys_at_once(cx, panel, "cmd-shift-c");
@@ -1306,11 +1320,11 @@ fn what_just_happened_is_never_cut(cx: &mut TestAppContext, large: &mut TestAppC
                 note(cx, "a copied password", true);
                 keys(cx, panel, "cmd-c");
                 note(cx, "a copied user name", true);
-                keys_at_once(cx, panel, "escape");
+                empty_the_search(cx, panel);
                 type_into(cx, panel, "s4q");
                 keys_at_once(cx, panel, "cmd-shift-c");
                 note(cx, "too early, after a copy", true);
-                keys_at_once(cx, panel, "escape");
+                empty_the_search(cx, panel);
                 let vm = app.vm(cx);
                 for error in errors() {
                     vm.update(cx, |vm, cx| {
@@ -1393,34 +1407,30 @@ fn production() -> Fixture {
 // ---------------------------------------- no match and what has failed --
 
 /// A search without a match names the vault searched and offers a new entry
-/// with its keys; Unlock only while another vault is unlocked besides the
-/// open one. Cmd+N closes the panel and starts a new entry in the main
-/// window.
+/// with its keys. Cmd+N closes the panel and starts a new entry in the main
+/// window. What it says with other vaults is in `other_vaults`.
 #[gpui::test]
-fn no_match_names_the_vault_and_offers_unlock_only_with_a_parked_vault(cx: &mut TestAppContext) {
+fn no_match_names_the_vault_and_offers_a_new_entry(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
     let panel = app.open_panel(cx);
     type_into(cx, panel, "zzz");
     let vm = app.vm(cx);
     assert!(vm.read_with(cx, |vm, _| vm.no_match()));
-    let parts = |cx: &mut TestAppContext| {
-        vm.read_with(cx, |vm, _| {
-            let parts = missing(vm, &"team-beratung".into()).expect("a page");
-            (parts.title, parts.text, parts.unlock.is_some())
-        })
-    };
-    assert_eq!(
-        parts(cx),
-        (
-            tr!("quick.no_match.text", vault = "team-beratung"),
-            tr!("quick.no_match.hint"),
-            false
-        )
-    );
-    vm.update(cx, |vm, _| vm.assume_parked_vaults(1));
-    let (_, text, unlock) = parts(cx);
-    assert!(unlock, "Unlock with a parked vault");
-    assert_eq!(text, tr!("quick.no_match.open_vault_only"));
+    // An entry that is not saved holds nothing up with one vault.
+    for entry_waits in [false, true] {
+        let page = vm.read_with(cx, |vm, _| {
+            missing(vm, &"team-beratung".into(), entry_waits)
+        });
+        let page = page.expect("a page");
+        assert_eq!(
+            [page.title, page.text],
+            [
+                tr!("quick.no_match.text", vault = "team-beratung"),
+                tr!("quick.no_match.hint"),
+            ]
+        );
+        assert!(page.new_entry.is_some() && page.open_app.is_none() && !page.goes_on);
+    }
 
     keys(cx, panel, "cmd-n");
     assert!(!panel_is_open(cx), "Cmd+N closes the panel");
@@ -1878,7 +1888,7 @@ fn the_keys_in_the_action_list_work_in_the_panel(cx: &mut TestAppContext) {
     assert_eq!(error_of(&app, cx), Some(PanelError::WebsiteFailed));
     assert!(panel_is_open(cx));
 
-    keys(cx, panel, "escape");
+    empty_the_search(cx, panel);
     type_into(cx, panel, "sales");
     keys(cx, panel, "alt-enter");
     assert_eq!(
@@ -2003,50 +2013,50 @@ fn the_menu_of_the_app_locks_once_over_every_window(cx: &mut TestAppContext) {
     }
 }
 
-/// An unsaved entry holds that lock back too, and the main window asks, also when
-/// it is in front itself. GPUI hands it the command then, and it is busy with that
-/// while the app hears of it.
+/// An unsaved entry holds no lock back, from the menu or with the panel's key: it
+/// waits behind it. The main window can be in front itself. GPUI hands it the
+/// command then, and it is busy with that while the app hears of it.
 #[gpui::test]
-fn a_draft_holds_back_the_lock_from_the_menu(cx: &mut TestAppContext) {
-    for over_the_panel in [true, false] {
+fn a_draft_holds_back_no_lock(cx: &mut TestAppContext) {
+    type Way = fn(&Harness, &mut TestAppContext);
+    let ways: [(&str, Way); 3] = [
+        ("the menu over the panel", |app, cx| {
+            open_the_panel_in_front(app, cx);
+            lock_from_the_menu(cx);
+        }),
+        ("the menu over the main window", |app, cx| {
+            activate(cx, app.main);
+            lock_from_the_menu(cx);
+        }),
+        ("the key in the panel", |app, cx| {
+            let panel = app.open_panel(cx);
+            activate(cx, panel);
+            keys(cx, panel, "cmd-l");
+        }),
+    ];
+    for (name, locks) in ways {
         let cx = &mut cx.new_app();
         let app = open_app(cx, &[sales()]);
         unsaved::begin(cx, app.main);
-        if over_the_panel {
-            open_the_panel_in_front(&app, cx);
-        } else {
-            activate(cx, app.main);
+        locks(&app, cx);
+        assert!(!is_anything_unlocked(&app, cx), "{name}");
+        assert!(!unsaved::is_there(cx) && !panel_is_open(cx), "{name}");
+        let waits = app.state.read_with(cx, |state, _| state.a_draft_waits());
+        assert!(waits, "{name}");
+        // It comes back with the vault, so Ferris can sleep. Once somebody was
+        // told that quitting loses it, he is not in his place any more.
+        for warned in [false, true] {
+            if warned {
+                let count = app.state.update(cx, |state, _| state.warns_of_drafts());
+                assert_eq!(count, Some(1), "{name}");
+            }
+            let panel = app.open_panel(cx);
+            let mut window = gpui::VisualTestContext::from_window(panel, cx);
+            assert!(window.debug_bounds("fp-locked-figure").is_some(), "{name}");
+            assert_eq!(window.debug_bounds("fp-ferris").is_none(), warned, "{name}");
+            keys(cx, panel, "escape");
         }
-        lock_from_the_menu(cx);
-        assert!(is_anything_unlocked(&app, cx) && unsaved::is_there(cx));
-        assert!(!panel_is_open(cx));
-        assert!(unsaved::is_asked_about(cx));
-        let front = cx.update(|cx| cx.active_window());
-        assert_eq!(front, Some(app.main), "the question is seen");
-        unsaved::give_up(cx, app.main);
-        assert!(!is_anything_unlocked(&app, cx), "that was the answer");
     }
-}
-
-/// A lock that an unsaved entry holds back is seen: Cmd+L brings the main
-/// window with the entry forward, as Lock all in the menu bar does.
-#[gpui::test]
-fn a_lock_held_back_by_a_draft_is_seen(cx: &mut TestAppContext) {
-    let app = open_app(cx, &[sales()]);
-    cx.dispatch_action(app.main, actions::NewEntry);
-    cx.run_until_parked();
-    cx.simulate_input(app.main, "Bank");
-    cx.run_until_parked();
-    let panel = app.open_panel(cx);
-    activate(cx, panel);
-    keys(cx, panel, "cmd-l");
-    assert!(app.vault_is_open(cx), "the draft was dropped");
-    assert!(!panel_is_open(cx));
-    let main_is_key = app
-        .main
-        .update(cx, |_, window, _| window.is_window_active())
-        .expect("the main window");
-    assert!(main_is_key, "nothing shows why it is still open");
 }
 
 /// With one vault open behind the unlock screen of another, the panel is

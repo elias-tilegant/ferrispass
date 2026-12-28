@@ -227,7 +227,7 @@ pub(super) static COMMANDS: &[CommandSpec] = &[
         label_key: "action.type_elsewhere.label",
         label: || tr!("action.type_elsewhere.label"),
         keys: &["cmd-shift-t"],
-        surfaces: &[Surface::EntryMenu],
+        surfaces: &[Surface::MoreMenu, Surface::EntryMenu],
         target: TargetKind::Entry,
         enabled: with_a_login,
         touches_secret: true,

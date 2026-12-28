@@ -639,7 +639,9 @@ impl MainView {
             EscStep::ClosePopover if self.list_is_open() => self.close_list(true, window, cx),
             EscStep::ClosePopover if self.menu.is_some() => self.close_menu(window, cx),
             EscStep::ClosePopover => self.security.close(window, cx),
-            EscStep::DropName => self.end_name(false, window, cx),
+            EscStep::DropName => {
+                self.end_name(false, window, cx);
+            }
             EscStep::AnswerNo if self.is_editing() => {
                 self.answer(Answer::Keep, None, window, cx);
             }

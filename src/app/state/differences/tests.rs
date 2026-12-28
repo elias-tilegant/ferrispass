@@ -172,7 +172,11 @@ fn a_merge_that_cannot_be_made_changes_nothing(cx: &mut TestAppContext) {
             assert!(*state.document_for_test().database() == before);
             match is_cloud {
                 true => assert!(matches!(&state.sync_status, SyncStatus::Failed(_))),
-                false => assert_eq!(state.save_trouble(), Some(SaveTrouble::ChangedElsewhere)),
+                false => {
+                    assert_eq!(state.save_trouble(), Some(SaveTrouble::ChangedElsewhere));
+                    let why = state.save_advice().expect("it is not saved");
+                    assert!(!why.a_discard_takes_the_entry(), "it is the same vault");
+                }
             }
         });
     }

@@ -58,7 +58,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, Local};
 
 use crate::app::kinds::{self, EntryKind, KEY_SID, SapRole, SapSystem, Sid};
-use crate::domain::{CustomField, VaultEntry, VaultSnapshot};
+use crate::domain::{ByName, CustomField, VaultEntry, VaultSnapshot};
 use crate::launch::sap::KEY_CLIENT;
 
 use super::{SearchTexts, TextQuery, searched, start_of, start_of_tags, whole};
@@ -131,7 +131,7 @@ pub fn rank<'a>(input: RankInput<'a, '_>) -> Vec<Ranked<'a>> {
         texts.systems.get_or_init(systems)
     });
 
-    let mut ranked: Vec<(Ranked<'_>, &str)> = Vec::new();
+    let mut ranked: Vec<(Ranked<'_>, &ByName)> = Vec::new();
     for (at, (entry, texts)) in entries.iter().copied().zip(&texts.entries).enumerate() {
         let score = text.score_in(entry, texts);
         let system = systems.and_then(|systems| systems[at].as_ref());
@@ -151,11 +151,11 @@ pub fn rank<'a>(input: RankInput<'a, '_>) -> Vec<Ranked<'a>> {
             tier,
             score: score.unwrap_or(0),
         };
-        ranked.push((found, &texts.title));
+        ranked.push((found, &texts.by_name));
     }
 
     let last_used = input.last_used;
-    ranked.sort_by_cached_key(|(ranked, title)| {
+    ranked.sort_by_cached_key(|(ranked, by_name)| {
         let Ranked { entry, tier, score } = *ranked;
         (
             tier,
@@ -165,7 +165,7 @@ pub fn rank<'a>(input: RankInput<'a, '_>) -> Vec<Ranked<'a>> {
             Reverse(last_used.get(&entry.id)),
             (tier == Tier::Text).then_some(Reverse(score)),
             // As in `by_title`.
-            (*title, &entry.id),
+            (*by_name, &entry.id),
         )
     });
     ranked.into_iter().map(|(ranked, _)| ranked).collect()

@@ -32,6 +32,7 @@ impl AppState {
     /// lock begins with it, also one that still has to wait for a save.
     fn forget_what_was_said(&mut self) {
         self.rotate_auto_type_context();
+        self.locks_the_drafts_away();
         self.confirmed.forget();
         // A request to show an entry is about the vault that goes away.
         self.show_request = None;
@@ -163,6 +164,7 @@ impl AppState {
         self.only_folders_moved.clear();
         self.deferred_lock_sessions.clear();
         self.failed_saves.clear();
+        self.saved_copies.clear();
         self.owed_pushes.clear();
         self.give_up_key_changes();
         self.lock_requested_after_save = false;
@@ -273,6 +275,9 @@ impl AppState {
 
     pub fn arm_discard_deferred(&mut self, armed: bool, cx: &mut Context<Self>) {
         self.discard_deferred_armed = armed;
+        if armed {
+            self.look_for_the_copies_anew(cx);
+        }
         cx.notify();
     }
 

@@ -208,6 +208,7 @@ impl AppState {
         // user switches to it again (or hits Esc, which rehydrates the
         // most-recently parked one).
         self.park_active();
+        self.said_key_file = None;
         self.vault = VaultStatus::AwaitingPassword {
             keyfile,
             path,

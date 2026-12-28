@@ -5,8 +5,7 @@
 //! the lock screen's (`ui::vm::lock`), so that the same failure reads the
 //! same whether a password or Touch ID ran into it.
 
-use std::io::{ErrorKind, Read as _};
-use std::path::Path;
+use std::io::ErrorKind;
 
 use keepass::db::DatabaseOpenError;
 use keepass::error::{DatabaseKeyError, LimitError};
@@ -56,25 +55,17 @@ pub enum UnlockFailure {
 }
 
 impl UnlockFailure {
-    /// What `error` means for the vault at `vault`, opened with `keyfile`.
-    ///
-    /// The library reports a missing key file and a missing vault with the
-    /// same error, so this looks at the disk to tell them apart. Call it in
-    /// the background, where the vault was opened.
-    pub fn of(error: &DatabaseOpenError, vault: &Path, keyfile: Option<&Path>) -> Self {
-        // Not for a password that does not fit: only for an error reading a
-        // file, and only while the vault itself is there.
-        let key_file_unreadable =
-            || keyfile.is_some_and(|keyfile| !can_be_read(keyfile)) && can_be_read(vault);
+    /// What `error` means. `key_file`: one was part of the attempt. An error
+    /// with the disk is about the vault: one with the key file comes as an error
+    /// of the key, `keepass::repository::with_key_file`.
+    pub fn of(error: &DatabaseOpenError, key_file: bool) -> Self {
         match error {
             DatabaseOpenError::Key(
                 DatabaseKeyError::Io(_)
                 | DatabaseKeyError::Xml(_)
                 | DatabaseKeyError::InvalidKeyFile,
             ) => Self::KeyFile,
-            DatabaseOpenError::Key(_) => Self::WrongPassword {
-                key_file: keyfile.is_some(),
-            },
+            DatabaseOpenError::Key(_) => Self::WrongPassword { key_file },
             // All of these come from the header, or after the password was
             // right.
             DatabaseOpenError::Cryptography(_) | DatabaseOpenError::Format(_) => Self::Damaged,
@@ -88,7 +79,6 @@ impl UnlockFailure {
             _ if limits::confirmation_required(error).is_some() => Self::CostQuestion,
             DatabaseOpenError::Io(io) => match io.kind() {
                 ErrorKind::InvalidData => Self::NotAVault,
-                _ if key_file_unreadable() => Self::KeyFile,
                 ErrorKind::NotFound => Self::FileMissing,
                 ErrorKind::PermissionDenied => Self::NotAllowed,
                 ErrorKind::UnexpectedEof => Self::Incomplete,
@@ -123,14 +113,6 @@ impl UnlockFailure {
     }
 }
 
-/// Whether there is a file at `path` and macOS lets FerrisPass read it. It
-/// also opens a folder, and only reading from it fails.
-fn can_be_read(path: &Path) -> bool {
-    std::fs::File::open(path)
-        .and_then(|mut file| file.read(&mut [0]))
-        .is_ok()
-}
-
 /// What a vault that did not open leaves for the foreground.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Refusal {
@@ -149,11 +131,10 @@ impl From<UnlockFailure> for Refusal {
 }
 
 impl Refusal {
-    /// Looks at the disk like [`UnlockFailure::of`]: call it in the
-    /// background.
-    pub fn of(error: &DatabaseOpenError, vault: &Path, keyfile: Option<&Path>) -> Self {
+    /// As [`UnlockFailure::of`], with the cost to ask about.
+    pub fn of(error: &DatabaseOpenError, key_file: bool) -> Self {
         Self {
-            failure: UnlockFailure::of(error, vault, keyfile),
+            failure: UnlockFailure::of(error, key_file),
             cost: limits::confirmation_required(error),
         }
     }
@@ -161,11 +142,13 @@ impl Refusal {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::io::Error;
+    use std::path::Path;
+
+    use super::*;
 
     fn of(error: DatabaseOpenError) -> UnlockFailure {
-        UnlockFailure::of(&error, Path::new("/nowhere/vault.kdbx"), None)
+        UnlockFailure::of(&error, false)
     }
 
     fn io(kind: ErrorKind) -> DatabaseOpenError {
@@ -215,42 +198,38 @@ mod tests {
         }
     }
 
-    /// The library reports both missing files with one error. With the vault
-    /// in place, it is the key file.
-    #[test]
-    fn a_missing_key_file_is_not_a_missing_vault() {
-        let dir = tempfile::tempdir().expect("a folder");
-        let vault = dir.path().join("vault.kdbx");
-        let keyfile = dir.path().join("vault.keyx");
-        let missing = io(ErrorKind::NotFound);
-        assert_eq!(
-            UnlockFailure::of(&missing, &vault, Some(&keyfile)),
-            UnlockFailure::FileMissing,
-            "neither file is there"
-        );
-        std::fs::write(&vault, b"x").expect("write the vault");
-        assert_eq!(
-            UnlockFailure::of(&missing, &vault, Some(&keyfile)),
-            UnlockFailure::KeyFile
-        );
-        assert_eq!(
-            UnlockFailure::of(&missing, &vault, None),
-            UnlockFailure::FileMissing,
-            "without a key file it can only be the vault"
-        );
+    /// A vault at `path` with the password "right".
+    fn write_a_vault(path: &Path) {
+        use keepass::config::{DatabaseConfig, KdfConfig};
+        use keepass::{Database, DatabaseKey};
+        let database = Database::with_config(DatabaseConfig {
+            kdf_config: KdfConfig::Aes { rounds: 1_000 },
+            ..DatabaseConfig::default()
+        });
+        database
+            .save(
+                &mut std::fs::File::create(path).expect("create the vault"),
+                DatabaseKey::new().with_password("right"),
+            )
+            .expect("write the vault");
     }
 
-    /// macOS opens a folder like a file and fails to read from it.
+    /// The disk says the same about both files. Whichever cannot be read is the
+    /// one that is named, and a folder is no key file either.
     #[test]
-    fn a_folder_is_no_key_file() {
+    fn a_missing_key_file_is_not_a_missing_vault() {
+        use crate::keepass::KeePassRepository;
         let dir = tempfile::tempdir().expect("a folder");
         let vault = dir.path().join("vault.kdbx");
-        std::fs::write(&vault, b"x").expect("write the vault");
-        let error = std::fs::read(dir.path()).expect_err("a folder");
-        assert_eq!(
-            UnlockFailure::of(&error.into(), &vault, Some(dir.path())),
-            UnlockFailure::KeyFile
-        );
+        let gone = dir.path().join("vault.keyx");
+        let why = |key_file: &Path| {
+            let error = KeePassRepository::open(&vault, "test", Some(key_file));
+            UnlockFailure::of(&error.expect_err("no vault"), true)
+        };
+        assert_eq!(why(&gone), UnlockFailure::FileMissing, "neither is there");
+        write_a_vault(&vault);
+        assert_eq!(why(&gone), UnlockFailure::KeyFile);
+        assert_eq!(why(dir.path()), UnlockFailure::KeyFile, "a folder");
     }
 
     /// The wrong password against a real file, with and without a key file
@@ -258,26 +237,15 @@ mod tests {
     #[test]
     fn a_password_that_does_not_fit_says_whether_a_key_file_was_used() {
         use crate::keepass::KeePassRepository;
-        use keepass::config::{DatabaseConfig, KdfConfig};
-        use keepass::{Database, DatabaseKey};
         let dir = tempfile::tempdir().expect("a folder");
         let vault = dir.path().join("vault.kdbx");
         let keyfile = dir.path().join("vault.key");
         std::fs::write(&keyfile, [7u8; 32]).expect("write the key file");
-        let database = Database::with_config(DatabaseConfig {
-            kdf_config: KdfConfig::Aes { rounds: 1_000 },
-            ..DatabaseConfig::default()
-        });
-        database
-            .save(
-                &mut std::fs::File::create(&vault).expect("create the vault"),
-                DatabaseKey::new().with_password("right"),
-            )
-            .expect("write the vault");
+        write_a_vault(&vault);
         for keyfile in [None, Some(keyfile.as_path())] {
             let error =
                 KeePassRepository::open(&vault, "wrong", keyfile).expect_err("a wrong password");
-            let failure = UnlockFailure::of(&error, &vault, keyfile);
+            let failure = UnlockFailure::of(&error, keyfile.is_some());
             assert_eq!(
                 failure,
                 UnlockFailure::WrongPassword {

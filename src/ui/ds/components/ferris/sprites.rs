@@ -6,10 +6,12 @@
 //! wide and 800 high; a [`View`] says which part of it a figure shows.
 
 use gpui::{
-    App, Bounds, Hsla, Pixels, SharedString, TransformationMatrix, Window, point, px, radians, size,
+    App, AssetSource as _, Bounds, Hsla, Pixels, SharedString, TransformationMatrix, Window, point,
+    px, radians, size,
 };
 
-use crate::ui::ds::tokens::ColorSet;
+use crate::app::assets::AppAssets;
+use crate::ui::ds::tokens::{Color, ColorSet};
 
 /// The canvas the sprites are drawn on, in units.
 pub(super) const CANVAS: (f32, f32) = (1000.0, 800.0);
@@ -43,9 +45,13 @@ pub(super) enum Before {
 
 impl Paint {
     pub(super) fn color(self, before: Before, colors: &ColorSet) -> Hsla {
+        self.token(before, colors).hsla
+    }
+
+    fn token(self, before: Before, colors: &ColorSet) -> Color {
         match (before, self) {
-            (Before::Ground, Self::Key) => return colors.brand_ferris_metal.hsla,
-            (Before::Ground, Self::Quiet) => return colors.ground_text_secondary.hsla,
+            (Before::Ground, Self::Key) => return colors.brand_ferris_metal,
+            (Before::Ground, Self::Quiet) => return colors.ground_text_secondary,
             _ => {}
         }
         match self {
@@ -63,7 +69,6 @@ impl Paint {
             // contrast than a word in the same place.
             Self::Quiet => colors.brand_ferris_quiet,
         }
-        .hsla
     }
 }
 
@@ -302,14 +307,56 @@ pub(super) fn paint(
     }
 }
 
+/// The same as an SVG, for what GPUI does not draw. It shows the canvas and is
+/// `width` wide with its left and top edge at `x` and `y` of the SVG it is put
+/// into. A sprite that is not embedded is left out.
+pub(super) fn svg(
+    picture: &[Part],
+    before: Before,
+    (x, y): (f32, f32),
+    width: f32,
+    colors: &ColorSet,
+) -> String {
+    let unit = width / CANVAS.0;
+    let mut svg = format!("<g transform=\"translate({x} {y}) scale({unit})\">");
+    let assets = AppAssets::new();
+    for &(sprite, place) in picture {
+        let Ok(Some(file)) = assets.load(&sprite.asset()) else {
+            continue;
+        };
+        let color = format!("#{:06X}", sprite.paint().token(before, colors).rgb);
+        let (left, top, width, height) = sprite.frame();
+        let (middle_x, middle_y) = sprite.middle();
+        // Each file is an SVG of its own that shows its frame.
+        let file = String::from_utf8_lossy(&file)
+            .replace("currentColor", &color)
+            .replacen(
+                "<svg ",
+                &format!("<svg x=\"{left}\" y=\"{top}\" width=\"{width}\" height=\"{height}\" "),
+                1,
+            );
+        svg.push_str(&format!(
+            "<g opacity=\"{}\" transform=\"translate({} {}) rotate({}) scale({} {}) \
+             translate({} {})\">{file}</g>",
+            place.opacity,
+            middle_x + place.x,
+            middle_y + place.y,
+            place.turn,
+            place.scale.0,
+            place.scale.1,
+            -middle_x,
+            -middle_y,
+        ));
+    }
+    svg.push_str("</g>");
+    svg
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
 
-    use gpui::AssetSource as _;
-
     use super::*;
-    use crate::app::assets::AppAssets;
     use crate::ui::ds::tokens::Mode;
 
     #[test]
@@ -416,5 +463,73 @@ mod tests {
         }
         // At the size of the lock screen on a Retina display they fit.
         assert_eq!(Sprite::Shell.raster(240.0), (240.0, 192.0));
+    }
+
+    /// A sprite stands in the SVG where [`paint`] puts it: turned and scaled
+    /// around its own middle and then moved, in the color of its token.
+    #[test]
+    fn the_svg_puts_a_sprite_where_its_place_says() {
+        use tiny_skia::{Pixmap, Transform};
+
+        let colors = Mode::Dark.colors();
+        // Left, top, right and bottom of what is drawn, in units of the canvas.
+        let drawn = |place: Place| {
+            let picture = [(Sprite::Mug, place)];
+            let figure = svg(&picture, Before::Page, (20.0, 10.0), 500.0, colors);
+            let whole = format!(
+                "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"600\" height=\"500\">\
+                 {figure}</svg>"
+            );
+            let tree = usvg::Tree::from_str(&whole, &usvg::Options::default());
+            let mut pixels = Pixmap::new(600, 500).expect("a fixed size");
+            resvg::render(
+                &tree.expect("an SVG"),
+                Transform::identity(),
+                &mut pixels.as_mut(),
+            );
+            let token = colors.brand_ferris_key.rgb;
+            let there = |x: u32, y: u32| {
+                let color = pixels.pixel(x, y).expect("inside").demultiply();
+                let [r, g, b] = [color.red(), color.green(), color.blue()].map(u32::from);
+                color.alpha() > 127 && (r << 16 | g << 8 | b) == token
+            };
+            let all = (0..500).flat_map(|y| (0..600).map(move |x| (x, y)));
+            let all: Vec<_> = all.filter(|(x, y)| there(*x, *y)).collect();
+            assert!(!all.is_empty(), "nothing at {place:?}");
+            let (xs, ys) = (all.iter().map(|it| it.0), all.iter().map(|it| it.1));
+            let unit =
+                |pixel: Option<u32>, from: f32| (pixel.expect("something") as f32 - from) * 2.0;
+            [
+                unit(xs.clone().min(), 20.0),
+                unit(ys.clone().min(), 10.0),
+                unit(xs.max().map(|x| x + 1), 20.0),
+                unit(ys.max().map(|y| y + 1), 10.0),
+            ]
+        };
+        let near = |a: [f32; 4], b: [f32; 4]| {
+            let apart = a.iter().zip(b).map(|(a, b)| (a - b).abs());
+            assert!(apart.fold(0.0, f32::max) <= 4.0, "{a:?} and {b:?}");
+        };
+        let (x, y) = Sprite::Mug.middle();
+        let rest = drawn(Place::REST);
+        let [left, top, right, bottom] = rest;
+        near(
+            drawn(Place::at(300.0, 200.0)),
+            [left + 300.0, top + 200.0, right + 300.0, bottom + 200.0],
+        );
+        // A quarter to the right: what was on the left is above.
+        near(
+            drawn(Place::at(100.0, 100.0).turned(90.0)),
+            [
+                x - (bottom - y) + 100.0,
+                y + (left - x) + 100.0,
+                x - (top - y) + 100.0,
+                y + (right - x) + 100.0,
+            ],
+        );
+        near(
+            drawn(Place::REST.scaled(0.5, 1.0)),
+            [x + (left - x) / 2.0, top, x + (right - x) / 2.0, bottom],
+        );
     }
 }

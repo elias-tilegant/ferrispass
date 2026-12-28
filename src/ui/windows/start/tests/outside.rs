@@ -13,6 +13,7 @@ use crate::app::services::hotkeys;
 use crate::app::start::Place;
 use crate::app::with_shared_shell;
 use crate::autotype::hotkey::fake as os;
+use crate::platform::open_panel::fake as open_panel;
 use crate::ui::ds::a11y_prefs::fake::VOICEOVER;
 use crate::ui::vm::start::ChoiceOf;
 use crate::ui::windows::main::tests::unsaved;
@@ -223,6 +224,39 @@ fn a_key_file_is_for_the_vault_it_was_asked_for(cx: &mut TestAppContext) {
     assert_eq!(chosen(cx), Some(key_file.clone()));
 }
 
+/// As on the lock screen of the main window: one dialog at a time, and what
+/// somebody does last counts.
+#[gpui::test]
+fn the_newest_word_about_the_key_file_counts(cx: &mut TestAppContext) {
+    let app = start(cx);
+    cx.update(|cx| incoming::open(some_file("Zwei Dialoge.kdbx"), cx));
+    cx.run_until_parked();
+    let [late, dropped] = ["Spät.keyx", "Neu.keyx"].map(some_file);
+    let ask = |cx: &mut TestAppContext| {
+        app.with(cx, |view, window, cx| view.choose_a_key_file(window, cx));
+        cx.run_until_parked();
+    };
+    let answer = |cx: &mut TestAppContext| {
+        cx.simulate_path_prompt_response(|_| Some(vec![late.clone()]));
+        cx.run_until_parked();
+    };
+    open_panel::finds(true);
+    ask(cx);
+    ask(cx);
+    assert_eq!(open_panel::take(), (1, 0));
+    for counts in [None, Some(dropped)] {
+        ask(cx);
+        app.with(cx, |view, window, cx| match counts.clone() {
+            Some(file) => view.drop_a_key_file(file, window, cx),
+            None => view.use_key_file(None, window, cx),
+        });
+        cx.run_until_parked();
+        answer(cx);
+        assert!(!cx.did_prompt_for_paths(), "there was only one");
+        assert_eq!(app.key_file(cx), counts);
+    }
+}
+
 /// A folder that is chosen once the page is another one changes nothing.
 #[gpui::test]
 fn a_folder_is_for_the_page_it_was_asked_on(cx: &mut TestAppContext) {
@@ -404,6 +438,34 @@ fn a_key_file_is_taken_under_a_held_file(cx: &mut TestAppContext) {
     assert_eq!(app.key_file(cx), Some(key_file));
     app.see(cx).simulate_event(FileDropEvent::Exited);
     cx.run_until_parked();
+    app.type_text(cx, "abc");
+    assert_eq!(app.secrets(cx), ["", "", "abc"]);
+}
+
+/// A key file that is dropped on the lock screen goes with the password there.
+/// On any other page there is nothing it could be for.
+#[gpui::test]
+fn a_key_file_can_be_dropped_on_the_lock_screen(cx: &mut TestAppContext) {
+    let app = start(cx);
+    let key_file = some_file("Vom Schreibtisch.keyx");
+    let drops = |cx: &mut TestAppContext| {
+        let position = point(px(200.), px(300.));
+        let paths = ExternalPaths([key_file.clone()].into_iter().collect());
+        let mut view = app.see(cx);
+        view.simulate_event(FileDropEvent::Entered { position, paths });
+        view.simulate_event(FileDropEvent::Pending { position });
+        view.simulate_event(FileDropEvent::Submit { position });
+        cx.run_until_parked();
+    };
+    // It is said to be no vault, like any other file that is none.
+    drops(cx);
+    app.on(cx, Step::Open);
+    cx.update(|cx| incoming::open(some_file("Mit Schlüssel.kdbx"), cx));
+    cx.run_until_parked();
+    app.on(cx, Step::Unlock);
+    drops(cx);
+    app.on(cx, Step::Unlock);
+    assert_eq!(app.key_file(cx), Some(key_file.clone()));
     app.type_text(cx, "abc");
     assert_eq!(app.secrets(cx), ["", "", "abc"]);
 }

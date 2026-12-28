@@ -65,6 +65,26 @@ fn system_lines_stand_by_name_and_development_comes_before_production() {
     );
 }
 
+/// The names of the lines are counted as well, and those of the folders in the
+/// list of all entries.
+#[test]
+fn a_line_with_a_number_stands_as_in_finder() {
+    let mut window = open(vault(|root| {
+        for number in [10, 9] {
+            folder(root, &format!("Site {number}"), |site| {
+                for (title, line) in [("AAP 100", "Wave 10"), ("ZZP 100", "Wave 9")] {
+                    new(title).line(line).add(site);
+                }
+            });
+        }
+    }));
+    assert_eq!(window.lines()[0], "[Site 9]");
+    window.go_to_folder("Site 9");
+    let heads = window.lines().into_iter();
+    let heads: Vec<_> = heads.filter(|line| line.starts_with('[')).collect();
+    assert_eq!(heads, ["[Wave 9]", "[Wave 10]"]);
+}
+
 #[test]
 fn all_entries_stand_by_folder_and_keep_the_order_inside() {
     in_german(|| {

@@ -104,6 +104,50 @@ fn an_ellipsis_is_one_sign() {
     }
 }
 
+/// A button that opens a window or a dialog, or asks for more, ends in one, and
+/// a button that does its work at once does not. These are the ones that stand
+/// side by side somewhere.
+#[test]
+fn what_asks_for_more_ends_in_an_ellipsis() {
+    let asks = [
+        "lock.choose_vault",
+        "lock.key_file.another",
+        "lock.key_file.another_key_file",
+        "lock.key_file.use",
+        "menu.file.switch_vault",
+        "save.copy.button",
+        "start.existing.choose",
+        "start.place.other.title",
+        "start.sheet.print",
+        "start.sheet.save_pdf",
+        "vault_settings.password.change",
+        "vault_settings.remove.ask",
+        "vault_settings.sheet.print",
+        "vault_settings.sync.disconnect",
+        "vault_settings.sync.set_up",
+    ];
+    let acts = [
+        "lock.key_file.without",
+        "lock.look_again",
+        "start.go_on",
+        "start.ready.goes_on",
+        "start.sheet.go_without",
+        "vault_settings.file.show",
+        "vault_settings.icons.get",
+        "vault_settings.new_password.change",
+        "vault_settings.sync.now",
+    ];
+    for language in Language::ALL {
+        let catalogue = catalogue(language);
+        for (keys, more) in [(&asks[..], true), (&acts[..], false)] {
+            for key in keys {
+                let text = &catalogue[*key];
+                assert_eq!(text.ends_with('…'), more, "{language:?}, {key}: {text}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_wrong_ellipsis_is_found() {
     let (english, german) = (Language::English, Language::German);
@@ -1807,7 +1851,7 @@ const STANDARD_MESSAGES: [&str; 23] = [
 ];
 
 /// Texts that open alike on purpose.
-const MEANT_ALIKE: [&[&str]; 53] = [
+const MEANT_ALIKE: [&[&str]; 56] = [
     // Where a locked vault can be unlocked, and the same below a title that has
     // said where that is.
     &[
@@ -1917,6 +1961,14 @@ const MEANT_ALIKE: [&[&str]; 53] = [
     ],
     // One way out of both. Behind it another password waits in the second.
     &["save.next.changed_elsewhere", "save.next.other_key"],
+    // The same once there is a copy.
+    &["save.next.copied", "save.next.copied_other_key"],
+    &[
+        "save.next.discard_copied",
+        "save.next.discard_copied_other_key",
+    ],
+    // Behind the lock the first step is the same.
+    &["save.next.unlock_to_copy", "save.next.unlock_to_decide"],
     // The same news, with what follows from it.
     &["lock.not_saved", "save.quit_loses"],
     // Whose value the page of an entry shows: one password, or all the details.
@@ -2245,8 +2297,7 @@ fn placeholders_fill_in_both_languages() {
 
 /// The quick access panel searches one vault and unlocks none: its field
 /// says so without claiming a search is running, the bar says that no other
-/// vault is searched, and the button without a match sends you to the main
-/// window.
+/// vault is searched, and without a match a row goes on in another one.
 #[test]
 fn the_panel_names_what_it_searches_and_where_vaults_are_switched() {
     let vault = [("vault", "team-beratung".to_string())];
@@ -2257,9 +2308,14 @@ fn the_panel_names_what_it_searches_and_where_vaults_are_switched() {
             "Suche in team-beratung",
         ),
         (
-            "quick.no_match.unlock",
-            "Switch in main window",
-            "Im Hauptfenster wechseln",
+            "quick.search.in_vault",
+            "Search in \u{201c}team-beratung\u{201d}…",
+            "In \u{201e}team-beratung\u{201c} suchen …",
+        ),
+        (
+            "quick.no_match.search_in",
+            "Search in \u{201c}team-beratung\u{201d}",
+            "In \u{201e}team-beratung\u{201c} suchen",
         ),
         (
             "quick.footer.other_vaults",

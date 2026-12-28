@@ -42,9 +42,15 @@
 //! when the button or the key went down, and VoiceOver's press, for which
 //! neither does, from when it comes (`ui::windows::press`).
 //!
-//! A search without a match names the vault and offers the main window, to
-//! switch to other vaults or to add an entry. What failed stands in the bar
-//! until the next key, and VoiceOver reads it out.
+//! A search without a match names the vault, has a row for each other vault
+//! that is unlocked, and offers a new entry. The arrows and Return work on
+//! those rows as on results. One shows its vault with the same search, here and
+//! in the main window, as the vault menu does (`search_on`). While the main
+//! window has an entry that is not saved yet, that would throw it away, so the
+//! page says so instead and leads there. Nobody is asked in a window they do
+//! not see. The name of a folder that is being written there needs no answer
+//! and is kept. What failed stands in the bar until the next key, and VoiceOver
+//! reads it out.
 //!
 //! The keyboard stays in the search field and comes back to it after a click,
 //! with the keys that move the selection or open the action list, and when the
@@ -70,6 +76,7 @@
 //! Every key and click in the window counts as activity for the auto-lock,
 //! in `PanelView::new` and `input_activity`, and nowhere else.
 
+use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -101,6 +108,7 @@ use crate::app::unlock::touch_id;
 use crate::launch;
 use crate::platform::key_repeat;
 use crate::tr;
+use crate::ui::AppShell;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::{
     ActionKey, ActionList, Actions, BarNotice, BarStatus, CopyState, CopyThread,
@@ -115,7 +123,8 @@ use super::super::{hud, settings, start};
 use super::SignedIn;
 use super::locked::Locked;
 use super::parts::{
-    CodeTime, CopyHandler, action_bar, assemble_preview, missing, page, preview, search_group,
+    CodeTime, CopyHandler, action_bar, assemble_preview, missing, page_with_rows, preview,
+    search_group, vault_rows,
 };
 
 /// How often the one-time code ring is drawn again while it shows.
@@ -178,6 +187,11 @@ pub struct PanelView {
     pub(super) vm: Entity<PanelVm>,
     pub(super) state: Entity<AppState>,
     pub(super) search: Entity<InputState>,
+    /// Whether the main window has an entry that is not saved yet, as it was
+    /// when anything here changed last. `render` must not ask: a view that is
+    /// read while a window draws counts as part of that window from then on,
+    /// and the main window would take its focus and its waiting requests here.
+    entry_waits: bool,
     /// The locked panel's field. It has the keyboard while no vault is open
     /// and the search field is not shown.
     pub(super) focus: FocusHandle,
@@ -220,9 +234,9 @@ impl PanelView {
         cx: &mut Context<Self>,
     ) -> Self {
         let query = vm.read(cx).query().to_string();
+        let invites = invites(vm.read(cx));
         let search = cx.new(|cx| {
-            let mut input =
-                InputState::new(window, cx).placeholder(tr!("quick.search.placeholder"));
+            let mut input = InputState::new(window, cx).placeholder(invites);
             input.set_value(query, window, cx);
             input
         });
@@ -254,6 +268,8 @@ impl PanelView {
             // card just before Return, which then means the main action.
             cx.observe_in(&vm, window, |view, _, window, cx| {
                 view.follow_the_lock(window, cx);
+                view.follow_the_vault(window, cx);
+                view.entry_waits = view.an_entry_waits(cx);
                 view.sync_otp_tick(cx);
                 cx.notify();
             }),
@@ -302,6 +318,7 @@ impl PanelView {
             vm,
             state,
             search,
+            entry_waits: false,
             focus,
             locked: Locked::default(),
             hint_painted: Rc::default(),
@@ -325,6 +342,12 @@ impl PanelView {
         view.keep_focus(window, cx);
         view.sync_otp_tick(cx);
         view.close_unless_key(window, cx);
+        // Not at once: the main window may be what opens the panel, and cannot
+        // be asked before it is done.
+        cx.defer_in(window, |view, _, cx| {
+            view.entry_waits = view.an_entry_waits(cx);
+            cx.notify();
+        });
         view
     }
 
@@ -396,6 +419,15 @@ impl PanelView {
         if locked != self.locked_focus {
             self.locked_focus = locked;
             self.keep_focus(window, cx);
+        }
+    }
+
+    /// The search field says which vault it searches.
+    fn follow_the_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let invites = invites(self.vm.read(cx));
+        if *self.search.read(cx).presentation().placeholder() != invites {
+            self.search
+                .update(cx, |input, cx| input.set_placeholder(invites, window, cx));
         }
     }
 
@@ -493,8 +525,9 @@ impl PanelView {
 
     /// One press of Escape takes away one layer, the one on top: the question,
     /// a wait for the next one-time code, the action list, the text of the
-    /// search, the panel. Holding it takes away no more than that. Cmd+W
-    /// closes the panel at once. Neither does anything else.
+    /// search, the panel. After a copy the text is no layer: the panel closes
+    /// and keeps it, as with Cmd+W. Holding it takes away no more than that.
+    /// Cmd+W closes the panel at once. Neither does anything else.
     fn on_close(&mut self, action: &ClosePanel, window: &mut Window, cx: &mut Context<Self>) {
         if action.clear_search_first && self.is_held_down(HeldKey::Escape, cx) {
             return;
@@ -523,7 +556,7 @@ impl PanelView {
             self.close(window, cx);
             return;
         }
-        if action.clear_search_first && !self.vm.read(cx).query().is_empty() {
+        if action.clear_search_first && self.vm.read(cx).escape_empties_the_search() {
             self.search
                 .update(cx, |input, cx| input.set_value("", window, cx));
             let state = self.state.clone();
@@ -750,8 +783,78 @@ impl PanelView {
         cx.stop_propagation();
     }
 
+    /// The search goes on in the vault at `path`, which the main window shows
+    /// from now on as well. A vault that was locked meanwhile is no row any
+    /// more, and nothing happens.
+    fn search_on(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        // Nobody could have written anything there while the panel has the
+        // keyboard, but it is not for the panel to throw it away.
+        if self.an_entry_waits(cx) {
+            self.entry_waits = true;
+            cx.notify();
+            return;
+        }
+        if !AppShell::keeps_what_is_written(cx) {
+            self.show_in_app(InApp::AsItIs, window, cx);
+            return;
+        }
+        let state = self.state.clone();
+        if !state.update(cx, |state, cx| state.switch_to_unlocked(path, cx)) {
+            return;
+        }
+        self.copied = None;
+        self._copy_flash = None;
+        self._code_wait = None;
+        // Before the panel hears that the vault is another one, which closes it
+        // otherwise.
+        self.vm.update(cx, |vm, cx| {
+            vm.go_on_in_the_vault_that_is_shown(state.read(cx));
+            cx.notify();
+        });
+        self.keep_focus(window, cx);
+    }
+
+    /// Whether the main window has an entry that is not saved yet. Not for
+    /// `render`, see [`Self::entry_waits`].
+    fn an_entry_waits(&self, cx: &App) -> bool {
+        self.state.read(cx).has_open_editor(cx)
+    }
+
+    /// Return on the row of another vault.
+    fn return_on_a_vault(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let under_way = touch_id::unlock_under_way(self.state.read(cx));
+        // The page has no rows then.
+        if self.entry_waits {
+            return;
+        }
+        if self.vm.read(cx).may_go_on(under_way, now) {
+            self.search_on(path, window, cx);
+        } else {
+            self.refuse(BarNote::PressAgain, cx);
+        }
+    }
+
+    /// A click on the row that was drawn for the vault at `path`. The second
+    /// half of a double click comes too early for the row that is there by
+    /// then, and a press beside the open action list only closes that.
+    fn click_vault(
+        &mut self,
+        path: &Path,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let began = self.began(event, cx);
+        let under_way = touch_id::unlock_under_way(self.state.read(cx));
+        if began.over.is_none() && self.vm.read(cx).may_go_on(under_way, began.at) {
+            self.search_on(path, window, cx);
+        }
+    }
+
     /// Return: in the open action list its selected row, in the locked panel
-    /// Touch ID, and otherwise the main action of the selected entry. On a
+    /// Touch ID, on the page without a match the next vault, and otherwise the
+    /// main action of the selected entry. On a
     /// card or a button it goes on to that one, which presses itself. Holding
     /// it down does nothing more.
     fn on_primary(&mut self, _: &PanelPrimary, window: &mut Window, cx: &mut Context<Self>) {
@@ -770,7 +873,15 @@ impl PanelView {
         match self.vm.update(cx, |vm, _| vm.return_in_actions()) {
             ActionKey::Run(command) => self.run_row(command, PressedBy::Return, window, cx),
             ActionKey::Other => {
-                self.run(CommandId::ENTRY_PRIMARY, PressedBy::Return, window, cx);
+                let vault = self
+                    .vm
+                    .read(cx)
+                    .next_vault()
+                    .map(|vault| vault.path.clone());
+                match vault {
+                    Some(path) => self.return_on_a_vault(&path, window, cx),
+                    None => self.run(CommandId::ENTRY_PRIMARY, PressedBy::Return, window, cx),
+                }
             }
             ActionKey::Taken | ActionKey::Close => {}
         }
@@ -1279,6 +1390,17 @@ impl PanelView {
     }
 }
 
+/// What the empty search field says. With more than one vault unlocked it names
+/// the one that is searched.
+fn invites(vm: &PanelVm) -> SharedString {
+    match vm.vault_name() {
+        Some(vault) if !vm.other_vaults().rows().is_empty() => {
+            tr!("quick.search.in_vault", vault = vault)
+        }
+        _ => tr!("quick.search.placeholder"),
+    }
+}
+
 /// Whether the entry has this value at all.
 fn has_value(entry: &crate::domain::VaultEntry, what: Value) -> bool {
     let has_field = |key: &str| {
@@ -1350,16 +1472,30 @@ impl PanelView {
         let bar = self.bar(copy, window, cx);
         let thread = Self::thread(copy, cx);
         let this = cx.entity().downgrade();
-        let (group, shown, missing, actions) = {
+        let (group, shown, missing, rows, actions) = {
             let vm = self.vm.read(cx);
             let surface = colors.bg_surface.hsla;
-            let group = search_group(vm, &self.search, vault, &bar, thread, &this, surface);
-            (
-                group,
-                vm.preview(),
-                missing(vm, vault),
-                vm.actions().cloned(),
-            )
+            let missing = missing(vm, vault, self.entry_waits);
+            let group = search_group(
+                vm,
+                &self.search,
+                missing.as_ref(),
+                &bar,
+                thread,
+                &this,
+                surface,
+            );
+            let goes_on = missing.as_ref().filter(|missing| missing.goes_on);
+            let rows = goes_on.map(|missing| {
+                let view = this.clone();
+                let on_press =
+                    move |path: &Path, event: &ClickEvent, window: &mut Window, cx: &mut App| {
+                        let _ =
+                            view.update(cx, |view, cx| view.click_vault(path, event, window, cx));
+                    };
+                vault_rows(vm, missing, &bar, on_press)
+            });
+            (group, vm.preview(), missing, rows, vm.actions().cloned())
         };
         let mut list = actions.map(|actions| self.action_list(&actions, cx).into_any_element());
         let group = match shown {
@@ -1386,7 +1522,7 @@ impl PanelView {
         };
         let group = match missing {
             Some(missing) => {
-                let unlock = missing.unlock.map(|button| {
+                let open_app = missing.open_app.map(|button| {
                     button.on_click(cx.listener(|view, _, window, cx| {
                         view.show_in_app(InApp::AsItIs, window, cx);
                     }))
@@ -1398,14 +1534,15 @@ impl PanelView {
                 });
                 // The open action list has a row for each button and would
                 // lie over them.
-                let buttons = unlock.into_iter().chain(new_entry);
+                let buttons = open_app.into_iter().chain(new_entry);
                 let buttons = buttons.filter(|_| list.is_none()).collect();
                 let title = ElementId::Name("panel-missing-title".into());
                 let text = ElementId::Name("panel-missing-text".into());
-                group.instead(page(
+                group.instead(page_with_rows(
                     None,
                     Text::new(title, missing.title),
                     Text::new(text, missing.text),
+                    rows,
                     buttons,
                     colors,
                 ))
@@ -1421,10 +1558,13 @@ impl PanelView {
     }
 
     /// What the bar says. On a card or a button Return presses that one, so
-    /// the bar promises nothing else then.
+    /// the bar promises nothing else then. Neither does it promise another
+    /// vault while an entry in the main window waits.
     fn bar(&self, copy: CopyShown, window: &Window, cx: &App) -> BarModel {
-        let mut bar = self.vm.read(cx).bar(copy);
-        if self.is_on_a_button(window, cx) {
+        let vm = self.vm.read(cx);
+        let mut bar = vm.bar(copy);
+        let stays_here = vm.next_vault().is_some() && self.entry_waits;
+        if stays_here || self.is_on_a_button(window, cx) {
             bar.action = None;
         }
         bar

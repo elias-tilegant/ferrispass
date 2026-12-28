@@ -13,7 +13,10 @@
 //!   With one of them it waits behind the second way, until it is asked for,
 //!   holds focus or text, or something typed into it went wrong.
 //! - Below the field stands one quiet button: the other way in, or, on a
-//!   vault without one, the way with a key file.
+//!   vault without one, the one that asks for a key file. That one is there as
+//!   well once somebody has said something about a key file. A key file that goes
+//!   with the password is named there, with the way to another one and the way
+//!   without it ([`KeyFile`]). Its path is never typed.
 //! - When no password and no finger can open the vault, because its file is
 //!   gone or FerrisPass does not read it, there is neither a field nor a way
 //!   in, only the button that chooses another vault. A vault that waits in
@@ -26,7 +29,8 @@
 //! - What went wrong is one sentence of the catalogue, chosen here from the
 //!   typed failure. No text of macOS or of a library reaches the screen.
 //! - Ferris answers the same failure with a picture, see [`Figure`]. He is not
-//!   there while changes of the vault are only in memory.
+//!   there while changes of the vault are only in memory, nor beside the word
+//!   that something typed into an entry is lost.
 
 use std::path::{Component, Path};
 use std::time::{Duration, Instant};
@@ -109,16 +113,21 @@ pub struct Facts {
     pub wrong_passwords: u32,
     /// The password field was asked for, has focus or holds text.
     pub password_wanted: bool,
-    /// The same for the key file.
-    pub key_file_wanted: bool,
-    /// A key file lies next to the vault, one is set, or Touch ID uses one.
+    /// A key file goes with the password: somebody chose it, Touch ID uses
+    /// it, or it lies next to the vault.
     pub key_file_known: bool,
+    /// Somebody said on this visit which one it is, or that there is none.
+    pub key_file_said: bool,
     pub password_focused: bool,
     pub caps_lock: bool,
     /// macOS did not shield the password field from other programs.
     pub shield_refused: bool,
     /// The vault waits in memory with changes that are in no file.
     pub holds_changes: bool,
+    /// An entry of it waits, sealed, with what somebody typed before the lock.
+    pub draft_waits: bool,
+    /// Somebody has been told that one is lost, or that quitting loses it.
+    pub loses_a_draft: bool,
 }
 
 /// What Ferris does above the title, here and on the locked panel. The sentences
@@ -137,10 +146,11 @@ pub enum Figure {
 }
 
 impl Figure {
-    /// Before anybody has tried to open anything. `holds_changes`: something
-    /// waits in memory with changes that are in no file.
-    pub fn at_rest(holds_changes: bool, file_missing: bool) -> Self {
-        match (holds_changes, file_missing) {
+    /// Before anybody has tried to open anything. `can_be_lost`: something
+    /// waits in memory with changes that are in no file, or somebody reads that
+    /// something is lost.
+    pub fn at_rest(can_be_lost: bool, file_missing: bool) -> Self {
+        match (can_be_lost, file_missing) {
             (true, _) => Self::Away,
             (false, true) => Self::Beside(Snag::Nothing),
             (false, false) => Self::Asleep,
@@ -181,8 +191,9 @@ pub struct Ask {
     /// What went wrong, next to the button or the field.
     pub error: Option<SharedString>,
     /// Something to know before the next try, although no try went wrong:
-    /// that the changes were saved meanwhile, or that they are still here and
-    /// the file is not. It stands where the error would, and gives way to one.
+    /// that the changes were saved meanwhile, that they are still here and the
+    /// file is not, or that an entry waits. Only one of them, in this order. It
+    /// stands where the error would, and gives way to one.
     pub note: Option<SharedString>,
 }
 
@@ -191,8 +202,8 @@ pub struct Ask {
 pub struct PasswordField {
     /// The error is about the password: the field's edge shows it too.
     pub wrong: bool,
-    /// The error is about the key file: it stands at that field, and this one
-    /// shows nothing of it.
+    /// The error is about the key file: it stands below the name of that, and
+    /// this field shows nothing of it.
     pub key_file_wrong: bool,
     pub caps_lock: bool,
     /// Other programs could read what is typed here.
@@ -224,13 +235,15 @@ impl PasswordField {
 /// How the key file shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyFile {
-    /// Not at all: the one quiet button is another way in. A vault that
-    /// opened with Touch ID and no key file needs none, and once it does,
-    /// Touch ID is no way in any more.
+    /// Not at all: the one quiet button is another way in, and nobody has said
+    /// anything about a key file on this visit. A vault that opened with Touch
+    /// ID and no key file needs none. Whoever has said that it goes without one
+    /// may have been wrong, and has to find the way back.
     Hidden,
-    /// As a quiet button that brings up the field.
+    /// As a quiet button that asks macOS for one.
     Offered,
-    Field,
+    /// By its name, with one button for another one and one for none.
+    Named,
 }
 
 /// A vault that takes longer to unlock than FerrisPass accepts on its own.
@@ -330,13 +343,10 @@ impl Facts {
 
         let about_password = self.failure.is_some_and(is_about_the_password);
         let about_key_file = self.failure == Some(UnlockFailure::KeyFile);
-        // A key file that is only known to lie next to the vault does not
-        // bring up the fields: Touch ID uses it without them.
-        let password = way == Way::MasterPassword
-            || self.password_wanted
-            || self.key_file_wanted
-            || about_password
-            || about_key_file;
+        // A key file that is only known does not bring up the field: Touch ID
+        // uses it without that.
+        let password =
+            way == Way::MasterPassword || self.password_wanted || about_password || about_key_file;
         // The last thing that was pressed comes first.
         let error = answer.or_else(|| match (&self.failure, &self.touch_id_failure) {
             // Touch ID was asked while something stood in a field, so the
@@ -365,7 +375,7 @@ impl Facts {
             _ if error.is_some() => None,
             Some(UnlockFailure::SavedMeanwhile) => Some(tr!("lock.saved_meanwhile")),
             _ if self.holds_changes && self.file_missing => Some(tr!("lock.changes_without_file")),
-            _ => None,
+            _ => self.draft_waits.then(|| tr!("lock.draft_waits")),
         };
         let second = match (password, way) {
             (true, Way::MasterPassword) => None,
@@ -383,9 +393,9 @@ impl Facts {
                 written_down: several_wrong.is_some(),
                 // One with changes that are in no file opens from memory.
                 maybe_damaged: several_wrong.filter(|_| !self.holds_changes),
-                key_file: if self.key_file_known || self.key_file_wanted || about_key_file {
-                    KeyFile::Field
-                } else if second.is_some() {
+                key_file: if self.key_file_known {
+                    KeyFile::Named
+                } else if second.is_some() && !about_key_file && !self.key_file_said {
                     KeyFile::Hidden
                 } else {
                     KeyFile::Offered
@@ -405,6 +415,13 @@ impl Facts {
         })
     }
 
+    /// Whether nothing is wrong but that the file is not in its place. It can
+    /// be back at any time, so the screen offers to look again.
+    pub fn waits_for_the_file(&self) -> bool {
+        let about_the_vault = (self.failure).is_some_and(|failure| failure.is_about_the_vault());
+        self.progress == Progress::Idle && !about_the_vault && self.unusable().is_some()
+    }
+
     /// Why this vault cannot be opened, whatever is typed or touched.
     fn unusable(&self) -> Option<SharedString> {
         // It opens from memory, whatever became of its file.
@@ -416,8 +433,7 @@ impl Facts {
         }
         // Never a field away from under someone who types into it: sending it
         // finds out about the file as well.
-        (self.file_missing && !self.password_wanted && !self.key_file_wanted)
-            .then(|| self.file_missing_sentence())
+        (self.file_missing && !self.password_wanted).then(|| self.file_missing_sentence())
     }
 
     /// The picture for what [`Facts::stage`] says, by the same order: what makes
@@ -426,9 +442,11 @@ impl Facts {
         use UnlockFailure as Failure;
         let waits = self.progress == Progress::Idle;
         let about_the_vault = (self.failure).filter(|failure| failure.is_about_the_vault());
-        let is_gone = waits && about_the_vault.is_none() && self.unusable().is_some();
-        let only_in_memory = self.holds_changes || self.failure == Some(Failure::OnlyTheFile);
-        let at_rest = Figure::at_rest(only_in_memory, is_gone);
+        // An entry that waits is no reason: it comes back with the vault, and
+        // nobody has to do anything about it.
+        let can_be_lost =
+            self.holds_changes || self.loses_a_draft || self.failure == Some(Failure::OnlyTheFile);
+        let at_rest = Figure::at_rest(can_be_lost, self.waits_for_the_file());
         if !waits || at_rest != Figure::Asleep {
             return at_rest;
         }
@@ -656,12 +674,14 @@ pub(crate) mod tests {
             vault: "Team".into(),
             wrong_passwords: 0,
             password_wanted: false,
-            key_file_wanted: false,
             key_file_known: false,
+            key_file_said: false,
             password_focused: false,
             caps_lock: false,
             shield_refused: false,
             holds_changes: false,
+            draft_waits: false,
+            loses_a_draft: false,
         }
     }
 
@@ -790,10 +810,6 @@ pub(crate) mod tests {
                 ..facts()
             },
             Facts {
-                key_file_wanted: true,
-                ..facts()
-            },
-            Facts {
                 failure: Some(UnlockFailure::SavedPassword),
                 ..facts()
             },
@@ -813,7 +829,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_key_file_next_to_the_vault_does_not_bring_up_the_fields() {
+    fn a_known_key_file_is_named_next_to_the_password() {
         let known = Facts {
             key_file_known: true,
             ..facts()
@@ -823,16 +839,28 @@ pub(crate) mod tests {
             password_wanted: true,
             ..known
         };
-        assert_eq!(field(&typed).key_file, KeyFile::Field);
+        for facts in [
+            typed.clone(),
+            Facts {
+                failure: Some(UnlockFailure::KeyFile),
+                ..typed
+            },
+        ] {
+            assert_eq!(field(&facts).key_file, KeyFile::Named);
+            assert_eq!(ask(&facts).second, Some(Way::TouchId), "both ways on");
+        }
+        // The one that failed is not known any more, and another one is the
+        // way out.
         let unreadable = Facts {
             failure: Some(UnlockFailure::KeyFile),
             ..facts()
         };
-        assert_eq!(field(&unreadable).key_file, KeyFile::Field);
+        assert_eq!(field(&unreadable).key_file, KeyFile::Offered);
+        assert_eq!(ask(&unreadable).second, Some(Way::TouchId));
     }
 
-    /// One quiet button below the field: the other way in where there is
-    /// one, the way with a key file where there is none.
+    /// One quiet button below the field while no key file is known: the other
+    /// way in where there is one, the way with a key file where there is none.
     #[test]
     fn one_quiet_way_stands_below_the_field() {
         let typing = Facts {
@@ -869,6 +897,22 @@ pub(crate) mod tests {
         ] {
             assert_eq!(ask(&facts).second, second);
             assert_eq!(field(&facts).key_file, key_file);
+        }
+    }
+
+    /// Whoever has said that it goes without a key file can choose one after
+    /// all, beside the other way in and whatever went wrong since.
+    #[test]
+    fn the_way_to_a_key_file_stays_for_whoever_has_said_without() {
+        for failure in [None, Some(UnlockFailure::WrongPassword { key_file: false })] {
+            let facts = Facts {
+                password_wanted: true,
+                key_file_said: true,
+                failure,
+                ..facts()
+            };
+            assert_eq!(ask(&facts).second, Some(Way::TouchId));
+            assert_eq!(field(&facts).key_file, KeyFile::Offered, "{failure:?}");
         }
     }
 
@@ -1007,25 +1051,18 @@ pub(crate) mod tests {
             };
             assert_eq!(gone.stage(), stage);
             // Not away from under someone who types.
-            for typing in [
-                Facts {
-                    password_wanted: true,
-                    ..gone.clone()
-                },
-                Facts {
-                    key_file_wanted: true,
-                    ..gone.clone()
-                },
-            ] {
-                assert!(ask(&typing).password.is_some());
-                // Touch ID was asked instead, and found no file.
-                let asked = Facts {
-                    failure: Some(UnlockFailure::FileMissing),
-                    ..typing
-                };
-                assert_eq!(ask(&asked).error, Some(why.clone()));
-                assert!(!field(&asked).wrong, "nothing typed is wrong");
-            }
+            let typing = Facts {
+                password_wanted: true,
+                ..gone
+            };
+            assert!(ask(&typing).password.is_some());
+            // Touch ID was asked instead, and found no file.
+            let asked = Facts {
+                failure: Some(UnlockFailure::FileMissing),
+                ..typing
+            };
+            assert_eq!(ask(&asked).error, Some(why));
+            assert!(!field(&asked).wrong, "nothing typed is wrong");
         }
     }
 
@@ -1091,17 +1128,18 @@ pub(crate) mod tests {
         assert_eq!(ask(&other).error, Some(tr!("msg.file_incomplete")));
     }
 
-    /// The sentence stands at the field it is about, and the edge of the
-    /// other one shows nothing.
+    /// The sentence stands where the name of the key file is, and the edge of
+    /// the password shows nothing.
     #[test]
-    fn a_key_file_that_cannot_be_read_is_said_at_its_field() {
+    fn a_key_file_that_cannot_be_read_is_said_at_its_name() {
         let unreadable = Facts {
             failure: Some(UnlockFailure::KeyFile),
+            key_file_known: true,
             ..facts()
         };
         assert_eq!(ask(&unreadable).error, Some(tr!("lock.error.key_file")));
         let shown = field(&unreadable);
-        assert_eq!(shown.key_file, KeyFile::Field);
+        assert_eq!(shown.key_file, KeyFile::Named);
         assert!(shown.key_file_wrong && !shown.wrong);
         // It may be either of the two, and the password was typed last.
         let one_of_them = field(&Facts {
@@ -1621,6 +1659,48 @@ pub(crate) mod tests {
             ..gone
         });
         assert_eq!(is_there.note, None);
+    }
+
+    /// An entry that waits is said as long as there is nothing more pressing to
+    /// say, and never beside another sentence about changes.
+    #[test]
+    fn an_entry_that_waits_is_said_calmly() {
+        let waits = Facts {
+            draft_waits: true,
+            ..facts()
+        };
+        assert_eq!(ask(&waits).note, Some(tr!("lock.draft_waits")));
+        assert_eq!(waits.figure(), Figure::Asleep, "nothing is lost");
+        let warned = Facts {
+            loses_a_draft: true,
+            ..waits.clone()
+        };
+        assert_eq!(warned.figure(), Figure::Away);
+        // Also over a vault that waits itself, which says nothing by itself.
+        let both = Facts {
+            holds_changes: true,
+            ..waits.clone()
+        };
+        assert_eq!(ask(&both).note, Some(tr!("lock.draft_waits")));
+        let without_its_file = Facts {
+            file_missing: true,
+            ..both.clone()
+        };
+        assert_eq!(
+            ask(&without_its_file).note,
+            Some(tr!("lock.changes_without_file"))
+        );
+        let saved = Facts {
+            failure: Some(UnlockFailure::SavedMeanwhile),
+            ..both
+        };
+        assert_eq!(ask(&saved).note, Some(tr!("lock.saved_meanwhile")));
+        let wrong = Facts {
+            failure: Some(UnlockFailure::WrongPassword { key_file: false }),
+            ..waits
+        };
+        assert_eq!(ask(&wrong).note, None);
+        assert_eq!(ask(&facts()).note, None);
     }
 
     /// The limits stand in the sentences as text; this holds them to the

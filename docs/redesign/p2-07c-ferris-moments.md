@@ -30,12 +30,12 @@ The chest and the die are controls and no figures, so they keep the times of con
 
 ## Where he may appear, and where never
 
-He may appear on a page that has nothing to show, and on the lock screen. There he fills a space that is empty anyway, and nobody is in the middle of something.
+He may appear on a page that has nothing to show, and on the lock screen. There he fills a space that is empty anyway, and nobody is in the middle of something. The small lock screen that stands in the Dock for a locked window has him too, asleep as on the large one.
 
 He never appears
 
 - on the page of an entry of a production system. Whoever opens one has to see at once that it is production, and to read carefully;
-- next to a wrong password, a save or a sync that failed, a conflict, or a deletion. Someone who may have lost something does not want to be cheered up;
+- next to a wrong password, a save or a sync that failed, a conflict, or a deletion. Someone who may have lost something does not want to be cheered up. The same is true beside a notice that something typed into an entry is lost, and after the warning that quitting would lose it. An entry that only waits behind the lock comes back by itself, so he sleeps beside that;
 - on the page about a version that closes a security hole or repairs a loss, or next to an update that failed. `Ferris` in `src/ui/vm/news.rs` decides that, and only for a head that says all is well;
 - on the Security page, and next to a sentence about copying or wiping. What FerrisPass says about safety is meant seriously, and a figure next to it makes it sound less so;
 - after a search without a result while a vault is locked. He has not looked everywhere then, and the picture would say he has;
@@ -62,7 +62,7 @@ For this a lock leads to the lock screen of the vault that was on the screen. Un
 
 - **A second lock changes nothing but what was typed.** The Mac locks its screen a moment after someone has locked FerrisPass, or the window closes: the lock screen stays, he sleeps at once, and the password field is empty and protected by secure input again. It is the same while another vault waits for its password and the first one is still open behind it. Both are locked then, and the one that waits stays on the screen.
 - **A Mac that wakes up takes nothing away.** macOS reports that seconds after the person is back. The report locks a vault that is still in memory, in case the lock before it was missed. When there is none, it is ignored, and a password that is being typed stays. So does an unlock that has just begun; one that was under way for more than 5 seconds ends, since it may be from before the Mac went to sleep. The whole rule is in the lock service.
-- **The lock does not wait for the disk.** The vault can lie on a share that no longer answers. The lock does not look for a key file next to it (`ask_again_after_lock`), so the contents leave the screen with the next frame. The lock screen looks for the key file afterwards, off the main thread, and its field comes up when there is one. A password that is sent before that answer is in still finds the key file.
+- **The lock does not wait for the disk.** The vault can lie on a share that no longer answers. The lock does not look for a key file next to it (`ask_again_after_lock`), so the contents leave the screen with the next frame. The lock screen looks for the key file afterwards, off the main thread, and its name comes up when there is one. A password that is sent before that answer is in still finds the key file.
 - **Touch ID waits** until someone clicks the button or presses Return, because a lock is no wish to unlock.
 - **Behind another app** the password field may keep the caret, and secure input is off until the window is in front again.
 - **Escape** leads on to the welcome screen, and a lock there does not lead back.

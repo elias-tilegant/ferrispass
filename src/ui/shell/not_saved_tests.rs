@@ -21,6 +21,8 @@ use ::keepass::db::{Database, fields};
 use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext};
 use gpui_base::test_support::ElementSnapshot;
 
+mod copy;
+
 struct Bench {
     state: Entity<AppState>,
     main: AnyWindowHandle,
@@ -219,7 +221,8 @@ fn the_sheet_says_all_of_it(cx: &mut TestAppContext) {
     for trouble in vm::save::tests::ALL {
         app.pretend(trouble, cx);
         let sheet = app.state.read_with(cx, |state, _| {
-            vm::save::sheet(state.save_advice().expect("it failed"))
+            let copy = vm::save::AboutTheCopy::default();
+            vm::save::sheet(state.save_advice().expect("it failed"), &copy)
         });
         let read: Vec<String> = app
             .snapshots(cx)
@@ -238,13 +241,15 @@ fn the_sheet_says_all_of_it(cx: &mut TestAppContext) {
 }
 
 /// Tab stays among the buttons of the sheet, and Return presses the default
-/// one: it saves again where that can help, and closes the sheet elsewhere.
+/// one: it saves again where that can help, and asks for the place of a copy
+/// where only that does.
 #[gpui::test]
 fn the_keyboard_stays_in_the_sheet(cx: &mut TestAppContext) {
     let app = bench(cx);
     app.press_help(cx);
-    // From left to right, and round again.
+    // From the top and from left to right, and round again.
     let all = [
+        tr!("save.copy.button"),
         tr!("action.close.label"),
         tr!("save.create_again"),
         tr!("save.again"),
@@ -276,8 +281,12 @@ fn the_keyboard_stays_in_the_sheet(cx: &mut TestAppContext) {
     let before = failure(cx);
     app.press_help(cx);
     app.key("enter", cx);
-    assert!(!app.is_open(cx));
+    let asks = crate::app::services::save_file::system::panel();
+    asks.expect("it asks for a place").answer(None);
+    cx.run_until_parked();
+    assert!(app.is_open(cx), "nothing has come of it");
     assert_eq!(failure(cx), before, "a save was tried that can't work");
+    app.key("escape", cx);
 
     // With the focus on a button, Return is a click on that one.
     app.pretend(SaveTrouble::Missing, cx);
@@ -613,7 +622,9 @@ fn a_held_return_presses_nothing_in_the_sheet(cx: &mut TestAppContext) {
         key_repeat::fake::set_held(false);
         app.is_open(cx)
     };
-    assert!(held(cx), "the default button closes it");
+    assert!(held(cx));
+    let asks = crate::app::services::save_file::system::one_came_up();
+    assert!(!asks, "the default button asks for a place");
     app.key("tab", cx);
     assert!(held(cx), "the button with the keyboard");
     app.key("enter", cx);

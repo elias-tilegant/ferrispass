@@ -22,6 +22,7 @@ use super::{EntryKey, names};
 use crate::app::differences::{Differences, Phase};
 pub use crate::app::differences::{Other, Then};
 use crate::app::{AppState, OpenVaultId, SaveStatus};
+use crate::domain::ByName;
 use crate::i18n::{current_language, fmt};
 use crate::keepass::merge::Side;
 use crate::keepass::merge::question::{
@@ -422,7 +423,10 @@ pub fn order(questions: &[Question]) -> (Vec<usize>, Option<usize>) {
         questions[*one].name == questions[*other].name && kind(one) == kind(other)
     };
     for same in order.chunk_by_mut(of_one_name) {
-        same.sort_by(|one, other| questions[*one].folders.cmp(&questions[*other].folders));
+        same.sort_by_cached_key(|at| {
+            let folders = questions[*at].folders.iter();
+            folders.map(|folder| ByName::of(folder)).collect::<Vec<_>>()
+        });
     }
     if !many::are_many(questions) {
         return (order, None);

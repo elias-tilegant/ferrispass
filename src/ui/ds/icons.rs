@@ -110,6 +110,7 @@ glyphs! {
     Clipboard => "clipboard",
     Fingerprint => "fingerprint",
     Sliders => "sliders",
+    Settings => "settings",
     Person => "person",
     File => "file",
     Cloud => "cloud",

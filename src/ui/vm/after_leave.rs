@@ -26,7 +26,7 @@ use super::security::{Around, Notice};
 use crate::app::health::leaving::Standing;
 use crate::app::kinds::{EntryKind, SapRole, classify};
 use crate::app::{AppState, EntryInVault, FileState, OpenVaultId};
-use crate::domain::VaultEntry;
+use crate::domain::{ByName, VaultEntry};
 use crate::i18n::{self, fmt};
 use crate::keepass::SaveTrouble;
 use crate::{tp, tr};
@@ -236,7 +236,7 @@ fn page<Tz: TimeZone>(
     }
     // The last change first. The rest as somebody would go about it:
     // production, then by title.
-    let by_title = |row: &Row| row.title.to_lowercase();
+    let by_title = |row: &Row| ByName::of(&row.title);
     new.sort_by_cached_key(|(since, row)| (*since, by_title(row)));
     let new: Vec<Row> = new.into_iter().map(|(_, row)| row).collect();
     for rows in [&mut all, &mut old, &mut unknown] {

@@ -99,7 +99,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::app::kinds;
     use crate::app::kinds::{SapRole, Sid, role_from_sid};
-    use crate::domain::CustomField;
+    use crate::domain::{ByName, CustomField};
 
     fn target(username: &str, fields: &[(&str, &str)]) -> Option<SignInTarget> {
         let entry = VaultEntry {
@@ -242,7 +242,8 @@ pub(crate) mod tests {
                 protected: false,
             });
             let mut custom_fields: Vec<_> = own.into_iter().flatten().chain(others).collect();
-            custom_fields.sort_by(|one, other| one.key.cmp(&other.key));
+            custom_fields
+                .sort_by(|one, other| ByName::exactly(&one.key).cmp(&ByName::exactly(&other.key)));
             VaultEntry {
                 title,
                 username,
@@ -347,7 +348,8 @@ pub(crate) mod tests {
         ] {
             let mut fields = [more, fields].concat();
             // As an entry that was read from a vault has them.
-            fields.sort();
+            fields
+                .sort_by(|(one, _), (other, _)| ByName::exactly(one).cmp(&ByName::exactly(other)));
             let fields = fields.into_iter().map(|(key, value)| CustomField {
                 key,
                 value,

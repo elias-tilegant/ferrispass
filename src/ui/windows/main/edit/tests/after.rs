@@ -45,7 +45,7 @@ pub(super) fn failed(cx: &mut TestAppContext) -> App {
 }
 
 /// The same while the file is being written.
-fn on_its_way(cx: &mut TestAppContext) -> Saved {
+pub(super) fn on_its_way(cx: &mut TestAppContext) -> Saved {
     let saved = Saved::open(cx, family());
     saved.app.edit_entry(cx, "Mailbox");
     saved.app.typed(cx, "X");
@@ -67,7 +67,7 @@ fn a_sync_during_a_save_is_not_missed(cx: &mut TestAppContext) {
     app.edit_entry(cx, "NHQ 100");
     app.typed(cx, "X");
     app.go(cx, EntryField::Notes);
-    app.keys(cx, "cmd-l");
+    app.wants_another_vault(cx);
     assert!(app.asks_to_save(cx));
     app.wait(cx, QUESTION_RESTS);
     app.with(cx, |view, _, _| {
@@ -86,7 +86,10 @@ fn a_sync_during_a_save_is_not_missed(cx: &mut TestAppContext) {
     let state = app.form(cx, |form| form.state);
     assert_eq!(state, EditorState::Replaced { is_gone: false });
     assert_eq!(app.value(cx, EntryField::Title), "NHQ 100X");
-    assert!(app.is_open(cx) && !app.asks_to_save(cx), "nobody leaves");
+    assert!(
+        !app.chooses_a_vault(cx) && !app.asks_to_save(cx),
+        "nobody leaves"
+    );
     assert!(app.form(cx, |form| form.saving.is_none()));
     assert_eq!(app.form(cx, |form| form.scroll.offset().y), gpui::px(0.));
     assert!(app.is_focused(cx, |view| {
@@ -139,8 +142,7 @@ fn quitting_does_not_stop_a_save(cx: &mut TestAppContext) {
     assert_eq!(saved.titles(), WITH_THE_CHANGE);
 }
 
-/// Closing the window hides it, which nothing can do in a test. So these end
-/// where it does not close.
+/// Closing the window locks, unless the settings say otherwise: `closing.rs`.
 #[gpui::test]
 fn closing_the_window_waits_for_the_file(cx: &mut TestAppContext) {
     let app = failed(cx);
@@ -419,7 +421,7 @@ fn a_refusal_can_be_read_and_answered(cx: &mut TestAppContext) {
         view.refuse(&crate::keepass::MutationError::GroupNotFound, window, cx);
     });
     assert!(!app.asks_to_save(cx));
-    assert!(app.form(cx, |form| form.failure().is_some()));
+    assert!(app.form(cx, |form| form.failure(None).is_some()));
     assert_eq!(app.form(cx, |form| form.scroll.offset().y), gpui::px(0.));
     assert!(app.focus_of(cx, |focus| &focus.save));
 }

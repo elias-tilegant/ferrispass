@@ -11,6 +11,7 @@ use gpui::{App, SharedString};
 
 use super::read::VaultSession;
 use super::*;
+use crate::domain::ByName;
 use crate::sync::service::StillConnected;
 
 /// What FerrisPass has stored for a vault besides its place in the list.
@@ -102,7 +103,10 @@ impl AppState {
             Ok(None) => SignInAfterwards::NotUsed,
             Ok(Some(vaults)) if vaults.is_empty() => SignInAfterwards::Deleted,
             Ok(Some(mut vaults)) => {
-                vaults.sort();
+                // As the question names them.
+                vaults.sort_by_cached_key(|path| {
+                    (ByName::of(&self.name_in_the_list(path)), path.clone())
+                });
                 SignInAfterwards::NeededBy(vaults)
             }
             Err(_) => SignInAfterwards::Unknown,
@@ -178,6 +182,9 @@ impl AppState {
                     state.leave_notice(in_a_row([Some(stays), off]), about);
                 } else if !is_wanted {
                     if state.forget_notes_about(&target).is_ok() {
+                        // Whoever removed it was told that they are lost. Until
+                        // here it could have stayed in the list, and they with it.
+                        state.drops_the_drafts_of(&target);
                         state.remove_recent(&target, cx);
                         state.forget_made_here(&target, cx);
                     } else {
@@ -285,14 +292,14 @@ impl AppState {
         } else if self.save_queue_contains_session(session) {
             Some(RemovalRefused::StillSaving)
         } else {
-            let waits = self.unpersisted_vault_sessions.contains(&session);
-            waits.then_some(RemovalRefused::Unsaved)
+            let is_unsaved = self.unpersisted_vault_sessions.contains(&session);
+            is_unsaved.then_some(RemovalRefused::Unsaved)
         }
     }
 
     /// Whether somebody edits something in the vault in front. What is typed
     /// there goes when another vault takes its place.
-    pub(super) fn has_open_editor(&self, cx: &App) -> bool {
+    pub(crate) fn has_open_editor(&self, cx: &App) -> bool {
         let in_front = self.active_vault_session_id;
         in_front.is_some_and(|vault| self.has_an_unsaved_form_of(vault, cx))
     }
@@ -303,6 +310,7 @@ impl AppState {
         let was_in_front = self.is_active_vault(target);
         if let Some(session) = self.vault_session_id_for(target) {
             self.decisions.forget_vault(session);
+            self.locks_the_drafts_of(session);
             self.only_folders_moved.remove(&session);
             let session = read::VaultSession(Some(session));
             self.confirmed.forget_vault(session);

@@ -52,6 +52,13 @@ fn only_a_file_can_be_read() {
     assert_eq!(icon.name(), "Icon_");
 }
 
+#[test]
+fn files_with_numbers_stand_as_in_finder() {
+    let mut files = ["Scan 10.pdf", "Scan 9.pdf", "scan 11.pdf"].map(|name| file(name, "x"));
+    sort(&mut files);
+    assert_eq!(names(&files), ["Scan 9.pdf", "Scan 10.pdf", "scan 11.pdf"]);
+}
+
 /// A list that has to grow is copied, and nobody wipes the memory it had
 /// before.
 #[test]

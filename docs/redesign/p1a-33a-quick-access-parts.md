@@ -69,11 +69,15 @@ There is a constructor for each value: `user`, `password`, `code` and `address`.
 
 ## Action bar and action list
 
-`ActionBar` is one line of 44 points. At the left stands what Return does, or in its place a question, what it waits for, an open decision or what failed; at the right "Actions" with its keys, and before it "Clear now" while a copy is on the clipboard. Between them is room for one short status. When it gets tight a status that only adds something, such as "2 identical matches", gives way first. One that says what just happened is set with `news(true)`: it stays whole and the action gives way. The sentence says itself what it can do without (`Shortcut::gives_way`): `FittedText` draws a line that fits its room by shortening the parts it is given, in their order, a name in its middle and the part of an address before the `@` at its end, each down to one letter, and only then the whole. The second line of a row and the user name on a card are drawn by it too. `page_notice` draws a notice on a page of the panel with the glyph and the color it has in the bar. A question (`BarNotice::Asks`) has its sentence in ochre and semibold and what it is about behind it in the quiet color; the sentence is never cut, the rest gives way like any other. What failed, a question and what is news are live texts (`Announced`), which VoiceOver reads out by itself. `ActionBar::said` counts what was said, so the same words said once more are read out once more. Only the sentence at the left is semibold; the status and the two buttons are in the regular weight.
+`ActionBar` is one line of 44 points. At the left stands what Return does, or in its place a question, what it waits for, an open decision or what failed; at the right "Actions" with its keys, and before it "Clear now" while a copy is on the clipboard. Between them is room for one short status. When it gets tight a status that only adds something, such as "2 identical matches", gives way first. One that says what just happened is set with `news(true)`: it stays whole and the action gives way. The sentence says itself what it can do without (`Shortcut::gives_way`): `FittedText` draws a line that fits its room by shortening the parts it is given, in their order, a name in its middle and an address at its end, each down to one letter, and only then the whole. A line that shrinks to its content leaves an address the person in front of the `@`. The second line of a row and the user name on a card are drawn by it too. `page_notice` draws a notice on a page of the panel with the glyph and the color it has in the bar. A question (`BarNotice::Asks`) has its sentence in ochre and semibold and what it is about behind it in the quiet color; the sentence is never cut, the rest gives way like any other. What failed, a question and what is news are live texts (`Announced`), which VoiceOver reads out by itself. `ActionBar::said` counts what was said, so the same words said once more are read out once more. Only the sentence at the left is semibold; the status and the two buttons are in the regular weight.
 
 `Actions::on(surface, ctx)` reads the command table (`src/app/registry`) and keeps the selection; `ActionList` draws it. The entry's actions come first, the app's below a line. `Actions::press` takes the arrow keys, Return and Escape and says what to do. Closing the window is not listed. The list is as high as its rows, up to ten; with more it shows nine and a half. In a lower box it scrolls too, and it keeps the selected row in view. What the table hides is not listed. A command that asks before it acts on a production system stands there like any other; the question comes in the bar.
 
 None of the parts binds a key or knows one. They show the keys they are given, or those of the command table.
+
+## Rows on a page
+
+`PageRows` are the rows on a page that stands in the place of an empty list, such as one for each other vault. They are 320 points wide and as high as a compact row, all alike whatever their words are, with a glyph and a label that gets shorter where it says it may (`FittedText`). The one Return takes has the color of a selected result. As with the results, the keyboard stays in the search field: the rows are a list box, the selected one is its active descendant and has what the page says as its description, so VoiceOver says why it is there. The search group says none of it then, or it would be heard twice. Under the action list their room stays empty. They report their first frame to the same `ResultsDrawn` as a list does, for the 300 ms that Return waits.
 
 ## Thread and flash
 
@@ -81,7 +85,7 @@ None of the parts binds a key or knows one. They show the keys they are given, o
 
 In the panel the thread lies on the line under the search and takes no room of its own.
 
-The flash after a copy is a color, `flash.copy.bg`, on the row and on the value or the card, held for 120 ms (`motion::HOLD_COPY_FLASH`). Nothing moves or fades, so it shows after a key press and with Reduce Motion too. Before, there was none after a key press.
+The flash after a copy is a color, `flash.copy.bg`, on the row and on the value or the card, held for 120 ms (`motion::HOLD_COPY_FLASH`). Nothing moves or fades, so it shows after a key press and with Reduce Motion too. Before, there was none after a key press. On it every word of the row and of the card is in `text.primary`, 11.5:1 in light and 7.4:1 in dark, and at least 7:1 with increased contrast: `text.tertiary` had 4.0:1 and 2.8:1, `text.secondary` 3.5:1 in dark, and the ochre of a production system 3.8:1 in light (`the_words_and_the_tick_show_on_the_color_of_a_copy`).
 
 ## Tokens
 
@@ -117,7 +121,7 @@ New in `design/tokens.json`: `prd.chip.border`, `tile.border`, `tile.sid.*`, `ti
 | No outline on the selection | `the_selection_is_a_surface_without_an_outline` |
 | A card is one button, a secret has no value | `a_card_is_one_button_named_after_what_it_copies`, `a_secret_shows_as_dots_and_has_no_value`, `an_address_is_shown_without_a_password_in_it` |
 | An address shows where it leads | `an_address_shows_its_host_apart`, `the_host_of_a_long_address_stays_in_view` |
-| An address keeps its domain, the bar its client and user | `an_address_keeps_its_domain_whole`, `an_address_in_the_second_line_gives_way_before_its_domain`, `the_parts_give_way_in_their_order` |
+| An address keeps the person, the bar its client and user | `an_address_keeps_the_person`, `an_address_in_the_second_line_loses_its_end`, `the_parts_give_way_in_their_order` |
 | The role is a word at the end of the row | `the_role_is_a_word_at_the_end_of_the_row` |
 | What comes up by itself is read out | `what_failed_and_what_just_happened_are_read_out`, `the_same_words_are_read_out_again` |
 | The bar stays on one line and nothing lies over its buttons | `the_bar_stays_one_line_and_the_status_gives_way_first`, `the_seconds_go_as_a_whole`, `news_never_lies_over_the_buttons`, `an_action_never_lies_over_the_buttons` |
@@ -128,6 +132,7 @@ New in `design/tokens.json`: `prd.chip.border`, `tile.border`, `tile.sid.*`, `ti
 | "Clear now" only for a copy that is still there | `the_thread_goes_when_something_else_is_copied`, `clear_now_goes_when_a_kept_copy_is_replaced` |
 | At most twelve redraws a second, none without a copy | `the_thread_is_drawn_twelve_times_a_second_at_most_and_never_when_idle` |
 | The flash lasts 120 ms, also after a key and with Reduce Motion | `a_copy_flashes_after_a_key_and_with_reduce_motion_too` |
+| Its words can be read, in every look | `the_words_of_a_card_that_was_copied_can_be_read`, `the_words_of_a_row_that_was_copied_can_be_read`, `the_words_and_the_tick_show_on_the_color_of_a_copy` |
 
 Each of these was made to fail once by taking its rule out:
 

@@ -55,9 +55,10 @@ impl SettingsView {
     pub(super) fn vault_page(&mut self, window: &Window, cx: &mut Context<Self>) -> OptionPage {
         let facts = self.vault(cx).expect("the page of a vault");
         let page = facts.page();
+        let is_shared = self.state.read(cx).others_get_to_it(&facts.path);
         let mut drawn = self
             .page(page.name)
-            .under(Some(VaultMark::own()), page.state);
+            .under(Some(VaultMark::of_vault(is_shared)), page.state);
         let mut group = |id: &'static str, label, rows: Vec<OptionRow>| {
             if rows.is_empty() {
                 return;
@@ -114,7 +115,8 @@ impl SettingsView {
             Some(Step::Cost(_) | Step::Disconnect(_) | Step::Remove(_))
         );
         let says = row.about.clone().filter(|_| !asks).unwrap_or_default();
-        let mut drawn = OptionRow::new(id, row.name.clone()).about(says);
+        // A verb can go while its work runs, or while its question is there.
+        let mut drawn = OptionRow::new(id, row.name.clone()).has_verbs().about(says);
         drawn = match row.sign {
             Sign::None => drawn,
             Sign::Good => drawn.sign(RowSign::Good),
@@ -142,10 +144,7 @@ impl SettingsView {
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.run(act, &path, window, cx);
                 }));
-            drawn = match act {
-                Act::Disconnect | Act::Remove => drawn.quieter(verb),
-                _ => drawn.verb(verb),
-            };
+            drawn = drawn.verb(verb);
         }
         if !about.is_empty() {
             // How it goes, without a sign.

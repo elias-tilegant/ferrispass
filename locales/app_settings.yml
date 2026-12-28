@@ -296,15 +296,22 @@ app_settings:
       en: As long as you work on the Mac, your vaults stay open.
       de: Solange du am Mac arbeitest, bleiben deine Tresore offen.
     at_once:
-      en: FerrisPass also locks right away when the screen saver starts, the screen locks, the display or the Mac goes to sleep, you switch users, or you close the main window.
-      de: FerrisPass sperrt außerdem sofort, wenn der Bildschirmschoner startet, der Bildschirm gesperrt wird oder ausgeht, der Mac in den Ruhezustand geht, du den Benutzer wechselst oder das Hauptfenster schließt.
+      en: FerrisPass also locks right away when the screen saver starts, the screen locks, the display or the Mac goes to sleep, or you switch users.
+      de: FerrisPass sperrt außerdem sofort, wenn der Bildschirmschoner startet, der Bildschirm gesperrt wird oder ausgeht, der Mac in den Ruhezustand geht oder du den Benutzer wechselst.
     # In the place of the two above for whoever has "Never".
     never_about:
       en: Your vaults stay open while the Mac and its screen are awake, even when nobody is there.
       de: Solange Mac und Bildschirm wach sind, bleiben deine Tresore offen, auch wenn niemand da ist.
     never_at_once:
-      en: They still lock right away when the screen saver starts, the screen locks, the display or the Mac goes to sleep, you switch users, or you close the main window.
-      de: Trotzdem sperrt FerrisPass sofort, wenn der Bildschirmschoner startet, der Bildschirm gesperrt wird oder ausgeht, der Mac in den Ruhezustand geht, du den Benutzer wechselst oder das Hauptfenster schließt.
+      en: They still lock right away when the screen saver starts, the screen locks, the display or the Mac goes to sleep, or you switch users.
+      de: Trotzdem sperrt FerrisPass sofort, wenn der Bildschirmschoner startet, der Bildschirm gesperrt wird oder ausgeht, der Mac in den Ruhezustand geht oder du den Benutzer wechselst.
+    # The settings are a window as well, so this names the one it is about.
+    on_close:
+      en: Lock when the main window closes
+      de: Beim Schließen des Hauptfensters sperren
+    on_close_about:
+      en: Without this, your vaults stay open, also for Quick Access, until FerrisPass locks by itself.
+      de: Ohne das bleiben deine Tresore offen, auch für den Schnellzugriff, bis FerrisPass von selbst sperrt.
   copying:
     name:
       en: Clear the clipboard after %{time}
@@ -356,8 +363,8 @@ app_settings:
     # The permission is missing or the order cannot be read, and the rows
     # below say which.
     type_in_later:
-      en: FerrisPass can’t type yet. The reason is shown below.
-      de: FerrisPass tippt noch nichts. Der Grund steht darunter.
+      en: FerrisPass can’t type yet.
+      de: FerrisPass tippt noch nichts.
     space:
       en: Space
       de: Leertaste
@@ -468,6 +475,15 @@ app_settings:
     permission_about:
       en: Turn on FerrisPass there under “Accessibility”. Then restart it once.
       de: Schalte FerrisPass dort unter „Bedienungshilfen“ ein. Danach startest du es einmal neu.
+    # The same row while typing in is off: nothing is missing yet, so it says
+    # what the permission is good for. The keys are the ones of the main window.
+    # Of the shortcut only the switch is above, and it shows no keys.
+    permission_offer:
+      en: Permission to type
+      de: Erlaubnis zum Eintippen
+    permission_offer_about:
+      en: Only needed if FerrisPass should type for you, with ⇧⌘T or with the shortcut you can turn on above. Turn on FerrisPass in System Settings under “Accessibility”, then restart it once.
+      de: Nur nötig, wenn FerrisPass für dich tippen soll, mit ⇧⌘T oder mit dem Kürzel, das du darüber einschalten kannst. Schalte FerrisPass dafür in den Systemeinstellungen unter „Bedienungshilfen“ ein und starte es danach einmal neu.
     order:
       en: Order
       de: Reihenfolge

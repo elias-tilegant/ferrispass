@@ -44,7 +44,9 @@ mod binding;
 mod browse;
 mod changed_file;
 mod connect;
+mod copies;
 pub mod differences;
+mod drafts;
 pub(crate) use beside::Fetching;
 use connect::CopyOnItsWay;
 /// A vault and a file that is there already, for the tests of its window.
@@ -83,6 +85,9 @@ mod updates;
 mod vault_page;
 mod versions;
 
+pub(crate) use copies::CopyOf;
+pub use copies::SavedCopy;
+pub(crate) use drafts::NeedsAKey;
 pub use editor::{EditorDiscard, EditorSave, EditorState, PreviousCopy};
 pub use failed_saves::NotWritten;
 pub(crate) use failed_saves::UnsavedVault;
@@ -301,8 +306,8 @@ impl From<SyncSession> for VaultSessionId {
 pub(crate) enum QuitWaits {
     /// A save is running and only has to end.
     ForASave,
-    /// The changes to these vaults would be lost. Said once: whoever asks
-    /// again has read it.
+    /// The changes to these vaults would be lost. Said once, until something
+    /// about them changes: whoever asks again has read it.
     WithAWarning(Vec<String>),
 }
 
@@ -319,7 +324,7 @@ pub(crate) fn quit_waits_for() -> Option<QuitWaits> {
     }
     // Told once and asked again: let them out.
     let warned = &signals.warned_before_quitting;
-    (!warned.fetch_xor(true, Ordering::AcqRel)).then_some(QuitWaits::WithAWarning(stalled))
+    (!warned.swap(true, Ordering::AcqRel)).then_some(QuitWaits::WithAWarning(stalled))
 }
 
 /// The vaults in [`SaveSignals::stalled`].
@@ -338,6 +343,8 @@ pub struct AppState {
     /// Whether the editor of the main window has something to lose
     /// (`removal.rs`).
     unsaved_form: Option<removal::UnsavedForm>,
+    /// The entries somebody edited when their vault was locked, sealed.
+    drafts: drafts::Drafts,
     /// The page about a version that the main window is asked for.
     asked_news: Option<crate::news::About>,
     /// The production systems somebody has said yes to since their vault was
@@ -436,6 +443,8 @@ pub struct AppState {
     unpersisted_vault_sessions: HashSet<VaultSessionId>,
     /// What went wrong for those of them whose last save failed.
     failed_saves: HashMap<VaultSessionId, failed_saves::FailedSave>,
+    /// Where the last encrypted copy of a vault went that is not saved.
+    saved_copies: HashMap<VaultSessionId, copies::NotedCopy>,
     /// Sessions with a failed save that was to be followed by a push to the
     /// cloud. The last save of the vault brings it along.
     owed_pushes: HashSet<VaultSessionId>,
@@ -510,6 +519,10 @@ pub struct AppState {
     /// re-renders driven by `cx.observe(&state, …)` show the spinner
     /// and the error consistently.
     biometric_attempt: BiometricAttempt,
+    /// The vault that waited on the lock screen when somebody said something
+    /// about its key file, and what: which one it is, or that there is none. See
+    /// [`AppState::say_key_file`].
+    said_key_file: Option<(PathBuf, Option<PathBuf>)>,
     /// Quick Access and the menu bar can bring the unlock screen forward.
     /// That is not consent to start Touch ID, even after a focus change.
     biometric_confirmation_required: bool,
@@ -742,6 +755,7 @@ impl Default for AppState {
             vault: VaultStatus::default(),
             show_request: None,
             unsaved_form: None,
+            drafts: drafts::Drafts::default(),
             asked_news: None,
             confirmed: Confirmed::default(),
             active_vault_session_id: None,
@@ -773,6 +787,7 @@ impl Default for AppState {
             parked_order: Vec::new(),
             unpersisted_vault_sessions: HashSet::new(),
             failed_saves: HashMap::new(),
+            saved_copies: HashMap::new(),
             owed_pushes: HashSet::new(),
             merged_files: Vec::new(),
             key_changes: HashMap::new(),
@@ -792,6 +807,7 @@ impl Default for AppState {
             remote_merges_in_flight: HashMap::new(),
             remote_merge_token: 0,
             biometric_attempt: BiometricAttempt::default(),
+            said_key_file: None,
             biometric_confirmation_required: false,
             biometric_generation: 0,
             biometric_answered: None,

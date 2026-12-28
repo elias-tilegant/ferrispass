@@ -1271,7 +1271,7 @@ fn an_unlock_without_a_search_is_no_search(cx: &mut TestAppContext) {
     assert_eq!(open_note(cx), None);
     let vm = cx.update(|cx| panel::for_test(cx).1).expect("the model");
     let debug = vm.read_with(cx, |vm, _| format!("{vm:?}"));
-    assert!(debug.contains("unlocked_for_query: false"), "{debug}");
+    assert!(debug.contains("vault_came_after_query: false"), "{debug}");
 }
 
 /// VoiceOver reads the field with what the page says: that FerrisPass is
@@ -1647,6 +1647,30 @@ fn the_locked_field_stands_where_the_search_will(
         caret,
         "the caret of the search has another place or size"
     );
+}
+
+/// Somebody has said on the lock screen which key file it is. That holds here as
+/// well: Touch ID was turned on without one, and the vault has one since.
+#[gpui::test]
+fn the_key_file_from_the_lock_screen_counts_here(cx: &mut TestAppContext) {
+    let app = locked_app(cx, Setup::TouchId);
+    let key_file = app.path.with_file_name("Haus.keyx");
+    std::fs::write(&key_file, [7; 32]).expect("write the key file");
+    let key = DatabaseKey::new().with_password(PASSWORD);
+    let key = key.with_keyfile(&mut &[7; 32][..]).expect("a key");
+    let config = DatabaseConfig {
+        kdf_config: KdfConfig::Aes { rounds: 1_000 },
+        ..DatabaseConfig::default()
+    };
+    let mut file = std::fs::File::create(&app.path).expect("create the vault file");
+    let database = Database::with_config(config);
+    database.save(&mut file, key).expect("write the vault file");
+    app.state.update(cx, |state, cx| {
+        state.say_key_file(Some(key_file), cx);
+    });
+    let panel = app.open_panel(cx);
+    keys(cx, panel, "enter");
+    assert!(app.vault_is_open(cx));
 }
 
 /// The placeholder has the color the Kit gives the one of the search field,

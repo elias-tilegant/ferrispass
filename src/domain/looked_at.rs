@@ -9,7 +9,7 @@
 //! what the sign-in uses are all read here. If one of them read more than the
 //! others, an entry could name one system and sign in to another.
 
-use super::CustomField;
+use super::{ByName, CustomField};
 
 const START: usize = 10_000;
 
@@ -45,15 +45,16 @@ const FEW: usize = 1_000;
 /// The field `key` among `fields`, the custom fields of an entry.
 ///
 /// An entry that was read from a vault has each key once, and its fields are
-/// sorted by key. Among more fields than anybody gives an entry this finds
-/// one by that order, since the kind of an entry is read with every key of a
-/// search. None is too far back to be found: it could be the one that says
-/// that a system is in production.
+/// sorted by [`ByName::exactly`]. Among more fields than anybody gives an entry
+/// this finds one by that order, since the kind of an entry is read with every
+/// key of a search. None is too far back to be found: it could be the one that
+/// says that a system is in production.
 pub(crate) fn field<'a>(fields: &'a [CustomField], key: &str) -> Option<&'a CustomField> {
     let at = if fields.len() <= FEW {
         fields.iter().position(|field| field.key == key)?
     } else {
-        fields.partition_point(|field| field.key.as_str() < key)
+        let place = ByName::exactly(key);
+        fields.partition_point(|field| ByName::exactly(&field.key) < place)
     };
     fields.get(at).filter(|field| field.key == key)
 }
@@ -84,7 +85,7 @@ mod tests {
                 .chain(others)
                 .map(|key| CustomField { value: format!("of {key}"), key, protected: false })
                 .collect();
-            fields.sort_by(|one, other| one.key.cmp(&other.key));
+            fields.sort_by(|a, b| ByName::exactly(&a.key).cmp(&ByName::exactly(&b.key)));
             let found = field(&fields, &key).map(|field| field.value.clone());
             prop_assert_eq!(found, keys.contains(&key).then(|| format!("of {key}")));
         }

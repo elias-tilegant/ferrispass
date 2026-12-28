@@ -27,6 +27,19 @@ pub fn ratio(a: u32, b: u32) -> f64 {
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
+/// `top`, which may let something through, on the opaque `ground`, as one
+/// opaque `0xRRGGBB` color.
+#[cfg(test)]
+pub(crate) fn over(top: super::Color, ground: u32) -> u32 {
+    let share = f64::from(top.alpha()) / 255.0;
+    let mixed = |shift: u32| {
+        let part = |rgb: u32| f64::from((rgb >> shift) & 0xFF);
+        let channel = part(top.rgb) * share + part(ground) * (1.0 - share);
+        (channel.round() as u32) << shift
+    };
+    mixed(16) | mixed(8) | mixed(0)
+}
+
 /// OKLCH of an opaque `0xRRGGBB` color: lightness from 0 to 1, chroma, and
 /// hue in degrees. Matrices from Björn Ottosson's OKLab.
 pub fn oklch(rgb: u32) -> [f64; 3] {
@@ -189,6 +202,33 @@ mod tests {
             "contrast contract broken:\n{}",
             failures.join("\n")
         );
+    }
+
+    /// The color of a copy lets its ground through, so the contract cannot
+    /// name it. The words on it are in `text.primary`, the tick is a glyph.
+    /// Every other text color is too weak on it in one look at least.
+    #[test]
+    fn the_words_and_the_tick_show_on_the_color_of_a_copy() {
+        let mut weakest = [f64::INFINITY; 3];
+        for mode in Mode::ALL {
+            let flash = color("flash.copy.bg", mode);
+            assert!(flash.alpha() < 255, "{mode:?}: the contract can name it");
+            for ground in ["card.bg", "bg.surface"] {
+                let ground = over(flash, color(ground, mode).rgb);
+                let on = |name| ratio(color(name, mode).rgb, ground);
+                let (words, glyph) = match mode.increased_contrast() {
+                    true => (7.0, 4.5),
+                    false => (4.5, 3.0),
+                };
+                assert!(on("text.primary") >= words, "{mode:?}: the words");
+                assert!(on("status.ok.text") >= glyph, "{mode:?}: the tick");
+                let quiet = ["text.secondary", "text.tertiary", "prd.chip.text"];
+                for (least, name) in weakest.iter_mut().zip(quiet) {
+                    *least = least.min(on(name));
+                }
+            }
+        }
+        assert!(weakest.iter().all(|least| *least < 4.5), "{weakest:?}");
     }
 
     /// The ratios the design spec states for light and dark still come out,

@@ -1,8 +1,10 @@
 //! The vault switcher over the window (Command+O).
 
 use super::add_vault::page_for_a_vault;
+use super::folders::with_folders;
 use super::*;
 use crate::app::start::flow::Step;
+use crate::ui::vm::main::Zone;
 
 const SWITCHER: Overlay = Overlay::VaultSwitcher;
 
@@ -14,6 +16,15 @@ impl App {
         app.state.update(cx, |state, _| state.park_for_test());
         app.unlock(cx, "Work", consultant());
         app
+    }
+
+    /// A locked one beside the vault of the window.
+    pub(super) fn knows_another_vault(&self, cx: &mut TestAppContext) {
+        self.state.update(cx, |state, cx| {
+            state.remember_for_test(path("Archive"));
+            cx.notify();
+        });
+        cx.run_until_parked();
     }
 
     pub(in crate::ui::windows::main) fn vault_shown(
@@ -39,6 +50,46 @@ fn two_keys_go_to_the_other_vault_and_back(cx: &mut TestAppContext) {
     assert_eq!(app.vault_shown(cx), Some(path("Home")));
     app.keys(cx, "cmd-o enter");
     assert_eq!(app.vault_shown(cx), Some(work));
+}
+
+/// The row over the places has the name of the vault. With others beside it the
+/// row leads to them, as Command+O does, and Escape gives the keys back: to the
+/// list after a click, to the row after Return.
+#[gpui::test]
+fn the_row_of_the_vault_leads_to_the_others(cx: &mut TestAppContext) {
+    let app = App::with_two_vaults(cx);
+    let row = app.place_row(cx, Zone::Top, "Work");
+    app.click(cx, row);
+    assert_eq!(app.overlay(cx), SWITCHER);
+    app.keys(cx, "escape");
+    assert_eq!(app.overlay(cx), Overlay::None);
+    assert!(app.with(cx, |view, window, _| view.list_focus.is_focused(window)));
+
+    app.with(cx, |view, window, cx| {
+        view.cursors[Zone::Top as usize] = Some(0);
+        window.focus(&view.zone_focus[Zone::Top as usize].clone(), cx);
+    });
+    app.tap(cx, "enter");
+    assert_eq!(app.overlay(cx), SWITCHER);
+    app.keys(cx, "escape");
+    assert!(app.keys_are_in_the_sidebar(cx));
+    assert_eq!(app.vault_shown(cx), Some(path("Work")));
+}
+
+/// Alone it leads to everything that is in it.
+#[gpui::test]
+fn the_row_of_the_only_vault_leads_to_all_of_it(cx: &mut TestAppContext) {
+    let app = open(cx, with_folders());
+    app.go_to_folder(cx, "Private");
+    let vault = app.view.read_with(cx, |view, _| view.vault_name());
+    let row = app.place_row(cx, Zone::Top, &vault);
+    app.click(cx, row);
+    assert_eq!(app.overlay(cx), Overlay::None);
+    assert!(
+        app.view
+            .read_with(cx, |view, _| *view.vm.place() == Place::AllItems)
+    );
+    assert_eq!(app.at(cx, "fp-place-chooses"), None);
 }
 
 /// The arrows move the mark and leave the keyboard in the field, so a letter

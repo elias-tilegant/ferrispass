@@ -35,6 +35,7 @@ pub(in crate::ui::vm) fn on_the_page(page: &SecurityVm) -> Vec<SharedString> {
                     folder,
                     names_folder: _,
                     vault,
+                    shared: _,
                     names_vault: _,
                     hidden: _,
                     at: _,

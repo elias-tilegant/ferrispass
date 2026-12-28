@@ -559,7 +559,7 @@ fn the_arrows_mean_the_list_or_the_zone_with_the_focus(cx: &mut TestAppContext) 
     app.keys(cx, "down");
     assert_eq!(app.shown(cx).as_ref(), order.last(), "the list stays");
     let cursor = app.view.read_with(cx, |view, _| view.cursors[0]);
-    assert_eq!(cursor, Some(1), "the row in the sidebar moves");
+    assert_eq!(cursor, Some(2), "from \"All entries\" to the row below");
 }
 
 #[gpui::test]

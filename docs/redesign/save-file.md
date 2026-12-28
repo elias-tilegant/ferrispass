@@ -2,6 +2,8 @@
 
 A file in an entry could be seen and not used: there was no way out of the vault. "Save As…" is that way, and the only one. FerrisPass opens no file and lets none be dragged out, because either would put a copy somewhere nobody chose.
 
+The encrypted copy of a vault that cannot be saved goes the same way, with the differences [below](#a-copy-of-a-vault).
+
 The code is in `src/app/services/save_file.rs`, the panel in `src/platform/save_panel.rs`, and the rows on the page in `src/ui/windows/main/files.rs`.
 
 ## On the page
@@ -37,6 +39,17 @@ It is the save panel of macOS, as a sheet on the window. It says "The vault does
 
 Every saved file gets the mark macOS puts on downloads (`com.apple.quarantine`), before its first byte is written. Others can have put a program into a shared vault, and nobody can say later where a file came from. macOS then asks before it opens a program or a script with the mark. It says that FerrisPass saved the file, and when. It names no vault, no entry and no address. FerrisPass writes it itself and not through macOS, which would also enter it in a list of all downloads.
 
+## A copy of a vault
+
+The sheet about a failed save has "Save an encrypted copy…" ([closing-and-copies.md](closing-and-copies.md)). `save_a_copy` uses the same panel, the same part on the disk and the same stop. What is different:
+
+- The panel suggests the name of the vault and the day, and says that the copy is encrypted and what opens it.
+- FerrisPass has made this file, so it gets no mark of a download.
+- It is encrypted in the background, and opened once with the vault's key, before its first byte is written. A stop between the two ends it there.
+- The place of the vault's own file is refused, under any name that leads there, and also if nothing is there at the moment. Large and small letters count as the same then, and so do the two ways to write an umlaut.
+- Whoever asked for it hears what the file looks like right after the write, to find out later whether it is still there.
+- After the move FerrisPass also has macOS write the folder to the disk, because the changes may be nowhere else.
+
 ## When it ends early
 
 `stop_all` belongs to the wipe of the lock service, so it runs at a lock, at quitting and when another vault comes on the screen. It lets go of the file in memory, closes the panel, and stops the writing. What was begun on the disk is deleted in the background, so that a disk that hangs does not hold up a lock. Quitting waits a moment for it.
@@ -44,6 +57,8 @@ Every saved file gets the mark macOS puts on downloads (`com.apple.quarantine`),
 A lock that asks about an unsaved entry first closes the panel, because the question is behind it. What is being written goes on until the lock is there.
 
 Some disks delete no file that is open. Then the part goes as soon as FerrisPass has closed it.
+
+A write that fails and is stopped before anybody has heard of it counts as stopped. After a lock nobody needs the reason.
 
 Whoever stops and whoever writes share one mutex for the part on the disk: after a stop no part is made, and none is moved. A random test goes through the orders in which that can happen.
 

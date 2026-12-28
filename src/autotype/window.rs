@@ -34,7 +34,7 @@ pub struct FrontApp {
 /// app's focused window, empty if there is none to go by. `browser` says that
 /// the app shows web pages, so the title may come from one
 /// (`crate::autotype::browser`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ForegroundInfo {
     pub pid: i32,
     pub app_name: String,

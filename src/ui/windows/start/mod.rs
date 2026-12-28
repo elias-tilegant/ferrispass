@@ -26,9 +26,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, DispatchPhase, Entity, ExternalPaths, FileDropEvent,
-    FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    Render, ScrollHandle, SharedString, Styled as _, Subscription, Task, Window, canvas, div,
+    AnyElement, App, AppContext as _, ClickEvent, Context, DispatchPhase, Entity, ExternalPaths,
+    FileDropEvent, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, Render, ScrollHandle, SharedString, Styled as _, Subscription, Task,
+    Window, canvas, div,
 };
 use gpui_component::input::{InputEvent, InputState};
 
@@ -52,7 +53,7 @@ use crate::ui::ds::components::{after_the_caret, forget_refused_paste};
 use crate::ui::ds::{ActiveTokens as _, DsTokens};
 use crate::ui::secret_input::SecretInput;
 use crate::ui::vm::panel::vault_name;
-use crate::ui::windows::held_file::HeldFile;
+use crate::ui::windows::held_file::{HeldFile, key_file_among};
 use crate::ui::windows::{input, main};
 
 mod done;
@@ -106,7 +107,7 @@ pub struct StartView {
     places: FocusHandle,
     slots: Slots,
     name: Entity<InputState>,
-    /// The own password, and the same from memory.
+    /// The own password, and the same once more.
     own: Entity<InputState>,
     again: Entity<InputState>,
     link: Entity<InputState>,
@@ -520,6 +521,11 @@ impl StartView {
                 self.go_on(window, cx);
                 true
             }
+            // What is open closes first.
+            ("escape", Page::Step(Step::Sheet)) if self.flow(cx).secret_to_copy().is_some() => {
+                self.act(cx, |flow| flow.show_secret(false));
+                true
+            }
             ("escape", _) => {
                 self.back(cx);
                 true
@@ -665,7 +671,11 @@ impl StartView {
 
     fn drop_files(&mut self, files: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
         self.let_go(window, cx);
-        if let Some(file) = incoming::one_of(files.paths()) {
+        if let Some(file) = key_file_among(files)
+            && self.wants_a_password(window, cx)
+        {
+            self.drop_a_key_file(file.clone(), window, cx);
+        } else if let Some(file) = incoming::one_of(files.paths()) {
             self.take_file(file.clone(), cx);
         }
     }
@@ -686,7 +696,7 @@ impl StartView {
         if !self.flow(cx).takes_a_file() {
             return;
         }
-        let held = Some(HeldFile::of(files));
+        let held = Some(HeldFile::of(files, self.wants_a_password(window, cx)));
         if self.held != held {
             self.held = held;
             self.lock_follows(window, cx);
@@ -793,17 +803,11 @@ impl Render for StartView {
             .behind(main::moves_the_window("start-strip", window, cx))
             .instead(held)
             .still(self.went_wrong(cx));
-        let frame: AnyElement = if self.goes_back(cx) {
-            let label = if self.leads_out(cx) {
-                tr!("common.cancel")
-            } else {
-                tr!("common.back")
-            };
-            frame
-                .back(label, cx.listener(|view, _, _, cx| view.back(cx)))
-                .into_any_element()
-        } else {
-            frame.into_any_element()
+        let back = cx.listener(|view: &mut Self, _: &ClickEvent, _, cx| view.back(cx));
+        let frame: AnyElement = match (self.goes_back(cx), self.leads_out(cx)) {
+            (true, true) => frame.cancel(tr!("common.cancel"), back).into_any_element(),
+            (true, false) => frame.back(tr!("common.back"), back).into_any_element(),
+            (false, _) => frame.into_any_element(),
         };
         div()
             .id("start-window")

@@ -12,15 +12,9 @@ impl AppShell {
         &self.password_input
     }
 
-    pub fn keyfile_input(&self) -> &Entity<InputState> {
-        &self.keyfile_input
-    }
-
     pub(super) fn clear_unlock_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_typed_password(window, cx);
         self.password_to_enroll = None;
-        self.keyfile_input
-            .update(cx, |input, cx| input.set_value("", window, cx));
     }
 
     /// Empties the master password field, which shows dots again.
@@ -42,24 +36,23 @@ impl AppShell {
     }
 
     /// The main window can keep keyboard focus behind the macOS password
-    /// dialog. Disable both input states before the next paint, including
-    /// when Quick Access started the request. Leave the values in place
-    /// for a retry, but never put the cursor back without a user action.
+    /// dialog. Disable the field before the next paint, including when Quick
+    /// Access started the request. Leave what was typed in place for a retry,
+    /// but never put the cursor back without a user action.
     pub(super) fn sync_unlock_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let paused = self.unlock_form_paused(cx);
-        for field in [&self.password_input, &self.keyfile_input] {
-            if paused && field.read(cx).focus_handle(cx).is_focused(window) {
-                window.focus(&self.focus_handle, cx);
-            }
-            let editable = !paused;
-            if field.read(cx).is_editable() != editable {
-                field.update(cx, |input, cx| {
-                    input.set_disabled(paused, cx);
-                    if paused && field == &self.password_input {
-                        input.set_masked(true, window, cx);
-                    }
-                });
-            }
+        let field = &self.password_input;
+        if paused && field.read(cx).focus_handle(cx).is_focused(window) {
+            window.focus(&self.focus_handle, cx);
+        }
+        let editable = !paused;
+        if field.read(cx).is_editable() != editable {
+            field.update(cx, |input, cx| {
+                input.set_disabled(paused, cx);
+                if paused {
+                    input.set_masked(true, window, cx);
+                }
+            });
         }
         if paused {
             self.secure_input = None;
@@ -98,7 +91,8 @@ impl AppShell {
         let Some(path) = self.state.read(cx).pending_unlock_path() else {
             return;
         };
-        let keyfile = self.state.read(cx).pending_unlock_keyfile();
+        // The one the screen names.
+        let keyfile = self.key_file(cx);
 
         // `Zeroizing` wipes this copy on drop. `VaultDocument` keeps only
         // the derived key, so once the unlock consumes this buffer the
@@ -130,7 +124,7 @@ impl AppShell {
             .pending_biometric_enrollment()
             .then(|| password.clone());
 
-        let look_for_key_file = keyfile.is_none() && self.key_file_is_unknown();
+        let look_for_key_file = keyfile.is_none() && self.key_file_is_unknown(cx);
         password::allow_pending_cost(&self.state, cx);
         self.clear_unlock_form(window, cx);
         self.note_password_sent(cx);

@@ -152,7 +152,8 @@ impl VaultSwitcher {
             VaultStanding::Locked => Some((FpIcon::ChestShut, tr!("main.place.vault_locked"))),
         };
         let word = stands.as_ref().map(|(_, word)| word);
-        let spoken: Vec<&str> = [Some(&row.name), Some(&row.folder), word]
+        let shared = row.shared.then(|| tr!("main.place.vault_shared"));
+        let spoken: Vec<&str> = [Some(&row.name), shared.as_ref(), Some(&row.folder), word]
             .into_iter()
             .flatten()
             .map(|words| &**words)
@@ -188,7 +189,14 @@ impl VaultSwitcher {
         self.stop(id, stop, marked, spoken, cx)
             .debug_selector(move || format!("vault-switcher-row-{at}"))
             .h(u(VAULT_ROW))
-            .child(div().flex_none().px(u(4.)).child(VaultMark::own()))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .justify_center()
+                    .w(u(IconSize::Standard16.points()))
+                    .child(VaultMark::of_vault(row.shared)),
+            )
             .child(words)
             .children(sign)
             .into_any_element()

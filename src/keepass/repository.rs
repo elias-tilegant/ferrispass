@@ -1,13 +1,16 @@
 use crate::{
     custom_icon::CustomIcons,
-    domain::{CustomField, Favicon, Strength, VaultEntry, VaultGroup, VaultSnapshot},
-    keepass::VaultDocument,
+    domain::{ByName, CustomField, Favicon, Strength, VaultEntry, VaultGroup, VaultSnapshot},
+    keepass::{VaultDocument, limits},
 };
 use chrono::{NaiveDateTime, Utc};
 use keepass::{
     Database, DatabaseKey,
     db::{DatabaseOpenError, Entry, EntryId, EntryRef, GroupId, GroupRef, Icon, Value, fields},
+    error::DatabaseKeyError,
 };
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt as _;
 use uuid::Uuid;
 
 /// The title an entry without one gets in the snapshot. A window that words
@@ -29,12 +32,24 @@ use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     fs::{self, File},
     hash::{Hash, Hasher},
-    io::Read,
+    io::{self, ErrorKind, Read},
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 pub struct KeePassRepository;
+
+/// The endings KeePass programs give the key files they make. Any file can be
+/// one, but only these say so.
+const KEY_FILE_ENDINGS: [&str; 2] = ["keyx", "key"];
+
+/// Whether the name of `file` says that it is a key file.
+pub fn is_called_a_key_file(file: &Path) -> bool {
+    let ending = file.extension().unwrap_or_default();
+    KEY_FILE_ENDINGS
+        .iter()
+        .any(|known| ending.eq_ignore_ascii_case(known))
+}
 
 impl KeePassRepository {
     pub fn open_with_password(
@@ -62,8 +77,7 @@ impl KeePassRepository {
         }
         drop(password);
         if let Some(keyfile_path) = keyfile {
-            let mut keyfile = File::open(keyfile_path)?;
-            key = key.with_keyfile(&mut keyfile)?;
+            key = with_key_file(key, keyfile_path).map_err(DatabaseKeyError::Io)?;
         }
 
         let database_key = key.clone();
@@ -96,8 +110,7 @@ impl KeePassRepository {
             key = key.with_password(password);
         }
         if let Some(keyfile_path) = keyfile {
-            let mut keyfile = File::open(keyfile_path)?;
-            key = key.with_keyfile(&mut keyfile)?;
+            key = with_key_file(key, keyfile_path).map_err(DatabaseKeyError::Io)?;
         }
         let database_key = key.clone();
         let database = parse_database_bytes(bytes, key)?;
@@ -133,17 +146,50 @@ impl KeePassRepository {
     }
 
     /// Resolve a sibling key file path next to the database file (e.g. `Personal.kdbx` →
-    /// `Personal.keyx`). Returns the path only if such a file exists. Used as a courtesy
-    /// suggestion in the unlock screen; the real choice is on the user.
+    /// `Personal.keyx`). Returns the path only if such a file exists, and a folder is
+    /// none: a document of Keynote can be one that is called `Personal.key`. Used as a
+    /// courtesy suggestion in the unlock screen; the real choice is on the user.
     pub fn suggested_keyfile(database: &Path) -> Option<PathBuf> {
-        for ext in ["keyx", "key"] {
+        for ext in KEY_FILE_ENDINGS {
             let candidate = database.with_extension(ext);
-            if candidate.exists() {
+            if candidate.is_file() {
                 return Some(candidate);
             }
         }
         None
     }
+}
+
+/// `key` with the key file at `path`.
+///
+/// Whatever stands there, this comes to an end: a folder, a pipe and a device are
+/// refused, and so is a file of more than [`limits::MAX_KEY_FILE_BYTES`]. An
+/// ending says little about what a file is, and one that lies beside a vault is
+/// taken without a question.
+pub(crate) fn with_key_file(key: DatabaseKey, path: &Path) -> io::Result<DatabaseKey> {
+    let refused = |why: &'static str| io::Error::new(ErrorKind::InvalidInput, why);
+    let mut file = File::options();
+    file.read(true);
+    // Opening a pipe waits for somebody who writes into it. For a file this
+    // changes nothing.
+    #[cfg(unix)]
+    file.custom_flags(libc::O_NONBLOCK);
+    let file = file.open(path)?;
+    let found = file.metadata()?;
+    if !found.is_file() {
+        return Err(refused("the key file is no file"));
+    }
+    let too_large = || refused("the key file is too large");
+    if found.len() > limits::MAX_KEY_FILE_BYTES {
+        return Err(too_large());
+    }
+    // It can grow while it is read, and half of a file would be another key.
+    let mut file = file.take(limits::MAX_KEY_FILE_BYTES + 1);
+    let key = key.with_keyfile(&mut file)?;
+    if file.limit() == 0 {
+        return Err(too_large());
+    }
+    Ok(key)
 }
 
 /// One Argon2 run at a time, process-wide. Each run may allocate up to the
@@ -295,7 +341,7 @@ fn group_from_ref(
         .groups()
         .map(|child| group_from_ref(&child, parent_path, context, child_state, icons))
         .collect::<Vec<_>>();
-    groups.sort_by_key(|child| child.name.to_lowercase());
+    groups.sort_by_cached_key(|child| ByName::of(&child.name));
 
     // Without the first group, which every entry is in.
     let group_path: Arc<[Arc<str>]> = parent_path[1..].into();
@@ -303,7 +349,7 @@ fn group_from_ref(
         .entries()
         .map(|entry| entry_from_ref(&entry, &group_path, context.now, in_bin, auto_type, icons))
         .collect::<Vec<_>>();
-    entries.sort_by_key(|entry| entry.title.to_lowercase());
+    entries.sort_by_cached_key(|entry| ByName::of(&entry.title));
 
     parent_path.pop();
 
@@ -419,21 +465,22 @@ pub(crate) fn standard_icon(entry: &Entry) -> Option<usize> {
     }
 }
 
-/// Snapshot all non-standard string fields off the entry, sorted by key
+/// Snapshot all non-standard string fields off the entry, sorted by name
 /// for stable rendering - KeePass's XML doesn't pin field order, so we
-/// can't trust whatever order the parser hands us.
+/// can't trust whatever order the parser hands us. [`crate::domain::field`]
+/// finds one by this order.
 pub(crate) fn collect_custom_fields(fields: &HashMap<String, Value<String>>) -> Vec<CustomField> {
-    let mut fields_out: Vec<CustomField> = fields
+    let mut fields: Vec<_> = fields
         .iter()
         .filter(|(k, _)| !STANDARD_FIELDS.contains(&k.as_str()))
-        .map(|(k, v)| CustomField {
-            key: k.clone(),
-            value: v.get().clone(),
-            protected: v.is_protected(),
-        })
         .collect();
-    fields_out.sort_by(|a, b| a.key.cmp(&b.key));
-    fields_out
+    fields.sort_by_cached_key(|(k, _)| ByName::exactly(k));
+    let field = |(k, v): (&String, &Value<String>)| CustomField {
+        key: k.clone(),
+        value: v.get().clone(),
+        protected: v.is_protected(),
+    };
+    fields.into_iter().map(field).collect()
 }
 
 fn synthesize_favicon(title: &str, url: &str, hash: u64) -> Favicon {
@@ -520,6 +567,61 @@ mod tests {
             result,
             Err(DatabaseOpenError::Io(error)) if error.kind() == ErrorKind::InvalidData
         ));
+    }
+
+    /// Any file can be a key file, and one can lie beside a vault that nobody
+    /// has looked at. Whatever it is, reading it comes to an end.
+    #[test]
+    fn only_a_file_that_ends_is_a_key_file() {
+        let folder = TempDir::new().expect("tempdir");
+        let at = |name: &str| folder.path().join(name);
+        fs::write(at("Haus.key"), [7; 32]).expect("write the key file");
+        std::os::unix::fs::symlink(at("Haus.key"), at("Link.key")).expect("a link");
+        fs::create_dir(at("Vortrag.key")).expect("a folder");
+        let made = std::process::Command::new("mkfifo")
+            .arg(at("Rohr.key"))
+            .status();
+        assert!(made.expect("mkfifo runs").success());
+        for (name, size) in [("Film.key", 1), ("Kurz.key", 0)] {
+            let file = File::create(at(name)).expect("create sparse file");
+            file.set_len(limits::MAX_KEY_FILE_BYTES + size)
+                .expect("set the length");
+        }
+        // In a thread, so that this fails if one of them does not come back.
+        let reads = |path: PathBuf| {
+            let (says, hears) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = says.send(with_key_file(DatabaseKey::new(), &path).is_ok());
+            });
+            let read = hears.recv_timeout(std::time::Duration::from_secs(20));
+            read.expect("it comes to an end")
+        };
+        for (path, is_one) in [
+            (at("Haus.key"), true),
+            (at("Link.key"), true),
+            (at("Kurz.key"), true),
+            (at("Film.key"), false),
+            (at("Vortrag.key"), false),
+            (at("Rohr.key"), false),
+            (at("gone.key"), false),
+            (PathBuf::from("/dev/null"), false),
+        ] {
+            assert_eq!(reads(path.clone()), is_one, "{}", path.display());
+        }
+    }
+
+    /// A document of Keynote is often a folder, and its name ends like that of a
+    /// key file.
+    #[test]
+    fn a_folder_beside_the_vault_is_not_its_key_file() {
+        let folder = TempDir::new().expect("tempdir");
+        let vault = folder.path().join("Personal.kdbx");
+        let suggested = || KeePassRepository::suggested_keyfile(&vault);
+        fs::create_dir(vault.with_extension("keyx")).expect("a folder");
+        assert_eq!(suggested(), None);
+        let key_file = vault.with_extension("key");
+        fs::write(&key_file, [7; 32]).expect("write the key file");
+        assert_eq!(suggested(), Some(key_file));
     }
 
     /// Says when it is dropped.
@@ -611,6 +713,44 @@ mod tests {
         assert_eq!(enabled_by_title.get("InheritsEntry"), Some(&false));
         // …but a child's explicit true overrides the parent's false.
         assert_eq!(enabled_by_title.get("ReenabledEntry"), Some(&true));
+    }
+
+    /// Folders, entries, own fields and tags stand as in Finder.
+    #[test]
+    fn names_with_numbers_are_counted_and_not_spelled() {
+        let mut db = Database::new();
+        {
+            let mut root = db.root_mut();
+            for number in [10, 2, 1, 11] {
+                root.add_group().name = format!("Harbor Street {number}");
+                let mut entry = root.add_entry();
+                entry.set_unprotected(fields::TITLE, format!("Router {number}"));
+                entry.tags = vec![format!("floor {number}")];
+                for number in [10, 2, 1, 11] {
+                    entry.set_unprotected(format!("Port {number}"), "open");
+                }
+            }
+        }
+        let snapshot = snapshot_from_database(&db);
+        let counted = |name: &str| [1, 2, 10, 11].map(|number| format!("{name} {number}"));
+        let folders = snapshot.root.groups.iter().map(|folder| &*folder.name);
+        assert!(folders.eq(counted("Harbor Street")));
+        let entries = &snapshot.root.entries;
+        assert!(
+            entries
+                .iter()
+                .map(|entry| &*entry.title)
+                .eq(counted("Router"))
+        );
+        let fields = entries[0].custom_fields.iter().map(|field| &*field.key);
+        assert!(fields.eq(counted("Port")));
+        assert!(
+            snapshot
+                .tags
+                .iter()
+                .map(|tag| &*tag.label)
+                .eq(counted("floor"))
+        );
     }
 
     #[test]

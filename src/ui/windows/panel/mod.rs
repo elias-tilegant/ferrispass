@@ -8,8 +8,7 @@
 //!    while the app the user works in stays in front, and closing it removes
 //!    the window and activates nothing, so the keys go back to that app. Two
 //!    ways out of the panel bring FerrisPass forward, on the user's word:
-//!    a lock that an unsaved entry or a running save holds back
-//!    (`menubar::lock_all`), and `show_in_app` in `view.rs` (⌘O and the commands that need the main
+//!    a lock that a running save holds back (`menubar::lock_all`), and `show_in_app` in `view.rs` (⌘O and the commands that need the main
 //!    window, such as ⌘N or Settings, and Return on an entry with nothing
 //!    to open or copy).
 //! 2. Every copy goes through `ClipboardService::write_secret`, with the
@@ -26,7 +25,11 @@
 //!    it was. Cmd+M minimizes nothing while the panel is in front.
 //! 6. It closes when it loses the keyboard, as after a click elsewhere, when
 //!    the vault is locked and when another vault takes its place. The search
-//!    is forgotten with the vault it was for.
+//!    is forgotten with the vault it was for. Only the panel itself goes on to
+//!    another unlocked vault with the same search, when it finds nothing in
+//!    this one and somebody wants to look there. The main window shows that
+//!    vault then, as after the vault menu. It never does so while the main
+//!    window has an entry that is not saved yet.
 //! 7. The window is built anew every time it opens. For two minutes the model
 //!    (`ui::vm::panel`) keeps the search and the id of the selected entry, and
 //!    of the entries it listed nothing.
@@ -133,7 +136,8 @@ fn panel(cx: &mut App) -> Option<(Entity<PanelVm>, Entity<AppState>)> {
 /// Locking closes the panel and forgets its search, and so does another vault
 /// in the place of the open one, whether or not the panel is open: a search,
 /// a pick and a wait for a one-time code belong to the vault they were made
-/// in. Any other change shows in the open panel at once.
+/// in. When the panel itself went on to that vault (`PanelView::search_on`),
+/// the model knows it already. Any other change shows in the open panel at once.
 fn state_changed(vm: &Entity<PanelVm>, state: &Entity<AppState>, cx: &mut App) {
     let path = match state.read(cx).vault_status() {
         VaultStatus::Open { path, .. } => Some(path.clone()),

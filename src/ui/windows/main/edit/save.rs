@@ -10,10 +10,10 @@ use crate::domain::CustomField;
 use crate::keepass::{Deleted, EditDone, EntryField, MutationError, SaveTrouble};
 use crate::tr;
 use crate::ui::errors;
-use crate::ui::vm::main::field_name;
+use crate::ui::vm::main::{Unsaved, field_name};
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::readable::can_be_read;
-use crate::ui::vm::save::{action, not_saved};
+use crate::ui::vm::save::{InTheBar, action, leads_on, not_saved};
 
 /// A save that is in the vault and on its way to the file.
 pub(super) struct Saving {
@@ -134,7 +134,8 @@ impl Editor {
     }
 
     /// What the line over the fields says about a save that did not work.
-    pub(super) fn failure(&self) -> Option<SharedString> {
+    /// `unsaved` is what the window knows about it.
+    pub(super) fn failure(&self, unsaved: Option<Unsaved>) -> Option<SharedString> {
         if let Some(words) = &self.refused {
             return Some(words.clone());
         }
@@ -142,7 +143,11 @@ impl Editor {
         // would jump up and down with every try.
         let told = self.told.filter(|_| self.is_on_its_way());
         let trouble = self.trouble().or(told)?;
-        Some(not_saved(trouble, false).in_full())
+        let unsaved = unsaved.filter(|unsaved| unsaved.trouble == trouble);
+        Some(unsaved.map_or_else(
+            || not_saved(trouble, false).in_full(),
+            |unsaved| unsaved.in_full(),
+        ))
     }
 
     /// Why the last save is not in the file.
@@ -153,9 +158,10 @@ impl Editor {
         }
     }
 
-    /// What the button in the bar says that saves. `None` where the same save
-    /// can never work, whatever is in the form: the line over the fields says
-    /// what helps, and the bar has "Discard" and "Close".
+    /// What the button in the bar says that saves, or that leads to what helps
+    /// instead. `None` where the same save can never work, whatever is in the
+    /// form: the line over the fields says what helps, and the bar has
+    /// "Discard" and "Close".
     pub(super) fn save_words(&self) -> Option<SharedString> {
         match self.deleted {
             Some(Deleted::InTrash(_)) => return Some(tr!("editor.deleted.put_back")),
@@ -167,9 +173,12 @@ impl Editor {
             Some(trouble) if !is_the_answer => trouble,
             _ => return Some(tr!("main.edit.save")),
         };
-        // First the vault gets what was typed since then.
-        if trouble == SaveTrouble::BothChanged && self.touched {
-            return Some(tr!("main.edit.save"));
+        if leads_on(trouble) {
+            // First the vault gets what was typed since then.
+            return Some(match self.touched {
+                true => tr!("main.edit.save"),
+                false => InTheBar::of(trouble).label(),
+            });
         }
         // Whoever has just taken a large file or a long text out of this entry
         // may have made room.
@@ -179,20 +188,21 @@ impl Editor {
     }
 
     /// The vault has everything, and its file does not take it before somebody
-    /// has decided what stays. So the button leads there.
-    fn leads_to_the_question(&self) -> bool {
-        self.trouble() == Some(SaveTrouble::BothChanged)
+    /// has decided what stays, or never. So the button leads to the question,
+    /// or to the sheet with the encrypted copy.
+    fn leads_on(&self) -> bool {
+        self.trouble().is_some_and(leads_on)
             && !self.touched
             && self.deleted.is_none()
             && self.asks.is_none()
             && self.questions.is_empty()
     }
 
-    /// The same for a narrow entry. A button that leads to a choice says so
+    /// The same for a narrow entry. A button that leads somewhere says so
     /// there as well.
     pub(super) fn save_words_in_short(&self, words: SharedString) -> SharedString {
-        let chooses = self.deleted.is_none() && self.trouble() == Some(SaveTrouble::BothChanged);
-        if chooses {
+        let leads_on = self.deleted.is_none() && self.trouble().is_some_and(leads_on);
+        if leads_on {
             words
         } else {
             tr!("main.edit.save")
@@ -263,7 +273,7 @@ impl MainView {
             return;
         };
         editor.take_all(window, cx);
-        if editor.leads_to_the_question() {
+        if editor.leads_on() {
             self.about_the_failed_save(window, cx);
             return;
         }

@@ -2,6 +2,7 @@
 
 use super::Source;
 use crate::domain::start_of;
+use crate::keepass::packed::packed_choice;
 
 /// What connects to a server.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -11,6 +12,8 @@ pub enum ServerProgram {
     Rdp,
     Vnc,
 }
+
+packed_choice!(ServerProgram { Ssh, Rdp, Vnc });
 
 impl ServerProgram {
     pub const ALL: [ServerProgram; 3] = [Self::Ssh, Self::Rdp, Self::Vnc];

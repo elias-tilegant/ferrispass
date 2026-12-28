@@ -253,7 +253,7 @@ pub fn too_easy(why: TooEasy) -> SharedString {
     }
 }
 
-/// The page where the master password is typed from memory.
+/// The page where the master password is typed once, as a try.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ConfirmPage {
     pub instruction: SharedString,

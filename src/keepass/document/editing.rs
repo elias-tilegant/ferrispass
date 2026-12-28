@@ -41,6 +41,7 @@ use super::{
     find_entry_id, next_change_time,
 };
 use crate::keepass::history;
+use crate::keepass::packed::packed;
 use crate::keepass::repository::standard_icon;
 pub use copy::EntryCopy;
 pub(super) use unsaved::Unsaved;
@@ -80,7 +81,28 @@ pub struct Editing {
     is_replaced: bool,
 }
 
+packed!(Editing {
+    copy,
+    has_picture,
+    in_file,
+    in_vault,
+    part_of,
+    as_of,
+    asked_with,
+    is_unsaved,
+    is_replaced
+});
+
 impl Editing {
+    /// The vault was locked meanwhile and read from its file again. That is a
+    /// new document, which counts its edits and its states anew. So nothing is
+    /// known any more about where the last save is, and
+    /// [`VaultDocument::settle_editing`] finds out by what is there.
+    pub fn is_of_another_document(&mut self) {
+        self.part_of = None;
+        self.as_of = 0;
+    }
+
     /// A new entry that is a copy of another one.
     pub fn of_a_copy(copy: EntryCopy) -> Self {
         Self {

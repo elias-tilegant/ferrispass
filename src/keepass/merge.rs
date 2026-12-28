@@ -40,7 +40,7 @@ use keepass::db::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::domain::CustomField;
+use crate::domain::{ByName, CustomField};
 use crate::keepass::document::{depth_of, group_is_within};
 use crate::keepass::document::{history_cap, history_size_cap};
 use crate::keepass::history;
@@ -514,25 +514,22 @@ fn side_by_side(local: &Database, remote: &Database, known: &Known) -> ConflictR
     let (metadata_conflict, settings) = metadata_conflict(local, remote, known);
     questions.extend(settings);
     // Entries by name, then folders, then settings, as a list shows them.
-    questions.sort_by(|a, b| {
-        let kind = |thing: &Thing| match thing {
+    questions.sort_by_cached_key(|question| {
+        let kind = match question.thing {
             Thing::Entry(_) => 0,
             Thing::Folder(_) => 1,
             Thing::Setting(_) => 2,
         };
-        let by_name = a.name.to_lowercase().cmp(&b.name.to_lowercase());
-        let by_kind = kind(&a.thing).cmp(&kind(&b.thing));
-        by_kind.then(by_name).then_with(|| a.thing.cmp(&b.thing))
+        (kind, ByName::of(&question.name), question.thing.clone())
     });
 
     // Stable ordering for deterministic rendering + tests. Title is the
     // user-visible identifier; ties broken by id for full determinism.
-    let by_title_then_id =
-        |a: &EntryView, b: &EntryView| a.title.cmp(&b.title).then(a.id.cmp(&b.id));
-    conflicts.sort_by(|a, b| by_title_then_id(&a.local, &b.local));
-    local_only.sort_by(by_title_then_id);
-    remote_only.sort_by(by_title_then_id);
-    auto_resolved.sort_by(|a, b| a.remote.title.cmp(&b.remote.title).then(a.id.cmp(&b.id)));
+    let by_title_then_id = |entry: &EntryView| (ByName::of(&entry.title), entry.id.clone());
+    conflicts.sort_by_cached_key(|conflict| by_title_then_id(&conflict.local));
+    local_only.sort_by_cached_key(by_title_then_id);
+    remote_only.sort_by_cached_key(by_title_then_id);
+    auto_resolved.sort_by_cached_key(|one| (ByName::of(&one.remote.title), one.id.clone()));
     future_dated.sort();
 
     ConflictReport {
@@ -2229,7 +2226,7 @@ fn group_conflicts(
             Some((conflict, question))
         })
         .collect();
-    conflicts.sort_by(|(a, _), (b, _)| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    conflicts.sort_by_cached_key(|(one, _)| (ByName::of(&one.name), one.id.clone()));
     conflicts
 }
 
@@ -10042,5 +10039,13 @@ mod tests {
             .map(|v| v.title.as_str())
             .collect();
         assert_eq!(titles, vec!["Alpha", "Mango", "Zebra"]);
+
+        for title in ["Router 10", "Router 9", "router 11"] {
+            add(&mut remote, title, "r");
+        }
+        let report = diff(&local, &remote);
+        let titles = report.remote_only.iter().map(|view| view.title.as_str());
+        let counted = ["Alpha", "Mango", "Router 9", "Router 10", "router 11"];
+        assert!(titles.eq(counted.into_iter().chain(["Zebra"])));
     }
 }

@@ -10,20 +10,38 @@ notice:
   close:
     en: Close notice
     de: Hinweis schließen
-  # Beside the sentence, when more than one waits.
-  count:
-    en: "1 of %{count}"
-    de: "1 von %{count}"
-  # After a lock that nobody chose, such as the one when the Mac sleeps.
+  # Beside the sentence, when others wait behind this one. Not "1 of 3": there
+  # is nothing to turn the pages with, and the next one would be 1 again.
+  more:
+    one:
+      en: "%{count} more"
+      de: "%{count} weiterer"
+    other:
+      en: "%{count} more"
+      de: "%{count} weitere"
+  # After a lock in the first moment of an editor. Later than that what was typed
+  # is kept, see `lock.draft_waits`.
   lost_draft:
     en: You were still in an entry when FerrisPass locked. What was not saved in it is lost.
     de: Beim Sperren warst du noch in einem Eintrag. Was darin nicht gesichert war, ist verloren.
-  # The same after the idle time. Somebody can have been busy in another app all
-  # the while, so it speaks of FerrisPass alone. The entry may be an old one that
-  # is still there with its last state, so only the changes are gone.
-  lost_draft_idle:
-    en: FerrisPass locked because you had not used it for a while. What you had not saved in the entry is gone. You can change when it locks in Settings, under “%{page}”.
-    de: FerrisPass hat gesperrt, weil du es eine Weile nicht benutzt hast. Was du im Eintrag nicht gesichert hattest, ist weg. Wann es sperrt, änderst du in den Einstellungen unter „%{page}“.
+  # After an unlock. The entry had waited with its changes behind the lock, and
+  # only the master password and the key file from before open it.
+  draft_not_opened:
+    en: This vault unlocks with another master password or key file than before the lock. That is why the unsaved changes to your entry are lost.
+    de: Diesen Tresor entsperrst du jetzt mit einem anderen Master-Passwort oder einer anderen Schlüsseldatei als vor dem Sperren. Darum sind die ungesicherten Änderungen an deinem Eintrag verloren.
+  # After a lock that came right after an unlock, or right after the vault got
+  # another master password, while an entry still waited to be edited again.
+  draft_locked_too_soon:
+    en: FerrisPass locked before it could keep the unsaved changes to an entry. They are lost.
+    de: FerrisPass hat gesperrt, bevor es die ungesicherten Änderungen an einem Eintrag aufheben konnte. Sie sind verloren.
+  # After an unlock: the file of the vault was replaced by that of another one.
+  draft_of_another_vault:
+    en: There is another vault here now than before the lock. The unsaved changes to your entry belonged to the one before and are lost.
+    de: Hier liegt jetzt ein anderer Tresor als vor dem Sperren. Die ungesicherten Änderungen an deinem Eintrag gehörten zu dem vorherigen und sind verloren.
+  # After an unlock, when nobody knows why.
+  draft_damaged:
+    en: After the lock FerrisPass could not bring back the unsaved changes to your entry. They are lost.
+    de: Nach dem Sperren konnte FerrisPass die ungesicherten Änderungen an deinem Eintrag nicht zurückholen. Sie sind verloren.
   # The file with the settings could not be written. The settings say it as
   # well, see `app_settings.not_saved`.
   settings_not_saved:

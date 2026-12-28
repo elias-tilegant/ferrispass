@@ -5,8 +5,10 @@
 //!   switch and no ×: typing in without a shortcut does nothing.
 //! - Without a shortcut and without the icon, FerrisPass opens from the Dock.
 //!   The row of the icon says so while that is the only way.
-//! - The rows below "Type user name and password with a shortcut" are there while it is on, and
-//!   the one about the permission only while it is missing.
+//! - The rows below "Type user name and password with a shortcut" are there
+//!   while it is on. The one about the permission is there whenever it is
+//!   missing: ⇧⌘T in the main window needs it as well. While the switch is off
+//!   nothing is wrong, so the row says what the permission is good for.
 //! - Nobody is asked to try the shortcut for typing in, or told that it
 //!   worked, while the permission is missing or the order cannot be read.
 //! - An order of one's own is stored once FerrisPass can read it and it types
@@ -43,7 +45,7 @@ pub struct Quick {
     pub open: ShortcutRow,
     pub menu_bar_item: Switch,
     pub typing: Switch,
-    /// This and what follows is there while typing in is on.
+    /// This and the order are there while typing in is on.
     pub type_in: Option<ShortcutRow>,
     pub permission: Option<Permission>,
     pub order: Option<Order>,
@@ -182,11 +184,7 @@ impl Facts {
                 on: self.typing,
             },
             type_in: self.typing.then(|| self.type_in()),
-            permission: (self.typing && !self.may_type).then(|| Permission {
-                name: tr!("app_settings.typing.permission"),
-                about: tr!("app_settings.typing.permission_about"),
-                button: tr!("app_settings.system_settings"),
-            }),
+            permission: (!self.may_type).then(|| permission(self.typing)),
             order: self.typing.then(|| order(&self.order)),
         }
     }
@@ -206,6 +204,27 @@ impl Facts {
         };
         row.notes = vec![Note::plain(instead)];
         row
+    }
+}
+
+/// The row for the permission that macOS has not given. `wanted`: typing in is
+/// on, and does nothing without it.
+fn permission(wanted: bool) -> Permission {
+    let (name, about) = if wanted {
+        (
+            tr!("app_settings.typing.permission"),
+            tr!("app_settings.typing.permission_about"),
+        )
+    } else {
+        (
+            tr!("app_settings.typing.permission_offer"),
+            tr!("app_settings.typing.permission_offer_about"),
+        )
+    };
+    Permission {
+        name,
+        about,
+        button: tr!("app_settings.system_settings"),
     }
 }
 
@@ -711,7 +730,7 @@ mod tests {
             ..facts()
         }
         .page();
-        assert!(off.type_in.is_none() && off.permission.is_none() && off.order.is_none());
+        assert!(off.type_in.is_none() && off.order.is_none());
         let on = facts().page();
         assert!(on.type_in.is_some() && on.permission.is_none() && on.order.is_some());
         let missing = Facts {
@@ -720,6 +739,42 @@ mod tests {
         }
         .page();
         assert!(missing.permission.is_some());
+    }
+
+    /// ⇧⌘T needs the permission with the switch off too, and says that it is
+    /// given here. Nothing is wrong then: the row says what it is good for, and
+    /// goes once macOS has given it.
+    #[test]
+    fn the_permission_is_offered_while_typing_in_is_off() {
+        keyboard::reset();
+        let page = |typing, may_type| {
+            let facts = Facts {
+                typing,
+                may_type,
+                ..facts()
+            };
+            facts.page().permission
+        };
+        assert_eq!(page(false, true), None);
+        assert_eq!(page(true, true), None);
+        let offer = || page(false, false).expect("the offer");
+        let missing = page(true, false).expect("what is missing");
+        assert_eq!(missing.name, tr!("app_settings.typing.permission"));
+        assert_ne!(offer().name, missing.name, "nothing is wrong yet");
+        assert_eq!(offer().button, missing.button);
+        for (says, list) in [
+            (offer().about, "Accessibility"),
+            (german(offer).about, "Bedienungshilfen"),
+        ] {
+            assert!(says.contains("⇧⌘T") && says.contains(list), "{says}");
+        }
+        // No shortcut stands above while typing in is off, only its switch.
+        for (says, switch) in [
+            (offer().about, "you can turn on above"),
+            (german(offer).about, "das du darüber einschalten kannst"),
+        ] {
+            assert!(says.contains(switch), "{says}");
+        }
     }
 
     /// The row names the keys, which are fixed in the main window.
@@ -806,10 +861,7 @@ mod tests {
             texts(&page.type_in.expect("typing in is on"))
         };
         let good = sequence::DEFAULT_SEQUENCE;
-        let later = vec![(
-            Tone::Plain,
-            "FerrisPass can’t type yet. The reason is shown below.".to_owned(),
-        )];
+        let later = vec![(Tone::Plain, "FerrisPass can’t type yet.".to_owned())];
         for field in [Field::Set(keys), Field::Fresh(keys), Field::Worked(keys)] {
             assert_eq!(notes(field.clone(), false, good), later);
             assert_eq!(notes(field.clone(), true, "{NOPE}"), later);
@@ -906,6 +958,7 @@ mod tests {
         cx.update(hotkeys::follow_the_settings);
         let page = |cx: &mut TestAppContext| cx.update(|cx| Facts::read(cx).page());
         assert!(page(cx).type_in.is_none());
+        assert!(page(cx).permission.is_some());
 
         cx.update(|cx| {
             switch_typing(true, cx);
@@ -915,6 +968,9 @@ mod tests {
         accessibility::trust(true);
         cx.update(crate::app::services::system_state::look_again);
         assert!(page(cx).permission.is_none());
+        cx.update(|cx| switch_typing(false, cx));
+        assert!(page(cx).permission.is_none());
+        cx.update(|cx| switch_typing(true, cx));
 
         cx.update(|cx| switch_menu_bar_item(false, cx));
         let about = |cx: &mut TestAppContext| page(cx).menu_bar_item.about.text;

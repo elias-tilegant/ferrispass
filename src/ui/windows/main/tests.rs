@@ -23,6 +23,7 @@ mod first_frame;
 mod first_star;
 mod folders;
 mod follows;
+mod foot;
 mod held_file;
 mod into_the_form;
 mod keys_in_the_sidebar;
@@ -291,6 +292,24 @@ pub(crate) fn consultant() -> VaultDocument {
     })
 }
 
+/// One entry that can be typed, a note, and one that KeePass was told not to
+/// type.
+pub(crate) fn some_cannot_be_typed() -> VaultDocument {
+    vault(|root| {
+        new("Mailbox")
+            .login("nora@example.org", "pw-mail")
+            .add(root);
+        new("Door").notes("It sticks.").add(root);
+        let mut router = root.add_entry();
+        router.set_unprotected(fields::TITLE, "Router");
+        router.set_protected(fields::PASSWORD, "pw-router");
+        router.autotype = Some(keepass::db::AutoType {
+            enabled: false,
+            ..Default::default()
+        });
+    })
+}
+
 /// The app with its main window.
 pub(crate) struct App {
     pub state: Entity<AppState>,
@@ -299,7 +318,7 @@ pub(crate) struct App {
     pub pasteboard: FakePasteboard,
 }
 
-fn path(name: &str) -> PathBuf {
+pub(super) fn path(name: &str) -> PathBuf {
     format!("{FOLDER}/{name}.kdbx").into()
 }
 

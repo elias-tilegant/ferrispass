@@ -1,4 +1,4 @@
-//! The five words of a master password: to read, to type from memory and to
+//! The five words of a master password: to read, to type once more and to
 //! copy down on paper.
 //!
 //! They stand in the same grid each time, three and two, and the free place

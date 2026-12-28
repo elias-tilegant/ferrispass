@@ -168,9 +168,15 @@ impl PagePane {
         let text_size = px(cx.ds().text_size);
         let shape = shape.in_height(window.viewport_size().height, text_size);
         let Some((page, number)) = asked.zip(view.vm.difference_number()) else {
-            self.decides = Decides::default();
+            // The stops stay from frame to frame, and the keyboard on them.
+            let stops = self.decides.stops.take();
+            let stops = stops.unwrap_or_else(|| Stops::new(cx));
+            self.decides = Decides {
+                stops: Some(stops.clone()),
+                ..Decides::default()
+            };
             let (this, scroll) = (&self.main, self.scroll_handle());
-            let page = at_once::page(view, this, shape, scroll);
+            let page = at_once::page(view, this, shape, scroll, &self.decides.edge, &stops);
             let page = page.or_else(|| many::page(view, this, shape, scroll));
             let page = page.or_else(|| decided::page(view, this, shape, scroll));
             return page.map(in_differences);
@@ -182,10 +188,7 @@ impl PagePane {
         let lines = lines.map(|(what, side, _)| (what.clone(), side));
         self.decides.is_about(number, lines.collect(), cx);
         self.decides.edge = Edge::default();
-        let stops = self.decides.stops.get_or_insert_with(|| Stops {
-            more: cx.focus_handle(),
-            first_answer: cx.focus_handle(),
-        });
+        let stops = self.decides.stops.get_or_insert_with(|| Stops::new(cx));
         let stops = stops.clone();
         let codes = lines_of(&page).filter(|(.., value)| **value == Value::Code);
         let codes: Vec<Side> = codes.map(|(_, side, _)| side).collect();
@@ -396,7 +399,7 @@ impl MainView {
     /// The verb that led on is gone, and the keyboard was on it. It goes to the
     /// first answer. The next press was still for the verb, so the answers
     /// count a moment later, also when they had not waited.
-    fn go_to_the_answers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn go_to_the_answers(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let first = self.page_pane.update(cx, |pane, _| {
             pane.shown_answers.waits_again(now);

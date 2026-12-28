@@ -63,7 +63,7 @@ pub(crate) fn open(
     }
     let document = KeePassRepository::open(path, password, keyfile);
     document.map(Unlocked::from).map_err(|error| {
-        let refusal = Refusal::of(&error, path, keyfile);
+        let refusal = Refusal::of(&error, keyfile.is_some());
         match refusal.failure {
             failure if !is_held || failure.is_about_the_key() => refusal,
             _ => Refusal::from(UnlockFailure::WrongPassword {

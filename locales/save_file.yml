@@ -1,6 +1,6 @@
 _version: 2
 # "Save As…" for a file of an entry. What a disk refuses is said as in
-# save.yml.
+# save.yml, and the words for a copy of the vault are there too, save.copy.
 save_file:
   # The verb at each file of an entry.
   save_as:
@@ -57,6 +57,11 @@ save_file:
   cannot_look:
     en: FerrisPass can’t read the file that is there, and has not replaced it. Choose another name.
     de: FerrisPass kann die Datei dort nicht lesen und hat sie nicht ersetzt. Nimm einen anderen Namen.
+  # Only for a copy of a vault. The vault's file may be gone, and another
+  # program may have put something else there.
+  own_place:
+    en: That is the place of the vault’s own file. Choose another name or another folder.
+    de: Dort hat der Tresor selbst seine Datei. Nimm einen anderen Namen oder einen anderen Ordner.
   is_a_vault:
     en: That is a vault, and FerrisPass does not replace it. Choose another name.
     de: Das ist ein Tresor, und den ersetzt FerrisPass nicht. Nimm einen anderen Namen.

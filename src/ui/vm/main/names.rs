@@ -728,23 +728,27 @@ mod tests {
     }
 
     /// Ten times the signs take ten times as long, and not a hundred times: the
-    /// text is gone through once, not once for each sign in it.
+    /// text is gone through once, not once for each sign in it. Beside other
+    /// programs one round says little, so the best of up to 25 counts.
     #[test]
     fn many_signs_that_could_name_a_secret_take_no_time() {
         for sign in ["=", "a=", ":", " =", "/x=y"] {
-            let best_of_five = |length: usize| {
+            let round = |length: usize| {
                 let many = sign.repeat(length / sign.len());
                 let value = format!("{}{}", &many[..length / 2], " ".repeat(length / 2));
                 let address = format!("https://nas.example/?{many}");
-                let ask = || {
-                    let start = std::time::Instant::now();
-                    holds_a_secret("Ort", &value);
-                    holds_a_secret("Ort", &address);
-                    start.elapsed()
-                };
-                (0..5).map(|_| ask()).min().expect("five rounds")
+                let start = std::time::Instant::now();
+                holds_a_secret("Ort", &value);
+                holds_a_secret("Ort", &address);
+                start.elapsed()
             };
-            let (long, longer) = (best_of_five(9_000), best_of_five(90_000));
+            let (mut long, mut longer) = (round(9_000), round(90_000));
+            for _ in 1..25 {
+                if longer < 40 * long {
+                    break;
+                }
+                (long, longer) = (long.min(round(9_000)), longer.min(round(90_000)));
+            }
             assert!(longer < 40 * long, "{sign}: {longer:?} after {long:?}");
         }
     }

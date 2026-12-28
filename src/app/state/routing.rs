@@ -131,6 +131,7 @@ impl AppState {
             save_signals().saved(1);
         }
         self.failed_saves.remove(&session_id);
+        self.saved_copies.remove(&session_id);
         self.owed_pushes.remove(&session_id);
         self.deferred_lock_sessions.remove(&session_id);
         self.refresh_locked_pending_save_status();

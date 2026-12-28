@@ -292,7 +292,7 @@ fn a_copy_whose_folder_is_gone_waits_for_another_one(cx: &mut TestAppContext) {
     let before = app.generation(cx);
     app.keys(cx, "cmd-s");
     assert!(app.is_editing(cx));
-    let says = app.form(cx, Editor::failure);
+    let says = app.form(cx, |form| form.failure(None));
     assert_eq!(says, Some(tr!("start.place.error.folder_missing")));
     assert_eq!(app.generation(cx), before);
     assert_eq!(app.titles(cx), ["Alarm", "Mailbox"]);

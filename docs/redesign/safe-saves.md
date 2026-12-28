@@ -136,13 +136,13 @@ How the file is encrypted is up to whoever changed it last. FerrisPass has no se
 | another file has the vault's name now, or the merge engine refuses this one | the same save never works |
 | the vault has grown larger than 250 MB, or holds more than FerrisPass could open again | the same save never works |
 
-"FerrisPass keeps trying while it is running" stands only where that can help. Elsewhere stands what to do. Where the same save never works there is no "Save again" either. Command-S still tries: the file may be the old one again. Behind the lock nobody can look up a change, delete an entry or choose, so where that is needed the screen says to unlock the vault, and "Unlock..." stands in the place of "Save again". Discarding the changes is the quiet second way.
+"FerrisPass keeps trying while it is running" stands only where that can help. Elsewhere stands what to do. Where the same save never works there is no "Save again" either. Command-S still tries: the file may be the old one again. Behind the lock nobody can copy the vault, delete an entry or choose, so where that is needed the screen says to unlock the vault, and "Unlock..." stands in the place of "Save again". Discarding the changes is the quiet second way.
 
 **The line above the list has room for a few words.** It says the reason in short, "Not saved: file is gone", and next to it stands "What to do". The reason is never cut off, not in the narrowest window with large text. With two versions the button is "Choose..." and leads straight to the question.
 
-**"What to do" opens a sheet** over the vault (`src/ui/screens/not_saved.rs`). It says why, that the changes are still here, and what happens next or what to do, and has "Save again" where that can help. Where only macOS knows the reason its error stands below. VoiceOver reads each sentence as one. Tab stays in the sheet, Return presses its default button, and Escape or a click next to it closes it. While FerrisPass tries again the text stays. Once the vault is saved the sheet goes by itself, and a lock or another vault takes it away. `vm::save::sheet` decides what it says.
+**"What to do" opens a sheet** over the vault (`src/ui/screens/not_saved.rs`). It says why, that the changes are still here, and what happens next or what to do, and has "Save again" where that can help. Nearly everywhere it also has "Save an encrypted copy…", and where no save ever works that is the button for Return: [closing-and-copies.md](closing-and-copies.md) says what the copy is. Where only macOS knows the reason its error stands below. VoiceOver reads each sentence as one. Tab stays in the sheet, Return presses its default button, and Escape or a click next to it closes it. While FerrisPass tries again the text stays. Once the vault is saved the sheet goes by itself, and a lock or another vault takes it away. `vm::save::sheet` decides what it says.
 
-**Behind the lock nothing moves while a try runs.** The text stands above the middle and the buttons below it, so a longer sentence moves no button. The reason stays, and a button that can't be pressed for the moment is dimmed and keeps its place. If more than one vault failed, text and buttons are about the same one: a vault that saving again can help comes first, and then the one unlocked first. Giving up the changes gives up those of every vault, so nobody is told to while one of them can still be saved.
+**Behind the lock nothing moves while a try runs.** The reason stands above the buttons and stays there for as long as the try takes, and a button that can't be pressed for the moment is dimmed and keeps its place. If more than one vault failed, text and buttons are about the same one: a vault that saving again can help comes first, and then the one unlocked first. Giving up the changes gives up those of every vault, so nobody is told to while one of them can still be saved.
 
 ## Tests
 
@@ -188,7 +188,7 @@ How the file is encrypted is up to whoever changed it last. FerrisPass has no se
 ## Limits
 
 - Only a save looks at the file. An unlocked vault that nobody changes goes on showing what it had when its file changes.
-- With a new password or key file in the file the person has to note the changes, discard them and unlock the vault again. FerrisPass doesn't ask for the new one to merge with it.
+- With a new password or key file in the file the person has to save the changes in an [encrypted copy](closing-and-copies.md#an-encrypted-copy), discard them, unlock the vault with the new one and carry over what is missing. FerrisPass doesn't ask for the new one to merge with it.
 - If the cloud dates a change in the future, an answer about it is asked for once more when the vault is edited while that answer is being saved. Nothing says which one is newer then.
 - The icons of one vault share a fixed amount of work. If both sides together have more than that, some show as a letter, as in any vault with that many.
 - A merge is refused if the vault has the same attachment stored twice, as duplicating an entry does. The library takes one copy for the other. It is the same for a sync and has to be solved there.

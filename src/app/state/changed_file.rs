@@ -35,7 +35,7 @@ use keepass::db::Entry;
 
 use super::merge_save::{MergeSave, MergeSaved, save_merge};
 use super::*;
-use crate::keepass::merge::{Answers, apply, as_saved, can_be_merged, compare};
+use crate::keepass::merge::{Answers, ApplyError, apply, as_saved, can_be_merged, compare};
 use crate::keepass::{ChangedFile, SaveError, SaveReceipt, SaveTrouble, Unmergeable};
 
 /// How often one save starts over because the file has changed once more.
@@ -156,8 +156,8 @@ impl AppState {
         let known = self.known_about_the_file(merge.vault);
         let report = compare(document.database(), file.database(), &known);
         if report.needs_the_window() {
-            if can_be_merged(document.database(), file.database()).is_err() {
-                return self.merge_is_blocked(merge, cx);
+            if let Err(error) = can_be_merged(document.database(), file.database()) {
+                return self.merge_is_blocked(merge, &error, cx);
             }
             let vault = merge.vault;
             let is_open = self.vault_session_is_current(&merge.target, vault);
@@ -174,14 +174,14 @@ impl AppState {
                 self.a_merge_settles_it(merge.vault, false, cx);
                 self.write_over_the_file(merge, &file, merged, base_generation, cx);
             }
-            Err(_) => self.merge_is_blocked(merge, cx),
+            Err(error) => self.merge_is_blocked(merge, &error, cx),
         }
     }
 
     /// The two copies cannot be put together at all.
-    fn merge_is_blocked(&mut self, merge: FileMerge, cx: &mut Context<Self>) {
+    fn merge_is_blocked(&mut self, merge: FileMerge, error: &ApplyError, cx: &mut Context<Self>) {
         self.nobody_asks(merge.vault, false, cx);
-        self.leave_the_file(merge, SaveTrouble::ChangedElsewhere, cx);
+        self.leave_the_file(merge, NotWritten::not_merged(error), cx);
     }
 
     /// The file stays as it is, and the changes stay in the vault. A new

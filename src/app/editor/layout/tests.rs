@@ -551,6 +551,7 @@ fn what_is_not_there_can_be_added_and_removed() {
         mail.additions(),
         [OneTimeCode, ValidUntil, Tags, OwnField, File]
     );
+    assert_eq!(OneTimeCode.label(), "One-time code", "what somebody gets");
     mail.add(OwnField);
     mail.add(Tags);
     mail.add(OneTimeCode);
@@ -558,7 +559,13 @@ fn what_is_not_there_can_be_added_and_removed() {
     assert_eq!(mail.additions(), [OwnField, File]);
     assert_eq!(
         labels(&mail)[3..],
-        ["-One-time code", "-Valid until", "-Tags", "-", "Notes"]
+        [
+            "-Key for one-time codes",
+            "-Valid until",
+            "-Tags",
+            "-",
+            "Notes"
+        ]
     );
     assert!(!mail.has_changes(), "nothing is in them yet");
 
@@ -584,7 +591,7 @@ fn what_is_not_there_can_be_added_and_removed() {
     let mut note = editor(&note);
     assert_eq!(note.additions(), [Tags, OwnField, File]);
     note.set_text(EntryField::OneTimeCode, "JBSWY3DPEHPK3PXP");
-    assert_eq!(labels(&note), ["Note", "-One-time code"]);
+    assert_eq!(labels(&note), ["Note", "-Key for one-time codes"]);
 }
 
 /// Saving refuses two fields with one name, so both have to be in sight.

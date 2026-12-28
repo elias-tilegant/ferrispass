@@ -13,13 +13,16 @@
 //!    text on the page only while its eye is open. Neither lasts longer than
 //!    the window is in front with nothing over it.
 //! 3. The fields stay where they are while somebody types. The form is laid
-//!    out anew when they are done with a field, or after a press.
+//!    out anew when they are done with a field, or after a press. Only what
+//!    happens to the entry from outside takes a line of its own at once.
 //! 4. A value is judged when the cursor leaves its field.
 //! 5. Whoever would lose something is asked before the editor closes, and
-//!    then gets where they wanted to go ([`MainView::leave_then`]). A lock
-//!    that comes by itself asks nobody.
+//!    then gets where they wanted to go ([`MainView::leave_then`]). A lock asks
+//!    nobody and loses nothing: what is in the editor comes back after the
+//!    unlock (`away.rs`).
 
 mod answer;
+mod away;
 mod boxes;
 mod dates;
 mod draw;
@@ -43,7 +46,7 @@ use super::on_screen::Drawn;
 use crate::app::editor::{EditKind, EditSession, FormField, Slot};
 use crate::app::read::SnapshotId;
 use crate::app::services::settings::SettingsStore;
-use crate::app::{AppState, EditorState};
+use crate::app::{AppState, EditorState, NeedsAKey};
 use crate::domain::FaviconImage;
 use crate::i18n::{current_language, fmt::written_date};
 use crate::keepass::password_rule::PasswordRule;
@@ -193,6 +196,12 @@ pub(super) struct Editor {
     /// whether somebody works with servers and systems here.
     system_lines: Vec<SharedString>,
     works: bool,
+    /// The key that seals what is in here at a lock.
+    _needs_a_key: Option<NeedsAKey>,
+    /// Whom the change reaches, in a vault that others get to for certain. It
+    /// was so when the editor opened: nothing comes in between while somebody
+    /// writes.
+    reaches: Option<SharedString>,
     _hides: Option<Task<()>>,
     _searches: Subscription,
 }
@@ -291,6 +300,8 @@ impl Editor {
             narrow: None,
             system_lines: Vec::new(),
             works: false,
+            _needs_a_key: None,
+            reaches: None,
             _hides: None,
             _searches: searches,
         }
@@ -473,6 +484,8 @@ impl Editor {
             own: _,
             numbers: _,
             labels: _,
+            // Whom a change reaches is about the vault.
+            reaches: _,
             icon: _,
             cursor: _,
             last: _,
@@ -492,6 +505,7 @@ impl Editor {
             narrow: _,
             system_lines: _,
             works: _,
+            _needs_a_key: _,
             _searches: _,
         } = self;
         *touched = false;
@@ -769,11 +783,21 @@ impl MainView {
         editor.told = editor.trouble();
         editor.learn(self.state.read(cx));
         editor.learn_the_icon(self.state.read(cx));
+        // A lock can come at any time, and this takes a moment.
+        editor._needs_a_key = (self.state).update(cx, |state, cx| state.readies_a_draft_key(cx));
+        editor.reaches = self.whom_a_change_reaches(cx);
         self.editor = Some(editor);
         self.lay_out_form(window, cx);
         self.go_to_field(&Editor::name(), window, cx);
         self.settle(window, cx);
         self.draw_all(cx);
+    }
+
+    fn whom_a_change_reaches(&self, cx: &gpui::App) -> Option<SharedString> {
+        let state = self.state.read(cx);
+        let vault = state.open_vault()?;
+        let others = state.others_get_to_it(vault.path());
+        others.then(|| tr!("main.edit.applies_to", vault = self.vault_name()))
     }
 
     /// The rule for the next password of an entry of this kind.
@@ -832,6 +856,9 @@ impl MainView {
     fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(mut editor) = self.editor.take() {
             editor.empty(window, cx);
+            // Another one can have waited for this one, but what comes next can
+            // open an editor as well.
+            cx.defer_in(window, Self::bring_back_the_draft);
         }
         self.settle(window, cx);
         self.draw_all(cx);
@@ -843,6 +870,8 @@ impl MainView {
         self.look_at_the_save(window, cx);
         if let Some(editor) = &mut self.editor {
             editor.learn_the_icon(self.state.read(cx));
+            // The vault can have got another key.
+            (self.state).update(cx, |state, cx| state.keeps_a_draft_key_ready(cx));
         }
         self.places_follow(false, cx);
         self.draw_page(cx);

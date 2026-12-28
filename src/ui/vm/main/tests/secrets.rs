@@ -234,6 +234,7 @@ impl Texts {
             standing: _,
             signed_out: _,
             decides: _,
+            shared: _,
         } in vaults
         {
             self.say(path.to_string_lossy());
@@ -337,6 +338,7 @@ impl Texts {
             rows,
             groups: _,
             vault,
+            shared: _,
             sync: _,
             sync_text,
             news,
@@ -354,6 +356,7 @@ impl Texts {
                 words,
                 current: _,
                 shown: _,
+                shared: _,
                 end: _,
                 naming: _,
                 among: _,
@@ -363,6 +366,7 @@ impl Texts {
                 SidebarItem::Head(Some(Adds::Folder(Some(id)))) => self.say(id),
                 SidebarItem::Head(None | Some(Adds::Folder(None) | Adds::Vault))
                 | SidebarItem::NewFolder
+                | SidebarItem::AddVault
                 | SidebarItem::Draft
                 | SidebarItem::Differences
                 | SidebarItem::Security => {}
@@ -498,6 +502,7 @@ impl Texts {
         } = row;
         if let Some(ApartRow {
             vault,
+            shared: _,
             names_vault: _,
             says,
             done: _,

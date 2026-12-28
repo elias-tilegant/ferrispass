@@ -133,7 +133,7 @@ impl App {
 fn whoever_leaves_is_asked_and_gets_there(cx: &mut TestAppContext) {
     type Way = fn(&App, &mut TestAppContext);
     type There = fn(&App, &mut TestAppContext) -> bool;
-    let ways: [(&str, Way, There); 13] = [
+    let ways: [(&str, Way, There); 10] = [
         (
             "a file from the Finder",
             |app, cx| {
@@ -220,32 +220,6 @@ fn whoever_leaves_is_asked_and_gets_there(cx: &mut TestAppContext) {
             |app, cx| app.shown(cx) == Some(app.id(cx, "Alarm")),
         ),
         (
-            "the lock",
-            |app, cx| app.keys(cx, "cmd-l"),
-            |app, cx| !app.is_open(cx),
-        ),
-        (
-            "the lock in the sidebar",
-            |app, cx| {
-                app.with(cx, |view, window, cx| {
-                    let lock = view.host.lock.clone();
-                    window.defer(cx, move |window, cx| {
-                        lock(&ClickEvent::default(), window, cx);
-                    });
-                });
-            },
-            |app, cx| !app.is_open(cx),
-        ),
-        (
-            "the lock from the menu bar",
-            |app, cx| {
-                cx.update(crate::app::services::menubar::lock_all);
-                cx.run_until_parked();
-                let _ = app;
-            },
-            |app, cx| !app.is_open(cx),
-        ),
-        (
             "the other vaults",
             |app, cx| app.dispatch(cx, &OpenVaultSwitcher),
             |app, cx| app.overlay(cx) == Overlay::VaultSwitcher,
@@ -300,10 +274,10 @@ fn saving_on_the_way_out_gets_there_as_well(cx: &mut TestAppContext) {
 
     app.edit_entry(cx, "Alarm");
     app.typed(cx, "Y");
-    app.keys(cx, "cmd-l");
-    assert!(app.is_open(cx));
+    app.wants_another_vault(cx);
+    assert!(!app.chooses_a_vault(cx));
     app.answers(cx, "cmd-s");
-    assert!(!app.is_open(cx), "it locks after the save");
+    assert!(app.chooses_a_vault(cx), "they get there after the save");
     assert_eq!(saved.titles(), ["AlarmY", "MailboxX", "Savings"]);
 }
 
@@ -364,23 +338,11 @@ fn a_failed_save_on_the_way_out_goes_nowhere(cx: &mut TestAppContext) {
     let app = open(cx, family());
     app.edit_entry(cx, "Mailbox");
     app.typed(cx, "X");
-    app.keys(cx, "cmd-l");
+    app.wants_another_vault(cx);
     app.answers(cx, "cmd-s");
-    assert!(app.is_open(cx) && app.is_editing(cx) && !app.asks_to_save(cx));
-    assert!(app.form(cx, Editor::failure).is_some());
-}
-
-/// Closing the window hides it, which nothing can do in a test. So this one
-/// ends with the question.
-#[gpui::test]
-fn closing_the_window_asks(cx: &mut TestAppContext) {
-    let app = open(cx, family());
-    app.edit_entry(cx, "Mailbox");
-    app.typed(cx, "X");
-    app.keys(cx, "cmd-w");
-    assert!(app.is_open(cx) && app.asks_to_save(cx));
-    app.answers(cx, "escape");
-    assert_eq!(app.value(cx, EntryField::Title), "MailboxX");
+    assert!(app.is_editing(cx) && !app.asks_to_save(cx));
+    assert!(!app.chooses_a_vault(cx));
+    assert!(app.form(cx, |form| form.failure(None)).is_some());
 }
 
 /// Quit waits for the answer and quits then by itself.
@@ -421,49 +383,14 @@ fn a_dialog_over_the_form_asks_nothing(cx: &mut TestAppContext) {
     assert_eq!(app.value(cx, EntryField::Title), "MailboxX");
     assert!(app.cursor_is_in(cx, EntryField::Title));
 
-    // From there a new entry comes after the question as well, and so does
-    // the lock.
-    for keys in ["cmd-n", "cmd-l"] {
-        app.open_dialog(cx);
-        app.keys(cx, keys);
-        assert!(app.asks_to_save(cx), "{keys}");
-        assert_eq!(app.overlay(cx), Overlay::None, "{keys}");
-        assert!(app.is_open(cx), "{keys}");
-        app.answers(cx, "escape");
-    }
+    // From there a new entry comes after the question as well.
+    app.open_dialog(cx);
+    app.keys(cx, "cmd-n");
+    assert!(app.asks_to_save(cx));
+    assert_eq!(app.overlay(cx), Overlay::None);
 }
 
-/// A lock that comes by itself asks nobody, and says what it took. Another
-/// folder is a change like any other.
-#[gpui::test]
-fn a_lock_by_itself_does_not_ask(cx: &mut TestAppContext) {
-    let app = open(cx, family());
-    for is_moved in [false, true] {
-        app.unlock(cx, "Other", family());
-        app.lock_screen_is_gone(cx);
-        if is_moved {
-            app.pick(cx, "Mailbox");
-            app.dispatch(cx, &MoveEntryToGroup);
-            app.keys(cx, "down enter");
-        } else {
-            app.edit_entry(cx, "Mailbox");
-            app.typed(cx, "X");
-        }
-        cx.update(|cx| lock_all(LockReason::Idle, cx));
-        cx.run_until_parked();
-        assert!(!app.is_open(cx) && !app.is_editing(cx));
-        app.state.update(cx, |state, cx| {
-            let (notice, _) = state.notice().expect("it says so");
-            let page = tr!("app_settings.page.locking");
-            let says = tr!("notice.lost_draft_idle", page = page);
-            assert_eq!(notice.text, says, "{is_moved}");
-            let number = notice.number;
-            state.close_notice(number, cx);
-        });
-    }
-}
-
-/// Another folder is a change like any other for whoever leaves, too.
+/// Another folder is a change like any other for whoever leaves.
 #[gpui::test]
 fn another_folder_alone_is_asked_about(cx: &mut TestAppContext) {
     let app = open(cx, family());
@@ -548,7 +475,7 @@ fn a_held_escape_does_not_answer(cx: &mut TestAppContext) {
 }
 
 /// A value in an own field that has no name yet is something to lose as well,
-/// for whoever leaves or locks and for a sync that comes.
+/// for whoever leaves and for a sync that comes.
 #[gpui::test]
 fn a_value_without_a_name_is_not_lost(cx: &mut TestAppContext) {
     let app = open(cx, family());
@@ -570,16 +497,14 @@ fn a_value_without_a_name_is_not_lost(cx: &mut TestAppContext) {
         );
     };
     is_there(cx);
-    for keys in ["escape", "cmd-l"] {
-        app.keys(cx, keys);
-        assert!(app.is_open(cx) && app.asks_to_save(cx), "{keys}");
-        app.answers(cx, "escape");
-        is_there(cx);
-    }
+    app.keys(cx, "escape");
+    assert!(app.asks_to_save(cx));
+    app.answers(cx, "escape");
+    is_there(cx);
     // It cannot be saved without a name, so nobody gets away with "Save".
-    app.keys(cx, "cmd-l");
+    app.wants_another_vault(cx);
     app.answers(cx, "cmd-s");
-    assert!(app.is_open(cx));
+    assert!(!app.chooses_a_vault(cx));
     assert!(app.cursor_is_in(cx, Key::OwnName(number)));
     is_there(cx);
 }

@@ -66,10 +66,13 @@ vault_settings:
     gone:
       en: It is no longer where it was. Without it the vault does not unlock any more. Put it back now, because FerrisPass also locks by itself.
       de: Sie liegt nicht mehr dort, wo sie war. Ohne sie geht der Tresor nicht mehr auf. Leg sie jetzt zurück, denn FerrisPass sperrt auch von selbst.
-  # The row for the emergency sheet has its name, its sentence and its button
-  # from the first start: `start.paper.title`, `start.sheet.text` and
-  # `start.sheet.print`. This comes after it for a vault with a key file.
+  # The row for the emergency sheet has its name and its sentence from the first
+  # start: `start.paper.title` and `start.sheet.text`.
   sheet:
+    print:
+      en: Print…
+      de: Drucken …
+    # After the sentence, for a vault with a key file.
     key_file:
       en: The sheet says nothing about the key file.
       de: Von der Schlüsseldatei steht auf dem Blatt nichts.
@@ -87,9 +90,20 @@ vault_settings:
     change:
       en: Change
       de: Ändern
+    # Each of the three under its field, after a press on the button.
+    current_empty:
+      en: Enter the current password.
+      de: Gib das bisherige Passwort ein.
     empty:
       en: Enter a new password.
       de: Gib ein neues Passwort ein.
+    again_empty:
+      en: Enter the new password again here.
+      de: Gib hier das neue Passwort noch einmal ein.
+    # On the button until all three have something.
+    all_three:
+      en: Fill in all three fields first.
+      de: Füll erst alle drei Felder aus.
     the_same:
       en: This is the current password.
       de: Das ist das bisherige Passwort.
@@ -509,6 +523,15 @@ vault_settings:
     both:
       en: Touch ID is turned off and sync is disconnected for this vault.
       de: Für diesen Tresor wird Touch ID ausgeschaltet und der Abgleich getrennt.
+    # The first sentence, if somebody was still in an entry when the vault was
+    # locked, see `lock.draft_waits`.
+    loses_a_draft:
+      one:
+        en: The unsaved changes to an entry in this vault are lost.
+        de: Die ungesicherten Änderungen an einem Eintrag in diesem Tresor gehen verloren.
+      other:
+        en: The unsaved changes to %{count} entries in this vault are lost.
+        de: Die ungesicherten Änderungen an %{count} Einträgen in diesem Tresor gehen verloren.
     # On the page Security. They are hidden here and not in the vault.
     hidden_notices:
       en: FerrisPass also forgets which security notices you have hidden on this Mac.

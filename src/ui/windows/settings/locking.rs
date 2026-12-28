@@ -92,8 +92,19 @@ impl SettingsView {
         let page = Facts::read(&self.state, cx).page();
         let touch_id = self.touch_id(cx).group();
         let touch_id = touch_id.map(|group| self.touch_id_group(group, window, cx));
-        let lock =
-            OptionGroup::new("lock-group", Group::Lock.head()).row(self.lock_row(&page.lock, cx));
+        let lock = OptionGroup::new("lock-group", Group::Lock.head())
+            .row(self.lock_row(&page.lock, cx))
+            .row(
+                OptionRow::new("lock-on-close", page.on_close.name)
+                    .about(page.on_close.about.text)
+                    .control(
+                        Toggle::new("lock-on-close-switch", page.on_close.on).on_flip(
+                            self.elsewhere(cx, |on, _, cx| {
+                                locking::switch_lock_on_close(on, cx);
+                            }),
+                        ),
+                    ),
+            );
         let choose = takes(&page.copying.times, locking::choose_copying);
         let copying = OptionGroup::new("copying-group", Group::Copying.head()).row(delay_row(
             "copying",
@@ -128,7 +139,7 @@ impl SettingsView {
             // begins on one never ends on another.
             let id = ElementId::from(Arc::<Path>::from(vault.path.as_path()));
             let mut row = OptionRow::new((id.clone(), "row"), vault.name.clone())
-                .sign(RowSign::Vault(VaultMark::own()));
+                .sign(RowSign::Vault(VaultMark::of_vault(vault.shared)));
             if at > 0 {
                 row = row.close();
             }
@@ -138,7 +149,8 @@ impl SettingsView {
                     view.back(window, cx);
                 }));
                 drawn = drawn.row(
-                    row.quieter(cancel)
+                    row.verb(cancel)
+                        .among_switches()
                         .under(self.touch_id_step(&vault.name, window, cx))
                         .stays_in_view(&self.scroll),
                 );

@@ -36,7 +36,7 @@ fn an_answer_lies_before_what_waits(cx: &mut TestAppContext) {
     let app = open(cx, vault(|_| {}));
     leave(&app, cx, "one", About::Nothing);
     leave(&app, cx, "two", About::Nothing);
-    assert!(counts(&app, cx, 2));
+    assert!(counts(&app, cx, 1));
     type Ends = fn(&App, &mut TestAppContext);
     let ways: [(&str, Ends); 3] = [
         ("the cross", press_the_cross),
@@ -57,7 +57,7 @@ fn an_answer_lies_before_what_waits(cx: &mut TestAppContext) {
         assert!((1..4).all(|waiting| !counts(&app, cx, waiting)), "{what}");
         ends(&app, cx);
         assert_eq!(says(&app, cx).as_deref(), Some("one"), "{what}");
-        assert!(counts(&app, cx, 2) && !read_out(&app, cx, "one"), "{what}");
+        assert!(counts(&app, cx, 1) && !read_out(&app, cx, "one"), "{what}");
     }
 }
 
@@ -642,20 +642,23 @@ fn a_copy_that_stays_is_shown_in_finder(cx: &mut TestAppContext) {
     assert!(said.iter().any(|node| node.value == why));
 }
 
-/// How many wait stands beside the sentence, once it is more than one.
+/// How many wait behind this one stands beside the sentence, and it gets less
+/// with each that is closed.
 #[gpui::test]
-fn it_says_how_many_wait(cx: &mut TestAppContext) {
+fn it_says_how_many_more_wait(cx: &mut TestAppContext) {
     let app = open(cx, consultant());
-    leave(&app, cx, "one", About::Nothing);
-    assert!(!counts(&app, cx, 1));
-    leave(&app, cx, "two", About::Nothing);
-    assert!(counts(&app, cx, 2));
-    press_the_cross(&app, cx);
-    assert!(!counts(&app, cx, 1) && !counts(&app, cx, 2));
+    for text in ["one", "two", "three"] {
+        leave(&app, cx, text, About::Nothing);
+    }
+    for more in [2, 1] {
+        assert!(counts(&app, cx, more), "{more}");
+        press_the_cross(&app, cx);
+        assert!(!counts(&app, cx, more), "{more}");
+    }
 }
 
-fn counts(app: &App, cx: &mut TestAppContext, waiting: usize) -> bool {
-    let count = tr!("notice.count", count = waiting);
+fn counts(app: &App, cx: &mut TestAppContext, more: usize) -> bool {
+    let count = tp!("notice.more", more);
     let said = heard(app, cx);
     said.iter().flat_map(Heard::texts).any(|it| it == &*count)
 }
@@ -787,41 +790,25 @@ fn it_lies_at_the_foot_of_the_lock_screen(cx: &mut TestAppContext) {
     );
 }
 
-/// A lock that asks nobody takes along what is typed in a form, and the lock
-/// screen says so. A form that is only open loses nothing, and what is in the
-/// vault and not in its file waits behind the lock. After the idle time it also
-/// says why and where to change that, which would be wrong after a sleep.
+/// What was typed in a form waits behind the lock, and so does what is in the
+/// vault and not in its file. A form that is only open loses nothing. So there is
+/// nothing to say, whoever locks.
 #[gpui::test]
-fn a_lock_says_so_only_if_something_is_lost(cx: &mut TestAppContext) {
-    let page = tr!("app_settings.page.locking");
-    let after = [
-        (
-            LockReason::Idle,
-            tr!("notice.lost_draft_idle", page = &page),
-        ),
-        (LockReason::Session, tr!("notice.lost_draft")),
-    ];
-    let forms = [("", false), ("x", true), ("x cmd-s", false)];
-    for ((reason, lost), (keys, is_lost)) in
-        (after.iter()).flat_map(|after| forms.map(|form| (after, form)))
-    {
-        let cx = &mut cx.new_app();
-        let app = open(cx, consultant());
-        app.pick(cx, "NHP 100");
-        app.keys(cx, "cmd-e");
-        assert!(app.is_editing(cx));
-        if !keys.is_empty() {
-            app.keys(cx, keys);
-        }
-        cx.update(|cx| lock_all(*reason, cx));
-        cx.run_until_parked();
-        assert!(!app.is_open(cx));
-        let says = says(&app, cx);
-        assert_eq!(says.is_some(), is_lost, "{reason:?} after {keys:?}");
-        if let Some(says) = says {
-            assert_eq!(says, **lost, "{reason:?}");
-            let names_the_page = says.contains(&*page);
-            assert_eq!(names_the_page, *reason == LockReason::Idle, "{reason:?}");
+fn a_lock_says_nothing_because_nothing_is_lost(cx: &mut TestAppContext) {
+    for reason in [LockReason::Idle, LockReason::Session] {
+        for keys in ["", "x", "x cmd-s"] {
+            let cx = &mut cx.new_app();
+            let app = open(cx, consultant());
+            app.pick(cx, "NHP 100");
+            app.keys(cx, "cmd-e");
+            assert!(app.is_editing(cx));
+            if !keys.is_empty() {
+                app.keys(cx, keys);
+            }
+            cx.update(|cx| lock_all(reason, cx));
+            cx.run_until_parked();
+            assert!(!app.is_open(cx));
+            assert_eq!(says(&app, cx), None, "{reason:?} after {keys:?}");
         }
     }
 }

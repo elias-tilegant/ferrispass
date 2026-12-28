@@ -189,7 +189,9 @@ impl AppShell {
         self.main_view.read(cx).has_unsaved_entry(cx)
     }
 
-    /// The gate in front of what takes the vault from the screen. The editor
+    /// The gate in front of what takes the vault from the screen and leaves it
+    /// unlocked, and of quitting. A lock needs none: what is in the editor comes
+    /// back after it. The editor
     /// asks in its bar, and does `then` once it has an answer. It stays open
     /// under the dialogs, so only what leads away from the vault asks it.
     pub(crate) fn draft_keeps_the_vault(
@@ -198,6 +200,24 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> bool {
         (self.main_view).update(cx, |view, cx| view.holds_back(then, cx))
+    }
+
+    /// For another window that leads to another vault: what somebody was
+    /// writing in this one, and nobody has to be asked about, is kept first.
+    /// That is the name of a folder. `false`: the vault did not take it, and
+    /// this window says why. Then it is the one to show, with its vault.
+    pub(crate) fn keeps_what_is_written(cx: &mut App) -> bool {
+        let main = |shell: &mut Self, _: &mut Context<Self>| {
+            (shell.window_handle, shell.main_view.clone())
+        };
+        let Some((window, view)) = crate::app::with_shared_shell(cx, main) else {
+            return true;
+        };
+        let kept = window.update(cx, |_, window, cx| {
+            view.update(cx, |view, cx| view.keep_the_name(window, cx))
+        });
+        // Nothing is written in a window that is gone.
+        kept.unwrap_or(true)
     }
 
     /// Whether nothing may lead to another vault now: while a lock waits for a
@@ -209,20 +229,6 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> bool {
         self.the_save_comes_first(cx) || self.draft_keeps_the_vault(then, cx)
-    }
-
-    /// The same in front of a lock that somebody chose. Everybody else hears
-    /// that one is wanted, also while this window asks.
-    pub(super) fn draft_holds_up_a_lock(
-        &mut self,
-        lock: impl FnOnce(&mut App) + 'static,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let waits = self.draft_keeps_the_vault(lock, cx);
-        if waits {
-            lock_service::lock_waits(cx);
-        }
-        waits
     }
 
     /// What `then` does in this window, for a gate that waits for an answer.

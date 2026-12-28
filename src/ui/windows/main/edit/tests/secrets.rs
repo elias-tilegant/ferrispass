@@ -4,6 +4,7 @@ use gpui::EntityInputHandler as _;
 
 use super::super::lists::OwnVerb;
 use super::*;
+use crate::platform::minimized;
 use crate::ui::vm::main::SHOWN_BY_BUTTON;
 
 const PASSWORD: EntryField = EntryField::Password;
@@ -384,10 +385,8 @@ fn half_a_letter_is_not_lost(cx: &mut TestAppContext) {
 fn half_a_letter_is_asked_about(cx: &mut TestAppContext) {
     let app = open(cx, family());
     type Leaves = fn(&App, &mut TestAppContext);
-    let ways: [(&str, Leaves); 5] = [
+    let ways: [(&str, Leaves); 3] = [
         ("Escape", |app, cx| app.keys(cx, "escape")),
-        ("the lock", |app, cx| app.keys(cx, "cmd-l")),
-        ("closing the window", |app, cx| app.keys(cx, "cmd-w")),
         ("the other vaults", |app, cx| {
             app.dispatch(cx, &crate::app::actions::OpenVaultSwitcher);
         }),
@@ -405,7 +404,6 @@ fn half_a_letter_is_asked_about(cx: &mut TestAppContext) {
         leaves(&app, cx);
         assert!(app.is_open(cx) && app.asks_to_save(cx), "{name}");
         assert_eq!(app.value(cx, PASSWORD), "^", "{name}");
-        // Nobody goes that way in the end: a test can hide no window.
         app.answers(cx, "escape");
         assert!(app.is_editing(cx) && !app.asks_to_save(cx), "{name}");
         app.leave_the_editor(cx);
@@ -692,4 +690,16 @@ fn emptying_a_form_does_not_reach_the_next_one(cx: &mut TestAppContext) {
         assert_eq!(*form.session.text(PASSWORD), *"pw-bank");
     });
     assert_eq!(app.input(cx, EntryField::Username), "4711");
+}
+
+/// The Dock shows the picture the window goes there with.
+#[gpui::test]
+fn a_password_in_the_form_does_not_go_to_the_dock(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Savings");
+    app.eye(cx, PASSWORD);
+    minimized::fake::take();
+    app.keys(cx, "cmd-m");
+    assert!(app.form(cx, |form| form.shown.is_none()));
+    assert_eq!(minimized::fake::take(), (1, 0), "with a new picture");
 }
