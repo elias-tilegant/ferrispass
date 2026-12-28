@@ -51,7 +51,7 @@ fn is_listed(cx: &mut TestAppContext, app: &Start, vault: &Path) -> bool {
     })
 }
 
-// --------------------------------------------- a lock that asks first --
+// ----------------------------------- a lock with an entry not saved --
 
 /// Every way to a lock that somebody can choose.
 #[derive(Clone, Copy, Debug)]
@@ -64,11 +64,10 @@ enum By {
     Menu,
 }
 
-/// Somebody locks everything, and the main window asks about an entry that is
-/// not saved. What was typed in the other windows is gone by then, and nothing
-/// is locked before the answer.
+/// Somebody locks everything while an entry in the main window is not saved.
+/// Nobody is asked about that, and what was typed in the other windows is gone.
 #[gpui::test]
-fn a_lock_that_asks_first_leaves_nothing_typed(cx: &mut TestAppContext) {
+fn a_lock_leaves_nothing_typed(cx: &mut TestAppContext) {
     for by in [
         By::KeyInTheMainWindow,
         By::Button,
@@ -119,21 +118,14 @@ fn a_lock_that_asks_first_leaves_nothing_typed(cx: &mut TestAppContext) {
             "{by:?}"
         );
         assert!(!holds(cx), "{by:?}: the keys are free");
-        assert!(
-            is_unlocked(cx, &app) && unsaved::is_asked_about(cx),
-            "{by:?}"
-        );
-        assert!(is_in_front(cx, main), "{by:?}: it asks");
-
-        unsaved::give_up(cx, main);
-        assert!(!is_unlocked(cx, &app), "{by:?}: that was the answer");
+        assert!(!is_unlocked(cx, &app) && !unsaved::is_there(cx), "{by:?}");
     }
 }
 
 /// The same with a first start that is still there, on the page with the words
 /// to copy down.
 #[gpui::test]
-fn a_lock_that_asks_first_takes_the_words_of_a_first_start(cx: &mut TestAppContext) {
+fn a_lock_takes_the_words_of_a_first_start(cx: &mut TestAppContext) {
     let state = with_all_windows(cx);
     let app = first_start(cx, state);
     app.with_a_vault(cx, "Noch abzuschreiben");
@@ -144,14 +136,13 @@ fn a_lock_that_asks_first_takes_the_words_of_a_first_start(cx: &mut TestAppConte
     cx.run_until_parked();
     app.on(cx, Step::Sheet);
     assert!(!app.flow(cx, FirstStart::holds_a_secret));
-    assert!(is_unlocked(cx, &app) && unsaved::is_asked_about(cx));
-    assert!(is_in_front(cx, main));
+    assert!(!is_unlocked(cx, &app) && !unsaved::is_there(cx));
 }
 
 /// A sign-in for a shared vault is over with it as well, wherever somebody is,
 /// and nobody waits for the browser any more.
 #[gpui::test]
-fn a_lock_that_asks_first_ends_a_sign_in(cx: &mut TestAppContext) {
+fn a_lock_ends_a_sign_in(cx: &mut TestAppContext) {
     for is_in in [false, true] {
         let mut cx = cx.new_app();
         let cx = &mut cx;
@@ -173,10 +164,7 @@ fn a_lock_that_asks_first_ends_a_sign_in(cx: &mut TestAppContext) {
         to_the_front(cx, app.window);
         app.keys(cx, "cmd-l");
         cx.run_until_parked();
-        assert!(
-            is_in_front(cx, main) && unsaved::is_asked_about(cx),
-            "it asks"
-        );
+        assert!(!is_unlocked(cx, &app) && !unsaved::is_there(cx));
         assert_eq!(app.page(cx), super::Page::Join(JoinPage::Link), "{is_in}");
         app.view.read_with(cx, |view, cx| {
             let join = view.joins(cx).expect("the pages for it");

@@ -223,6 +223,18 @@ impl AppState {
         held.any(|session| self.trouble_of(*session) == Some(SaveTrouble::OtherKey))
     }
 
+    /// How many entries wait behind the lock that do not come back once the
+    /// changes there are discarded, see [`NotWritten::a_discard_takes_the_entry`].
+    pub fn drafts_a_discard_takes(&self) -> usize {
+        let held = self.deferred_lock_sessions.iter();
+        held.filter(|(session, _)| {
+            self.why_not_saved(**session)
+                .is_some_and(NotWritten::a_discard_takes_the_entry)
+        })
+        .map(|(_, held)| self.drafts_of(&held.path))
+        .sum()
+    }
+
     /// Where the changes are besides, if every vault that waits behind the lock
     /// has a copy with all of them, and the copy is there. One that has none
     /// makes this empty: giving the changes up gives up those of every vault.

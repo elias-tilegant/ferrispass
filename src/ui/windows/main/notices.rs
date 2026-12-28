@@ -362,6 +362,7 @@ impl<'a> Does<'a> {
             | About::Nothing
             | About::Waits(_)
             | About::Lock
+            | About::LostDraft
             | About::Settings => None,
         }
     }

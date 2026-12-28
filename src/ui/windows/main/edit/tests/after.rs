@@ -67,7 +67,7 @@ fn a_sync_during_a_save_is_not_missed(cx: &mut TestAppContext) {
     app.edit_entry(cx, "NHQ 100");
     app.typed(cx, "X");
     app.go(cx, EntryField::Notes);
-    app.keys(cx, "cmd-l");
+    app.wants_another_vault(cx);
     assert!(app.asks_to_save(cx));
     app.wait(cx, QUESTION_RESTS);
     app.with(cx, |view, _, _| {
@@ -86,7 +86,10 @@ fn a_sync_during_a_save_is_not_missed(cx: &mut TestAppContext) {
     let state = app.form(cx, |form| form.state);
     assert_eq!(state, EditorState::Replaced { is_gone: false });
     assert_eq!(app.value(cx, EntryField::Title), "NHQ 100X");
-    assert!(app.is_open(cx) && !app.asks_to_save(cx), "nobody leaves");
+    assert!(
+        !app.chooses_a_vault(cx) && !app.asks_to_save(cx),
+        "nobody leaves"
+    );
     assert!(app.form(cx, |form| form.saving.is_none()));
     assert_eq!(app.form(cx, |form| form.scroll.offset().y), gpui::px(0.));
     assert!(app.is_focused(cx, |view| {

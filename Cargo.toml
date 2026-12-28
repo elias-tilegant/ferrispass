@@ -144,6 +144,10 @@ nucleo-matcher = "0.3"
 # is macOS-only; non-Apple targets fall back to the noop store in
 # `src/biometric/noop.rs`, so cargo check still passes on Linux/Windows.
 zeroize = { version = "1", features = ["derive"] }
+# Seals an entry somebody still edits while the vault is locked
+# (`src/keepass/draft_key.rs`). From the makers of the `chacha20` that keepass
+# brings, and in the version that uses the same one. The feature wipes the key.
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["zeroize"] }
 # Raw descriptor calls. Every Unix needs them for `ferrispass-cli run`
 # (src/platform/secret_fd.rs), not only macOS.
 libc = "0.2"

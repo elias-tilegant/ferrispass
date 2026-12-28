@@ -120,7 +120,6 @@ impl VaultDocument {
     /// Which of the vault's keys it has now. Not always that of the file: a
     /// save tells the vault only after it has written. What goes to the cloud
     /// takes the number along that [`PublishedBytes`] came with.
-    #[cfg(test)]
     pub(crate) fn key_number(&self) -> KeyNumber {
         self.key_number
     }

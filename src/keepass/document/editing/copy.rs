@@ -5,7 +5,10 @@
 //! changed, moved or deleted that one by then. The form shows what was copied,
 //! and what no form shows belongs to that and not to something newer.
 
-use keepass::db::{CustomIcon, EntryMut, GroupId, Icon, Value, fields};
+use chrono::NaiveDateTime;
+use keepass::Database;
+use keepass::db::{CustomIconId, EntryMut, Icon, Value, fields};
+use uuid::Uuid;
 
 use super::unsaved::{Rest, Written};
 use crate::keepass::document::entry_edit::{
@@ -15,6 +18,7 @@ use crate::keepass::document::files::{FileWrites, are_too_large};
 use crate::keepass::document::{
     EntryDraft, EntryFile, MutationError, VaultDocument, clock, find_entry_id, find_group_id,
 };
+use crate::keepass::packed::{Packed, Packer, Unpacker, packed};
 
 #[cfg(test)]
 mod tests;
@@ -29,10 +33,60 @@ pub struct EntryCopy {
     written: Written,
     files: Vec<EntryFile>,
     rest: Rest,
-    /// The picture that `rest` has the number of. The vault lets go of one
-    /// that no entry has any more.
-    picture: Option<CustomIcon>,
-    folder: GroupId,
+    /// The picture itself. The vault lets go of one that no entry has any more.
+    picture: Option<Picture>,
+    /// The id of the folder the other entry was in.
+    folder: String,
+}
+
+packed!(EntryCopy {
+    written,
+    files,
+    rest,
+    picture,
+    folder
+});
+
+/// An icon that is a picture, as the vault has it.
+struct Picture {
+    /// Its number there.
+    number: Uuid,
+    data: Vec<u8>,
+    name: Option<String>,
+    changed: Option<NaiveDateTime>,
+}
+
+impl Packed for Picture {
+    fn pack(&self, to: &mut Packer) {
+        let Self {
+            number,
+            data,
+            name,
+            changed,
+        } = self;
+        number.to_string().pack(to);
+        data.pack(to);
+        name.pack(to);
+        changed.pack(to);
+    }
+
+    fn unpack(from: &mut Unpacker<'_>) -> Option<Self> {
+        Some(Self {
+            number: Uuid::parse_str(&String::unpack(from)?).ok()?,
+            data: Packed::unpack(from)?,
+            name: Packed::unpack(from)?,
+            changed: Packed::unpack(from)?,
+        })
+    }
+}
+
+impl Picture {
+    /// The number of this picture in `vault`, if it still has it.
+    fn is_in(&self, vault: &Database) -> Option<CustomIconId> {
+        let mut icons = vault.iter_all_custom_icons();
+        let icon = icons.find(|icon| icon.id().uuid() == self.number && icon.data == self.data);
+        icon.map(|icon| icon.id())
+    }
 }
 
 /// Nothing of what it holds is printed.
@@ -62,19 +116,19 @@ impl EntryCopy {
 
     /// The folder the other entry was in.
     pub fn folder(&self) -> String {
-        self.folder.to_string()
+        self.folder.clone()
     }
 }
 
 /// The picture of a copy as its icon. Where the vault still has it the two
 /// entries share it, so that it is there only once.
-fn put_picture(entry: &mut EntryMut<'_>, picture: &CustomIcon, is_there: bool) {
-    if is_there && entry.set_icon_custom(picture.id()).is_ok() {
+fn put_picture(entry: &mut EntryMut<'_>, picture: &Picture, there: Option<CustomIconId>) {
+    if there.is_some_and(|number| entry.set_icon_custom(number).is_ok()) {
         return;
     }
     let mut icon = entry.set_icon_custom_new(picture.data.clone());
     icon.name.clone_from(&picture.name);
-    icon.last_modification_time = picture.last_modification_time;
+    icon.last_modification_time = picture.changed;
 }
 
 impl VaultDocument {
@@ -120,13 +174,18 @@ impl VaultDocument {
             Some(Icon::Custom(number)) => self.database.custom_icon(number),
             _ => None,
         };
-        let picture = picture.map(|icon| CustomIcon::clone(&icon));
+        let picture = picture.map(|icon| Picture {
+            number: icon.id().uuid(),
+            data: icon.data.clone(),
+            name: icon.name.clone(),
+            changed: icon.last_modification_time,
+        });
         Ok(EntryCopy {
             written,
             files: opened.fields().files.clone(),
             rest,
             picture,
-            folder,
+            folder: folder.to_string(),
         })
     }
 
@@ -146,11 +205,8 @@ impl VaultDocument {
             files: FileWrites::default(),
             ..merge_edit(&copied, mine, &copied)
         };
-        let is_there = |picture: &CustomIcon| {
-            let icon = self.database.custom_icon(picture.id());
-            icon.is_some_and(|icon| icon.data == picture.data)
-        };
-        let has_the_picture = copy.picture.as_ref().is_some_and(is_there);
+        let picture = copy.picture.as_ref();
+        let there = picture.and_then(|picture| picture.is_in(&self.database));
         let mut group = self
             .database
             .group_mut(folder)
@@ -165,7 +221,7 @@ impl VaultDocument {
             entry.add_attachment(file.name(), file.value());
         }
         match (&copy.picture, mine.standard_icon) {
-            (Some(picture), _) => put_picture(&mut entry, picture, has_the_picture),
+            (Some(picture), _) => put_picture(&mut entry, picture, there),
             (None, Some(number)) => entry.set_icon_builtin(number),
             (None, None) => {}
         }

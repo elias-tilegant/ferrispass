@@ -189,7 +189,9 @@ impl AppShell {
         self.main_view.read(cx).has_unsaved_entry(cx)
     }
 
-    /// The gate in front of what takes the vault from the screen. The editor
+    /// The gate in front of what takes the vault from the screen and leaves it
+    /// unlocked, and of quitting. A lock needs none: what is in the editor comes
+    /// back after it. The editor
     /// asks in its bar, and does `then` once it has an answer. It stays open
     /// under the dialogs, so only what leads away from the vault asks it.
     pub(crate) fn draft_keeps_the_vault(
@@ -227,20 +229,6 @@ impl AppShell {
         cx: &mut Context<Self>,
     ) -> bool {
         self.the_save_comes_first(cx) || self.draft_keeps_the_vault(then, cx)
-    }
-
-    /// The same in front of a lock that somebody chose. Everybody else hears
-    /// that one is wanted, also while this window asks.
-    pub(super) fn draft_holds_up_a_lock(
-        &mut self,
-        lock: impl FnOnce(&mut App) + 'static,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let waits = self.draft_keeps_the_vault(lock, cx);
-        if waits {
-            lock_service::lock_waits(cx);
-        }
-        waits
     }
 
     /// What `then` does in this window, for a gate that waits for an answer.

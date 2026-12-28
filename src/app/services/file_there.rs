@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gpui::{Context, Entity, Subscription, Task};
 use keepass::DatabaseKey;
 
-use super::lock::{self, LockWaits, Locked};
+use super::lock::{self, Locked};
 use crate::app::AppState;
 use crate::app::connect::copy::Cloud;
 use crate::app::connect::there::{Ask, Found, NotThis, Page, Sides, There};
@@ -41,7 +41,7 @@ pub struct FileThereService {
     number: Option<CopyNumber>,
     /// The vault was tied to it, whatever has become of that.
     was_tied: bool,
-    _subscriptions: [Subscription; 3],
+    _subscriptions: [Subscription; 2],
 }
 
 /// What a look has left for the page.
@@ -103,7 +103,6 @@ impl FileThereService {
             was_tied: false,
             _subscriptions: [
                 cx.subscribe(&locks, |service, _, _: &Locked, cx| service.forget(cx)),
-                cx.subscribe(&locks, |service, _, _: &LockWaits, cx| service.forget(cx)),
                 cx.observe(&state, |service, _, cx| service.look(cx)),
             ],
             state,

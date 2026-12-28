@@ -5,12 +5,12 @@ use std::time::{Duration, SystemTime};
 
 use super::after::{failed, on_its_way};
 use super::*;
-use crate::app::actions::{self, LockVault, stored_geometry};
+use crate::app::actions::{self, OpenVaultSwitcher, stored_geometry};
 use crate::app::services::activity;
 use crate::app::services::lock::IDLE_CHECK_SECS;
 use crate::app::services::settings::change_in_memory;
 use crate::app::show_main_window;
-use crate::platform::activation;
+use crate::platform::{activation, system_idle};
 use crate::ui::windows::panel::{self, tests::keys as panel_keys};
 
 const PASSWORD: EntryField = EntryField::Password;
@@ -152,6 +152,38 @@ fn without_the_lock_the_vault_is_there_until_it_locks_by_itself(cx: &mut TestApp
     assert!(!app.is_open(cx));
 }
 
+/// The lock that comes by itself later finds an entry that is not saved, in a
+/// window nobody can see. It keeps that like any other. Somebody unlocks in quick
+/// access, and the entry waits until they are in the window again.
+#[gpui::test]
+fn without_the_lock_a_later_one_keeps_the_entry(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    locks_on_close(cx, false);
+    cx.update(|cx| {
+        change_in_memory(cx, |settings| {
+            settings.auto_lock_secs = Some(240);
+            settings.mac_idle_lock_secs = None;
+        });
+        system_idle::fake::install_idle(cx, Duration::from_secs(241));
+    });
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    assert!(app.closes(cx, true));
+    assert!(app.is_editing(cx) && !app.a_draft_waits(cx));
+    let database = app.vault_on_the_disk(cx);
+
+    activity::reset(SystemTime::now() - Duration::from_secs(241));
+    app.wait(cx, Duration::from_secs(IDLE_CHECK_SECS));
+    assert!(!app.is_open(cx) && !app.is_editing(cx));
+    assert!(app.a_draft_waits(cx));
+
+    app.unlock_again(cx, database);
+    assert!(app.is_open(cx) && !app.is_editing(cx) && app.a_draft_waits(cx));
+    app.comes_back(cx);
+    assert_eq!(app.value(cx, EntryField::Title), "MailboxX");
+    assert!(!app.a_draft_waits(cx));
+}
+
 /// A save that failed is tried again without a window as well. With the lock it
 /// holds the window back.
 #[gpui::test]
@@ -191,12 +223,7 @@ fn without_the_lock_a_dialog_stays_open(cx: &mut TestAppContext) {
 
     app.edit_entry(cx, "Mailbox");
     app.typed(cx, "X");
-    app.window
-        .update(cx, |_, window, cx| {
-            window.dispatch_action(Box::new(LockVault), cx);
-        })
-        .expect("the window");
-    cx.run_until_parked();
+    app.dispatch(cx, &OpenVaultSwitcher);
     assert!(app.asks_to_save(cx));
     assert!(app.closes(cx, false));
     app.comes_back(cx);

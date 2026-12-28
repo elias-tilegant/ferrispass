@@ -185,6 +185,13 @@ save:
     copied_other_key:
       en: Now lock the vault, choose “Discard changes” on the lock screen and unlock it with the new password or key file. Then carry over from the copy what is missing in the vault.
       de: Sperr jetzt den Tresor, wähl auf dem Sperrbildschirm „Änderungen verwerfen“ und entsperre ihn mit dem neuen Passwort oder der neuen Schlüsseldatei. Trag dann aus der Kopie nach, was im Tresor fehlt.
+    # In place of these two while an entry, open or not, has unsaved changes that
+    # no unlock brings back once the rest was discarded: the file has another
+    # password by now, or is another vault. Once the entry is saved the copy lacks
+    # something, and the way begins again with a copy.
+    save_the_entry_first:
+      en: First save what you typed, and then another encrypted copy. Only after that lock the vault and discard the changes there, or it is lost.
+      de: Sichere zuerst, was du getippt hast, und dann noch eine verschlüsselte Kopie. Sperr den Tresor und verwirf die Änderungen erst danach, sonst ist es verloren.
     no_vault:
       en: Don’t quit FerrisPass now. Put a good copy of the file back, from a backup or from your cloud provider. FerrisPass keeps looking for it.
       de: Beende FerrisPass jetzt nicht. Leg eine gute Kopie der Datei zurück, aus einem Backup oder von deinem Cloud-Anbieter. FerrisPass schaut weiter danach.
@@ -233,6 +240,15 @@ save:
     unlock_to_copy:
       en: Unlock the vault and save your changes in an encrypted copy, or discard them.
       de: Entsperre den Tresor und sichere deine Änderungen in einer verschlüsselten Kopie, oder verwirf sie.
+    # After it, only where an entry that waits here does not come back with the
+    # vault. Counts the entries.
+    discarding_takes_the_entry:
+      one:
+        en: Discarding also loses your changes to the entry you were still editing.
+        de: Beim Verwerfen gehen auch deine Änderungen an dem Eintrag verloren, den du noch bearbeitet hast.
+      other:
+        en: Discarding also loses your changes to %{count} entries you were still editing.
+        de: Beim Verwerfen gehen auch deine Änderungen an %{count} Einträgen verloren, die du noch bearbeitet hast.
     # After copy.have_it, for one vault or for several.
     discard_copied:
       one:
@@ -250,6 +266,25 @@ save:
       other:
         en: Discard the changes here, then unlock the vaults again. Where the password or key file was changed, use the new one.
         de: Verwirf hier die Änderungen und entsperre die Tresore dann neu. Wo Passwort oder Schlüsseldatei geändert wurden, brauchst du die neuen.
+    # In place of both while entries wait that do not come back with the vault,
+    # because its file has another password or is another vault. "From before" is
+    # true of both. Counts the entries.
+    unlock_to_save_the_entry:
+      one:
+        en: What is still unsaved in an entry waiting here is not in there, and discarding loses it. First unlock with the password or key file from before, save the entry, and then save another encrypted copy.
+        de: Ungesicherte Änderungen an einem Eintrag, der hier noch wartet, sind nicht darin und gehen beim Verwerfen verloren. Entsperre erst mit dem bisherigen Passwort oder der bisherigen Schlüsseldatei, sichere den Eintrag und dann noch eine verschlüsselte Kopie.
+      other:
+        en: What is still unsaved in %{count} entries waiting here is not in there, and discarding loses it. First unlock with the password or key file from before, save the entries, and then save another encrypted copy.
+        de: Ungesicherte Änderungen an %{count} Einträgen, die hier noch warten, sind nicht darin und gehen beim Verwerfen verloren. Entsperre erst mit dem bisherigen Passwort oder der bisherigen Schlüsseldatei, sichere die Einträge und dann noch eine verschlüsselte Kopie.
+    # The same where several vaults wait. The screen speaks of one of them, and
+    # the entries can be in another.
+    unlock_one_to_save_the_entry:
+      one:
+        en: Discarding loses unsaved changes to an entry in one of these vaults. They are not in the copies. First unlock that vault with the password or key file from before, save the entry, and then save another encrypted copy.
+        de: Beim Verwerfen gehen ungesicherte Änderungen an einem Eintrag in einem dieser Tresore verloren. Sie sind nicht in den Kopien. Entsperre diesen Tresor erst mit dem bisherigen Passwort oder der bisherigen Schlüsseldatei, sichere den Eintrag und dann noch eine verschlüsselte Kopie.
+      other:
+        en: Discarding loses unsaved changes to %{count} entries in these vaults. They are not in the copies. First unlock their vaults with the password or key file from before, save the entries, and then save another encrypted copy.
+        de: Beim Verwerfen gehen ungesicherte Änderungen an %{count} Einträgen in diesen Tresoren verloren. Sie sind nicht in den Kopien. Entsperre ihre Tresore erst mit dem bisherigen Passwort oder der bisherigen Schlüsseldatei, sichere die Einträge und dann noch eine verschlüsselte Kopie.
   # The whole vault in a file of its own, where its changes do not get into the
   # vault's file. The vault still counts as not saved after that.
   copy:
@@ -279,10 +314,11 @@ save:
     changed_since:
       en: You have changed something since, and that is not in the copy.
       de: Danach hast du noch etwas geändert, und das ist nicht in der Kopie.
-    # Somebody has typed into an entry and not pressed "Save" there.
+    # Somebody has typed into an entry and not pressed "Save" there. It is open,
+    # or it waits for its editor.
     without_the_form:
-      en: What you typed into the open entry and haven’t saved there doesn’t go into the copy.
-      de: Was du in den offenen Eintrag getippt und dort noch nicht gesichert hast, kommt nicht in die Kopie.
+      en: What you typed into an entry and haven’t saved there doesn’t go into the copy.
+      de: Was du in einen Eintrag getippt und dort noch nicht gesichert hast, kommt nicht in die Kopie.
     # The reason is one of those of save_file.yml.
     not_saved:
       en: The copy was not saved. %{why}
@@ -548,6 +584,14 @@ save:
   quit_loses_several:
     en: "These vaults have changes that are not in their files yet: %{vaults}. If you quit FerrisPass now anyway, the changes are lost."
     de: "Diese Tresore haben Änderungen, die noch nicht in ihren Dateien stehen: %{vaults}. Beendest du FerrisPass jetzt trotzdem, gehen die Änderungen verloren."
+  # The same for an entry that waits behind the lock, see `lock.draft_waits`.
+  quit_loses_a_draft:
+    one:
+      en: If you quit FerrisPass now, the unsaved changes to the entry that is still waiting here are lost.
+      de: Beendest du FerrisPass jetzt, gehen die ungesicherten Änderungen an dem Eintrag verloren, der hier noch wartet.
+    other:
+      en: If you quit FerrisPass now, the unsaved changes to the %{count} entries that are still waiting here are lost.
+      de: Beendest du FerrisPass jetzt, gehen die ungesicherten Änderungen an den %{count} Einträgen verloren, die hier noch warten.
   # Quitting while a save runs. It is over in a moment.
   still_saving:
     en: FerrisPass is still saving your changes. Try again in a moment.

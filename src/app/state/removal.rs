@@ -182,6 +182,9 @@ impl AppState {
                     state.leave_notice(in_a_row([Some(stays), off]), about);
                 } else if !is_wanted {
                     if state.forget_notes_about(&target).is_ok() {
+                        // Whoever removed it was told that they are lost. Until
+                        // here it could have stayed in the list, and they with it.
+                        state.drops_the_drafts_of(&target);
                         state.remove_recent(&target, cx);
                         state.forget_made_here(&target, cx);
                     } else {
@@ -289,8 +292,8 @@ impl AppState {
         } else if self.save_queue_contains_session(session) {
             Some(RemovalRefused::StillSaving)
         } else {
-            let waits = self.unpersisted_vault_sessions.contains(&session);
-            waits.then_some(RemovalRefused::Unsaved)
+            let is_unsaved = self.unpersisted_vault_sessions.contains(&session);
+            is_unsaved.then_some(RemovalRefused::Unsaved)
         }
     }
 
@@ -307,6 +310,7 @@ impl AppState {
         let was_in_front = self.is_active_vault(target);
         if let Some(session) = self.vault_session_id_for(target) {
             self.decisions.forget_vault(session);
+            self.locks_the_drafts_of(session);
             self.only_folders_moved.remove(&session);
             let session = read::VaultSession(Some(session));
             self.confirmed.forget_vault(session);

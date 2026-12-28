@@ -1222,6 +1222,13 @@ fn nobody_is_asked_for_a_merge_that_cannot_be_made(cx: &mut TestAppContext) {
     app.save(cx);
     assert_eq!(app.page(cx), None);
     assert_eq!(app.trouble(cx), Some(SaveTrouble::ChangedElsewhere));
+    app.state.read_with(cx, |state, _| {
+        let why = state.save_advice().expect("it is not saved");
+        assert!(
+            why.a_discard_takes_the_entry(),
+            "nor does an entry fit there"
+        );
+    });
     assert!(file.read() == there);
 }
 

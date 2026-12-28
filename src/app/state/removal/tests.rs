@@ -55,6 +55,33 @@ impl Bench {
         });
     }
 
+    /// Somebody types into an entry of it, and it is locked.
+    fn leaves_a_draft(&self, name: &str, cx: &mut TestAppContext) {
+        self.open(name, cx);
+        let _is_edited = self.state.update(cx, |state, cx| {
+            let cheap = keepass::config::KdfConfig::Aes { rounds: 1_000 };
+            let document = state.document_for_test();
+            document.synced_for_test(|database| database.config.kdf_config = cheap);
+            state.readies_a_draft_key(cx)
+        });
+        cx.run_until_parked();
+        self.state.update(cx, |state, cx| {
+            let root = state.document_for_test().database().root().id();
+            let editor =
+                state.open_new_editor(crate::app::editor::EditKind::Login, &root.to_string());
+            let mut editor = editor.expect("a new entry");
+            editor.set_text(crate::keepass::EntryField::Title, "typed");
+            state.keep_draft(&editor, &None);
+            let _ = state.lock_vault(cx);
+        });
+        assert_eq!(self.drafts(name, cx), 1);
+    }
+
+    fn drafts(&self, name: &str, cx: &TestAppContext) -> usize {
+        self.state
+            .read_with(cx, |state, _| state.drafts_of(&self.path(name)))
+    }
+
     /// Turns on Touch ID, and sync with iCloud Drive.
     fn store_everything(&self, name: &str, cx: &mut TestAppContext) {
         let path = self.path(name);
@@ -1491,4 +1518,43 @@ fn nothing_about_its_sync_stays_in_memory(cx: &mut TestAppContext) {
         let moved: Vec<_> = state.only_folders_moved.keys().collect();
         assert_eq!(moved, [&open]);
     });
+}
+
+/// An entry waits for the vault behind the lock. That is no reason to keep the
+/// vault: its file can have gone somewhere else, and then nobody can unlock it.
+/// The entry goes with it, and not before it: a removal that does not work out
+/// loses nothing.
+#[gpui::test]
+fn an_entry_that_waits_goes_with_the_vault(cx: &mut TestAppContext) {
+    if !run_in_own_home(module_path!(), "an_entry_that_waits_goes_with_the_vault") {
+        return;
+    }
+    let app = bench(&["one", "two"], cx);
+    app.leaves_a_draft("one", cx);
+    app.leaves_a_draft("two", cx);
+    std::fs::remove_file(app.path("one")).expect("somebody moved it");
+
+    // The notes about it cannot be deleted, so it stays in the list.
+    let settings = crate::sync::config::config_path_for(&app.path("one")).expect("a name");
+    let support = crate::sync::config::app_support_dir().expect("a folder");
+    let notes = support
+        .join("security")
+        .join(settings.file_name().expect("a name"));
+    std::fs::create_dir_all(notes.join("in the way")).expect("a folder");
+    assert_eq!(app.remove("one", cx), Ok(()));
+    assert_eq!(app.listed(cx), ["one", "two"]);
+    assert_eq!(app.drafts("one", cx), 1);
+    std::fs::remove_dir_all(&notes).expect("out of the way");
+
+    assert_eq!(app.remove("one", cx), Ok(()));
+    assert_eq!(app.listed(cx), ["two"]);
+    assert_eq!((app.drafts("one", cx), app.drafts("two", cx)), (0, 1));
+
+    // One that is unlocked, while its entry is being opened again.
+    app.open("two", cx);
+    app.state
+        .update(cx, |state, cx| state.looks_after_the_drafts(cx));
+    assert_eq!(app.remove("two", cx), Ok(()));
+    assert_eq!(crate::keepass::draft_key::tests::keys_there(), 0);
+    assert_eq!((app.listed(cx).len(), app.drafts("two", cx)), (0, 0));
 }

@@ -288,6 +288,9 @@ impl AppShell {
             caps_lock: window.capslock().on,
             shield_refused: self.visit.shield_refused,
             holds_changes: self.visit.holds_changes,
+            draft_waits: (self.visit.vault.as_deref())
+                .is_some_and(|vault| state.has_a_draft_of(vault)),
+            loses_a_draft: state.speaks_of_a_lost_draft(),
         }
     }
 

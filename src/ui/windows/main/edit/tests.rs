@@ -2,6 +2,7 @@
 
 mod after;
 mod answers;
+mod away;
 mod blank_names;
 mod changed_file;
 mod closing;
@@ -33,6 +34,7 @@ use gpui::{ClickEvent, EntityInputHandler as _, Keystroke, Modifiers, TestAppCon
 
 use super::*;
 use crate::app::Overlay;
+use crate::app::actions::OpenVaultSwitcher;
 use crate::app::editor::FormField;
 use crate::app::services::settings::keep_in_memory;
 use crate::keepass::{KeePassRepository, VaultDocument};
@@ -215,6 +217,16 @@ impl App {
     pub(in crate::ui::windows::main) fn answers(&self, cx: &mut TestAppContext, keys: &str) {
         self.wait(cx, QUESTION_RESTS);
         self.keys(cx, keys);
+    }
+
+    /// Somebody wants another vault, and the entry they edit asks first.
+    fn wants_another_vault(&self, cx: &mut TestAppContext) {
+        self.dispatch(cx, &OpenVaultSwitcher);
+    }
+
+    /// Whether they got there.
+    fn chooses_a_vault(&self, cx: &mut TestAppContext) -> bool {
+        self.overlay(cx) == Overlay::VaultSwitcher
     }
 
     /// Opens an entry in the editor, by its key.

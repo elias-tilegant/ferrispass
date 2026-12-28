@@ -14,9 +14,7 @@ const EVERY_OVERLAY: [Overlay; 2] = [Overlay::NotSaved, Overlay::VaultSwitcher];
 #[gpui::test]
 fn the_question_comes_to_the_top(cx: &mut TestAppContext) {
     type Way = fn(&App, &mut TestAppContext);
-    let ways: [(&str, Way); 6] = [
-        ("the lock", |app, cx| app.keys(cx, "cmd-l")),
-        ("closing the window", |app, cx| app.keys(cx, "cmd-w")),
+    let ways: [(&str, Way); 4] = [
         ("the end of the app", |_, cx| {
             assert!(!cx.update(actions::quit_from_anywhere));
         }),

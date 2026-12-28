@@ -244,7 +244,7 @@ fn no_question_is_left_over_after_a_save(cx: &mut TestAppContext) {
     let app = &saved.app;
     app.edit_entry(cx, "Mailbox");
     app.typed(cx, "X");
-    app.keys(cx, "cmd-l");
+    app.wants_another_vault(cx);
     assert!(app.asks_to_save(cx));
     app.wait(cx, QUESTION_RESTS);
     app.begins_to_save(cx);
@@ -252,7 +252,7 @@ fn no_question_is_left_over_after_a_save(cx: &mut TestAppContext) {
         state.replace_and_mark_text_in_range(None, "^", None, window, cx);
     });
     assert_eq!(app.state_of_the_form(cx), EditorState::InFile);
-    assert!(app.is_open(cx) && app.is_editing(cx));
+    assert!(!app.chooses_a_vault(cx) && app.is_editing(cx));
     assert!(!app.asks_to_save(cx));
 }
 

@@ -46,6 +46,7 @@ mod changed_file;
 mod connect;
 mod copies;
 pub mod differences;
+mod drafts;
 pub(crate) use beside::Fetching;
 use connect::CopyOnItsWay;
 /// A vault and a file that is there already, for the tests of its window.
@@ -86,6 +87,7 @@ mod versions;
 
 pub(crate) use copies::CopyOf;
 pub use copies::SavedCopy;
+pub(crate) use drafts::NeedsAKey;
 pub use editor::{EditorDiscard, EditorSave, EditorState, PreviousCopy};
 pub use failed_saves::NotWritten;
 pub(crate) use failed_saves::UnsavedVault;
@@ -304,8 +306,8 @@ impl From<SyncSession> for VaultSessionId {
 pub(crate) enum QuitWaits {
     /// A save is running and only has to end.
     ForASave,
-    /// The changes to these vaults would be lost. Said once: whoever asks
-    /// again has read it.
+    /// The changes to these vaults would be lost. Said once, until something
+    /// about them changes: whoever asks again has read it.
     WithAWarning(Vec<String>),
 }
 
@@ -322,7 +324,7 @@ pub(crate) fn quit_waits_for() -> Option<QuitWaits> {
     }
     // Told once and asked again: let them out.
     let warned = &signals.warned_before_quitting;
-    (!warned.fetch_xor(true, Ordering::AcqRel)).then_some(QuitWaits::WithAWarning(stalled))
+    (!warned.swap(true, Ordering::AcqRel)).then_some(QuitWaits::WithAWarning(stalled))
 }
 
 /// The vaults in [`SaveSignals::stalled`].
@@ -341,6 +343,8 @@ pub struct AppState {
     /// Whether the editor of the main window has something to lose
     /// (`removal.rs`).
     unsaved_form: Option<removal::UnsavedForm>,
+    /// The entries somebody edited when their vault was locked, sealed.
+    drafts: drafts::Drafts,
     /// The page about a version that the main window is asked for.
     asked_news: Option<crate::news::About>,
     /// The production systems somebody has said yes to since their vault was
@@ -747,6 +751,7 @@ impl Default for AppState {
             vault: VaultStatus::default(),
             show_request: None,
             unsaved_form: None,
+            drafts: drafts::Drafts::default(),
             asked_news: None,
             confirmed: Confirmed::default(),
             active_vault_session_id: None,

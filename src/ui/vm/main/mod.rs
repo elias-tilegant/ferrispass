@@ -1114,6 +1114,10 @@ impl MainWindowVm {
                 .is_some_and(NotWritten::the_file_can_be_made_again),
             copied: state.saved_copy().is_some_and(|copy| copy.is_current),
             something_is_typed: false,
+            an_entry_waits: state.a_draft_waits_in_front(),
+            a_discard_takes_the_entry: state
+                .save_advice()
+                .is_some_and(NotWritten::a_discard_takes_the_entry),
         });
         let open = differences::open_differences(state, index.id);
         let sync = if answers_are_saved {

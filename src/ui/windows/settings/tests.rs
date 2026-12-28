@@ -908,15 +908,12 @@ fn a_print_dialog_comes_up_only_where_it_is_wanted(cx: &mut TestAppContext) {
         assert_eq!(with(cx, |view, _, _| view.prints), printed == 1);
         printed
     };
-    let ways: [(&str, Between); 3] = [
+    let ways: [(&str, Between); 2] = [
         ("another page", |view, window, cx| {
             view.go_to(Place::App(Page::General), window, cx);
         }),
         ("a lock", |_, _, cx| {
             cx.defer(|cx| lock::lock_all(lock::LockReason::Idle, cx));
-        }),
-        ("a lock that asks first", |_, _, cx| {
-            cx.defer(lock::lock_waits);
         }),
     ];
     for (what, between) in ways {
@@ -1186,36 +1183,23 @@ fn a_lock_on_the_way_leaves_the_page_of_a_locked_vault(cx: &mut TestAppContext) 
     }
 }
 
-/// The red button of the main window works while that lies behind the settings,
-/// and ⌘Q comes from there. The entry goes at the second try, so the first one
-/// brings its warning to the front.
+/// ⌘Q comes from the settings while the main window lies behind them. The entry
+/// there goes at the second try, so the first one brings its question to the
+/// front.
 #[gpui::test]
-fn a_warning_of_the_main_window_comes_to_the_front(cx: &mut TestAppContext) {
+fn a_question_of_the_main_window_comes_to_the_front(cx: &mut TestAppContext) {
     let app = bench(cx);
     app.unlock(cx, "Work");
-    let close = |cx: &mut TestAppContext| {
-        let mut main = VisualTestContext::from_window(app.main, cx);
-        assert!(!main.simulate_close(), "it is never closed, only hidden");
-        cx.run_until_parked();
-    };
-    let quit = |cx: &mut TestAppContext| {
-        let own = handle(cx);
-        cx.dispatch_action(own, actions::Quit);
-        cx.run_until_parked();
-    };
-    let ways: [&dyn Fn(&mut TestAppContext); 2] = [&close, &quit];
-    for go in ways {
-        unsaved::begin(cx, app.main);
-        app.open(cx, None);
-        assert!(!app.main_is_in_front(cx));
-        activation::fake::came_forward();
-        go(cx);
-        assert!(app.main_is_in_front(cx));
-        assert!(activation::fake::came_forward(), "also of another app");
-        assert!(app.is_unlocked(cx, "Work"));
-        unsaved::keep(cx, app.main);
-        unsaved::leave(cx, app.main);
-    }
+    unsaved::begin(cx, app.main);
+    app.open(cx, None);
+    assert!(!app.main_is_in_front(cx));
+    activation::fake::came_forward();
+    let own = handle(cx);
+    cx.dispatch_action(own, actions::Quit);
+    cx.run_until_parked();
+    assert!(app.main_is_in_front(cx));
+    assert!(activation::fake::came_forward(), "also of another app");
+    assert!(app.is_unlocked(cx, "Work"));
 }
 
 /// Rule 6: an entry that is not saved holds it up, as it does with every other

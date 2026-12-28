@@ -28,6 +28,7 @@ use super::{
 };
 use crate::domain::CustomField;
 use crate::keepass::history::archive;
+use crate::keepass::packed::{Packed, Packer, Unpacker, packed};
 use crate::keepass::repository::{STANDARD_FIELDS, collect_custom_fields, standard_icon};
 
 #[cfg(test)]
@@ -54,7 +55,7 @@ pub enum EntryField {
 impl EntryField {
     /// Those that every entry has, whether they are empty or not. The folder
     /// is not among them, because no draft has it.
-    pub(super) const OF_EVERY_ENTRY: [Self; 7] = [
+    pub(in crate::keepass) const OF_EVERY_ENTRY: [Self; 7] = [
         Self::Title,
         Self::Username,
         Self::Password,
@@ -75,6 +76,42 @@ impl EntryField {
             Self::OneTimeCode => fields::OTP,
             Self::Extra(key) => key,
             Self::Expires | Self::Folder => return None,
+        })
+    }
+}
+
+impl Packed for EntryField {
+    fn pack(&self, to: &mut Packer) {
+        let number: u8 = match self {
+            Self::Title => 0,
+            Self::Username => 1,
+            Self::Password => 2,
+            Self::Url => 3,
+            Self::Notes => 4,
+            Self::OneTimeCode => 5,
+            Self::Extra(_) => 6,
+            Self::Expires => 7,
+            Self::Folder => 8,
+        };
+        number.pack(to);
+        // From where it is, so that no copy of it is left.
+        if let Self::Extra(key) = self {
+            key.pack(to);
+        }
+    }
+
+    fn unpack(from: &mut Unpacker<'_>) -> Option<Self> {
+        Some(match u8::unpack(from)? {
+            0 => Self::Title,
+            1 => Self::Username,
+            2 => Self::Password,
+            3 => Self::Url,
+            4 => Self::Notes,
+            5 => Self::OneTimeCode,
+            6 => Self::Extra(String::unpack(from)?),
+            7 => Self::Expires,
+            8 => Self::Folder,
+            _ => return None,
         })
     }
 }
@@ -168,6 +205,13 @@ pub struct OpenedEntry {
     in_trash: bool,
     fields: EntryDraft,
 }
+
+packed!(OpenedEntry {
+    entry_id,
+    group_id,
+    in_trash,
+    fields
+});
 
 impl std::fmt::Debug for OpenedEntry {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

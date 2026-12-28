@@ -30,7 +30,7 @@ pub use state::{
     TouchIdAfterwards, TouchIdRefused, UnlockPrompt, UnlockedVault, VaultHealth, VaultIcons,
     VaultPasswords, VaultStatus, VaultSync, VaultToCheck, Version,
 };
-pub(crate) use state::{CopyOf, FileAt, Held};
+pub(crate) use state::{CopyOf, FileAt, Held, NeedsAKey};
 
 use crate::ui::AppShell;
 use crate::ui::ds::ActiveTokens as _;
@@ -51,8 +51,8 @@ struct SharedAppState(Entity<AppState>);
 impl gpui::Global for SharedAppState {}
 
 /// The one `AppShell`. Cmd+W and Cmd+Q are app-level actions with no view in
-/// hand, and both throw away an unsaved entry draft, which lives in the
-/// shell's inputs rather than in `AppState`.
+/// hand. The first has to seal an unsaved entry and the second to ask about it,
+/// and it lives in the shell's inputs rather than in `AppState`.
 ///
 /// Weak, so the shell goes with its window, and what was typed into it too.
 struct SharedAppShell(WeakEntity<AppShell>);

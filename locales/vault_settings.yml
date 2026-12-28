@@ -523,6 +523,15 @@ vault_settings:
     both:
       en: Touch ID is turned off and sync is disconnected for this vault.
       de: Für diesen Tresor wird Touch ID ausgeschaltet und der Abgleich getrennt.
+    # The first sentence, if somebody was still in an entry when the vault was
+    # locked, see `lock.draft_waits`.
+    loses_a_draft:
+      one:
+        en: The unsaved changes to an entry in this vault are lost.
+        de: Die ungesicherten Änderungen an einem Eintrag in diesem Tresor gehen verloren.
+      other:
+        en: The unsaved changes to %{count} entries in this vault are lost.
+        de: Die ungesicherten Änderungen an %{count} Einträgen in diesem Tresor gehen verloren.
     # On the page Security. They are hidden here and not in the vault.
     hidden_notices:
       en: FerrisPass also forgets which security notices you have hidden on this Mac.

@@ -3,6 +3,7 @@
 use crate::app::kinds::{CARD_ICON, EntryKind, WIFI_ICON, classify, is_note};
 use crate::domain::VaultEntry;
 use crate::keepass::EntryDraft;
+use crate::keepass::packed::packed_choice;
 
 #[cfg(test)]
 mod tests;
@@ -18,6 +19,16 @@ pub enum EditKind {
     Remote,
     Sap,
 }
+
+packed_choice!(EditKind {
+    Login,
+    Note,
+    Wifi,
+    Card,
+    Server,
+    Remote,
+    Sap
+});
 
 impl EditKind {
     pub const ALL: [EditKind; 7] = [

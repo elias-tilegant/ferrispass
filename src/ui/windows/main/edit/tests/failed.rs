@@ -350,7 +350,8 @@ fn the_question_about_the_rest_fits_the_smallest_window(cx: &mut TestAppContext)
     });
 }
 
-/// The same with an entry that the file has never had, on the way to a lock.
+/// The same with an entry that the file has never had, and a lock. The vault
+/// waits with what was saved into it, and the entry with what came after that.
 #[gpui::test]
 fn a_new_entry_waits_behind_the_lock(cx: &mut TestAppContext) {
     let app = open(cx, family());
@@ -359,10 +360,9 @@ fn a_new_entry_waits_behind_the_lock(cx: &mut TestAppContext) {
     app.keys(cx, "cmd-s");
     app.types_on(cx);
     app.keys(cx, "cmd-l");
-    assert!(app.is_open(cx) && app.asks_to_save(cx));
-    app.answers(cx, "cmd-backspace");
     assert!(!app.is_open(cx) && !app.is_editing(cx));
     assert_eq!(app.unsaved(cx), 1);
+    assert!(app.state.read_with(cx, |state, _| state.a_draft_waits()));
 }
 
 /// What a sync has put over the save is in the form alone, so all of it is
@@ -431,13 +431,13 @@ fn a_try_that_fails_again_disturbs_nobody(cx: &mut TestAppContext) {
         assert!(app.cursor_is_in(cx, EntryField::Notes), "number {at}");
         assert_eq!(offset(cx), far_down, "number {at}");
     }
-    app.keys(cx, "cmd-l");
+    app.wants_another_vault(cx);
     assert!(app.asks_to_save(cx));
     app.is_tried_again(cx);
     assert!(app.asks_to_save(cx) && app.focus_of(cx, |focus| &focus.keep));
     // Whoever asks for the save hears that it failed, for the same reason too.
     app.answers(cx, "cmd-s");
-    assert!(app.is_open(cx) && !app.asks_to_save(cx));
+    assert!(!app.chooses_a_vault(cx) && !app.asks_to_save(cx));
     assert!(app.focus_of(cx, |focus| &focus.save));
     assert_eq!(offset(cx), px(0.));
 }

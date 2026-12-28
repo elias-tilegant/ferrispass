@@ -31,17 +31,17 @@ impl AppShell {
         lock_service::lock_all(LockReason::UnlockCancelled, cx);
     }
 
-    /// What the lock service has to know, and this view to remember, while
-    /// the vault is still there: which one is on the screen, and whether the
-    /// lock takes an unsaved entry, which is the answer. A lock that begins
-    /// in this view sees to both itself.
-    pub(crate) fn before_lock(&mut self, cx: &App) -> bool {
+    /// What has to be done while the vault is still there: this view remembers
+    /// which one is on the screen, and what somebody has typed into an entry is
+    /// sealed for after the unlock. A lock that begins in this view does it
+    /// itself.
+    pub(crate) fn before_lock(&mut self, cx: &mut Context<Self>) {
         self.note_vault_on_screen(cx);
-        self.loses_at_a_lock(cx)
+        (self.main_view).update(cx, |view, cx| view.put_the_draft_away(cx));
     }
 
-    /// Whether a lock that asks nobody would throw away what somebody typed
-    /// into an entry.
+    /// Whether a lock would close an editor that somebody has typed into. The
+    /// idle time ends later then.
     pub(crate) fn loses_at_a_lock(&self, cx: &App) -> bool {
         self.main_view.read(cx).loses_at_a_lock(cx)
     }
@@ -60,22 +60,6 @@ impl AppShell {
         self.clear_unlock_form(window, cx);
         self.show_what_was_locked(cx);
         self.ride_the_lid_down(event.reason, cx);
-        // An idle or screen lock doesn't wait for an answer, so the user is
-        // told, rather than finding an empty editor and guessing. The idle
-        // time is a setting, so there is something to do about that one.
-        if event.lost_draft {
-            let says = match event.reason {
-                LockReason::Idle => {
-                    let page = crate::tr!("app_settings.page.locking");
-                    crate::tr!("notice.lost_draft_idle", page = page)
-                }
-                _ => crate::tr!("notice.lost_draft"),
-            };
-            self.state.update(cx, |state, cx| {
-                state.leave_pending_notice(says);
-                cx.notify();
-            });
-        }
     }
 
     /// Covers every secret this window shows, for the picture the Dock keeps

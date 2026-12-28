@@ -1337,6 +1337,20 @@ pub struct EntryDraft {
     pub standard_icon: Option<usize>,
 }
 
+super::packed::packed!(EntryDraft {
+    title,
+    username,
+    password,
+    url,
+    notes,
+    tags,
+    otp,
+    expires,
+    custom_fields,
+    files,
+    standard_icon
+});
+
 /// The password must stay in a zeroizing container. A plain `String`
 /// compiles just as well, and the editor rebuilds a draft on every keystroke
 /// that changes the fingerprint, so it would leave one dead copy of the

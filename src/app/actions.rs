@@ -11,8 +11,8 @@ use super::state::{AppState, QuitWaits};
 use crate::app::registry::CommandId;
 use crate::i18n::{Language, current_language};
 use crate::platform::{activation, minimized, named_menus};
-use crate::tr;
 use crate::ui::windows::{connect, start};
+use crate::{tp, tr};
 
 pub const APP_CONTEXT: &str = "FerrisPass";
 
@@ -370,16 +370,16 @@ pub(crate) fn quit_waits_for_a_save(cx: &mut App) -> bool {
 }
 
 /// The save veto only covers changes that already reached the vault. A
-/// half-written entry lives in the editor's inputs, and locking or hiding the
-/// window clears it, so the Quit command and closing the window ask the editor
-/// too. Quit in the Dock, logging out and shutting down ask neither: GPUI only
-/// tells the app once it ends. The entry is lost then, and so are changes
-/// whose save had not replaced the vault's file yet.
+/// half-written entry lives in the editor's inputs, so the Quit command asks the
+/// editor too. A lock and closing the window do not: the entry waits for the
+/// unlock then, see [`block_quitting_over_a_waiting_draft`]. Quit in the Dock,
+/// logging out and shutting down ask nobody: GPUI only tells the app once it
+/// ends. The entry is lost then, and so are changes whose save had not replaced
+/// the vault's file yet.
 ///
 /// Returns `true` when the caller must stand down. The editor asks in its own
 /// bar and does `then` once it has an answer, so nobody has to repeat anything.
 fn block_lifecycle_action_over_dirty_editor(
-    window: Option<&mut Window>,
     then: impl FnOnce(&mut App) + 'static,
     cx: &mut App,
 ) -> bool {
@@ -387,7 +387,19 @@ fn block_lifecycle_action_over_dirty_editor(
     if asks != Some(true) {
         return false;
     }
-    say_what_holds_it_back(window, None, cx);
+    say_what_holds_it_back(None, None, cx);
+    true
+}
+
+/// An entry that waits behind the lock is only in memory. There is no editor
+/// that could ask, so it is as with a failed save: said once, and the next
+/// attempt goes through.
+fn block_quitting_over_a_waiting_draft(cx: &mut App) -> bool {
+    let waiting = super::with_shared_state(cx, |state, _| state.warns_of_drafts()).flatten();
+    let Some(waiting) = waiting else {
+        return false;
+    };
+    say_what_holds_it_back(None, Some(tp!("save.quit_loses_a_draft", waiting)), cx);
     true
 }
 
@@ -395,7 +407,8 @@ fn block_lifecycle_action_over_dirty_editor(
 /// says it. `again` is what was asked for, once nothing is in its way.
 fn main_window_holds_back(again: impl FnOnce(&mut App) + 'static, cx: &mut App) -> bool {
     block_lifecycle_action_while_saving(None, cx)
-        || block_lifecycle_action_over_dirty_editor(None, again, cx)
+        || block_lifecycle_action_over_dirty_editor(again, cx)
+        || block_quitting_over_a_waiting_draft(cx)
 }
 
 fn request_quit(cx: &mut App) -> bool {
@@ -482,11 +495,7 @@ pub(crate) fn request_window_close(window: &mut Window, cx: &mut App) -> bool {
     if block_lifecycle_action_while_saving(Some(window), cx) {
         return false;
     }
-    // An editor is in the main window, so it holds only that one back.
     if start::closed(window, cx) {
-        return false;
-    }
-    if block_lifecycle_action_over_dirty_editor(Some(window), close_again, cx) {
         return false;
     }
     remember_window_geometry(window, cx);
@@ -496,13 +505,6 @@ pub(crate) fn request_window_close(window: &mut Window, cx: &mut App) -> bool {
     activation::hide(cx);
     // Always veto the platform close. The window stays alive behind the hide.
     false
-}
-
-/// Closing the main window, once its editor has its answer.
-fn close_again(cx: &mut App) {
-    if let Some(main) = main_window(cx) {
-        let _ = main.update(cx, |_root, window, cx| request_window_close(window, cx));
-    }
 }
 
 /// The windows whose geometry was stored, on this thread, for the tests:

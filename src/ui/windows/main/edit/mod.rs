@@ -16,10 +16,12 @@
 //!    out anew when they are done with a field, or after a press.
 //! 4. A value is judged when the cursor leaves its field.
 //! 5. Whoever would lose something is asked before the editor closes, and
-//!    then gets where they wanted to go ([`MainView::leave_then`]). A lock
-//!    that comes by itself asks nobody.
+//!    then gets where they wanted to go ([`MainView::leave_then`]). A lock asks
+//!    nobody and loses nothing: what is in the editor comes back after the
+//!    unlock (`away.rs`).
 
 mod answer;
+mod away;
 mod boxes;
 mod dates;
 mod draw;
@@ -43,7 +45,7 @@ use super::on_screen::Drawn;
 use crate::app::editor::{EditKind, EditSession, FormField, Slot};
 use crate::app::read::SnapshotId;
 use crate::app::services::settings::SettingsStore;
-use crate::app::{AppState, EditorState};
+use crate::app::{AppState, EditorState, NeedsAKey};
 use crate::domain::FaviconImage;
 use crate::i18n::{current_language, fmt::written_date};
 use crate::keepass::password_rule::PasswordRule;
@@ -193,6 +195,8 @@ pub(super) struct Editor {
     /// whether somebody works with servers and systems here.
     system_lines: Vec<SharedString>,
     works: bool,
+    /// The key that seals what is in here at a lock.
+    _needs_a_key: Option<NeedsAKey>,
     _hides: Option<Task<()>>,
     _searches: Subscription,
 }
@@ -291,6 +295,7 @@ impl Editor {
             narrow: None,
             system_lines: Vec::new(),
             works: false,
+            _needs_a_key: None,
             _hides: None,
             _searches: searches,
         }
@@ -492,6 +497,7 @@ impl Editor {
             narrow: _,
             system_lines: _,
             works: _,
+            _needs_a_key: _,
             _searches: _,
         } = self;
         *touched = false;
@@ -769,6 +775,8 @@ impl MainView {
         editor.told = editor.trouble();
         editor.learn(self.state.read(cx));
         editor.learn_the_icon(self.state.read(cx));
+        // A lock can come at any time, and this takes a moment.
+        editor._needs_a_key = (self.state).update(cx, |state, cx| state.readies_a_draft_key(cx));
         self.editor = Some(editor);
         self.lay_out_form(window, cx);
         self.go_to_field(&Editor::name(), window, cx);
@@ -832,6 +840,9 @@ impl MainView {
     fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(mut editor) = self.editor.take() {
             editor.empty(window, cx);
+            // Another one can have waited for this one, but what comes next can
+            // open an editor as well.
+            cx.defer_in(window, Self::bring_back_the_draft);
         }
         self.settle(window, cx);
         self.draw_all(cx);
@@ -843,6 +854,8 @@ impl MainView {
         self.look_at_the_save(window, cx);
         if let Some(editor) = &mut self.editor {
             editor.learn_the_icon(self.state.read(cx));
+            // The vault can have got another key.
+            (self.state).update(cx, |state, cx| state.keeps_a_draft_key_ready(cx));
         }
         self.places_follow(false, cx);
         self.draw_page(cx);

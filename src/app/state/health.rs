@@ -381,7 +381,7 @@ impl AppState {
         self.open_document(vault).map(|(path, _)| path)
     }
 
-    fn open_document(&self, vault: OpenVaultId) -> Option<(&Path, &VaultDocument)> {
+    pub(super) fn open_document(&self, vault: OpenVaultId) -> Option<(&Path, &VaultDocument)> {
         self.open_documents()
             .into_iter()
             .find(|(id, ..)| *id == vault)
