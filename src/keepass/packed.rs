@@ -256,6 +256,13 @@ impl<T: Packed> Packed for Option<T> {
     }
 }
 
+/// For how many of the `count` items that are said to follow room is made at
+/// once: no more memory than there are bytes to read. A list of items that are
+/// larger in memory than as bytes grows as they come.
+fn room_for<T>(count: usize, left: usize) -> usize {
+    count.min(left / size_of::<T>().max(1))
+}
+
 impl<T: Packed> Packed for Vec<T> {
     fn pack(&self, to: &mut Packer) {
         self.len().pack(to);
@@ -266,8 +273,7 @@ impl<T: Packed> Packed for Vec<T> {
 
     fn unpack(from: &mut Unpacker<'_>) -> Option<Self> {
         let count = usize::unpack(from)?;
-        // Nothing takes less than a byte, so this many can't be there.
-        let mut list = Self::with_capacity(count.min(from.left.len()));
+        let mut list = Self::with_capacity(room_for::<T>(count, from.left.len()));
         for _ in 0..count {
             list.push(T::unpack(from)?);
         }

@@ -82,10 +82,6 @@ impl EntryField {
 
 impl Packed for EntryField {
     fn pack(&self, to: &mut Packer) {
-        let key = match self {
-            Self::Extra(key) => Some(key.clone()),
-            _ => None,
-        };
         let number: u8 = match self {
             Self::Title => 0,
             Self::Username => 1,
@@ -97,21 +93,24 @@ impl Packed for EntryField {
             Self::Expires => 7,
             Self::Folder => 8,
         };
-        (number, key).pack(to);
+        number.pack(to);
+        // From where it is, so that no copy of it is left.
+        if let Self::Extra(key) = self {
+            key.pack(to);
+        }
     }
 
     fn unpack(from: &mut Unpacker<'_>) -> Option<Self> {
-        let (number, key): (u8, Option<String>) = Packed::unpack(from)?;
-        Some(match (number, key) {
-            (0, None) => Self::Title,
-            (1, None) => Self::Username,
-            (2, None) => Self::Password,
-            (3, None) => Self::Url,
-            (4, None) => Self::Notes,
-            (5, None) => Self::OneTimeCode,
-            (6, Some(key)) => Self::Extra(key),
-            (7, None) => Self::Expires,
-            (8, None) => Self::Folder,
+        Some(match u8::unpack(from)? {
+            0 => Self::Title,
+            1 => Self::Username,
+            2 => Self::Password,
+            3 => Self::Url,
+            4 => Self::Notes,
+            5 => Self::OneTimeCode,
+            6 => Self::Extra(String::unpack(from)?),
+            7 => Self::Expires,
+            8 => Self::Folder,
             _ => return None,
         })
     }

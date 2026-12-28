@@ -112,3 +112,12 @@ fn damaged_bytes_do_no_harm() {
         let _ = unpack::<EntryDraft>(&damaged);
     }
 }
+
+/// How many there are is read from the bytes as well, and nobody has to believe
+/// it.
+#[test]
+fn a_list_takes_no_more_room_than_there_are_bytes() {
+    assert_eq!(room_for::<[u64; 4]>(1_000_000, 640), 20);
+    assert_eq!(room_for::<u8>(1_000_000, 640), 640);
+    assert_eq!(room_for::<u8>(640, 1_000_000), 640, "a file moves nowhere");
+}
