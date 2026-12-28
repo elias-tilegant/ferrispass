@@ -203,7 +203,7 @@ fn fields(ed: &Ed) -> Vec<Div> {
             .on_open(|_, _, _| {})
     };
     let role_line = |field: SelectField| EditLine::new(shape, role()).field(field);
-    let code = tr!("glossary.one_time_code");
+    let code = tr!("editor.label.key_for_codes");
     let wrong = EditLine::new(shape, code)
         .field(ed.code_field("city-wrong-code").wrong(true))
         .under(EditNote::wrong(

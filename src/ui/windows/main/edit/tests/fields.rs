@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::Task;
 
 use super::*;
-use crate::app::editor::Addition;
+use crate::app::editor::{Addition, Remark};
 use crate::ui::ds::components::main_window::heard;
 use crate::ui::windows::main::edit::lists::OwnVerb;
 
@@ -403,4 +403,37 @@ fn files_are_added_and_removed(cx: &mut TestAppContext) {
     });
     assert_eq!(app.form(cx, |form| form.session.files().len()), 1);
     assert!(app.is_in_a_field(cx), "its arrow is gone");
+}
+
+/// What goes into the field for one-time codes is said below it while the
+/// entry has none: not the six digits, but the long key. The sentence stays
+/// while somebody types, so nothing moves, and then what became of the key
+/// takes its place. A key the entry has already needs no such help. It is no
+/// warning and has no sign of one.
+#[gpui::test]
+fn the_field_for_a_key_says_what_goes_in(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    let where_it_is = tr!("main.edit.key_where");
+    let recognized = Remark::KeyRecognized.text();
+    let says = |cx: &mut TestAppContext, words: &str| {
+        let heard = heard::again(&mut app.see(cx));
+        heard.iter().filter(|node| node.value == words).count()
+    };
+    app.edit_entry(cx, "Mailbox");
+    assert_eq!(says(cx, &where_it_is), 0, "the entry has no such field");
+    app.add(cx, Addition::OneTimeCode);
+    app.go(cx, EntryField::OneTimeCode);
+    assert_eq!(says(cx, &where_it_is), 1);
+    assert!(app.at(cx, "fp-edit-sign").is_none(), "nothing is wrong yet");
+    app.typed(cx, "JBSWY3DPEHPK3PXP");
+    assert_eq!(says(cx, &where_it_is), 1, "it stays under the hands");
+    app.go(cx, EntryField::Username);
+    assert_eq!(says(cx, &where_it_is), 0);
+    assert_eq!(says(cx, recognized.as_ref()), 1);
+    app.go(cx, EntryField::OneTimeCode);
+    app.keys(cx, "cmd-a backspace");
+    app.typed(cx, "418203");
+    app.go(cx, EntryField::Username);
+    assert_eq!(says(cx, &where_it_is), 0, "what is wrong with it is said");
+    assert!(app.at(cx, "fp-edit-sign").is_some());
 }

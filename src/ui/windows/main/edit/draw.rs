@@ -733,7 +733,7 @@ impl Editor {
             FormField::Entry(EntryField::Username) => tr!("editor.label.user"),
             FormField::Entry(EntryField::Password) => tr!("editor.label.password"),
             FormField::Entry(EntryField::Url) => tr!("editor.label.address"),
-            FormField::Entry(EntryField::OneTimeCode) => tr!("glossary.one_time_code"),
+            FormField::Entry(EntryField::OneTimeCode) => tr!("editor.label.key_for_codes"),
             FormField::Entry(EntryField::Expires) => tr!("editor.label.valid_until"),
             FormField::Tags => tr!("editor.label.tags"),
             FormField::File(_) => tr!("editor.label.file"),

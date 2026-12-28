@@ -998,13 +998,14 @@ main:
       other:
         en: in %{count} days
         de: in %{count} Tagen
-    # The key of a one-time code.
+    # The key of a one-time code: in the field, and below it as long as the
+    # entry has none.
     key_empty:
-      en: Key or link next to the QR code
-      de: Schlüssel oder Link beim QR-Code
-    key_empty_short:
       en: Key or link
       de: Schlüssel oder Link
+    key_where:
+      en: Next to the QR code there is also a long key, for everyone who can’t scan it. Paste it here.
+      de: Beim QR-Code steht auch ein langer Schlüssel, für alle, die nicht scannen können. Füg ihn hier ein.
     go_to:
       en: Go to %{field}
       de: Zum Feld %{field}

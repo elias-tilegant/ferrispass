@@ -1619,9 +1619,11 @@ impl RenderOnce for EditNote {
             .font_features(tabular_figures())
             .text_color(ink)
             .children(sign.map(|(icon, color)| {
-                glyph(icon, IconSize::Standard16)
+                let sign = glyph(icon, IconSize::Standard16).text_color(color);
+                div()
+                    .debug_selector(|| "fp-edit-sign".into())
                     .flex_none()
-                    .text_color(color)
+                    .child(sign)
             }))
             .child(words);
         if self.away {

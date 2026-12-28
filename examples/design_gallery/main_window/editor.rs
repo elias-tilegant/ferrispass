@@ -67,13 +67,7 @@ const LINES: &[(&str, Words, WhileEmpty)] = &[
         || "kundenportal.stadtwerke.example".into(),
         silent,
     ),
-    ("city-code", nothing, |narrow| {
-        if narrow {
-            tr!("main.edit.key_empty_short")
-        } else {
-            tr!("main.edit.key_empty")
-        }
-    }),
+    ("city-code", nothing, |_| tr!("main.edit.key_empty")),
     ("city-wrong-code", || "418 203".into(), silent),
     (
         "city-until",
@@ -1533,7 +1527,7 @@ impl Ed<'_> {
             Moment::EditRemoved => div().child(self.no_file()),
             Moment::EditCode => {
                 let empty = self.code_field("city-code").ringed(self.samples.rings);
-                div().child(EditLine::new(shape, tr!("glossary.one_time_code")).field(empty))
+                div().child(EditLine::new(shape, tr!("editor.label.key_for_codes")).field(empty))
             }
             Moment::EditWrong => {
                 let wrong = self
@@ -1541,7 +1535,7 @@ impl Ed<'_> {
                     .changed(true)
                     .wrong(true)
                     .ringed(self.samples.rings);
-                let line = EditLine::new(shape, tr!("glossary.one_time_code")).field(wrong);
+                let line = EditLine::new(shape, tr!("editor.label.key_for_codes")).field(wrong);
                 let says = EditNote::wrong("code-says", tr!("editor.check.code_not_key"));
                 div().child(line.under(says))
             }
@@ -1606,7 +1600,7 @@ impl Ed<'_> {
     }
 
     pub fn code_field(&self, key: &str) -> EditField {
-        let name = tr!("glossary.one_time_code");
+        let name = tr!("editor.label.key_for_codes");
         let field = self.text("code", name.clone(), key);
         let field = if key == "city-wrong-code" {
             field.identifier()
@@ -1619,7 +1613,7 @@ impl Ed<'_> {
     /// Everything an entry can have besides.
     pub fn city_fields(&self) -> Div {
         let shape = self.shape;
-        let code = tr!("glossary.one_time_code");
+        let code = tr!("editor.label.key_for_codes");
         let until = tr!("editor.label.valid_until");
         let tags = tr!("editor.label.tags");
         let own = tr!("editor.label.own_field");
