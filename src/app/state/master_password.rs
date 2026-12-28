@@ -9,9 +9,9 @@
 //! a password in it that no longer fits is worth nothing.
 //!
 //! If another program has written the file, the save is a merge, and the new key
-//! goes into the file with that. While somebody has to choose between the two
-//! versions the change waits for the answer, and ends with a question that
-//! goes away without one.
+//! goes into the file with that. If somebody has to choose between the two
+//! versions, the change fails and the old password stays: it waits for no
+//! answer.
 
 use super::*;
 use crate::keepass::{NewKey, SaveError, SaveReceipt, SaveTrouble};

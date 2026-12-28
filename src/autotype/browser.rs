@@ -27,7 +27,7 @@
 //! drive that does not answer.
 //!
 //! What this cannot see is an app that shows web pages in a window of its own
-//! and is not registered for them. SECURITY.md says so.
+//! and is not registered for them. docs/security-contract.md says so.
 
 use std::path::{Path, PathBuf};
 

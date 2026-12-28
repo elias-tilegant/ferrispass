@@ -1,41 +1,64 @@
 # What FerrisPass says about its versions
 
-One file for each version, with English and German side by side. The app has all of them inside and shows them on the page "New in version 1.0". The release build also puts the last twelve into the signed `update.json`, so that an installed app can say what an update brings before it is installed. Of the versions before those it takes only `security` and `to_do`, so whoever is far behind still hears of them. It stops if that is more than an installed app reads.
+Each release has one JSON file here, named after the version without a `v`, such as `1.0.2.json`, with English and German side by side. All of these files are built into the app, which shows them on the page "New in version 1.0". The release build also puts the last twelve into the signed `update.json`, so that an installed app can say what an update brings before you install it. From older versions it takes only `security` and `to_do`, so that people who are far behind still see those. The build stops if all this is more than an installed app reads, which is 60 versions or 64 KiB.
 
-This is not the list of changes. That one is on GitHub, see [the release notes](../docs/release-notes/README.md). Here is what somebody has to know who only wants to go on working, and nothing generated.
+This is not the list of changes. That one is on GitHub, see [the release notes](../docs/release-notes/README.md). A file here says only what people need to know to keep using the app, and all of it is written by hand.
 
-## When
+## When to write a file
 
-Before the version in `Cargo.toml` is raised to a release, in the same pull request. Without words the test `a_release_has_its_words` fails and the release build stops: they are part of the app and cannot be added after the tag. A test build, a version with a hyphen, may be without. It then greets nobody. Words for a version that is still to come can be written early.
+Write the file in the same pull request that raises the version in `Cargo.toml` to a release, or earlier. Without it the test `a_release_has_its_words` fails and the release build stops. The words are part of the app and cannot be added after the tag. A test build, which is a version with a hyphen, does not need a file, and then the app says nothing after the update.
 
-A new file also goes into `INSIDE` in `src/news/words.rs`. The `date` is the day of the tag. The version that is being made may leave it out, because its own page does not show one. Add it with the next version, which lists this one among the earlier updates.
+Add the new file to `INSIDE` in `src/news/words.rs` as well. The `date` is the day of the tag. You can leave it out for the version you are making, because its own page shows no date. Add it with the next version, which lists this one among the earlier updates.
 
-## What a file can have
+## What a file can contain
+
+```json
+{
+  "version": "1.0.2",
+  "headline": {
+    "en": "Attached files open faster",
+    "de": "Angehängte Dateien öffnen schneller"
+  },
+  "rows": [
+    {
+      "label": { "en": "Files", "de": "Dateien" },
+      "text": {
+        "en": "Large files open without a pause.",
+        "de": "Große Dateien öffnen ohne Pause."
+      }
+    }
+  ]
+}
+```
+
+Only `version` is required. [1.0.0.json](1.0.0.json) has almost every field.
 
 | Field | What it is |
 |---|---|
-| `version` | `1.0.2`, never a test build |
-| `date` | `2027-02-12` |
-| `headline` | the version in a few words, for the list of earlier updates |
-| `sentence` | stands under the title. Without one it is a small version, and the page says "Ferris has swept up. There is nothing for you to do." |
-| `from_0_9` | `sentence`, `security` and `to_do` only for whoever comes from 0.9, which did not write down which version it was. Only 1.0.0 needs it |
-| `security` | a security hole it closes: `title` and `text`, and `still_open` for whoever has not installed it yet. With this field the update is called a security update |
-| `to_do` | what is left to do, sentence by sentence. The same sentence in two versions is shown once |
-| `changed` | what works differently: `text`, and `keys` such as `cmd-shift-c` in front of it |
-| `things` | at most two worth a picture: `name`, `text` and `id`, which is `quick_access` or `security` |
-| `rows` | everything else, at most six: `label`, `text`, and `open` for a button, which is `emergency_sheet` or `text_size` |
-| `only_for` | in `things`, `rows` or `changed`, for whom it is true: `english`, `german`, and `trash`, `earlier_versions`, `master_password`, `sap`, `sharepoint` for a vault that is open. All of them have to hold, and for the same vault |
+| `version` | the version as a string, never a test build |
+| `date` | the day as a string, such as `2027-02-12` |
+| `headline` | text: the version in a few words, for the list of earlier updates |
+| `sentence` | text that is shown under the title. Without one it is a small version, and the page says "Ferris has swept up. There is nothing for you to do." |
+| `from_0_9` | an object with `sentence`, `security` and `to_do`, only for people who come from 0.9, which did not record its own version. Only 1.0.0 needs it |
+| `security` | an object about a vulnerability this version fixes: `title`, `text`, and `still_open` for people who have not installed it yet. With this field the update is called a security update |
+| `to_do` | a list of text: what the user still has to do, one sentence each. The same sentence in two versions is shown once |
+| `changed` | a list of what works differently: `text`, and `keys` such as `cmd-shift-c`, which are shown before it |
+| `things` | a list of at most two things worth a picture: `name`, `text` and `id`, which is `quick_access` or `security` |
+| `rows` | a list of everything else, at most six: `label`, `text`, and `open` for a button, which is `emergency_sheet` or `text_size` |
+| `only_for` | in `things`, `rows` or `changed`, a list of conditions: `english`, `german`, and for an open vault `trash`, `earlier_versions`, `master_password`, `sap`, `sharepoint`. All of them have to be true, and for the same vault |
+
+Text that people read is an object with `en` and `de`, or with only one of them if `only_for` names that language. It can have 400 characters, and a `headline`, `title`, `name` or `label` 80.
 
 An installed app leaves out what it cannot read, and a row with a condition it does not know. So a later version can add a field.
 
 ## How to write
 
-- One sentence for each thing, two at most, in the present. It is about the person and not about the code.
-- It holds for everybody who reads it. If it does not, the row gets a condition or goes.
-- The `text` of a row is understood without its `label`: the list of earlier updates shows it alone.
-- What works differently is never put among what is new. A new word for an old thing is said.
-- A version that repairs a loss is not a small one, even if it repairs three lines. It gets a `sentence` that says so, and a `to_do`.
-- If somebody has to update other Macs too, that is a `to_do`. "Versions before 1.0.1", not "older versions": the reader has to be able to check which one the other Mac has.
-- About a security hole: what could happen, and what could not. "Security improvements" is not a sentence.
-- A place in the app is named only if one can go there.
-- No customers, no company and no team, unless a condition says that the vault has them.
+- Write one sentence for each thing, two at most, in the present tense. Write about what the user sees, not about the code.
+- A sentence has to be true for everybody who reads it. If it is not, add a condition or leave it out.
+- The `text` of a row has to make sense without its `label`, because the list of earlier updates shows it alone.
+- Do not list something as new if it only works differently now. If an old thing has a new name, say so.
+- A version that fixes data loss is not a small one, even if the fix is three lines. It gets a `sentence` that says so, and a `to_do`.
+- If users have to update their other Macs too, that is a `to_do`. Write "Versions before 1.0.1" and not "older versions", so that they can check which one the other Mac has.
+- If a version fixes a vulnerability, say what could happen and what could not. "Security improvements" tells nobody anything.
+- Name a page or a button only if the reader can get to it.
+- Do not write as if the reader had customers, a company or a team, unless a condition such as `sap` or `sharepoint` limits the sentence to such vaults.

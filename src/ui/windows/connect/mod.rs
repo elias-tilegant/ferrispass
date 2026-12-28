@@ -16,8 +16,6 @@
 //! - Return presses what has the keycap, and only if the key went down a moment
 //!   after the page had come. Escape goes one page back, or cancels.
 //! - The browser opens once for each press that says so.
-//!
-//! `docs/redesign/connecting.md` has the pages and what is left to check.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};

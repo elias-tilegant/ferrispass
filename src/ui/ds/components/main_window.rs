@@ -14,8 +14,7 @@
 //! nothing, copy nothing and keep no time. What a part shows is up to its
 //! caller. A secret is handed to a part only while it shows, in a string that
 //! is wiped once the part is drawn. What GPUI keeps of a text it drew is not,
-//! as in `SecretField`. `docs/redesign/p2-07a-window-parts.md` says what each
-//! part is for.
+//! as in `SecretField`.
 
 mod answers;
 mod asked;

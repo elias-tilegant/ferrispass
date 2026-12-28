@@ -14,8 +14,7 @@
 //!
 //! The parts take values, words and handlers, as those of the main window do.
 //! A secret is handed to a part only while it shows, in a string that is
-//! wiped once the part is drawn. `docs/redesign/start-pages.md` says what
-//! each part is for.
+//! wiped once the part is drawn.
 
 mod air;
 mod choice;

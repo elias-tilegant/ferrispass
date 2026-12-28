@@ -1,9 +1,8 @@
 //! Fixture builder for manual verification.
 //!
-//! The app has no "create vault" flow yet and the CLI has no create command,
-//! so there is otherwise no way to produce a vault to test against. Writes a
-//! KDBX 4 file with one group and one entry, which the CLI and the app can
-//! then open, mutate and round-trip against KeePassXC.
+//! Writes a KDBX 4 file with one group and one entry, which the CLI and the
+//! app can then open, change and round-trip against KeePassXC. The CLI has no
+//! command that makes a vault, so this is the way to get one without the app.
 //!
 //! The password is never an argument. It would sit in the shell history and
 //! in every process listing on the machine for as long as the command ran,

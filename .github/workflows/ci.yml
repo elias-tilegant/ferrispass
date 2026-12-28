@@ -29,10 +29,10 @@ jobs:
 
       # The release build targets macOS 26 and needs the macOS 26 SDK or newer,
       # and which SDK there is depends only on the runner image. release.yml
-      # runs on the same macos-latest image, so checking here shows on every
-      # pull request whether the release can build, instead of on a tag. Same
-      # check as scripts/build-mac.sh, and the floor is read from there so it
-      # is set in one place.
+      # builds on macos-26 with an Xcode of its own. Checking here shows on
+      # every pull request that the SDK of this image is new enough as well.
+      # Same check as scripts/build-mac.sh, and the floor is read from there so
+      # it is set in one place.
       - name: macOS SDK covers the deployment target
         run: |
           min=$(sed -n 's/^MIN_MACOS="\([0-9][0-9.]*\)"$/\1/p' scripts/build-mac.sh)

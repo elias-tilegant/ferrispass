@@ -18,8 +18,6 @@
 //!   runs.
 //! - Whatever starts a motion says what it was started by. After a key nothing
 //!   moves, and nothing ever moves next to something that went wrong.
-//!
-//! `docs/redesign/start-pages.md` has the pages and what is left to check.
 
 use std::path::PathBuf;
 use std::rc::Rc;

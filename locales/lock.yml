@@ -133,7 +133,7 @@ lock:
     enable:
       en: Enable Touch ID for this vault
       de: Touch ID für diesen Tresor einschalten
-    # SECURITY.md describes what this stores and what guards it.
+    # docs/security-contract.md describes what this stores and what guards it.
     stores:
       en: Stores the master password in your login keychain.
       de: Speichert das Master-Passwort in deinem Anmelde-Schlüsselbund.

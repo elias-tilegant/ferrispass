@@ -231,8 +231,8 @@ mod tests {
         assert!(weakest.iter().all(|least| *least < 4.5), "{weakest:?}");
     }
 
-    /// The ratios the design spec states for light and dark still come out,
-    /// rounded to two places. Changing a color means changing these on
+    /// The ratios under `documented` for light and dark still come out, rounded
+    /// to two places. Changing a color means changing these on
     /// purpose.
     #[test]
     fn matches_documented_ratios() {

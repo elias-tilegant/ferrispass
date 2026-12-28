@@ -15,7 +15,6 @@
 //! The parts are calm on purpose. One button is copper, a sign stands only
 //! where it says something, and nothing moves or counts by itself. As in the
 //! main window they take values, words and handlers, and know no vault.
-//! `docs/redesign/p2-10-security-parts.md` says what each one is for.
 
 mod advice;
 mod bar;
