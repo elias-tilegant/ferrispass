@@ -232,6 +232,20 @@ fn the_only_vault_has_no_mark() {
 }
 
 #[test]
+fn vaults_with_numbers_stand_as_in_finder() {
+    let mut window = open(household());
+    for number in [10, 2, 11, 1] {
+        let path = format!("/nonexistent/Client {number}.kdbx");
+        window.state.remember_for_test(&path);
+    }
+    window.refresh();
+    let vaults = rows(&window).into_iter();
+    let vaults = vaults.filter(|name| name.starts_with("Client"));
+    let counted = [1, 2, 10, 11].map(|number| format!("Client {number} ShutChest"));
+    assert_eq!(vaults.collect::<Vec<_>>(), counted);
+}
+
+#[test]
 fn two_vaults_of_one_name_say_the_folder_they_are_in() {
     let mut window = open(household());
     for path in [

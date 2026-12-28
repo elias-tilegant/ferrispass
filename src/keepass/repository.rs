@@ -1,6 +1,6 @@
 use crate::{
     custom_icon::CustomIcons,
-    domain::{CustomField, Favicon, Strength, VaultEntry, VaultGroup, VaultSnapshot},
+    domain::{ByName, CustomField, Favicon, Strength, VaultEntry, VaultGroup, VaultSnapshot},
     keepass::VaultDocument,
 };
 use chrono::{NaiveDateTime, Utc};
@@ -295,7 +295,7 @@ fn group_from_ref(
         .groups()
         .map(|child| group_from_ref(&child, parent_path, context, child_state, icons))
         .collect::<Vec<_>>();
-    groups.sort_by_key(|child| child.name.to_lowercase());
+    groups.sort_by_cached_key(|child| ByName::of(&child.name));
 
     // Without the first group, which every entry is in.
     let group_path: Arc<[Arc<str>]> = parent_path[1..].into();
@@ -303,7 +303,7 @@ fn group_from_ref(
         .entries()
         .map(|entry| entry_from_ref(&entry, &group_path, context.now, in_bin, auto_type, icons))
         .collect::<Vec<_>>();
-    entries.sort_by_key(|entry| entry.title.to_lowercase());
+    entries.sort_by_cached_key(|entry| ByName::of(&entry.title));
 
     parent_path.pop();
 
@@ -419,21 +419,22 @@ pub(crate) fn standard_icon(entry: &Entry) -> Option<usize> {
     }
 }
 
-/// Snapshot all non-standard string fields off the entry, sorted by key
+/// Snapshot all non-standard string fields off the entry, sorted by name
 /// for stable rendering - KeePass's XML doesn't pin field order, so we
-/// can't trust whatever order the parser hands us.
+/// can't trust whatever order the parser hands us. [`crate::domain::field`]
+/// finds one by this order.
 pub(crate) fn collect_custom_fields(fields: &HashMap<String, Value<String>>) -> Vec<CustomField> {
-    let mut fields_out: Vec<CustomField> = fields
+    let mut fields: Vec<_> = fields
         .iter()
         .filter(|(k, _)| !STANDARD_FIELDS.contains(&k.as_str()))
-        .map(|(k, v)| CustomField {
-            key: k.clone(),
-            value: v.get().clone(),
-            protected: v.is_protected(),
-        })
         .collect();
-    fields_out.sort_by(|a, b| a.key.cmp(&b.key));
-    fields_out
+    fields.sort_by_cached_key(|(k, _)| ByName::exactly(k));
+    let field = |(k, v): (&String, &Value<String>)| CustomField {
+        key: k.clone(),
+        value: v.get().clone(),
+        protected: v.is_protected(),
+    };
+    fields.into_iter().map(field).collect()
 }
 
 fn synthesize_favicon(title: &str, url: &str, hash: u64) -> Favicon {
@@ -611,6 +612,44 @@ mod tests {
         assert_eq!(enabled_by_title.get("InheritsEntry"), Some(&false));
         // …but a child's explicit true overrides the parent's false.
         assert_eq!(enabled_by_title.get("ReenabledEntry"), Some(&true));
+    }
+
+    /// Folders, entries, own fields and tags stand as in Finder.
+    #[test]
+    fn names_with_numbers_are_counted_and_not_spelled() {
+        let mut db = Database::new();
+        {
+            let mut root = db.root_mut();
+            for number in [10, 2, 1, 11] {
+                root.add_group().name = format!("Harbor Street {number}");
+                let mut entry = root.add_entry();
+                entry.set_unprotected(fields::TITLE, format!("Router {number}"));
+                entry.tags = vec![format!("floor {number}")];
+                for number in [10, 2, 1, 11] {
+                    entry.set_unprotected(format!("Port {number}"), "open");
+                }
+            }
+        }
+        let snapshot = snapshot_from_database(&db);
+        let counted = |name: &str| [1, 2, 10, 11].map(|number| format!("{name} {number}"));
+        let folders = snapshot.root.groups.iter().map(|folder| &*folder.name);
+        assert!(folders.eq(counted("Harbor Street")));
+        let entries = &snapshot.root.entries;
+        assert!(
+            entries
+                .iter()
+                .map(|entry| &*entry.title)
+                .eq(counted("Router"))
+        );
+        let fields = entries[0].custom_fields.iter().map(|field| &*field.key);
+        assert!(fields.eq(counted("Port")));
+        assert!(
+            snapshot
+                .tags
+                .iter()
+                .map(|tag| &*tag.label)
+                .eq(counted("floor"))
+        );
     }
 
     #[test]

@@ -3,15 +3,24 @@
 
 use std::sync::Arc;
 
-use keepass::db::EntryRef;
+use keepass::db::{AttachmentRef, EntryRef};
 use zeroize::Zeroizing;
 
 use super::EntryFile;
+use crate::domain::ByName;
 use crate::keepass::document::{HistorySeen, VaultDocument, find_entry_id};
 use crate::keepass::history;
 
+/// The files of an entry or of a version, each with its place among them.
+fn placed<'a>(entry: &'a EntryRef<'_>) -> Vec<((ByName, &'a str), AttachmentRef<'a>)> {
+    let files = entry.named_attachments();
+    files
+        .map(|(name, file)| (ByName::exactly(name), file))
+        .collect()
+}
+
 impl VaultDocument {
-    /// Tells `each` the names of the first `most` files, by the alphabet, and
+    /// Tells `each` the names of the first `most` files, in their order, and
     /// whether there is nothing in them. Returns how many files there are.
     /// `version` is the number of an earlier version, and `None` the entry as
     /// it is.
@@ -26,14 +35,14 @@ impl VaultDocument {
         mut each: impl FnMut(&str, bool),
     ) -> usize {
         let count = self.look_into(entry_id, version, |entry| {
-            let mut files: Vec<_> = entry.named_attachments().collect();
+            let mut files = placed(entry);
             let count = files.len();
             if count > most {
-                files.select_nth_unstable_by_key(most, |(name, _)| *name);
+                files.select_nth_unstable_by(most, |(one, ..), (other, ..)| one.cmp(other));
                 files.truncate(most);
             }
-            files.sort_unstable_by_key(|(name, _)| *name);
-            for (name, file) in files {
+            files.sort_unstable_by(|(one, ..), (other, ..)| one.cmp(other));
+            for ((_, name), file) in files {
                 each(name, file.data.get().is_empty());
             }
             count
@@ -60,11 +69,12 @@ impl VaultDocument {
         }
         let number = version.map(|(number, _)| number);
         let file = self.look_into(entry_id, number, |entry| {
-            let mut files: Vec<_> = entry.named_attachments().collect();
+            let mut files = placed(entry);
             if at >= files.len() {
                 return None;
             }
-            let (_, (name, file), _) = files.select_nth_unstable_by_key(at, |(name, _)| *name);
+            let (_, ((_, name), file), _) =
+                files.select_nth_unstable_by(at, |(one, ..), (other, ..)| one.cmp(other));
             is_it(name).then(|| EntryFile {
                 name: name.to_string(),
                 contents: Arc::new(Zeroizing::new(file.data.get().clone())),
@@ -163,6 +173,26 @@ mod tests {
         }
         assert!(document.file(&id, None, 41, |_| true).is_none());
         assert_eq!(named(&document, "no entry", None, 5), (Vec::new(), 0));
+    }
+
+    /// "Scan 10" is behind "Scan 9", also where only the first few are named and
+    /// where one is taken by its place.
+    #[test]
+    fn files_are_counted_as_somebody_counts_them() {
+        let (document, id) = grown(&[|entry| {
+            for number in [10, 1, 11, 9, 2] {
+                put(entry, &format!("Scan {number}.pdf"), "x");
+            }
+        }]);
+        let sorted = [1, 2, 9, 10, 11].map(|number| format!("Scan {number}.pdf"));
+        for most in [2, 5] {
+            let (names, _) = named(&document, &id, None, most);
+            let names: Vec<_> = names.into_iter().map(|(name, _)| name).collect();
+            assert_eq!(names, sorted[..most]);
+        }
+        for (at, name) in sorted.iter().enumerate() {
+            assert!(document.file(&id, None, at, |it| it == name).is_some());
+        }
     }
 
     /// A version has the files it had then, with what was in them.

@@ -16,7 +16,7 @@ use crate::app::editor::{
 };
 use crate::app::kinds::{EntryKind, KEY_LINE, KEY_REMOTE_CLIENT, KEY_ROLE, SapRole, classify};
 use crate::app::services::settings::SettingsStore;
-use crate::domain::VaultGroup;
+use crate::domain::{ByName, VaultGroup};
 use crate::keepass::password_rule::{PasswordRule, RuleKind};
 use crate::keepass::{EntryField, EntryFile};
 use crate::tr;
@@ -109,7 +109,7 @@ impl Editor {
             lines.extend(line.map(|line| SharedString::from(line.value.trim().to_string())));
         });
         lines.retain(|line| !line.is_empty());
-        lines.sort_by_key(|line| line.to_lowercase());
+        lines.sort_by_cached_key(|line| (ByName::of(line), line.clone()));
         lines.dedup();
         self.system_lines = lines;
         self.works = works;

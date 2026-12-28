@@ -15,6 +15,7 @@ use zeroize::Zeroizing;
 
 use super::VaultDocument;
 use super::editing::Unsaved;
+use crate::domain;
 use crate::keepass::limits::{MAX_FILES_OF_AN_ENTRY, MAX_NEW_FILE_BYTES};
 
 mod of_an_entry;
@@ -286,7 +287,7 @@ pub(super) fn are_exactly(files: &[EntryFile], others: &[EntryFile]) -> bool {
 
 /// The vault has them in no order.
 pub(super) fn sort(files: &mut [EntryFile]) {
-    files.sort_by(|one, other| one.name.cmp(&other.name));
+    files.sort_by_cached_key(|file| (domain::ByName::of(&file.name), file.name.clone()));
 }
 
 /// Contents somebody holds already. A file is large, and all the versions of an

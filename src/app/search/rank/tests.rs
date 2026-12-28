@@ -755,6 +755,23 @@ fn the_text_tier_keeps_the_text_order() {
     }
 }
 
+/// Entries that match equally well, in both windows and in Quick Access before
+/// anything is typed.
+#[test]
+fn a_tie_is_settled_by_counting() {
+    let titles = ["Router 10", "Router 2", "Router 1", "router 11"];
+    let entries = titles.map(|title| entry(title, title));
+    let vault = snapshot(Vec::new(), entries.to_vec());
+    let nobody = HashMap::new();
+    let counted = ["Router 1", "Router 2", "Router 10", "router 11"];
+    let ranked = rank(RankInput::new(&vault, "router", &nobody));
+    assert!(ranked.iter().map(|ranked| &*ranked.entry.title).eq(counted));
+    let found = ranked_entries(&vault, "router");
+    assert!(found.iter().map(|entry| &*entry.title).eq(counted));
+    let all = rank_for_panel(&vault, "", &nobody);
+    assert!(all.iter().map(|ranked| &*ranked.entry.title).eq(counted));
+}
+
 /// The copy a kind is read from when an entry has protected fields. It must
 /// hold neither a protected value nor the notes, not even for a moment, and
 /// keep everything else the kinds can read.

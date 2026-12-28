@@ -144,6 +144,9 @@ fn two_of_a_name_are_in_order() {
         assert_eq!([of(3), of(4)], ["Haushalt", "Urlaub"]);
         assert!(order[..3].iter().chain(&order[5..]).is_sorted());
     }
+    all[3].folders = vec!["Client 10".into()];
+    all[4].folders = vec!["Client 9".into()];
+    assert_eq!(order(&all).0[3..5], [4, 3]);
 }
 
 /// What the window does with the entry that is selected finds nothing, also

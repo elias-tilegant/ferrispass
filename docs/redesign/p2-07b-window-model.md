@@ -27,7 +27,7 @@ Started from `rebuild` at `898cbf6` on 2026-12-23.
 
 ## The order of the list
 
-Inside a folder the way into the network comes first, then the system lines by name, each from development to production, then systems without a line, websites, servers, passwords, notes and the rest, each by title. Entries without a title come last in their kind. "All entries" stands by folder of the first level, in the order of the sidebar, and in that order inside each. What is in no folder has no row in the sidebar and comes last, under "Not in a folder". A folder with folders in it is grouped by those, any other place by kind. One kind alone needs no head.
+Inside a folder the way into the network comes first, then the system lines by name, each from development to production, then systems without a line, websites, servers, passwords, notes and the rest, each by title. Entries without a title come last in their kind. "All entries" stands by folder of the first level, in the order of the sidebar, and in that order inside each. What is in no folder has no row in the sidebar and comes last, under "Not in a folder". A folder with folders in it is grouped by those, any other place by kind. One kind alone needs no head. Numbers in a name count as numbers, as in Finder: "Harbor Street 2" stands before "Harbor Street 10". Every list asks `ByName` in `src/domain/by_name.rs` for that.
 
 A search has no groups and no order of its own. It lists what `rank` finds, in that order. `read.rs` lends the entries and copies none, protected values included. `a_search_lists_in_the_order_of_the_ranking` and `a_search_lists_what_was_found_in_the_order_of_the_ranking` hold the order.
 

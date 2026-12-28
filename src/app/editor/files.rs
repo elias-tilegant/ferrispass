@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 
 use super::EditSession;
+use crate::domain::ByName;
 use crate::i18n::Language;
 use crate::keepass::limits::MAX_NEW_FILE_BYTES;
 use crate::keepass::{EntryFile, FileTrouble};
@@ -65,7 +66,7 @@ impl EditSession {
 }
 
 fn sort(files: &mut [EntryFile]) {
-    files.sort_by(|one, other| one.name().cmp(other.name()));
+    files.sort_by_cached_key(|file| (ByName::of(file.name()), file.name().to_string()));
 }
 
 impl FileTrouble {
