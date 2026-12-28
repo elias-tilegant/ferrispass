@@ -39,6 +39,10 @@ pub(super) struct Asked {
     /// The verb is "Close", as it is during a save, and not "Cancel".
     closes: bool,
     failed: bool,
+    /// The way out of that failure is somewhere else. FerrisPass can find out
+    /// a while after it has said that the save failed, and with another word on
+    /// its button the verbs beside it move.
+    leads_on: bool,
     /// A sync took what was saved out of the vault, and the next save writes
     /// it over what is there now.
     replaced: bool,
@@ -70,6 +74,7 @@ impl Editor {
             first: self.asks.is_some(),
             closes: self.closes(state),
             failed: self.trouble().is_some(),
+            leads_on: self.trouble().is_some_and(|it| self.has_a_way_out(it)),
             replaced: matches!(self.state, EditorState::Replaced { .. }),
             deleted: self.deleted.as_ref().map(std::mem::discriminant),
             fields: self.questions.iter().map(|it| it.field.clone()).collect(),

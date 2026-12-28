@@ -256,6 +256,12 @@ impl AppState {
         self.trouble_to_say(editor.vault())
     }
 
+    /// Whether the file of this editor's vault is gone and can be made again.
+    pub fn the_file_can_be_made_again_for(&self, editor: &EditSession) -> bool {
+        let why = self.why_not_saved(editor.vault());
+        why.is_some_and(NotWritten::the_file_can_be_made_again)
+    }
+
     /// Whether a save is running while the entry has an edit that the file
     /// lacks, whoever has made it. If something was saved on top of it now, or
     /// took it back, the file could get it all the same.

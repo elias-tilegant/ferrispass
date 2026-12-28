@@ -179,6 +179,8 @@ pub(super) struct Editor {
     /// The reason somebody was told that their save failed for, until they
     /// save again.
     told: Option<SaveTrouble>,
+    /// The file is gone, and the sheet about the failed save can make it again.
+    can_make_the_file_again: bool,
     /// What the bar of the last frame was about (`answer.rs`).
     bar_shown: Drawn<Asked>,
     /// Why nothing was saved, for what the model calls an error.
@@ -296,6 +298,7 @@ impl Editor {
             deleted: None,
             times_asked: 0,
             told: None,
+            can_make_the_file_again: false,
             bar_shown: Drawn::default(),
             refused: None,
             touched: false,
@@ -485,6 +488,7 @@ impl Editor {
             state: _,
             saving: _,
             told: _,
+            can_make_the_file_again: _,
             // Where somebody wants to go.
             asks: _,
             asks_about_the_rest: _,
@@ -792,6 +796,8 @@ impl MainView {
         let state = self.state.read(cx).editor_state(&mut session);
         let mut editor = Editor::new(self.editors, session, rule, window, cx);
         editor.state = state;
+        editor.can_make_the_file_again =
+            (self.state.read(cx)).the_file_can_be_made_again_for(&editor.session);
         editor.told = editor.trouble();
         editor.learn(self.state.read(cx));
         editor.learn_the_icon(self.state.read(cx));
