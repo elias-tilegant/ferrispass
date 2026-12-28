@@ -31,29 +31,6 @@ impl AppShell {
         }
     }
 
-    pub(super) fn on_keyfile_input_event(
-        &mut self,
-        keyfile_input: &Entity<InputState>,
-        event: &InputEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.unlock_form_paused(cx) {
-            return;
-        }
-        if matches!(event, InputEvent::Change) {
-            let raw = keyfile_input.read(cx).value().to_string();
-            let trimmed = raw.trim();
-            let keyfile = if trimmed.is_empty() {
-                None
-            } else {
-                Some(PathBuf::from(trimmed))
-            };
-            self.state
-                .update(cx, |state, cx| state.set_unlock_keyfile(keyfile, cx));
-        }
-    }
-
     /// Goes where somebody pointed in the vault switcher. That is a moment
     /// ago: a second press can have come before the first one was heard, and a
     /// lock can have begun to wait for a save.
@@ -210,15 +187,6 @@ impl AppShell {
         // The lock screen puts the caret into the password field, if that is
         // the way into this vault.
         window.focus(&self.focus_handle, cx);
-        let suggested = KeePassRepository::suggested_keyfile(&path);
-        self.keyfile_input.update(cx, |input, cx| {
-            let display = suggested
-                .as_ref()
-                .map(|p| p.display().to_string())
-                .unwrap_or_default();
-            input.set_value(&display, window, cx);
-        });
-
         // Choosing the vault that is on the lock screen already begins anew
         // as well.
         self.visit = LockVisit::default();

@@ -34,6 +34,7 @@ use crate::ui::ds::typography::u;
 use crate::ui::vm::lock::{Ask, CostOnScreen, Facts, Figure, Progress, Sensor, Stage, Way};
 use crate::ui::vm::panel::{display_untrusted, vault_name};
 use crate::ui::vm::start as vm;
+use crate::ui::widgets::key_file::{ask_for_key_file, key_file_notes, ways_on};
 use crate::ui::widgets::secret_input::{Secret, SecretInput};
 
 /// What the lock screen of the chosen file keeps.
@@ -205,7 +206,7 @@ impl StartView {
 
     /// Whether the page is about the password now. It is not while the file
     /// is on its way or opens, nor for one that is no vault.
-    fn wants_a_password(&self, window: &Window, cx: &App) -> bool {
+    pub(super) fn wants_a_password(&self, window: &Window, cx: &App) -> bool {
         self.page == Page::Step(Step::Unlock)
             && self.service.read(cx).is_here(cx)
             && matches!(self.lock_facts(window, cx).stage(), Stage::Ask(_))
@@ -299,13 +300,24 @@ impl StartView {
         .detach();
     }
 
+    /// The answer counts for the lock screen it was asked on. Whoever closes the
+    /// dialog without one goes on with the password.
     pub(super) fn choose_a_key_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.pick(
-            tr!("start.place.other.choose"),
-            |view, file, window, cx| view.use_key_file(Some(file), window, cx),
-            window,
-            cx,
-        );
+        let visit = self.visit;
+        let chosen = ask_for_key_file(cx);
+        cx.spawn_in(window, async move |view, cx| {
+            let chosen = chosen.await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                if view.visit != visit || !view.wants_a_password(window, cx) {
+                    return;
+                }
+                match chosen {
+                    Some(file) => view.use_key_file(Some(file), window, cx),
+                    None => view.focus_field(&view.lock.password.clone(), window, cx),
+                }
+            });
+        })
+        .detach();
     }
 
     /// Kept here and not in the state, which goes back to the one beside the
@@ -361,7 +373,6 @@ impl StartView {
                 .unwrap_or_default(),
             wrong_passwords: self.lock.wrong_passwords,
             password_wanted: true,
-            key_file_wanted: false,
             key_file_known: self.key_file(cx).is_some(),
             password_focused: focused,
             caps_lock: window.capslock().on,
@@ -464,6 +475,7 @@ impl StartView {
             .as_ref()
             .and_then(|prompt| vm::may_be_a_yubikey(prompt.error.as_ref()?));
         let key_file = self.key_file(cx);
+        let about_key_file = field.is_some_and(|field| field.key_file_wrong);
         let mut notes: Vec<AnyElement> = Vec::new();
         let mut say = |id: &'static str, tone, text: SharedString| {
             let note = field_note(id, tone, text, cx);
@@ -480,7 +492,7 @@ impl StartView {
                 tr!("lock.secure_input_refused"),
             );
         }
-        if let Some(error) = ask.error.clone() {
+        if let Some(error) = ask.error.clone().filter(|_| !about_key_file) {
             say("start-error", NoteTone::Error, error);
         }
         if let Some(says) = field.and_then(|field| field.maybe_damaged()) {
@@ -493,15 +505,8 @@ impl StartView {
         if let Some(yubikey) = yubikey {
             say("start-yubikey", NoteTone::Hint, yubikey);
         }
-        if let Some(key_file) = &key_file {
-            let name = display_untrusted(file_name(key_file));
-            let label = tr!("lock.key_file.label");
-            say(
-                "start-key-file-name",
-                NoteTone::Hint,
-                format!("{label}: {name}").into(),
-            );
-        }
+        let wrong_file = ask.error.clone().filter(|_| about_key_file);
+        notes.extend(key_file_notes(key_file.as_deref(), wrong_file, cx));
         let cost = ask.cost.as_ref().map(|cost| {
             div().pb(u(12.)).child(Hint::attention_to(
                 "start-cost",
@@ -509,20 +514,24 @@ impl StartView {
                 Some(cost.exact.clone()),
             ))
         });
-        let key_file_verb = if key_file.is_some() {
-            self.verb(
-                "start-no-key-file",
-                tr!("start.existing.no_key_file"),
-                |view, window, cx| view.use_key_file(None, window, cx),
-                cx,
-            )
-        } else {
+        let chooses = |words, cx: &mut Context<Self>| {
             self.verb(
                 "start-key-file",
-                tr!("lock.key_file.use"),
+                words,
                 |view, window, cx| view.choose_a_key_file(window, cx),
                 cx,
             )
+        };
+        let key_file_verbs = if key_file.is_some() {
+            let without = self.verb(
+                "start-no-key-file",
+                tr!("lock.key_file.without"),
+                |view, window, cx| view.use_key_file(None, window, cx),
+                cx,
+            );
+            ways_on(chooses(tr!("lock.key_file.another"), cx), without).into_any_element()
+        } else {
+            chooses(tr!("lock.key_file.use"), cx).into_any_element()
         };
         // VoiceOver says at once what went wrong. It is still on the field.
         let wrong =
@@ -542,7 +551,7 @@ impl StartView {
                     .gap(u(8.))
                     .children(notes)
             }))
-            .child(centered(key_file_verb))
+            .child(centered(key_file_verbs))
     }
 }
 

@@ -123,7 +123,7 @@ pub use secret_field::{CopyState, SecretField};
 pub use shortcut::Shortcut;
 pub use switch::Switch;
 pub use text_field::{
-    CapsuleField, NoteTone, TextField, after_the_caret, field_note, field_with_notes,
+    CapsuleField, NoteTone, TextField, after_the_caret, field_extra, field_note, field_with_notes,
 };
 pub use tile::Tile;
 pub use vault_badge::{VaultBadge, initial_for};

@@ -684,7 +684,10 @@ fn nothing_secret_happens_while_a_vault_is_being_unlocked(cx: &mut TestAppContex
         state.install_biometric(Arc::new(InMemoryBiometricStore::available()), enrolled);
         assert!(state.lock_vault(cx));
         state.request_password(PathBuf::from(VAULT), cx);
-        assert!(state.begin_biometric_unlock(cx).is_some(), "an attempt");
+        assert!(
+            state.begin_biometric_unlock(None, cx).is_some(),
+            "an attempt"
+        );
         state.open_for_test(PathBuf::from(VAULT), document(&entries));
     });
     cx.run_until_parked();

@@ -20,6 +20,8 @@
 //! a button: the whole form leaves the focus order and the accessibility
 //! tree, and one line says what is going on.
 
+use std::path::Path;
+
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Role, ScrollHandle, SharedString, Stateful,
@@ -39,13 +41,14 @@ use crate::ui::ds::components::main_window::{
     Announcement, GONE, GROUND_MARGIN, fold, fold_above, gone_above,
 };
 use crate::ui::ds::components::{
-    Button, CapsuleField, Ferris, FerrisMoment, LOCK_SCREEN_WIDTH, NoteTone, Switch, TextField,
-    WakeUp, field_note, field_with_notes,
+    Button, CapsuleField, Ferris, FerrisMoment, LOCK_SCREEN_WIDTH, NoteTone, Switch, WakeUp,
+    field_note, field_with_notes,
 };
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
 use crate::ui::vm::lock::{Ask, CostQuestion, Figure, KeyFile, PasswordField, Stage, Way};
+use crate::ui::widgets::key_file::{key_file_notes, ways_on};
 use crate::ui::widgets::secret_input::{Secret, SecretInput};
 use crate::ui::windows::main::{Laid, STRIP};
 
@@ -64,7 +67,7 @@ const FOOTER_HEIGHT: f32 = 64.0;
 /// way together: the content that stands in the middle of the window.
 const RESTING_HEIGHT: f32 = 294.0;
 /// The height of the largest state: the third wrong password with Caps Lock
-/// on, or with the key file field, and the space below it. Measured with the
+/// on, or with a key file, and the space below it. Measured with the
 /// fonts of the app, in both languages and at both text sizes. Each note takes
 /// as few lines as it can: two points more, and the figure no longer stands in
 /// the middle of the window as it first opens.
@@ -483,30 +486,10 @@ fn password_way(
                 .debug_selector(|| "unlock-submit".into())
                 .w(u(width))
                 .child(capsule),
-            notes(ask, field, shell, width, cx),
+            notes(ask, field, screen.key_file.as_deref(), shell, width, cx),
         ))
-        .when(field.key_file == KeyFile::Field, |this| {
-            this.child(
-                column(width)
-                    .debug_selector(|| "lock-key-file".into())
-                    .pt(u(dimension::SPACE_16))
-                    .child(
-                        TextField::new(
-                            "lock-key-file",
-                            shell.keyfile_input(),
-                            tr!("lock.key_file.label"),
-                        )
-                        .ring_while_focused()
-                        .map(|key_file| {
-                            match ask.error.clone().filter(|_| field.key_file_wrong) {
-                                Some(error) => key_file.error(error),
-                                None => key_file,
-                            }
-                        }),
-                    ),
-            )
-        })
-        .children(other_way(ask, field, cx))
+        .children(key_file_ways(field.key_file, shell, cx))
+        .children(other_way(ask, cx))
         .children(
             ask.sensor_out_of_reach
                 .then(|| aside("lock-sensor", tr!("lock.sensor_out_of_reach"), cx)),
@@ -528,11 +511,13 @@ fn said(ask: &Ask) -> Option<Said> {
 /// The id of a sentence, how it looks, and the sentence.
 pub(super) type Said = (&'static str, NoteTone, SharedString);
 
-/// The sentences right below the password field, which is `width` wide. One
-/// about the key file stands at the field for that.
+/// The sentences right below the password field, which is `width` wide. The
+/// name of the key file that goes with it is the last of them, before one
+/// that is about that file.
 fn notes(
     ask: &Ask,
     field: &PasswordField,
+    key_file: Option<&Path>,
     shell: &AppShell,
     width: f32,
     cx: &Context<AppShell>,
@@ -557,6 +542,7 @@ fn notes(
         let says = tr!("lock.secure_input_refused");
         field_note("lock-shield", NoteTone::Attention, says, cx).into_any_element()
     });
+    let wrong_file = ask.error.clone().filter(|_| field.key_file_wrong);
     let notes = [
         others_can_read,
         caps_lock,
@@ -565,7 +551,10 @@ fn notes(
         written_down,
         maybe_damaged,
     ];
-    let notes: Vec<AnyElement> = notes.into_iter().flatten().collect();
+    let notes = notes.into_iter().flatten();
+    let notes: Vec<AnyElement> = notes
+        .chain(key_file_notes(key_file, wrong_file, cx))
+        .collect();
     (!notes.is_empty()).then(|| {
         div()
             .flex()
@@ -581,20 +570,50 @@ fn notes(
     })
 }
 
-/// The quiet button below the field: the other way in, or the way with a key
-/// file. Never both.
-fn other_way(ask: &Ask, field: &PasswordField, cx: &mut Context<AppShell>) -> Option<Div> {
-    let button = match (ask.second, field.key_file) {
-        (Some(way), _) => Button::quiet("biometric-unlock", way.second(ask.cost.is_some()))
-            .on_click(cx.listener(|_, _: &ClickEvent, window, cx| {
-                window.dispatch_action(Box::new(SubmitBiometricUnlock), cx);
-            })),
-        (None, KeyFile::Offered) => Button::quiet("lock-use-key-file", tr!("lock.key_file.use"))
-            .on_click(cx.listener(|shell, _: &ClickEvent, window, cx| {
-                shell.show_key_file_field(window, cx);
-            })),
-        (None, KeyFile::Hidden | KeyFile::Field) => return None,
+/// The quiet buttons about the key file: the one that asks for it, or below
+/// the name of one the way to another and the way without it.
+fn key_file_ways(
+    shown: KeyFile,
+    shell: &AppShell,
+    cx: &mut Context<AppShell>,
+) -> Option<impl IntoElement> {
+    let chooses = |words, cx: &mut Context<AppShell>| {
+        Button::quiet("lock-use-key-file", words).on_click(cx.listener(
+            |shell, _: &ClickEvent, window, cx| {
+                shell.choose_a_key_file(window, cx);
+            },
+        ))
     };
+    let ways = match shown {
+        KeyFile::Hidden => return None,
+        KeyFile::Offered => chooses(tr!("lock.key_file.use"), cx).into_any_element(),
+        KeyFile::Named => {
+            let without = Button::quiet("lock-no-key-file", tr!("lock.key_file.without")).on_click(
+                cx.listener(|shell, _: &ClickEvent, window, cx| {
+                    shell.use_key_file(None, window, cx);
+                }),
+            );
+            ways_on(chooses(tr!("lock.key_file.another"), cx), without).into_any_element()
+        }
+    };
+    let below = div()
+        .flex_none()
+        .max_w_full()
+        .pt(u(dimension::SPACE_12))
+        .track_focus(shell.key_file_ways())
+        // A click leaves the caret in the password field.
+        .capture_any_mouse_down(|_, window, _| window.prevent_default());
+    Some(below.child(ways))
+}
+
+/// The quiet button for the other way in.
+fn other_way(ask: &Ask, cx: &mut Context<AppShell>) -> Option<Div> {
+    let way = ask.second?;
+    let button = Button::quiet("biometric-unlock", way.second(ask.cost.is_some())).on_click(
+        cx.listener(|_, _: &ClickEvent, window, cx| {
+            window.dispatch_action(Box::new(SubmitBiometricUnlock), cx);
+        }),
+    );
     Some(div().flex_none().pt(u(dimension::SPACE_12)).child(button))
 }
 

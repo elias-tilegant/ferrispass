@@ -50,6 +50,27 @@ impl AppState {
         }
     }
 
+    /// The key file that goes with the password of the vault on the lock
+    /// screen, as long as nobody chose another one there: the one that opened
+    /// it when Touch ID was turned on, or else the one that lies next to it.
+    /// Both ways to unlock use this one, and the screen names it.
+    ///
+    /// A vault whose changes wait behind the lock opens with the one it had,
+    /// or with none, whatever else is known.
+    pub fn key_file_to_unlock_with(&self) -> Option<PathBuf> {
+        let VaultStatus::AwaitingPassword { path, keyfile, .. } = &self.vault else {
+            return None;
+        };
+        if self.holds_unsaved_changes_of(path) {
+            return self.keyfile_to_try(path);
+        }
+        let of_touch_id = self
+            .biometric_registry
+            .get(path)
+            .and_then(|enrolment| enrolment.keyfile.clone());
+        of_touch_id.or_else(|| keyfile.clone())
+    }
+
     pub fn set_unlock_error(&mut self, failure: UnlockFailure, cx: &mut Context<Self>) {
         if let VaultStatus::AwaitingPassword { error, .. } = &mut self.vault {
             *error = Some(failure);
@@ -439,21 +460,22 @@ impl AppState {
             .then(|| path.clone())
     }
 
-    pub fn begin_biometric_unlock(&mut self, cx: &mut Context<Self>) -> Option<BiometricLaunch> {
+    /// `key_file` is what somebody said about it on the lock screen: which one
+    /// it is, or that there is none.
+    pub fn begin_biometric_unlock(
+        &mut self,
+        key_file: Option<Option<PathBuf>>,
+        cx: &mut Context<Self>,
+    ) -> Option<BiometricLaunch> {
         // Only valid while sitting on the Unlock screen for a vault
         // that has an enrolment. Anything else is the UI dispatching
         // an action it shouldn't have offered - bail silently.
-        let (path, keyfile) = match &self.vault {
-            VaultStatus::AwaitingPassword { path, keyfile, .. } => (path.clone(), keyfile.clone()),
+        let path = match &self.vault {
+            VaultStatus::AwaitingPassword { path, .. } => path.clone(),
             _ => return None,
         };
         let enrollment = self.biometric_registry.get(&path)?.clone();
-        // Prefer the keyfile the user had selected at enrolment time
-        // over whatever's currently in the Unlock form - the saved
-        // path is the one that successfully decrypted the vault back
-        // then. Falls back to the current pending value if absent
-        // (matches the back-compat path for older enrolments).
-        let resolved_keyfile = enrollment.keyfile.clone().or(keyfile);
+        let resolved_keyfile = key_file.unwrap_or_else(|| self.key_file_to_unlock_with());
         // Stamp a fresh generation; any earlier in-flight attempt is
         // now stale and its late resolution will be ignored.
         self.biometric_generation = self.biometric_generation.wrapping_add(1);

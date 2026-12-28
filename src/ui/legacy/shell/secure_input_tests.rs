@@ -89,12 +89,10 @@ fn focus_password(cx: &mut TestAppContext, harness: &Harness) {
     cx.run_until_parked();
 }
 
-/// Tab to the key file field, below the password on the unlock screen.
-fn focus_keyfile(cx: &mut TestAppContext, harness: &Harness) {
+/// The keyboard goes on to something else on the unlock screen.
+fn leave_the_field(cx: &mut TestAppContext, harness: &Harness) {
     in_window(cx, harness, |shell, window, cx| {
-        shell
-            .keyfile_input
-            .update(cx, |input, cx| input.focus(window, cx));
+        window.focus(&shell.focus_handle, cx);
     });
     cx.run_until_parked();
 }
@@ -130,7 +128,7 @@ fn password_focus_holds_and_blur_releases(cx: &mut TestAppContext) {
     assert!(shell_holds(cx, &harness));
     assert_eq!(harness.fake.api.enables(), 1);
 
-    focus_keyfile(cx, &harness);
+    leave_the_field(cx, &harness);
     assert!(
         !harness.fake.held(),
         "leaving the password field left secure input on"
@@ -294,7 +292,7 @@ fn unsupported_hold_is_logged_once_and_never_shown(cx: &mut TestAppContext) {
         ["secure event input is not available on this platform"]
     );
     focus_password(cx, &harness);
-    focus_keyfile(cx, &harness);
+    leave_the_field(cx, &harness);
     focus_password(cx, &harness);
     deactivate(cx, &harness);
     activate(cx, &harness);

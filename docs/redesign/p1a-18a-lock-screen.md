@@ -18,7 +18,11 @@ The unlock screen of the main window is new: Ferris asleep on the treasure chest
 | A cost that needs an answer | how long it takes, why, and that a change asks again, the settings; the button says "Allow and ..." |
 | The file is gone, is no vault, is in a format FerrisPass does not read, or is beyond its limits | One sentence and "Choose another vault…", and no field: nothing that is typed opens it. For a file that is gone there is "Look again" as well. The field comes back when the file does, or when it has changed, and is empty then. A missing file does not take a field away in which something may be typed: the sentence stands below it |
 
-Below the field stands one quiet way, never two. Where Touch ID or the Mac password is offered, that is the one, and the key file is not mentioned. Its field shows by itself when a key file lies next to the vault, when Touch ID uses one, or when the one in use does not work.
+Below the field stands one quiet way, never two. Where Touch ID or the Mac password is offered, that is the one, and the key file is not mentioned.
+
+A key file changes that. Nobody types its path: "Choose key file…" opens the dialog of macOS at once, and a file that ends in `keyx` or `key` can also be dropped on the screen. From then on its name stands below the password, with "Choose another…" and "Unlock without a key file" below that. The same goes for a key file next to the vault and for the one Touch ID uses, without asking, since the password needs them too. The file that is named is the one that is used, whichever way the vault opens. A wrong password does not change it. It is forgotten with the screen: the next lock starts again with the one FerrisPass knows. The first start has the same lines from the same module, `ui::widgets::key_file`.
+
+The answer of the dialog counts for the lock screen it was opened on. If the vault was opened, locked again or changed for another one in the meantime, it does nothing.
 
 Over the name stands "FerrisPass is locked". While another vault is unlocked that would not be true, so it is "This vault is locked" then.
 
@@ -28,7 +32,7 @@ The figure, the title and the name keep their place in all of them, for a given 
 
 The content is 440 points wide, the button 320 and the field 360. Under a cost question both are 440, because their labels are longer: "Allow and use Mac password" leaves next to nothing at the sides of a button of 320 in German at the large text size. The strip at the bottom holds what is not about getting in: the way out at the left, and Touch ID for this vault at the right, as the switch that stores the password for it or as "Forget Touch ID". The way out does what Esc does and says where it leads: "Back" to a vault that is still open or to the screen where unsaved changes wait, "Choose another vault…" otherwise. When the vault can't be opened, that is the button in the middle, and the strip has none.
 
-**After a lock** this screen shows the vault that was on the screen, open or waiting for its password, whoever locked it. A second lock leaves the screen as it is and empties the fields. Touch ID does not start by itself then, and waits for the button or for Return. A key file next to the vault is looked for once the screen is up, so its field can come a moment later. See [p2-07c-ferris-moments.md](p2-07c-ferris-moments.md).
+**After a lock** this screen shows the vault that was on the screen, open or waiting for its password, whoever locked it. A second lock leaves the screen as it is and empties the fields. Touch ID does not start by itself then, and waits for the button or for Return. A key file next to the vault is looked for once the screen is up, so its name can come a moment later. See [p2-07c-ferris-moments.md](p2-07c-ferris-moments.md).
 
 **Return** presses the copper button, which shows ⏎: it asks for Touch ID or the Mac password while that is the way in, and sends the password while the field is there. On a button that has the focus it presses that button. The switch for Touch ID is not one of them: Space turns it, and Return next to it sends the password, so typing, turning it on and pressing Return opens the vault and stores the password.
 
@@ -44,7 +48,7 @@ A vault that does not open leaves an `UnlockFailure` (`src/app/unlock/failure.rs
 
 - A wrong password turns the field's edge carmine, shows the sentence and shakes the field once. From the third one on, a second sentence says that the password cannot be reset. The count ends when the vault, or the visit to the screen, changes.
 - Only a typed password shakes the field, and only while the window is in front. A damaged file and a password that Touch ID gave do not.
-- A key file that can't be read is said at its own field, whose edge turns carmine, and the password field shows nothing of it. A folder counts as one that can't be read.
+- A key file that can't be read is said below its name, and the password field shows nothing of it. A folder counts as one that can't be read.
 - A sentence about the vault's file stays until the file has changed. When no password opens that file, the password field is emptied before it goes.
 - A Touch ID prompt that the user cancels or macOS withdraws leaves no error.
 - That the changes behind the lock were saved while the password was checked is good news, so it stands there as a hint and the field keeps its edge.
@@ -135,12 +139,13 @@ Each of these rules was taken out once, and its test failed:
 | a click answers it at once | `a_click_allows_a_cost_at_once` | failed |
 | no password waits in a field that went away | `no_password_waits_behind_a_vault_that_none_opens` | failed |
 | a missing file is said next to a field that stays | `a_missing_file_is_said_next_to_a_field_that_stays` | failed |
-| the key file field names no key file of another vault | `the_key_file_of_one_vault_is_not_named_for_the_next` | failed |
+| the screen names no key file of another vault | `the_key_file_of_one_vault_is_not_named_for_the_next` | failed |
 | the focus follows a lid that moved in the background | `the_caret_follows_the_lid` | failed |
 | the vault on the screen can be chosen again | `the_vault_on_the_screen_can_be_chosen_again` | failed |
 | nothing typed over a dialog reaches the field | `no_key_reaches_the_field_under_a_dialog_of_the_app` | failed |
 | no shake in a window that is not in front | `no_field_shakes_in_the_background` | failed |
-| a key file that can't be read is said at its field | `a_key_file_that_cannot_be_read_is_said_below_its_field`, `a_key_file_that_cannot_be_read_is_said_at_its_field` | failed |
+| a key file that can't be read is said at its name | `a_key_file_that_cannot_be_read_is_said_below_its_name`, `a_key_file_that_cannot_be_read_is_said_at_its_name` | failed |
+| a dialog that is answered late changes nothing | `a_late_answer_gets_nowhere` | failed |
 | a folder is no key file | `a_folder_is_no_key_file` | failed |
 | the sentences come before the field for VoiceOver | `a_note_below_a_field_is_read_before_it` | failed |
 | vaults with the same name show their folder | `a_vault_with_the_name_of_another_says_where_it_is`, `a_vault_with_the_name_of_another_shows_its_folder` | failed |

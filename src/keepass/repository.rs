@@ -36,6 +36,18 @@ use std::{
 
 pub struct KeePassRepository;
 
+/// The endings KeePass programs give the key files they make. Any file can be
+/// one, but only these say so.
+const KEY_FILE_ENDINGS: [&str; 2] = ["keyx", "key"];
+
+/// Whether the name of `file` says that it is a key file.
+pub fn is_called_a_key_file(file: &Path) -> bool {
+    let ending = file.extension().unwrap_or_default();
+    KEY_FILE_ENDINGS
+        .iter()
+        .any(|known| ending.eq_ignore_ascii_case(known))
+}
+
 impl KeePassRepository {
     pub fn open_with_password(
         path: impl AsRef<Path>,
@@ -136,7 +148,7 @@ impl KeePassRepository {
     /// `Personal.keyx`). Returns the path only if such a file exists. Used as a courtesy
     /// suggestion in the unlock screen; the real choice is on the user.
     pub fn suggested_keyfile(database: &Path) -> Option<PathBuf> {
-        for ext in ["keyx", "key"] {
+        for ext in KEY_FILE_ENDINGS {
             let candidate = database.with_extension(ext);
             if candidate.exists() {
                 return Some(candidate);

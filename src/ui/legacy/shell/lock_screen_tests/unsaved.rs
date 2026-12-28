@@ -8,6 +8,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::rc::Rc;
 use std::time::SystemTime;
 
+use super::key_file::write_vault_with_key;
 use super::*;
 use crate::app::SaveStatus;
 use crate::app::actions::quit_waits_for_a_save;
@@ -396,16 +397,42 @@ fn a_key_file_that_went_with_the_disk_can_be_chosen_again(cx: &mut TestAppContex
     assert_eq!(ask.error, Some(tr!("lock.error.key_file")));
     assert!(ask.password.is_some_and(|field| field.key_file_wrong));
 
-    lock.in_window(cx, |shell, window, cx| {
-        let field = shell.keyfile_input.read(cx).focus_handle(cx);
-        window.focus(&field, cx);
-    });
-    cx.simulate_input(lock.handle(), &kept.display().to_string());
-    lock.in_window(cx, |shell, window, cx| {
-        shell.show_password_field(window, cx)
-    });
+    assert_eq!(lock.key_file(cx).as_deref(), Some(&*key_file));
+
+    lock.press(cx, &tr!("lock.key_file.another"));
+    lock.answers(cx, Some(kept));
     lock.type_and_return(cx, "pw");
     held.assert_is_back("with the copy", cx);
+}
+
+/// Somebody has given the file another key file since. That one opens the file
+/// and not the changes, which the screen says, and it goes back to the one
+/// that opens them.
+#[gpui::test]
+fn the_changes_open_with_the_key_file_they_had(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("unsaved::the_changes_open_with_the_key_file_they_had") {
+        return;
+    }
+    app(cx);
+    let held = Held::new(cx, TouchId::NoSensor, true, Gone::Deleted);
+    let lock = &held.lock;
+    held.edit(cx);
+    let [had, new] = ["nordhafen.keyx", "new.keyx"].map(|name| held.stays.path().join(name));
+    fs::write(&new, [9; 32]).expect("the other key file");
+    write_vault_with_key(&lock.path, Some("pw"), &new);
+    held.save(cx);
+    held.lock_everything(By::Hand, cx);
+    lock.press(cx, "Unlock…");
+    assert_eq!(lock.key_file(cx).as_ref(), Some(&had));
+
+    lock.press(cx, &tr!("lock.key_file.another"));
+    lock.answers(cx, Some(new.clone()));
+    assert_eq!(lock.key_file(cx), Some(new));
+    lock.type_and_return(cx, "pw");
+    assert_eq!(lock.ask(cx).error, Some(tr!("lock.error.only_the_file")));
+    assert_eq!(lock.key_file(cx), Some(had));
+    lock.type_and_return(cx, "pw");
+    held.assert_is_back("with the one before", cx);
 }
 
 /// The file is back: "Save again" writes the changes and the lock is one like

@@ -35,6 +35,7 @@ use keepass::{Database, DatabaseKey};
 use std::sync::Arc;
 
 mod draft;
+mod key_file;
 mod unsaved;
 
 /// The sentence about the file of this vault.
@@ -575,7 +576,7 @@ fn the_caret_stays_out_after_a_dialog_of_macos(cx: &mut TestAppContext) {
     assert!(lock.password_has_focus(cx));
     let generation = lock.state.update(cx, |state, cx| {
         state
-            .begin_biometric_unlock(cx)
+            .begin_biometric_unlock(None, cx)
             .map(|launch| launch.generation)
     });
     // Without an enrolment there is no dialog; with one, the field pauses.
@@ -584,7 +585,7 @@ fn the_caret_stays_out_after_a_dialog_of_macos(cx: &mut TestAppContext) {
     let lock = self::lock(cx, TouchId::Ready, true);
     let launch = lock
         .state
-        .update(cx, |state, cx| state.begin_biometric_unlock(cx))
+        .update(cx, |state, cx| state.begin_biometric_unlock(None, cx))
         .expect("the dialog");
     cx.run_until_parked();
     assert_eq!(lock.stage(cx), Some(Stage::Confirm(Way::TouchId)));
@@ -1099,114 +1100,6 @@ fn a_password_that_stays_in_the_keychain_is_said_on_the_screen(cx: &mut TestAppC
     );
 }
 
-#[gpui::test]
-fn a_key_file_next_to_the_vault_does_not_bring_up_the_password(cx: &mut TestAppContext) {
-    app(cx);
-    let lock = lock(cx, TouchId::Ready, true);
-    let other = lock.path.with_file_name("with-key.kdbx");
-    write_vault(&other);
-    std::fs::write(other.with_extension("key"), b"key").expect("write the key file");
-    let id = EnrollmentId::new_random();
-    lock.store.enroll(&id, "pw").expect("enrol");
-    lock.state.update(cx, |state, _| {
-        let mut registry = BiometricRegistry::new();
-        registry.upsert(other.clone(), enrolment(id));
-        state.install_biometric(lock.store.clone(), registry);
-    });
-    lock.in_window(cx, |shell, window, cx| {
-        shell.select_vault_path(other.clone(), window, cx);
-        // Not the prompt that comes by itself.
-        shell
-            .state
-            .update(cx, |state, _| state.require_biometric_confirmation());
-    });
-    cx.run_until_parked();
-    assert_eq!(lock.ask(cx).way, Way::TouchId, "one button, no field");
-    // A path of one's own is a wish for the fields.
-    lock.in_window(cx, |shell, window, cx| {
-        shell.keyfile_input.update(cx, |input, cx| {
-            input.set_value("/tmp/other.key", window, cx)
-        });
-    });
-    cx.run_until_parked();
-    assert_eq!(lock.ask(cx).way, Way::MasterPassword);
-}
-
-/// The field is the same for every vault, and names the key file of the one
-/// on the screen.
-#[gpui::test]
-fn the_key_file_of_one_vault_is_not_named_for_the_next(cx: &mut TestAppContext) {
-    app(cx);
-    let lock = lock(cx, TouchId::NoSensor, true);
-    let other = lock.path.with_file_name("with-key.kdbx");
-    write_vault(&other);
-    std::fs::write(other.with_extension("key"), b"key").expect("write the key file");
-    let named = |cx: &mut TestAppContext, path: &PathBuf| {
-        lock.in_window(cx, |shell, window, cx| {
-            shell.select_vault_path(path.clone(), window, cx);
-        });
-        cx.run_until_parked();
-        lock.in_window(cx, |shell, _, cx| {
-            shell
-                .keyfile_input
-                .read(cx)
-                .presentation()
-                .placeholder()
-                .clone()
-        })
-    };
-    let none = crate::tr!("lock.key_file.placeholder");
-    assert_eq!(named(cx, &other), "with-key.key");
-    assert_eq!(named(cx, &lock.path), none);
-    assert_eq!(named(cx, &other), "with-key.key");
-}
-
-/// The sentence stands below the field it is about, and nothing below the
-/// password.
-#[gpui::test]
-fn a_key_file_that_cannot_be_read_is_said_below_its_field(cx: &mut TestAppContext) {
-    app(cx);
-    let lock = lock(cx, TouchId::NoSensor, true);
-    lock.press(cx, &crate::tr!("lock.key_file.use"));
-    let gone = lock.path.with_file_name("gone.key");
-    cx.simulate_input(lock.handle(), &gone.display().to_string());
-    lock.in_window(cx, |shell, window, cx| {
-        shell.show_password_field(window, cx)
-    });
-    lock.type_and_return(cx, "pw");
-    assert_eq!(lock.ask(cx).error, Some(crate::tr!("lock.error.key_file")));
-    let password = lock.bounds(cx, "unlock-submit").expect("the password");
-    let key_file = lock.bounds(cx, "lock-key-file").expect("the key file");
-    let said = lock
-        .bounds(cx, "fp-text-field-error")
-        .expect("the sentence");
-    assert_eq!(key_file.top(), password.bottom(), "nothing between them");
-    assert!(said.top() > key_file.top() && said.bottom() <= key_file.bottom());
-}
-
-/// Touch ID was set up with a key file, so whoever types the password needs
-/// its field, and sees it without asking.
-#[gpui::test]
-fn a_key_file_that_touch_id_uses_shows_next_to_the_password(cx: &mut TestAppContext) {
-    app(cx);
-    let lock = lock(cx, TouchId::Ready, true);
-    lock.state.update(cx, |state, _| {
-        let mut registry = BiometricRegistry::new();
-        registry.upsert(
-            lock.path.clone(),
-            BiometricEnrollment {
-                keyfile: Some(lock.path.with_file_name("elsewhere.key")),
-                ..enrolment(EnrollmentId::new_random())
-            },
-        );
-        state.install_biometric(lock.store.clone(), registry);
-    });
-    assert_eq!(lock.ask(cx).password, None, "one button, no field");
-    lock.press(cx, &Way::MasterPassword.second(false));
-    let field = lock.ask(cx).password.expect("the field");
-    assert_eq!(field.key_file, KeyFile::Field);
-}
-
 /// The caret stood in the password field of the vault before. The next one
 /// begins with its own way in.
 #[gpui::test]
@@ -1315,7 +1208,7 @@ fn nothing_above_the_button_moves_from_state_to_state(cx: &mut TestAppContext) {
     });
     check(cx, "a wrong password");
     lock.state.update(cx, |state, cx| {
-        state.begin_biometric_unlock(cx).expect("the dialog");
+        state.begin_biometric_unlock(None, cx).expect("the dialog");
     });
     check(cx, "the dialog of macOS");
     lock.state
@@ -2469,7 +2362,7 @@ mod places {
             let lock = lock(cx, touch_id, self != Self::Missing);
             lock.state.update(cx, |state, cx| match self {
                 Self::Confirm => {
-                    state.begin_biometric_unlock(cx).expect("the dialog");
+                    state.begin_biometric_unlock(None, cx).expect("the dialog");
                 }
                 Self::Opening => state.begin_open(lock.path.clone(), cx),
                 Self::Cost | Self::CostWithField => {
@@ -2485,7 +2378,11 @@ mod places {
                 Self::Field | Self::Wrong | Self::ThirdWrong | Self::CostWithField => {
                     shell.show_password_field(window, cx)
                 }
-                Self::KeyFile | Self::KeyFileThirdWrong => shell.show_key_file_field(window, cx),
+                Self::KeyFile | Self::KeyFileThirdWrong => {
+                    let file = lock.path.with_file_name("Schlüssel für zu Hause.keyx");
+                    std::fs::write(&file, [7; 32]).expect("the key file");
+                    shell.use_key_file(Some(file), window, cx);
+                }
                 _ => {}
             });
             cx.run_until_parked();
@@ -2618,10 +2515,10 @@ mod places {
         }
     }
 
-    /// Where even that is not enough, the content scrolls, and a field that
+    /// Where even that is not enough, the content scrolls, and a button that
     /// gets the focus is in view.
     #[gpui::test]
-    fn the_key_file_field_comes_into_view_with_the_focus(cx: &mut TestAppContext) {
+    fn the_ways_with_a_key_file_come_into_view_with_the_focus(cx: &mut TestAppContext) {
         app(cx);
         shown_in::with(Language::German, || {
             let lock = State::KeyFileThirdWrong.show(cx);
@@ -2629,17 +2526,12 @@ mod places {
             let place = look(&lock, cx, TextSize::Large, SIZES[2]);
             assert!(place.scrolls > 20.0, "the test needs a cut: {place:?}");
             let below = |cx: &mut TestAppContext| {
-                let field = lock.bounds(cx, "lock-key-file").expect("the field");
+                let ways = lock.bounds(cx, "key-file-ways").expect("the buttons");
                 let content = lock.bounds(cx, "lock-content").expect("the content");
-                f32::from(field.bottom() - content.bottom())
+                f32::from(ways.bottom() - content.bottom())
             };
-            assert!(below(cx) > 0.0, "the test needs the field cut");
-            lock.in_window(cx, |shell, window, cx| {
-                shell
-                    .keyfile_input
-                    .update(cx, |input, cx| input.focus(window, cx));
-            });
-            cx.run_until_parked();
+            assert!(below(cx) > 0.0, "the test needs them cut");
+            lock.tab_to(cx, &crate::tr!("lock.key_file.another"));
             // The content scrolls with the frame after the one the focus asked for.
             lock.next_frame(cx, Duration::from_millis(27));
             lock.in_window(cx, |_, window, _| window.refresh());
@@ -3553,7 +3445,7 @@ mod locked_again {
         assert_eq!(pending(cx), Some(key_file));
         assert_eq!(
             lock.ask(cx).password.expect("the way in").key_file,
-            KeyFile::Field
+            KeyFile::Named
         );
         lock.type_and_return(cx, "pw");
         assert!(lock.is_open(cx));

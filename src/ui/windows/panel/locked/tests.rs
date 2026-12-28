@@ -1625,7 +1625,7 @@ fn the_locked_field_stands_where_the_search_will(
     assert_eq!(page(cx), title, "another sentence moves nothing");
     let state = app.state.clone();
     let attempt = state.update(cx, |state, cx| {
-        let attempt = state.begin_biometric_unlock(cx);
+        let attempt = state.begin_biometric_unlock(None, cx);
         cx.notify();
         attempt
     });
@@ -1857,7 +1857,7 @@ fn a_stale_answer_leaves_no_unlock_on_the_page(cx: &mut TestAppContext) {
     state.update(cx, |state, cx| {
         // A newer attempt that is over before the first one is answered.
         state.clear_biometric_attempt_public();
-        assert!(state.begin_biometric_unlock(cx).is_some());
+        assert!(state.begin_biometric_unlock(None, cx).is_some());
         cx.notify();
     });
     cx.run_until_parked();

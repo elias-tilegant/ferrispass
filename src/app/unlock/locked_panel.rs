@@ -334,7 +334,7 @@ mod tests {
         assert_eq!(now(cx), ready);
 
         let generation = state
-            .update(cx, |state, cx| state.begin_biometric_unlock(cx))
+            .update(cx, |state, cx| state.begin_biometric_unlock(None, cx))
             .expect("an attempt starts")
             .generation;
         assert_eq!(now(cx), Kind::Unlocking, "while Touch ID was up");

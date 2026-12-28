@@ -81,7 +81,6 @@ pub struct AppShell {
     /// Dropped when the field loses focus, when the window stops being the
     /// active one, and at lock.
     secure_input: Option<SecureInputGuard>,
-    keyfile_input: Entity<InputState>,
     /// Isolated overlay view for the vault switcher. Its input changes only
     /// re-render this child view, not the whole vault browser behind it.
     vault_switcher: Entity<crate::ui::screens::vault_switcher::VaultSwitcher>,
@@ -165,9 +164,6 @@ impl AppShell {
                 .placeholder(after_the_caret(crate::tr!("glossary.password.master")))
         });
         SecretInput::made_masked(&password_input, cx);
-        let keyfile_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(crate::tr!("lock.key_file.placeholder"))
-        });
         let settings = SettingsStore::handle(cx);
 
         let focus_handle = cx.focus_handle();
@@ -193,7 +189,7 @@ impl AppShell {
         let vault_seen = state.read(cx).vault_on_screen();
         let lock_service = crate::app::services::lock::install(&state, cx);
         let password_focus = password_input.read(cx).focus_handle(cx);
-        let keyfile_focus = keyfile_input.read(cx).focus_handle(cx);
+        let lock_parts = LockParts::new(cx);
 
         let _subscriptions = vec![
             cx.observe_in(&state, window, |shell: &mut AppShell, state, window, cx| {
@@ -237,7 +233,7 @@ impl AppShell {
             cx.on_focus_out(&password_focus, window, |shell, _, _, _| {
                 shell.secure_input = None;
             }),
-            cx.on_focus_in(&keyfile_focus, window, |shell, _, cx| {
+            cx.on_focus_in(&lock_parts.key_file_ways, window, |shell, _, cx| {
                 shell.show_end_of_lock_screen(cx);
             }),
             // A field that goes away with the focus still in it, such as the
@@ -259,7 +255,6 @@ impl AppShell {
                     cx.defer_in(window, |_, window, _| window.refresh());
                 }
             }),
-            cx.subscribe_in(&keyfile_input, window, Self::on_keyfile_input_event),
             // The automatic Touch ID prompt only runs with the window in
             // front (see `schedule_automatic_biometric_unlock`), so coming
             // back to it is when a held-back or interrupted prompt runs.
@@ -319,7 +314,6 @@ impl AppShell {
             password_input,
             password_to_enroll: None,
             secure_input: None,
-            keyfile_input,
             vault_switcher,
             focus_handle,
             dialog_focus: cx.focus_handle(),
@@ -335,7 +329,7 @@ impl AppShell {
             automatic_biometric_rearmed: false,
             kdf_check_started_for: None,
             visit: LockVisit::default(),
-            lock_parts: LockParts::new(cx),
+            lock_parts,
             leaving: None,
             moment: Moment::new(),
             caps_lock: false,

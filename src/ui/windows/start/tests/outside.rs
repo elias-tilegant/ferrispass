@@ -408,6 +408,34 @@ fn a_key_file_is_taken_under_a_held_file(cx: &mut TestAppContext) {
     assert_eq!(app.secrets(cx), ["", "", "abc"]);
 }
 
+/// A key file that is dropped on the lock screen goes with the password there.
+/// On any other page there is nothing it could be for.
+#[gpui::test]
+fn a_key_file_can_be_dropped_on_the_lock_screen(cx: &mut TestAppContext) {
+    let app = start(cx);
+    let key_file = some_file("Vom Schreibtisch.keyx");
+    let drops = |cx: &mut TestAppContext| {
+        let position = point(px(200.), px(300.));
+        let paths = ExternalPaths([key_file.clone()].into_iter().collect());
+        let mut view = app.see(cx);
+        view.simulate_event(FileDropEvent::Entered { position, paths });
+        view.simulate_event(FileDropEvent::Pending { position });
+        view.simulate_event(FileDropEvent::Submit { position });
+        cx.run_until_parked();
+    };
+    // It is said to be no vault, like any other file that is none.
+    drops(cx);
+    app.on(cx, Step::Open);
+    cx.update(|cx| incoming::open(some_file("Mit Schlüssel.kdbx"), cx));
+    cx.run_until_parked();
+    app.on(cx, Step::Unlock);
+    drops(cx);
+    app.on(cx, Step::Unlock);
+    assert_eq!(app.key_file(cx), Some(key_file.clone()));
+    app.type_text(cx, "abc");
+    assert_eq!(app.secrets(cx), ["", "", "abc"]);
+}
+
 /// The page that comes under a held file may be one that takes none.
 #[gpui::test]
 fn a_page_that_takes_no_file_does_not_ask_for_one(cx: &mut TestAppContext) {

@@ -1,10 +1,13 @@
 //! A file from the Finder that is held over a window, and the area that says
 //! what letting go does.
 
+use std::path::PathBuf;
+
 use gpui::{ExternalPaths, SharedString};
 
 use crate::app::services::incoming;
 use crate::app::start::flow::is_keepass;
+use crate::keepass::repository::is_called_a_key_file;
 use crate::tr;
 use crate::ui::ds::components::start::DropArea;
 use crate::ui::vm::panel::display_untrusted;
@@ -15,54 +18,82 @@ use crate::ui::vm::start::no_vault;
 pub(crate) struct HeldFile {
     /// As it may stand on the screen. Empty if it has none.
     name: SharedString,
-    opens: bool,
+    lets_go: LetsGo,
+}
+
+/// What letting go of it does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LetsGo {
+    Opens,
+    /// It goes with the password that the page below asks for.
+    IsTheKeyFile,
+    Nothing,
 }
 
 impl HeldFile {
-    /// Of several files the one that would be opened.
-    pub(crate) fn of(files: &ExternalPaths) -> Self {
+    /// Of several files the one that would be taken. `asks`: the page below is
+    /// about unlocking a vault.
+    pub(crate) fn of(files: &ExternalPaths, asks: bool) -> Self {
         let file = incoming::one_of(files.paths());
         let name = file.and_then(|file| file.file_name());
         Self {
             name: display_untrusted(&name.unwrap_or_default().to_string_lossy()),
-            opens: file.is_none_or(|file| is_keepass(file)),
+            lets_go: match file {
+                Some(_) if asks && key_file_among(files).is_some() => LetsGo::IsTheKeyFile,
+                Some(file) if !is_keepass(file) => LetsGo::Nothing,
+                _ => LetsGo::Opens,
+            },
         }
     }
 
     pub(crate) fn area(&self) -> DropArea {
-        if !self.opens {
-            return DropArea::refuses(no_vault(&self.name));
-        }
+        let words = match self.lets_go {
+            LetsGo::Opens => tr!("start.let_go"),
+            LetsGo::IsTheKeyFile => tr!("lock.key_file.let_go"),
+            LetsGo::Nothing => return DropArea::refuses(no_vault(&self.name)),
+        };
         let name = Some(self.name.clone()).filter(|name| !name.is_empty());
-        DropArea::new(tr!("start.let_go"), name).held()
+        DropArea::new(words, name).held()
     }
+}
+
+/// The one of `files` that a lock screen takes as its key file, by its ending.
+/// Any other file is most likely a slip of the hand there, and can still be
+/// chosen in the dialog. A vault among them comes first.
+pub(crate) fn key_file_among(files: &ExternalPaths) -> Option<&PathBuf> {
+    incoming::one_of(files.paths()).filter(|file| is_called_a_key_file(file))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
 
     #[test]
     fn it_is_the_file_that_would_be_opened() {
         let of = |files: &[&str]| {
-            HeldFile::of(&ExternalPaths(files.iter().map(PathBuf::from).collect()))
+            let files = ExternalPaths(files.iter().map(PathBuf::from).collect());
+            [false, true].map(|asks| HeldFile::of(&files, asks))
         };
-        for (files, name, opens) in [
-            (&["/a/Haus.kdbx"][..], "Haus.kdbx", true),
-            (&["/a/Haus.KDBX"], "Haus.KDBX", true),
-            (&["/a/Foto.png"], "Foto.png", false),
-            (&["/a/Foto.png", "/a/Haus.kdbx"], "Haus.kdbx", true),
-            (&["/a/Foto.png", "/a/Brief.txt"], "Foto.png", false),
+        use LetsGo::{IsTheKeyFile, Nothing, Opens};
+        for (files, name, lets_go) in [
+            (&["/a/Haus.kdbx"][..], "Haus.kdbx", [Opens; 2]),
+            (&["/a/Haus.KDBX"], "Haus.KDBX", [Opens; 2]),
+            (&["/a/Foto.png"], "Foto.png", [Nothing; 2]),
+            (&["/a/Foto.png", "/a/Haus.kdbx"], "Haus.kdbx", [Opens; 2]),
+            (&["/a/Foto.png", "/a/Brief.txt"], "Foto.png", [Nothing; 2]),
             // It says nothing about a file it knows nothing of.
-            (&[], "", true),
+            (&[], "", [Opens; 2]),
+            // Only a page that asks for a password has something it is for.
+            (&["/a/Haus.keyx"], "Haus.keyx", [Nothing, IsTheKeyFile]),
+            (&["/a/Haus.KEY"], "Haus.KEY", [Nothing, IsTheKeyFile]),
+            (&["/a/Haus.keyx", "/a/Haus.kdbx"], "Haus.kdbx", [Opens; 2]),
         ] {
-            let held = of(files);
-            assert_eq!((held.name.as_ref(), held.opens), (name, opens), "{files:?}");
+            for (held, lets_go) in of(files).into_iter().zip(lets_go) {
+                assert_eq!((&*held.name, held.lets_go), (name, lets_go), "{files:?}");
+            }
         }
         // A name that turns the text around stands there without that.
-        let turned = of(&["/a/\u{202e}xdbk.exe"]);
+        let [turned, _] = of(&["/a/\u{202e}xdbk.exe"]);
         assert!(!turned.name.contains('\u{202e}'));
     }
 }

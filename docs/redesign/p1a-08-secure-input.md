@@ -61,7 +61,7 @@ while sleep 1; do ioreg -l -w 0 | grep -o '"kCGSSessionSecureInputPID"=[0-9]*' |
 
 - Click into the master password field: the loop prints FerrisPass's PID.
 - Click into another app: `none`. Click back into the field: the PID again.
-- Tab to the key file field: `none`.
+- Tab to the button for the key file: `none`.
 - Unlock: `none`.
 - Lock, click into the field, quit with Cmd+Q: `none`.
 - In a second Terminal window run `sleep 10; kill -9 $(pgrep -f FerrisPass.app/Contents/MacOS/ferrispass)`, switch to FerrisPass and click into the field before the ten seconds are up. The loop shows the PID, then `none` once the process is gone.
