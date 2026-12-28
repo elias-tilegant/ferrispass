@@ -18,7 +18,9 @@
 //!   for the moment.
 //! - Giving the changes up is the other way out. It is quiet, stands away from
 //!   the button and asks first, because nothing brings the changes back. Where
-//!   an encrypted copy has all of them, the question says so.
+//!   an encrypted copy has all of them, the question says so. An entry that was
+//!   still being edited waits beside them and comes back with the vault. Where it
+//!   does not, the question names it, and so does the reason above the button.
 
 use gpui::SharedString;
 
@@ -53,8 +55,8 @@ pub struct Facts {
     pub copies: Vec<SharedString>,
     /// The file of one of the vaults has another password or key file by now.
     pub another_key: bool,
-    /// How many entries with changes that are not saved wait for such a vault.
-    /// Its new key brings none of them back.
+    /// How many entries with changes that are not saved do not come back if the
+    /// changes are given up, see `NotWritten::a_discard_takes_the_entry`.
     pub entries: usize,
 }
 
@@ -137,7 +139,7 @@ impl Facts {
             why: {
                 let text = save::not_saved(trouble, true);
                 let text = match self.copies.is_empty() {
-                    true => text,
+                    true => text.with_entries_that_go(trouble, self.entries),
                     false => {
                         let vaults = self.vaults.max(1);
                         text.once_all_are_copied(trouble, vaults, self.another_key, self.entries)
@@ -150,10 +152,20 @@ impl Facts {
 
     /// What goes with the changes.
     fn warns(&self) -> SharedString {
-        let vaults = self.vaults.max(1);
-        match self.copies.first() {
-            Some(file) => tp!("lock.waiting.copied", vaults, file = file),
-            None => tp!("lock.waiting.lost", vaults),
+        let (vaults, entries) = (self.vaults.max(1), self.entries);
+        let (changes, entry) = match self.copies.first() {
+            Some(file) => (
+                tp!("lock.waiting.copied", vaults, file = file),
+                (entries > 0).then(|| tp!("lock.waiting.not_in_the_copy", entries)),
+            ),
+            None => (
+                tp!("lock.waiting.lost", vaults),
+                (entries > 0).then(|| tp!("lock.waiting.the_entry_too", entries)),
+            ),
+        };
+        match entry {
+            Some(entry) => format!("{changes} {entry}").into(),
+            None => changes,
         }
     }
 
@@ -296,15 +308,102 @@ mod tests {
             });
             let says = format!(
                 "Your changes are in an encrypted copy. What is still unsaved in {waits} waiting \
-                 here is not in there, and discarding loses it. First unlock with the old \
-                 password or key file, save {them}, and then save another encrypted copy."
+                 here is not in there, and discarding loses it. First unlock with the password or \
+                 key file from before, save {them}, and then save another encrypted copy."
             );
             assert!(why.ends_with(&says), "{why}");
+        }
+        // The screen speaks of one vault, and the entry can be in another one. So
+        // nothing it says may be about this one.
+        for (entries, says) in [
+            (
+                1,
+                "Discarding loses unsaved changes to an entry in one of these vaults. They are not \
+                 in the copies. First unlock that vault with the password or key file from before, \
+                 save the entry, and then save another encrypted copy.",
+            ),
+            (
+                2,
+                "Discarding loses unsaved changes to 2 entries in these vaults. They are not in the \
+                 copies. First unlock their vaults with the password or key file from before, save \
+                 the entries, and then save another encrypted copy.",
+            ),
+        ] {
+            for trouble in [SaveTrouble::ChangedElsewhere, SaveTrouble::OtherKey] {
+                let why = why(Facts {
+                    trouble: Some(trouble),
+                    another_key: true,
+                    entries,
+                    ..several.clone()
+                });
+                let says = format!("Your changes are in encrypted copies. {says}");
+                assert!(why.ends_with(&says), "{why}");
+            }
         }
         assert!(why(another_key(several)).ends_with(
             "Discard the changes here, then unlock the vaults again. Where the password or key \
              file was changed, use the new one."
         ));
+    }
+
+    /// Nothing brings an entry back that goes with the changes. So the question
+    /// names it, and so does the reason above the button before there is a copy.
+    /// One that comes back with the vault is not counted, and nothing is said.
+    #[test]
+    fn the_question_names_the_entries_that_go() {
+        let waits = |entries, copy: Option<&'static str>| Facts {
+            copies: copy.map(SharedString::from).into_iter().collect(),
+            entries,
+            ..failed(SaveTrouble::OtherKey)
+        };
+        let warns = |facts: Facts| {
+            let asks = Facts {
+                discards: true,
+                ..facts
+            };
+            match asks.stage() {
+                Stage::Question { warns, .. } => warns,
+                other => panic!("{other:?}"),
+            }
+        };
+        let copy = Some("Bank.kdbx");
+        let lost = "The changes that aren\u{2019}t saved are lost forever.";
+        let copied = "The changes disappear from this vault forever. You saved them in the copy \
+                      \u{201c}Bank.kdbx\u{201d}.";
+        for (entries, them) in [
+            (1, "the entry you were still editing"),
+            (2, "2 entries you were still editing"),
+        ] {
+            assert_eq!(
+                warns(waits(entries, None)),
+                format!("{lost} So are your changes to {them}.")
+            );
+            assert_eq!(
+                warns(waits(entries, copy)),
+                format!("{copied} Your changes to {them} are not in there and are lost.")
+            );
+            let Stage::Failed { why, .. } = waits(entries, None).stage() else {
+                panic!("it has failed");
+            };
+            let says = format!("or discard them. Discarding also loses your changes to {them}.");
+            assert!(why.ends_with(&says), "{why}");
+        }
+        assert_eq!(warns(waits(0, None)), lost);
+        assert_eq!(warns(waits(0, copy)), copied);
+        let Stage::Failed { why, .. } = waits(0, None).stage() else {
+            panic!("it has failed");
+        };
+        assert!(why.ends_with(&*tr!("save.next.unlock_to_copy")), "{why}");
+        // Nothing about a discard stands there, so neither does this.
+        let another_vault_is_first = Facts {
+            trouble: Some(SaveTrouble::NoRoom),
+            ..waits(1, None)
+        };
+        let Stage::Failed { why, .. } = another_vault_is_first.stage() else {
+            panic!("it has failed");
+        };
+        let says = tp!("save.next.discarding_takes_the_entry", 1);
+        assert!(!why.contains(&*says), "{why}");
     }
 
     /// That work can be lost is the news. A save that runs is none, and what is

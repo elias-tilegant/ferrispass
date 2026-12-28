@@ -175,6 +175,22 @@ lock:
       other:
         en: The changes disappear from %{count} vaults forever. You saved them in your encrypted copies.
         de: Die Änderungen verschwinden endgültig aus %{count} Tresoren. Du hast sie in deinen verschlüsselten Kopien gesichert.
+    # After lost, and after copied. Only where the entry does not come back with
+    # the vault. They count the entries.
+    the_entry_too:
+      one:
+        en: So are your changes to the entry you were still editing.
+        de: Auch deine Änderungen an dem Eintrag, den du noch bearbeitet hast, gehen verloren.
+      other:
+        en: So are your changes to %{count} entries you were still editing.
+        de: Auch deine Änderungen an %{count} Einträgen, die du noch bearbeitet hast, gehen verloren.
+    not_in_the_copy:
+      one:
+        en: Your changes to the entry you were still editing are not in there and are lost.
+        de: Deine Änderungen an dem Eintrag, den du noch bearbeitet hast, sind nicht darin und gehen verloren.
+      other:
+        en: Your changes to %{count} entries you were still editing are not in there and are lost.
+        de: Deine Änderungen an %{count} Einträgen, die du noch bearbeitet hast, sind nicht darin und gehen verloren.
     discard_now:
       en: Discard changes
       de: Änderungen verwerfen

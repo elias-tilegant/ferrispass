@@ -142,6 +142,12 @@ pub struct Unsaved {
     pub something_is_typed: bool,
     /// An entry with such changes waits for its editor, as after a lock.
     pub an_entry_waits: bool,
+    /// Such an entry does not come back once the changes are discarded, see
+    /// [`NotWritten::a_discard_takes_the_entry`].
+    ///
+    /// [`NotWritten::a_discard_takes_the_entry`]:
+    ///     crate::app::NotWritten::a_discard_takes_the_entry
+    pub a_discard_takes_the_entry: bool,
 }
 
 impl Unsaved {
@@ -154,10 +160,10 @@ impl Unsaved {
     /// Everything there is to say about it.
     pub fn in_full(self) -> SharedString {
         let text = save::not_saved(self.trouble, false);
+        let is_unsaved = self.something_is_typed || self.an_entry_waits;
+        let goes = is_unsaved && self.a_discard_takes_the_entry;
         match self.copied {
-            true => text
-                .once_copied(self.trouble, self.something_is_typed, self.an_entry_waits)
-                .in_full(),
+            true => text.once_copied(self.trouble, is_unsaved, goes).in_full(),
             false => text.in_full(),
         }
     }

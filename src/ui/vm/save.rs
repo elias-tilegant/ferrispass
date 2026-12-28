@@ -13,11 +13,12 @@
 //!   is an encrypted copy of the vault, and it is the button for Return. Where
 //!   one still may, the copy stands apart, as something to have.
 //! - A copy is no save. It changes what to do next and nothing else. What is
-//!   typed into an open entry is not in it, and wherever the copy is named over
-//!   a form, that is said too.
-//! - If the file has another password by now, an entry with changes that are not
-//!   saved does not come back after the changes were discarded. So the entry is
-//!   saved first and a new copy after it, and only then anything is discarded.
+//!   typed into an entry and not saved there is not in it, and wherever the copy
+//!   is named over the open vault, that is said too.
+//! - If the file has another password by now or is another vault, an entry with
+//!   changes that are not saved does not come back after the changes were
+//!   discarded. So the entry is saved first and a new copy after it, and only
+//!   then anything is discarded.
 //! - Behind the lock nobody can copy the vault, delete an entry or choose
 //!   between two, so where that is needed the screen says to unlock the vault
 //!   first.
@@ -58,25 +59,36 @@ impl NotSaved {
     }
 
     /// The same once all of the changes are in an encrypted copy, too. Where a
-    /// save may still work that changes nothing. `something_is_typed` into an
-    /// entry, and the vault does not have it, or `an_entry_waits` for its editor.
+    /// save may still work that changes nothing. `an_entry_is_unsaved`: it has
+    /// changes the vault does not have. With `an_entry_goes`, a discard loses
+    /// them.
     pub fn once_copied(
         mut self,
         trouble: SaveTrouble,
-        something_is_typed: bool,
-        an_entry_waits: bool,
+        an_entry_is_unsaved: bool,
+        an_entry_goes: bool,
     ) -> Self {
         if only_a_copy_helps(trouble) {
             self.still_here = Some(tp!("save.copy.have_it", 1));
-            self.left_out = something_is_typed.then(|| tr!("save.copy.without_the_form"));
-            self.next = after_the_copy(trouble, something_is_typed || an_entry_waits);
+            self.left_out = an_entry_is_unsaved.then(|| tr!("save.copy.without_the_form"));
+            self.next = after_the_copy(trouble, an_entry_goes);
+        }
+        self
+    }
+
+    /// The same behind the lock, before there is a copy. A discard there loses
+    /// `entries` that wait as well.
+    pub fn with_entries_that_go(mut self, trouble: SaveTrouble, entries: usize) -> Self {
+        if only_a_copy_helps(trouble) && entries > 0 {
+            let entry = tp!("save.next.discarding_takes_the_entry", entries);
+            self.next = format!("{} {entry}", self.next).into();
         }
         self
     }
 
     /// The same behind the lock, where `vaults` wait and each has its copy. One
-    /// of them may have `another_key` in its file by now, and so many `entries`
-    /// may wait there that only the old one brings back.
+    /// of them may have `another_key` in its file by now, and a discard may lose
+    /// `entries` that wait as well.
     pub fn once_all_are_copied(
         mut self,
         trouble: SaveTrouble,
@@ -87,7 +99,10 @@ impl NotSaved {
         if only_a_copy_helps(trouble) {
             self.still_here = Some(tp!("save.copy.have_it", vaults));
             self.next = match another_key {
-                true if entries > 0 => tp!("save.next.unlock_to_save_the_entry", entries),
+                _ if entries > 0 && vaults > 1 => {
+                    tp!("save.next.unlock_one_to_save_the_entry", entries)
+                }
+                _ if entries > 0 => tp!("save.next.unlock_to_save_the_entry", entries),
                 true => tp!("save.next.discard_copied_other_key", vaults),
                 false => tp!("save.next.discard_copied", vaults),
             };
@@ -258,10 +273,10 @@ fn offers_a_copy(trouble: SaveTrouble) -> bool {
     )
 }
 
-/// `an_entry_is_unsaved`: it has changes that only the key of now brings back.
-fn after_the_copy(trouble: SaveTrouble, an_entry_is_unsaved: bool) -> SharedString {
+/// `an_entry_goes`: it has changes that are not saved, and a discard loses them.
+fn after_the_copy(trouble: SaveTrouble, an_entry_goes: bool) -> SharedString {
     match trouble {
-        SaveTrouble::OtherKey if an_entry_is_unsaved => tr!("save.next.save_the_entry_first"),
+        _ if an_entry_goes => tr!("save.next.save_the_entry_first"),
         SaveTrouble::OtherKey => tr!("save.next.copied_other_key"),
         _ => tr!("save.next.copied"),
     }
@@ -374,15 +389,17 @@ pub fn sheet(why: &NotWritten, copy: &AboutTheCopy) -> Sheet {
     let offers_a_copy = offers_a_copy(why.trouble);
     let saved = copy.saved.as_ref().filter(|_| offers_a_copy);
     let has_all = saved.is_some_and(|copy| copy.is_current);
+    let an_entry_is_unsaved = copy.something_is_typed || copy.an_entry_waits;
     let next = match creates_it {
         true => tr!("save.next.only_the_file"),
         false if only_a_copy && has_all => {
-            after_the_copy(why.trouble, copy.something_is_typed || copy.an_entry_waits)
+            let goes = an_entry_is_unsaved && why.a_discard_takes_the_entry();
+            after_the_copy(why.trouble, goes)
         }
         false => text.next,
     };
     // Whatever is typed there, no copy has it.
-    let leaves_out = copy.something_is_typed && (saved.is_some() || only_a_copy);
+    let leaves_out = an_entry_is_unsaved && (saved.is_some() || only_a_copy);
     let sentences = [
         Some(text.why),
         text.still_here,
@@ -425,6 +442,8 @@ pub(crate) mod tests {
     use super::*;
     use crate::i18n::{Language, shown_in};
     use crate::keepass::Remedy;
+    use crate::keepass::merge::ApplyError;
+    use crate::ui::vm::main::Unsaved;
 
     pub(crate) const ALL: [SaveTrouble; 20] = [
         SaveTrouble::NoRoom,
@@ -717,47 +736,97 @@ pub(crate) mod tests {
         );
     }
 
-    /// The vault does not have what somebody is typing, so no copy has it.
+    /// The vault does not have what somebody has typed into an entry, so no copy
+    /// has it. It is all the same whether the entry is open or waits.
     #[test]
     fn the_sheet_says_what_does_not_go_into_the_copy() {
-        let typing = |copy: AboutTheCopy| AboutTheCopy {
-            something_is_typed: true,
-            ..copy
-        };
+        let left_out = tr!("save.copy.without_the_form");
         let says = |trouble: SaveTrouble, copy: AboutTheCopy| {
             let sentences = sheet(&trouble.into(), &copy).sentences;
-            sentences.contains(&tr!("save.copy.without_the_form"))
+            sentences.contains(&left_out)
         };
         let none = AboutTheCopy::default;
-        assert!(says(SaveTrouble::ChangedElsewhere, typing(none())));
         assert!(!says(SaveTrouble::ChangedElsewhere, none()));
-        assert!(says(SaveTrouble::NoRoom, typing(there(true))));
-        // Nobody has asked for a copy there.
-        assert!(!says(SaveTrouble::NoRoom, typing(none())));
+        for (typed, waits) in [(true, false), (false, true), (true, true)] {
+            let unsaved = |copy: AboutTheCopy| AboutTheCopy {
+                something_is_typed: typed,
+                an_entry_waits: waits,
+                ..copy
+            };
+            assert!(says(SaveTrouble::ChangedElsewhere, unsaved(none())));
+            assert!(says(SaveTrouble::NoRoom, unsaved(there(true))));
+            // Nobody has asked for a copy there.
+            assert!(!says(SaveTrouble::NoRoom, unsaved(none())));
+        }
     }
 
-    /// Only where the next unlock needs another key than the entry does, and only
-    /// if there is such an entry. Everywhere else it comes back by itself.
+    /// An entry that waits is not open, and nobody is editing it. The words have
+    /// to be true of it as well, so they name neither.
+    #[test]
+    fn the_words_are_true_of_an_entry_that_waits() {
+        let waits = AboutTheCopy {
+            an_entry_waits: true,
+            ..there(true)
+        };
+        let says = |language| {
+            shown_in::with(language, || {
+                let sheet = sheet(&SaveTrouble::OtherKey.into(), &waits);
+                sheet.sentences[3..].join(" ")
+            })
+        };
+        assert_eq!(
+            says(Language::English),
+            "What you typed into an entry and haven\u{2019}t saved there doesn\u{2019}t go into the \
+             copy. First save what you typed, and then another encrypted copy. Only after that lock \
+             the vault and discard the changes there, or it is lost."
+        );
+        assert_eq!(
+            says(Language::German),
+            "Was du in einen Eintrag getippt und dort noch nicht gesichert hast, kommt nicht in \
+             die Kopie. Sichere zuerst, was du getippt hast, und dann noch eine verschlüsselte \
+             Kopie. Sperr den Tresor und verwirf die Änderungen erst danach, sonst ist es verloren."
+        );
+    }
+
+    /// Only where the file has another key by now or is another vault, and only if
+    /// there is such an entry, open or not. Everywhere else it comes back by
+    /// itself.
     #[test]
     fn the_entry_comes_first_where_discarding_would_lose_it() {
         for language in Language::ALL {
             shown_in::with(language, || {
                 let entry_first = tr!("save.next.save_the_entry_first");
-                for (trouble, [typed, waits]) in ALL.iter().flat_map(|trouble| {
+                let another_vault = NotWritten::not_merged(&ApplyError::DifferentRoots);
+                let whys = ALL.map(NotWritten::from).into_iter();
+                for (why, [typed, waits]) in whys.chain([another_vault.clone()]).flat_map(|why| {
                     let entry = [[false, false], [true, false], [false, true], [true, true]];
-                    entry.map(|entry| (*trouble, entry))
+                    entry.map(|entry| (why.clone(), entry))
                 }) {
+                    let trouble = why.trouble;
+                    let goes = trouble == SaveTrouble::OtherKey || why == another_vault;
                     let copy = AboutTheCopy {
                         something_is_typed: typed,
                         an_entry_waits: waits,
                         ..there(true)
                     };
-                    let is_first = trouble == SaveTrouble::OtherKey && (typed || waits);
-                    let sheet = sheet(&trouble.into(), &copy);
+                    let is_first = goes && (typed || waits);
+                    let sheet = sheet(&why, &copy);
                     let next = sheet.sentences.last();
-                    assert_eq!(next == Some(&entry_first), is_first, "{trouble:?}");
-                    let in_the_form = not_saved(trouble, false).once_copied(trouble, typed, waits);
-                    assert_eq!(in_the_form.next == entry_first, is_first, "{trouble:?}");
+                    assert_eq!(next == Some(&entry_first), is_first, "{why:?}");
+                    let on_the_page = Unsaved {
+                        trouble,
+                        trying: false,
+                        can_make_the_file_again: false,
+                        copied: true,
+                        something_is_typed: typed,
+                        an_entry_waits: waits,
+                        a_discard_takes_the_entry: why.a_discard_takes_the_entry(),
+                    };
+                    let says = on_the_page.in_full();
+                    assert_eq!(says.ends_with(&*entry_first), is_first, "{why:?}");
+                    let is_left_out = only_a_copy_helps(trouble) && (typed || waits);
+                    let left_out = tr!("save.copy.without_the_form");
+                    assert_eq!(says.contains(&*left_out), is_left_out, "{why:?}");
                 }
                 // Without a copy the way begins with one.
                 let typed = AboutTheCopy {

@@ -171,6 +171,21 @@ impl App {
         }
     }
 
+    /// The question before the discard, asked and taken back.
+    fn question_says(&self, cx: &mut TestAppContext) -> SharedString {
+        let asks = |it, cx: &mut TestAppContext| {
+            (self.state).update(cx, |state, cx| state.arm_discard_deferred(it, cx));
+            cx.run_until_parked();
+        };
+        asks(true, cx);
+        let waits = cx.update(|cx| with_shared_shell(cx, |shell, cx| shell.waiting_lock(cx)));
+        asks(false, cx);
+        match waits.flatten().expect("the lock waits").facts.stage() {
+            Stage::Question { warns, .. } => warns,
+            other => panic!("{other:?}"),
+        }
+    }
+
     pub(super) fn a_draft_waits(&self, cx: &mut TestAppContext) -> bool {
         self.state.read_with(cx, |state, _| state.a_draft_waits())
     }
@@ -714,7 +729,7 @@ fn discarding_behind_the_lock_is_about_the_vault(cx: &mut TestAppContext) {
         assert_eq!(app.unsaved(cx), 1);
         app.state.update(cx, |state, cx| {
             // Not for this reason: the entry comes back by itself.
-            assert_eq!(state.drafts_only_the_old_key_opens(), 0);
+            assert_eq!(state.drafts_a_discard_takes(), 0);
             assert!(state.can_discard_deferred_saves());
             state.discard_deferred_saves_and_lock(cx);
         });
@@ -781,7 +796,9 @@ fn an_entry_leaves_a_vault_with_another_key_in_a_copy(cx: &mut TestAppContext) {
     assert!(app.a_draft_waits(cx) && !app.is_editing(cx));
     assert_eq!(app.comes_next(cx), entry_first);
     let page = (app.view).read_with(cx, |view, _| view.vm.unsaved().map(Unsaved::in_full));
-    assert!(page.is_some_and(|page| page.ends_with(&*entry_first)));
+    let left_out = tr!("save.copy.without_the_form");
+    let says = format!("{left_out} {entry_first}");
+    assert!(page.is_some_and(|page| page.ends_with(&says)));
     app.with(cx, |_, window, _| window.activate_window());
     assert_eq!(app.value(cx, NAME), "MailboxXY");
     assert_eq!(app.comes_next(cx), entry_first);
@@ -806,6 +823,105 @@ fn an_entry_leaves_a_vault_with_another_key_in_a_copy(cx: &mut TestAppContext) {
     app.unlocks_with(cx, &saved, "another");
     assert_eq!(app.titles(cx), ["Alarm", "Mailbox", "Savings!"]);
     assert_eq!(app.after_the_save(cx, &saved), (0, None));
+}
+
+/// What is discarded behind the lock are the changes of the vault. The entry
+/// that waits beside them comes back, unless the file has another key by now or
+/// is another vault. Each time the lock screen and its question are held against
+/// what really becomes of the entry.
+#[gpui::test]
+fn the_question_names_an_entry_that_does_not_come_back(cx: &mut TestAppContext) {
+    let there = [
+        ("another password", "another", true),
+        ("another vault", "pw", true),
+        ("two versions", "pw", false),
+        ("not to be merged", "pw", false),
+        ("no disk", "pw", false),
+    ];
+    for (what, password, goes) in there {
+        for is_copied in [false, true] {
+            let name = format!("{what}, copied: {is_copied}");
+            let cx = &mut cx.new_app();
+            let saved = Saved::with_a_file(cx);
+            let app = &saved.app;
+            if what == "two versions" {
+                saved.both_name_it(cx);
+                cx.run_until_parked();
+            } else {
+                app.edit_entry(cx, "Mailbox");
+                app.typed(cx, "X");
+                match what {
+                    "another password" => drop(saved.gets_another_password("another")),
+                    "another vault" => saved.gets_another_vault(),
+                    _ => saved.disk_works(false),
+                }
+                app.keys(cx, "cmd-s");
+            }
+            if what == "not to be merged" {
+                app.state.update(cx, |state, cx| {
+                    state.pretend_the_reason_is(SaveTrouble::ChangedElsewhere, cx);
+                });
+                cx.run_until_parked();
+            }
+            let only_a_copy_helps = what.starts_with("another") || what == "not to be merged";
+            if is_copied {
+                app.state.update(cx, |state, cx| {
+                    state.pretend_a_copy_is_there("/copies/Work copy.kdbx", cx);
+                });
+                cx.run_until_parked();
+            }
+            app.go(cx, NAME);
+            app.typed(cx, "Y");
+            if is_copied && only_a_copy_helps {
+                let entry_first = tr!("save.next.save_the_entry_first");
+                assert_eq!(app.comes_next(cx) == entry_first, goes, "{name}");
+                assert_eq!(app.form_says(cx, &entry_first), goes, "{name}");
+            }
+
+            app.lock(cx);
+            let entries = app
+                .state
+                .read_with(cx, |state, _| state.drafts_a_discard_takes());
+            assert_eq!(entries, usize::from(goes), "{name}");
+            let says = app.lock_screen_says(cx);
+            let warnings = [
+                tp!("save.next.discarding_takes_the_entry", 1),
+                tp!("save.next.unlock_to_save_the_entry", 1),
+            ];
+            let warns = warnings.map(|warning| says.ends_with(&*warning));
+            assert_eq!(warns, [goes && !is_copied, goes && is_copied], "{says}");
+            let (changes, entry) = match is_copied {
+                true => (
+                    tp!("lock.waiting.copied", 1, file = "Work copy.kdbx"),
+                    tp!("lock.waiting.not_in_the_copy", 1),
+                ),
+                false => (
+                    tp!("lock.waiting.lost", 1),
+                    tp!("lock.waiting.the_entry_too", 1),
+                ),
+            };
+            let expected = match goes {
+                true => format!("{changes} {entry}"),
+                false => changes.to_string(),
+            };
+            assert_eq!(app.question_says(cx), expected, "{name}");
+
+            app.state
+                .update(cx, |state, cx| state.discard_deferred_saves_and_lock(cx));
+            cx.run_until_parked();
+            assert_eq!(app.after_the_save(cx, &saved), (1, None), "it still waits");
+            if !saved.there().exists() {
+                saved.disk_works(true);
+            }
+            app.unlocks_with(cx, &saved, password);
+            assert_eq!(app.is_editing(cx), !goes, "{name}");
+            let (waiting, notice) = app.after_the_save(cx, &saved);
+            assert_eq!((waiting, notice.is_some()), (0, goes), "{name}");
+            if !goes {
+                assert_eq!(app.value(cx, NAME), "MailboxXY", "{name}");
+            }
+        }
+    }
 }
 
 /// Somebody unlocks two vaults in quick access and goes on from the one to the
