@@ -157,3 +157,21 @@ fn the_place_of_the_vault_is_known_by_any_name() {
         }
     }
 }
+
+/// A name that was typed and the same one from another disk can differ in how
+/// they write an umlaut, and with the file gone no disk says that they are one.
+#[test]
+fn an_umlaut_is_the_same_however_it_is_written() {
+    let app = bench(KEY, false);
+    let folder = app.folder.path();
+    let own = folder.join("M\u{fc}ller.kdbx");
+    for name in [
+        "Mu\u{308}ller.kdbx",
+        "MU\u{308}LLER.kdbx",
+        "M\u{dc}LLER.kdbx",
+    ] {
+        assert!(is_the_same_place(&folder.join(name), &own), "{name}");
+        assert!(is_the_same_place(&own, &folder.join(name)), "{name}");
+    }
+    assert!(!is_the_same_place(&folder.join("Muller.kdbx"), &own));
+}

@@ -75,11 +75,14 @@ impl VaultCopy {
 
 /// Whether `place` is where the vault at `own` has its file, or had it, however
 /// either of the two is written. Most disks take "Bank" and "bank" for the same
-/// name.
+/// name, and an "ü" for a "u" with two dots after it. Where a disk is stricter
+/// than this, a free place is refused and nothing is lost.
 pub(crate) fn is_the_same_place(place: &Path, own: &Path) -> bool {
     let whole = |path: &Path| {
         let path = canonical_target_path(path).unwrap_or_else(|_| path.to_path_buf());
-        path.to_string_lossy().to_lowercase()
+        let apart = icu_normalizer::DecomposingNormalizerBorrowed::new_nfd();
+        let small = path.to_string_lossy().to_lowercase();
+        apart.normalize(&small).into_owned()
     };
     whole(place) == whole(own)
 }
