@@ -613,6 +613,10 @@ struct QueuedSave {
     /// At least one of the coalesced requests wanted the cloud-sync push
     /// that normally chains off a successful save.
     sync_after: bool,
+    /// The session of which somebody has asked, meanwhile, to have its file
+    /// made again. It goes with this slot, so no later save can take it up.
+    /// See `AppState::make_the_file_again`.
+    makes_the_file_again: Option<VaultSessionId>,
     /// Shared with the background save task. "Discard changes and lock"
     /// races the worker through this atomic state machine: the worker
     /// claims publication immediately before the rename, the discard
@@ -628,6 +632,7 @@ impl QueuedSave {
             owner,
             pending_session: None,
             sync_after: false,
+            makes_the_file_again: None,
             abort: crate::keepass::SaveAbortHandle::new(),
         }
     }

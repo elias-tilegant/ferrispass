@@ -7,6 +7,7 @@
 //! still is, FerrisPass offers it, and [`AppState::make_the_file_again`] is the
 //! only way to it.
 
+use super::save::Onto;
 use super::*;
 use crate::keepass::{SaveError, SaveTrouble};
 use crate::platform::finder;
@@ -90,8 +91,6 @@ pub(super) struct FailedSave {
     /// The question failed too, so everything is written again next time. What
     /// the file has still waits for that word.
     question_failed: bool,
-    /// Somebody has asked for the file to be made again. That goes for one save.
-    makes_the_file_again: bool,
 }
 
 /// A vault with changes that are not in its file, and nobody writing them.
@@ -116,7 +115,6 @@ impl AppState {
             failures: 1,
             unconfirmed: None,
             question_failed: false,
-            makes_the_file_again: false,
         };
         self.failed_saves.insert(session, failed);
         self.save_status = SaveStatus::Failed(why);
@@ -235,10 +233,6 @@ impl AppState {
                 failures: failures.wrapping_add(1),
                 unconfirmed,
                 question_failed: unconfirmed.is_some() && unconfirmed == now,
-                // A press during the save that has failed is for the next one,
-                // unless there is a file by now.
-                makes_the_file_again: why.trouble == SaveTrouble::Missing
-                    && before.is_some_and(|it| it.makes_the_file_again),
             };
             self.failed_saves.insert(session_id, failed);
             if why.trouble == SaveTrouble::Missing {
@@ -290,7 +284,9 @@ impl AppState {
     }
 
     /// Makes the file of the open vault again in its old place, with everything
-    /// in the vault. Only for somebody who has asked for this very thing.
+    /// in the vault. Only for somebody who has asked for this very thing, and
+    /// for one save. If another one is under way, it is the one after that,
+    /// unless there is a file by then.
     pub fn make_the_file_again(&mut self, cx: &mut Context<Self>) {
         let VaultStatus::Open { path, .. } = &self.vault else {
             return;
@@ -299,19 +295,10 @@ impl AppState {
         let Some(session_id) = self.active_vault_session_id else {
             return;
         };
-        let failed = self.failed_saves.get_mut(&session_id);
-        let Some(failed) = failed.filter(|it| it.why.the_file_can_be_made_again()) else {
-            return;
-        };
-        failed.makes_the_file_again = true;
-        self.start_save(target, session_id, true, cx);
-    }
-
-    /// Whether somebody has asked for that. The save that asks here does it,
-    /// and none after it.
-    pub(super) fn take_the_wish_for_the_file(&mut self, session_id: VaultSessionId) -> bool {
-        let failed = self.failed_saves.get_mut(&session_id);
-        failed.is_some_and(|failed| std::mem::take(&mut failed.makes_the_file_again))
+        let failed = self.failed_saves.get(&session_id);
+        if failed.is_some_and(|it| it.why.the_file_can_be_made_again()) {
+            self.start_writing(target, session_id, true, Onto::ItsOldPlace, cx);
+        }
     }
 
     /// Notes that the file has the vault as it was at `generation`, and that
