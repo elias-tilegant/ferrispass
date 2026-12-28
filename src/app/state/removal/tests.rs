@@ -1000,7 +1000,7 @@ fn a_vault_that_is_being_opened_does_not_come_back(cx: &mut TestAppContext) {
             state.request_password(app.path("two"), cx);
         });
         let finger = app.state.update(cx, |state, cx| {
-            let launch = state.begin_biometric_unlock(None, cx);
+            let launch = state.begin_biometric_unlock(cx);
             launch.expect("it asks").generation
         });
         assert_eq!(app.remove("two", cx), Ok(()));

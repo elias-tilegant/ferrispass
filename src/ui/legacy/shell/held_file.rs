@@ -57,7 +57,7 @@ impl AppShell {
         if let Some(file) = key_file_among(files)
             && self.takes_a_key_file(window, cx)
         {
-            self.use_key_file(Some(file.clone()), window, cx);
+            self.drop_a_key_file(file.clone(), window, cx);
         } else if let Some(file) = incoming::one_of(files.paths()) {
             self.open_vault_from_outside(file.clone(), window, cx);
         }

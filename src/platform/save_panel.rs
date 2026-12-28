@@ -65,8 +65,13 @@ impl SavePanel {
     /// has ended already. Like opening it, not while the app's state is
     /// borrowed.
     pub fn close(&self) {
-        // SAFETY: the sender can be any object or none, and there is none. The
-        // panel is alive, and this type stays on the main thread with it.
-        unsafe { self.0.cancel(None) }
+        cancel(&self.0);
     }
+}
+
+/// Ends `panel`, which can be one that asks for a file as well.
+pub(super) fn cancel(panel: &NSSavePanel) {
+    // SAFETY: the sender can be any object or none, and there is none. The panel
+    // is alive, and it is on the main thread, which its type never leaves.
+    unsafe { panel.cancel(None) }
 }

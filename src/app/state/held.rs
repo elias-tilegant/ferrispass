@@ -25,6 +25,7 @@ impl AppState {
             return;
         };
         let path = held.path.clone();
+        self.said_key_file = None;
         self.vault = VaultStatus::AwaitingPassword {
             keyfile: self.keyfile_to_try(&path),
             path,

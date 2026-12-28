@@ -161,7 +161,7 @@ fn the_unlock_form_pauses_its_field_until_system_cancel(cx: &mut TestAppContext)
     assert_eq!(cx.read(|cx| field.read(cx).value().len()), 1);
     let launch = s
         .state
-        .update(cx, |state, cx| state.begin_biometric_unlock(None, cx))
+        .update(cx, |state, cx| state.begin_biometric_unlock(cx))
         .unwrap();
     cx.run_until_parked();
     cx.simulate_input(handle, "b");
@@ -205,7 +205,7 @@ fn the_unlock_form_rejects_actions_during_system_authentication(cx: &mut TestApp
     let handle = AnyWindowHandle::from(s.window);
     let launch = s
         .state
-        .update(cx, |state, cx| state.begin_biometric_unlock(None, cx))
+        .update(cx, |state, cx| state.begin_biometric_unlock(cx))
         .unwrap();
     cx.run_until_parked();
     handle
@@ -281,7 +281,7 @@ fn the_unlock_form_returns_after_a_cancel_failure_or_interruption(cx: &mut TestA
         check_frame(cx, false);
         let launch = s
             .state
-            .update(cx, |state, cx| state.begin_biometric_unlock(None, cx))
+            .update(cx, |state, cx| state.begin_biometric_unlock(cx))
             .unwrap();
         check_frame(cx, true);
         s.state.update(cx, |state, cx| {
@@ -298,7 +298,7 @@ fn the_unlock_form_does_not_block_escape_in_an_open_vault(cx: &mut TestAppContex
     let s = screen(cx);
     // Model switching to a parked vault without pushing a real recent.
     s.state.update(cx, |state, cx| {
-        state.begin_biometric_unlock(None, cx).unwrap();
+        state.begin_biometric_unlock(cx).unwrap();
         let other = s.path.with_file_name("other.kdbx");
         state.open_for_test(other, crate::ui::windows::main::tests::consultant());
         cx.notify();
@@ -337,7 +337,7 @@ fn the_unlock_form_releases_focus_even_when_the_window_is_inactive(cx: &mut Test
     assert!(!cx.read(|cx| field.read(cx).presentation().is_masked()));
     let launch = s
         .state
-        .update(cx, |state, cx| state.begin_biometric_unlock(None, cx))
+        .update(cx, |state, cx| state.begin_biometric_unlock(cx))
         .unwrap();
     cx.run_until_parked();
     handle

@@ -654,7 +654,7 @@ impl QuietVerb {
 
     /// What is seen of the label, where the line around it says the rest.
     /// VoiceOver reads all of it.
-    pub(super) fn shows(mut self, words: impl Into<SharedString>) -> Self {
+    pub fn shows(mut self, words: impl Into<SharedString>) -> Self {
         self.shown = Some(words.into());
         self
     }

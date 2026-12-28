@@ -34,12 +34,13 @@ impl HeldFile {
     /// Of several files the one that would be taken. `asks`: the page below is
     /// about unlocking a vault.
     pub(crate) fn of(files: &ExternalPaths, asks: bool) -> Self {
-        let file = incoming::one_of(files.paths());
+        let key_file = key_file_among(files).filter(|_| asks);
+        let file = key_file.or_else(|| incoming::one_of(files.paths()));
         let name = file.and_then(|file| file.file_name());
         Self {
             name: display_untrusted(&name.unwrap_or_default().to_string_lossy()),
             lets_go: match file {
-                Some(_) if asks && key_file_among(files).is_some() => LetsGo::IsTheKeyFile,
+                _ if key_file.is_some() => LetsGo::IsTheKeyFile,
                 Some(file) if !is_keepass(file) => LetsGo::Nothing,
                 _ => LetsGo::Opens,
             },
@@ -57,11 +58,15 @@ impl HeldFile {
     }
 }
 
-/// The one of `files` that a lock screen takes as its key file, by its ending.
-/// Any other file is most likely a slip of the hand there, and can still be
-/// chosen in the dialog. A vault among them comes first.
+/// The one of `files` that a lock screen takes as its key file: the first that is
+/// called one by its ending. Any other file is most likely a slip of the hand
+/// there, and can still be chosen in the dialog. A vault among them comes first.
 pub(crate) fn key_file_among(files: &ExternalPaths) -> Option<&PathBuf> {
-    incoming::one_of(files.paths()).filter(|file| is_called_a_key_file(file))
+    let files = files.paths();
+    if files.iter().any(|file| is_keepass(file)) {
+        return None;
+    }
+    files.iter().find(|file| is_called_a_key_file(file))
 }
 
 #[cfg(test)]
@@ -92,6 +97,16 @@ mod tests {
                 assert_eq!((&*held.name, held.lets_go), (name, lets_go), "{files:?}");
             }
         }
+        // Beside others it is the one that is taken, and the one that is named.
+        let several = ["/a/Foto.png", "/a/Haus.keyx", "/a/Alt.key"];
+        let [opens, unlocks] = of(&several);
+        assert_eq!((&*opens.name, opens.lets_go), ("Foto.png", Nothing));
+        assert_eq!(
+            (&*unlocks.name, unlocks.lets_go),
+            ("Haus.keyx", IsTheKeyFile)
+        );
+        let files = ExternalPaths(several.iter().map(PathBuf::from).collect());
+        assert_eq!(key_file_among(&files), Some(&PathBuf::from("/a/Haus.keyx")));
         // A name that turns the text around stands there without that.
         let [turned, _] = of(&["/a/\u{202e}xdbk.exe"]);
         assert!(!turned.name.contains('\u{202e}'));

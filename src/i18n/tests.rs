@@ -111,6 +111,8 @@ fn an_ellipsis_is_one_sign() {
 fn what_asks_for_more_ends_in_an_ellipsis() {
     let asks = [
         "lock.choose_vault",
+        "lock.key_file.another",
+        "lock.key_file.another_key_file",
         "lock.key_file.use",
         "menu.file.switch_vault",
         "save.copy.button",
@@ -125,6 +127,7 @@ fn what_asks_for_more_ends_in_an_ellipsis() {
         "vault_settings.sync.set_up",
     ];
     let acts = [
+        "lock.key_file.without",
         "lock.look_again",
         "start.go_on",
         "start.ready.goes_on",

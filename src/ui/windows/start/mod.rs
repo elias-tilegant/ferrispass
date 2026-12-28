@@ -674,7 +674,7 @@ impl StartView {
         if let Some(file) = key_file_among(files)
             && self.wants_a_password(window, cx)
         {
-            self.use_key_file(Some(file.clone()), window, cx);
+            self.drop_a_key_file(file.clone(), window, cx);
         } else if let Some(file) = incoming::one_of(files.paths()) {
             self.take_file(file.clone(), cx);
         }

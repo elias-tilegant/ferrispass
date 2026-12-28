@@ -1625,7 +1625,7 @@ fn the_locked_field_stands_where_the_search_will(
     assert_eq!(page(cx), title, "another sentence moves nothing");
     let state = app.state.clone();
     let attempt = state.update(cx, |state, cx| {
-        let attempt = state.begin_biometric_unlock(None, cx);
+        let attempt = state.begin_biometric_unlock(cx);
         cx.notify();
         attempt
     });
@@ -1647,6 +1647,30 @@ fn the_locked_field_stands_where_the_search_will(
         caret,
         "the caret of the search has another place or size"
     );
+}
+
+/// Somebody has said on the lock screen which key file it is. That holds here as
+/// well: Touch ID was turned on without one, and the vault has one since.
+#[gpui::test]
+fn the_key_file_from_the_lock_screen_counts_here(cx: &mut TestAppContext) {
+    let app = locked_app(cx, Setup::TouchId);
+    let key_file = app.path.with_file_name("Haus.keyx");
+    std::fs::write(&key_file, [7; 32]).expect("write the key file");
+    let key = DatabaseKey::new().with_password(PASSWORD);
+    let key = key.with_keyfile(&mut &[7; 32][..]).expect("a key");
+    let config = DatabaseConfig {
+        kdf_config: KdfConfig::Aes { rounds: 1_000 },
+        ..DatabaseConfig::default()
+    };
+    let mut file = std::fs::File::create(&app.path).expect("create the vault file");
+    let database = Database::with_config(config);
+    database.save(&mut file, key).expect("write the vault file");
+    app.state.update(cx, |state, cx| {
+        state.say_key_file(Some(key_file), cx);
+    });
+    let panel = app.open_panel(cx);
+    keys(cx, panel, "enter");
+    assert!(app.vault_is_open(cx));
 }
 
 /// The placeholder has the color the Kit gives the one of the search field,
@@ -1857,7 +1881,7 @@ fn a_stale_answer_leaves_no_unlock_on_the_page(cx: &mut TestAppContext) {
     state.update(cx, |state, cx| {
         // A newer attempt that is over before the first one is answered.
         state.clear_biometric_attempt_public();
-        assert!(state.begin_biometric_unlock(None, cx).is_some());
+        assert!(state.begin_biometric_unlock(cx).is_some());
         cx.notify();
     });
     cx.run_until_parked();

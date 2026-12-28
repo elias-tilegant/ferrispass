@@ -519,6 +519,10 @@ pub struct AppState {
     /// re-renders driven by `cx.observe(&state, …)` show the spinner
     /// and the error consistently.
     biometric_attempt: BiometricAttempt,
+    /// The vault that waited on the lock screen when somebody said something
+    /// about its key file, and what: which one it is, or that there is none. See
+    /// [`AppState::say_key_file`].
+    said_key_file: Option<(PathBuf, Option<PathBuf>)>,
     /// Quick Access and the menu bar can bring the unlock screen forward.
     /// That is not consent to start Touch ID, even after a focus change.
     biometric_confirmation_required: bool,
@@ -803,6 +807,7 @@ impl Default for AppState {
             remote_merges_in_flight: HashMap::new(),
             remote_merge_token: 0,
             biometric_attempt: BiometricAttempt::default(),
+            said_key_file: None,
             biometric_confirmation_required: false,
             biometric_generation: 0,
             biometric_answered: None,

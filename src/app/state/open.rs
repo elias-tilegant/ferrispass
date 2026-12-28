@@ -50,14 +50,51 @@ impl AppState {
         }
     }
 
+    /// Somebody says on the lock screen which key file goes with the password, or
+    /// that there is none. What went wrong before was about another one.
+    ///
+    /// It holds for this vault and for every way to unlock it, Touch ID in the quick
+    /// access panel as well: until a vault is open, somebody chooses one from the
+    /// list, or everything is locked. A password that does not fit changes nothing
+    /// about it.
+    pub fn say_key_file(&mut self, file: Option<PathBuf>, cx: &mut Context<Self>) {
+        let VaultStatus::AwaitingPassword { path, .. } = &self.vault else {
+            return;
+        };
+        self.said_key_file = Some((path.clone(), file));
+        self.clear_unlock_error(cx);
+        cx.notify();
+    }
+
+    /// What somebody said for the vault that waits now or is being opened. Another
+    /// one can take its place without the list, by [`Self::begin_open`]: what was
+    /// said is not about that one, and holds again when the first one comes back.
+    fn said_key_file(&self) -> Option<&Option<PathBuf>> {
+        let (VaultStatus::AwaitingPassword { path: waits, .. }
+        | VaultStatus::Opening { path: waits }) = &self.vault
+        else {
+            return None;
+        };
+        let (vault, said) = self.said_key_file.as_ref()?;
+        (vault == waits).then_some(said)
+    }
+
+    /// Whether somebody has, for the vault that waits now.
+    pub fn key_file_was_said(&self) -> bool {
+        self.said_key_file().is_some()
+    }
+
     /// The key file that goes with the password of the vault on the lock
-    /// screen, as long as nobody chose another one there: the one that opened
-    /// it when Touch ID was turned on, or else the one that lies next to it.
-    /// Both ways to unlock use this one, and the screen names it.
+    /// screen: what somebody said there, or else the one that opened it when
+    /// Touch ID was turned on, or else the one that lies next to it. Every way to
+    /// unlock uses this one, and the screen names it.
     ///
     /// A vault whose changes wait behind the lock opens with the one it had,
-    /// or with none, whatever else is known.
+    /// or with none, unless somebody says something else.
     pub fn key_file_to_unlock_with(&self) -> Option<PathBuf> {
+        if let Some(said) = self.said_key_file() {
+            return said.clone();
+        }
         let VaultStatus::AwaitingPassword { path, keyfile, .. } = &self.vault else {
             return None;
         };
@@ -159,6 +196,11 @@ impl AppState {
             Ok(Unlocked::File(document)) => Ok((document, None)),
             Err(failure) => Err(failure),
         };
+        // The changes open with the key file the vault had. The one that
+        // somebody said is for the file.
+        if matches!(&result, Ok(_) | Err(UnlockFailure::OnlyTheFile)) {
+            self.said_key_file = None;
+        }
         let mut held_session = None;
 
         // An older copy of the file is back in its place.
@@ -460,13 +502,7 @@ impl AppState {
             .then(|| path.clone())
     }
 
-    /// `key_file` is what somebody said about it on the lock screen: which one
-    /// it is, or that there is none.
-    pub fn begin_biometric_unlock(
-        &mut self,
-        key_file: Option<Option<PathBuf>>,
-        cx: &mut Context<Self>,
-    ) -> Option<BiometricLaunch> {
+    pub fn begin_biometric_unlock(&mut self, cx: &mut Context<Self>) -> Option<BiometricLaunch> {
         // Only valid while sitting on the Unlock screen for a vault
         // that has an enrolment. Anything else is the UI dispatching
         // an action it shouldn't have offered - bail silently.
@@ -475,7 +511,7 @@ impl AppState {
             _ => return None,
         };
         let enrollment = self.biometric_registry.get(&path)?.clone();
-        let resolved_keyfile = key_file.unwrap_or_else(|| self.key_file_to_unlock_with());
+        let resolved_keyfile = self.key_file_to_unlock_with();
         // Stamp a fresh generation; any earlier in-flight attempt is
         // now stale and its late resolution will be ignored.
         self.biometric_generation = self.biometric_generation.wrapping_add(1);

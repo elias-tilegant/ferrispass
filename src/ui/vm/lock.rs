@@ -13,7 +13,8 @@
 //!   With one of them it waits behind the second way, until it is asked for,
 //!   holds focus or text, or something typed into it went wrong.
 //! - Below the field stands one quiet button: the other way in, or, on a
-//!   vault without one, the one that asks for a key file. A key file that goes
+//!   vault without one, the one that asks for a key file. That one is there as
+//!   well once somebody has said something about a key file. A key file that goes
 //!   with the password is named there, with the way to another one and the way
 //!   without it ([`KeyFile`]). Its path is never typed.
 //! - When no password and no finger can open the vault, because its file is
@@ -115,6 +116,8 @@ pub struct Facts {
     /// A key file goes with the password: somebody chose it, Touch ID uses
     /// it, or it lies next to the vault.
     pub key_file_known: bool,
+    /// Somebody said on this visit which one it is, or that there is none.
+    pub key_file_said: bool,
     pub password_focused: bool,
     pub caps_lock: bool,
     /// macOS did not shield the password field from other programs.
@@ -232,9 +235,10 @@ impl PasswordField {
 /// How the key file shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyFile {
-    /// Not at all: the one quiet button is another way in. A vault that
-    /// opened with Touch ID and no key file needs none, and once it does,
-    /// Touch ID is no way in any more.
+    /// Not at all: the one quiet button is another way in, and nobody has said
+    /// anything about a key file on this visit. A vault that opened with Touch
+    /// ID and no key file needs none. Whoever has said that it goes without one
+    /// may have been wrong, and has to find the way back.
     Hidden,
     /// As a quiet button that asks macOS for one.
     Offered,
@@ -391,7 +395,7 @@ impl Facts {
                 maybe_damaged: several_wrong.filter(|_| !self.holds_changes),
                 key_file: if self.key_file_known {
                     KeyFile::Named
-                } else if second.is_some() && !about_key_file {
+                } else if second.is_some() && !about_key_file && !self.key_file_said {
                     KeyFile::Hidden
                 } else {
                     KeyFile::Offered
@@ -671,6 +675,7 @@ pub(crate) mod tests {
             wrong_passwords: 0,
             password_wanted: false,
             key_file_known: false,
+            key_file_said: false,
             password_focused: false,
             caps_lock: false,
             shield_refused: false,
@@ -892,6 +897,22 @@ pub(crate) mod tests {
         ] {
             assert_eq!(ask(&facts).second, second);
             assert_eq!(field(&facts).key_file, key_file);
+        }
+    }
+
+    /// Whoever has said that it goes without a key file can choose one after
+    /// all, beside the other way in and whatever went wrong since.
+    #[test]
+    fn the_way_to_a_key_file_stays_for_whoever_has_said_without() {
+        for failure in [None, Some(UnlockFailure::WrongPassword { key_file: false })] {
+            let facts = Facts {
+                password_wanted: true,
+                key_file_said: true,
+                failure,
+                ..facts()
+            };
+            assert_eq!(ask(&facts).second, Some(Way::TouchId));
+            assert_eq!(field(&facts).key_file, KeyFile::Offered, "{failure:?}");
         }
     }
 

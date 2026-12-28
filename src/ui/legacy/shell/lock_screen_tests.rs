@@ -576,7 +576,7 @@ fn the_caret_stays_out_after_a_dialog_of_macos(cx: &mut TestAppContext) {
     assert!(lock.password_has_focus(cx));
     let generation = lock.state.update(cx, |state, cx| {
         state
-            .begin_biometric_unlock(None, cx)
+            .begin_biometric_unlock(cx)
             .map(|launch| launch.generation)
     });
     // Without an enrolment there is no dialog; with one, the field pauses.
@@ -585,7 +585,7 @@ fn the_caret_stays_out_after_a_dialog_of_macos(cx: &mut TestAppContext) {
     let lock = self::lock(cx, TouchId::Ready, true);
     let launch = lock
         .state
-        .update(cx, |state, cx| state.begin_biometric_unlock(None, cx))
+        .update(cx, |state, cx| state.begin_biometric_unlock(cx))
         .expect("the dialog");
     cx.run_until_parked();
     assert_eq!(lock.stage(cx), Some(Stage::Confirm(Way::TouchId)));
@@ -1208,7 +1208,7 @@ fn nothing_above_the_button_moves_from_state_to_state(cx: &mut TestAppContext) {
     });
     check(cx, "a wrong password");
     lock.state.update(cx, |state, cx| {
-        state.begin_biometric_unlock(None, cx).expect("the dialog");
+        state.begin_biometric_unlock(cx).expect("the dialog");
     });
     check(cx, "the dialog of macOS");
     lock.state
@@ -2362,7 +2362,7 @@ mod places {
             let lock = lock(cx, touch_id, self != Self::Missing);
             lock.state.update(cx, |state, cx| match self {
                 Self::Confirm => {
-                    state.begin_biometric_unlock(None, cx).expect("the dialog");
+                    state.begin_biometric_unlock(cx).expect("the dialog");
                 }
                 Self::Opening => state.begin_open(lock.path.clone(), cx),
                 Self::Cost | Self::CostWithField => {
@@ -2531,7 +2531,7 @@ mod places {
                 f32::from(ways.bottom() - content.bottom())
             };
             assert!(below(cx) > 0.0, "the test needs them cut");
-            lock.tab_to(cx, &crate::tr!("lock.key_file.another"));
+            lock.tab_to(cx, &crate::tr!("lock.key_file.another_key_file"));
             // The content scrolls with the frame after the one the focus asked for.
             lock.next_frame(cx, Duration::from_millis(27));
             lock.in_window(cx, |_, window, _| window.refresh());

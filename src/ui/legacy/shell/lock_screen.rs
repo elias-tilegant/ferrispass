@@ -27,7 +27,7 @@ use crate::ui::vm::lock::{
     Ask, CostOnScreen, Facts, Figure, KeyFile, Progress, Sensor, Stage, shown_name, title,
 };
 use crate::ui::vm::panel::vault_name;
-use crate::ui::widgets::key_file::ask_for_key_file;
+use crate::ui::widgets::key_file::KeyFileOnItsWay;
 use crate::ui::windows::start;
 
 /// What the lock screen keeps for as long as the window lives.
@@ -126,14 +126,10 @@ pub(super) struct LockVisit {
     vault: Option<PathBuf>,
     /// The person asked for the password field.
     password_wanted: bool,
-    /// What somebody said about the key file: which one it is, or that there
-    /// is none. Until then it is the one FerrisPass knows. Kept here and not in
-    /// the state, which forgets it with a password that does not fit.
-    key_file: Option<Option<PathBuf>>,
-    /// The dialog of macOS that asks for one. Its answer is for this visit: it
-    /// ends with it, and gets neither to another vault nor to this one once it
-    /// was opened or locked again.
-    asks_for_key_file: Option<Task<()>>,
+    /// The key file that somebody chooses in the dialog of macOS or has just
+    /// dropped. It is for this visit: it ends with it, and gets neither to another
+    /// vault nor to this one once it was opened or locked again.
+    key_file: Option<KeyFileOnItsWay>,
     pub(super) wrong_passwords: u32,
     pub(super) shake: Option<Shake>,
     /// What Ferris says to it, until somebody types again.
@@ -281,6 +277,7 @@ impl AppShell {
             wrong_passwords: self.visit.wrong_passwords,
             password_wanted: self.visit.password_wanted || password_focused || password_typed,
             key_file_known: self.key_file(cx).is_some(),
+            key_file_said: state.key_file_was_said(),
             password_focused,
             caps_lock: window.capslock().on,
             shield_refused: self.visit.shield_refused,
@@ -293,13 +290,7 @@ impl AppShell {
 
     /// The key file that goes with the password. The screen names it.
     pub(super) fn key_file(&self, cx: &App) -> Option<PathBuf> {
-        let known = || self.state.read(cx).key_file_to_unlock_with();
-        self.visit.key_file.clone().unwrap_or_else(known)
-    }
-
-    /// What somebody said about it, for the way with Touch ID.
-    pub(super) fn said_about_the_key_file(&self) -> Option<Option<PathBuf>> {
-        self.visit.key_file.clone()
+        self.state.read(cx).key_file_to_unlock_with()
     }
 
     fn password_has_caret(&self, window: &Window, cx: &App) -> bool {
@@ -516,9 +507,6 @@ impl AppShell {
                     self.take_empty_field_away(window, cx);
                 }
                 Some(UnlockFailure::SavedPassword) => self.visit.saved_password_outdated = true,
-                // The changes open with the key file the vault had. The one
-                // that somebody chose is for the file.
-                Some(UnlockFailure::OnlyTheFile) => self.visit.key_file = None,
                 Some(failure) if failure.is_about_the_vault() => {
                     // No password opens it, so none waits in a field that is
                     // no longer there.
@@ -582,7 +570,14 @@ impl AppShell {
     /// The caret stays out after a dialog of macOS that gave no answer: what
     /// is typed next was meant for that. One that did leads to the vault
     /// being opened, and what comes after that is about the password again.
+    ///
+    /// A key file that is on its way ends here too, with its dialog, once the
+    /// screen takes none any more: it opens the vault, asks for a finger or
+    /// cannot use the file.
     fn follow_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.visit.key_file.is_some() && !self.takes_a_key_file(window, cx) {
+            self.visit.key_file = None;
+        }
         let shown = self.shown(window, cx);
         let before = std::mem::replace(&mut self.visit.shown, shown);
         if shown == before {
@@ -708,7 +703,7 @@ impl AppShell {
             return;
         };
         if found.is_none()
-            || self.visit.key_file.is_some()
+            || state.key_file_was_said()
             || state.pending_unlock_keyfile().is_some()
             || state.holds_unsaved_changes_of(&path)
         {
@@ -720,8 +715,8 @@ impl AppShell {
 
     /// Whether nobody knows yet if a key file lies next to the vault. After
     /// a lock the screen is up before the disk was asked.
-    pub(super) fn key_file_is_unknown(&self) -> bool {
-        self.visit.file.is_none() && self.visit.key_file.is_none()
+    pub(super) fn key_file_is_unknown(&self, cx: &App) -> bool {
+        self.visit.file.is_none() && !self.state.read(cx).key_file_was_said()
     }
 
     /// Brings up the password field with the caret in it, for the quiet
@@ -733,28 +728,57 @@ impl AppShell {
         cx.notify();
     }
 
-    /// Asks macOS for the key file of the vault on the screen. While the dialog
-    /// is there a second press asks for nothing. Whoever closes it without a
-    /// file goes on with the password, and nothing else has changed.
+    /// Asks macOS for the key file of the vault on the screen. A second press
+    /// brings the dialog back in front, which can lie behind the window. Whoever
+    /// closes it without a file goes on with the password, and nothing else has
+    /// changed.
     pub fn choose_a_key_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.visit.asks_for_key_file.is_some() || !self.takes_a_key_file(window, cx) {
+        if !self.takes_a_key_file(window, cx) {
             return;
         }
-        let chosen = ask_for_key_file(cx);
-        self.visit.asks_for_key_file = Some(cx.spawn_in(window, async move |shell, cx| {
-            let chosen = chosen.await;
-            let _ = shell.update_in(cx, |shell, window, cx| {
-                shell.visit.asks_for_key_file = None;
-                match chosen {
+        let asks = self.visit.key_file.as_ref();
+        if asks.is_some_and(KeyFileOnItsWay::comes_to_the_front) {
+            return;
+        }
+        self.visit.key_file = Some(KeyFileOnItsWay::asked_for(
+            window,
+            cx,
+            |shell, file, window, cx| {
+                shell.visit.key_file = None;
+                match file {
                     Some(file) => shell.use_key_file(Some(file), window, cx),
+                    // It comes only while there is a field for it.
                     None => shell.caret_comes_back(window, cx),
                 }
-            });
-        }));
+            },
+        ));
+    }
+
+    /// A file that is called a key file was dropped on the screen. If it is none,
+    /// it is what any other file would have been.
+    pub(super) fn drop_a_key_file(
+        &mut self,
+        file: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.visit.key_file = Some(KeyFileOnItsWay::dropped(
+            file.clone(),
+            window,
+            cx,
+            |shell, found, window, cx| {
+                shell.visit.key_file = None;
+                match found {
+                    Some(file) => shell.use_key_file(Some(file), window, cx),
+                    None => shell.open_vault_from_outside(file, window, cx),
+                }
+            },
+        ));
     }
 
     /// Unlocks with `file` from now on, or without one. What went wrong before
-    /// was about another key file, and the password comes next.
+    /// was about another key file, and the password comes next. One that is still
+    /// on its way comes too late.
     ///
     /// Behind the dialog the vault can have begun to open, or its file can be
     /// gone. Then there is nothing the key file could be for.
@@ -767,14 +791,14 @@ impl AppShell {
         if !self.takes_a_key_file(window, cx) {
             return;
         }
-        self.visit.key_file = Some(file);
+        self.visit.key_file = None;
         // The one that is saved may fit this one.
         self.visit.saved_password_outdated = false;
         self.visit.password_wanted = true;
         self.visit.no = None;
         self.visit.answer = None;
         self.state
-            .update(cx, |state, cx| state.clear_unlock_error(cx));
+            .update(cx, |state, cx| state.say_key_file(file, cx));
         self.follow_focus(window, cx);
         self.caret_comes_back(window, cx);
         cx.notify();

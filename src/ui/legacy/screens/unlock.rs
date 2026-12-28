@@ -577,8 +577,8 @@ fn key_file_ways(
     shell: &AppShell,
     cx: &mut Context<AppShell>,
 ) -> Option<impl IntoElement> {
-    let chooses = |words, cx: &mut Context<AppShell>| {
-        Button::quiet("lock-use-key-file", words).on_click(cx.listener(
+    let chooses = |says, cx: &mut Context<AppShell>| {
+        Button::quiet("lock-use-key-file", says).on_click(cx.listener(
             |shell, _: &ClickEvent, window, cx| {
                 shell.choose_a_key_file(window, cx);
             },
@@ -593,7 +593,8 @@ fn key_file_ways(
                     shell.use_key_file(None, window, cx);
                 }),
             );
-            ways_on(chooses(tr!("lock.key_file.another"), cx), without).into_any_element()
+            let another = chooses(tr!("lock.key_file.another_key_file"), cx);
+            ways_on(another.shows(tr!("lock.key_file.another")), without).into_any_element()
         }
     };
     let below = div()

@@ -7,6 +7,7 @@ use crate::app::unlock::failure::UnlockFailure;
 use crate::keepass::create::create_vault;
 use crate::keepass::damaged_files::{PASSWORD, file_with_an_unreadable_color};
 use crate::keepass::limits::{Argon2Variant, KdfCost};
+use crate::platform::open_panel::fake as open_panel;
 
 /// More than FerrisPass accepts without asking.
 const COST: KdfCost = KdfCost {
@@ -319,11 +320,22 @@ fn a_key_file_is_for_a_page_that_asks_for_a_password(cx: &mut TestAppContext) {
         assert_eq!(app.key_file(cx), None);
         assert!(!app.password_has_the_caret(cx), "nobody sees that field");
     };
+    open_panel::finds(true);
     ask(cx);
+    // The window lies behind it.
+    app.see(cx).deactivate_window();
+    app.state.update(cx, |_, cx| cx.notify());
+    cx.run_until_parked();
+    assert_eq!(open_panel::take(), (0, 0));
     app.sends(cx, "regen tuba");
+    assert_eq!(open_panel::take(), (0, 1), "nothing asks for one");
     let says = app.error(cx);
     assert!(says.is_some());
+    // By now a dialog would have nothing to ask for.
+    app.with(cx, |view, window, cx| view.choose_a_key_file(window, cx));
+    cx.run_until_parked();
     answer(cx);
+    assert!(!cx.did_prompt_for_paths(), "there was only the first one");
     assert_eq!(app.error(cx), says);
 
     app.opens(cx, &file);
@@ -331,6 +343,7 @@ fn a_key_file_is_for_a_page_that_asks_for_a_password(cx: &mut TestAppContext) {
     app.state
         .update(cx, |state, cx| state.begin_open(file.clone(), cx));
     cx.run_until_parked();
+    assert_eq!(open_panel::take(), (0, 1), "it opens");
     answer(cx);
 }
 

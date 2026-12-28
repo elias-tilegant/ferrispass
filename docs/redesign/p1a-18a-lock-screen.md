@@ -18,11 +18,15 @@ The unlock screen of the main window is new: Ferris asleep on the treasure chest
 | A cost that needs an answer | how long it takes, why, and that a change asks again, the settings; the button says "Allow and ..." |
 | The file is gone, is no vault, is in a format FerrisPass does not read, or is beyond its limits | One sentence and "Choose another vault…", and no field: nothing that is typed opens it. For a file that is gone there is "Look again" as well. The field comes back when the file does, or when it has changed, and is empty then. A missing file does not take a field away in which something may be typed: the sentence stands below it |
 
-Below the field stands one quiet way, never two. Where Touch ID or the Mac password is offered, that is the one, and the key file is not mentioned.
+Below the field stands one quiet way, never two. Where Touch ID or the Mac password is offered, that is the one, and the key file is not mentioned until somebody says something about it.
 
-A key file changes that. Nobody types its path: "Choose key file…" opens the dialog of macOS at once, and a file that ends in `keyx` or `key` can also be dropped on the screen. From then on its name stands below the password, with "Choose another…" and "Unlock without a key file" below that. The same goes for a key file next to the vault and for the one Touch ID uses, without asking, since the password needs them too. The file that is named is the one that is used, whichever way the vault opens. A wrong password does not change it. It is forgotten with the screen: the next lock starts again with the one FerrisPass knows. The first start has the same lines from the same module, `ui::widgets::key_file`.
+A key file changes that. Nobody types its path: "Choose key file…" opens the dialog of macOS at once, and a file that ends in `keyx` or `key` can also be dropped on the screen. From then on its name stands below the password, with "Choose another…" and "Unlock without a key file" below that. The same goes for a key file next to the vault and for the one Touch ID uses, without asking, since the password needs them too. The file that is named is the one that is used, whichever way the vault opens. What was said, a file or "without", is kept in one place, in `AppState`, together with the vault it is about, so an unlock from Quick Access goes by it too. A wrong password does not change it, and after "without" the way to a key file stays. It is forgotten once a vault is open, somebody chooses one from the list, or everything is locked: the next lock starts again with the one FerrisPass knows. If another vault takes the place without the list and does not open, what was said is not about that one, and it holds again when the first one comes back. The first start has the same lines from the same module, `ui::widgets::key_file`.
 
-The answer of the dialog counts for the lock screen it was opened on. If the vault was opened, locked again or changed for another one in the meantime, it does nothing.
+Of several files that are dropped together a vault comes first, and else the first one that is called a key file; the screen names that one before it is let go. A key file is a file: a folder is none, also when it is called "Personal.key", as some documents of Keynote are.
+
+The answer of the dialog counts for the lock screen it was opened on. If the vault was opened, locked again or changed for another one in the meantime, it does nothing. "Unlock without a key file" and a file that is dropped close the dialog. So does whatever ends the question for a key file: the vault is being opened, macOS asks for a finger, or no password opens the file. While the window is only behind the dialog, or a page lies over the screen, it stays.
+
+The dialog is a window of its own and can lie behind this one, so a second press brings it to the front (`src/platform/open_panel.rs`). Another process of macOS draws it, and nobody promises when AppKit calls it visible, so FerrisPass looks for it again whenever it is to come to the front or to close. One that cannot be found is still open as long as its answer is missing. No second one opens beside it, because its file would go nowhere and nobody would close it. If somebody sends the password before macOS has shown the dialog, FerrisPass looks for it for two seconds more and closes it once it is there. It stops when somebody asks for a key file again in that time: the two dialogs cannot be told apart, and the new one has to stay.
 
 Over the name stands "FerrisPass is locked". While another vault is unlocked that would not be true, so it is "This vault is locked" then.
 
@@ -44,11 +48,11 @@ The content is 440 points wide, the button 320 and the field 360. Under a cost q
 
 ## What went wrong
 
-A vault that does not open leaves an `UnlockFailure` (`src/app/unlock/failure.rs`), which says what happened and carries no path, no text of a library and nothing of what was typed. The words are `failure_sentence` in `ui::vm::lock`: one sentence in `locales/lock.yml` per case, next to the field, never a toast. The KeePass library reports a missing key file and a missing vault with the same error, so `UnlockFailure::of` looks at the disk to tell them apart.
+A vault that does not open leaves an `UnlockFailure` (`src/app/unlock/failure.rs`), which says what happened and carries no path, no text of a library and nothing of what was typed. The words are `failure_sentence` in `ui::vm::lock`: one sentence in `locales/lock.yml` per case, next to the field, never a toast. A key file that cannot be read has an error of its own (`with_key_file` in `src/keepass/repository.rs`), so nothing has to look at the disk again to tell it from a missing vault.
 
 - A wrong password turns the field's edge carmine, shows the sentence and shakes the field once. From the third one on, a second sentence says that the password cannot be reset. The count ends when the vault, or the visit to the screen, changes.
 - Only a typed password shakes the field, and only while the window is in front. A damaged file and a password that Touch ID gave do not.
-- A key file that can't be read is said below its name, and the password field shows nothing of it. A folder counts as one that can't be read.
+- A key file that can't be read is said below its name, and the password field shows nothing of it. That is also what a folder is, a pipe, which would never end, and a file of more than 250 MB.
 - A sentence about the vault's file stays until the file has changed. When no password opens that file, the password field is emptied before it goes.
 - A Touch ID prompt that the user cancels or macOS withdraws leaves no error.
 - That the changes behind the lock were saved while the password was checked is good news, so it stands there as a hint and the field keeps its edge.
@@ -146,7 +150,17 @@ Each of these rules was taken out once, and its test failed:
 | no shake in a window that is not in front | `no_field_shakes_in_the_background` | failed |
 | a key file that can't be read is said at its name | `a_key_file_that_cannot_be_read_is_said_below_its_name`, `a_key_file_that_cannot_be_read_is_said_at_its_name` | failed |
 | a dialog that is answered late changes nothing | `a_late_answer_gets_nowhere` | failed |
-| a folder is no key file | `a_folder_is_no_key_file` | failed |
+| only a file that ends is a key file | `only_a_file_that_ends_is_a_key_file`, `a_folder_beside_the_vault_is_not_its_key_file` | failed |
+| the way to a key file stays after "without" | `the_way_to_a_key_file_stays_for_whoever_has_said_without`, `without_a_key_file_there_is_a_way_back_to_one` | failed |
+| a second press brings the dialog back | `a_second_press_brings_the_dialog_back`, `a_dialog_that_comes_late_is_found` | failed |
+| no second dialog beside one that cannot be found | `a_dialog_that_cannot_be_found_gets_no_second_one` | failed |
+| what is said meanwhile ends the dialog | `what_is_said_meanwhile_ends_the_dialog` | failed |
+| a dialog that macOS has not shown yet closes once it is there | `a_dialog_that_is_not_there_yet_closes_once_it_comes` | failed |
+| and never a newer one in its place | `nobody_closes_a_newer_dialog_for_an_older_one` | failed |
+| the dialog closes once the screen takes no key file | `an_answer_while_the_vault_opens_does_nothing`, `a_closed_dialog_puts_no_caret_into_a_hidden_field`, `a_key_file_is_for_a_page_that_asks_for_a_password` | failed |
+| and stays as long as it takes one | `the_dialog_stays_while_the_screen_takes_a_key_file` | failed |
+| what was said about a key file is about one vault | `what_was_said_is_about_one_vault` | failed |
+| Quick Access goes by what was said here | `the_key_file_from_the_lock_screen_counts_here` | failed |
 | the sentences come before the field for VoiceOver | `a_note_below_a_field_is_read_before_it` | failed |
 | vaults with the same name show their folder | `a_vault_with_the_name_of_another_says_where_it_is`, `a_vault_with_the_name_of_another_shows_its_folder` | failed |
 

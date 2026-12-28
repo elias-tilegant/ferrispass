@@ -399,7 +399,7 @@ fn a_key_file_that_went_with_the_disk_can_be_chosen_again(cx: &mut TestAppContex
 
     assert_eq!(lock.key_file(cx).as_deref(), Some(&*key_file));
 
-    lock.press(cx, &tr!("lock.key_file.another"));
+    lock.press(cx, &tr!("lock.key_file.another_key_file"));
     lock.answers(cx, Some(kept));
     lock.type_and_return(cx, "pw");
     held.assert_is_back("with the copy", cx);
@@ -425,7 +425,7 @@ fn the_changes_open_with_the_key_file_they_had(cx: &mut TestAppContext) {
     lock.press(cx, "Unlock…");
     assert_eq!(lock.key_file(cx).as_ref(), Some(&had));
 
-    lock.press(cx, &tr!("lock.key_file.another"));
+    lock.press(cx, &tr!("lock.key_file.another_key_file"));
     lock.answers(cx, Some(new.clone()));
     assert_eq!(lock.key_file(cx), Some(new));
     lock.type_and_return(cx, "pw");

@@ -171,13 +171,11 @@ pub enum Answer {
 }
 
 /// The lock screen's Touch ID unlock. `on_done` gets the answer once it is
-/// applied. `key_file` is what somebody said about it on that screen: which
-/// one, or none. Returns the generation of the attempt, or `None` when none
-/// started (no vault waiting on the unlock screen, or no enrolment for it).
+/// applied. Returns the generation of the attempt, or `None` when none started (no
+/// vault waiting on the unlock screen, or no enrolment for it).
 pub fn unlock_from_lock_screen(
     state: Entity<AppState>,
     allow_device_passcode: bool,
-    key_file: Option<Option<PathBuf>>,
     on_done: OnDone,
     cx: &mut App,
 ) -> Option<u64> {
@@ -185,7 +183,6 @@ pub fn unlock_from_lock_screen(
         UnlockOrigin::LockScreen,
         state,
         allow_device_passcode,
-        key_file,
         Box::new(|_| {}),
         on_done,
         cx,
@@ -213,8 +210,6 @@ pub fn unlock_from_panel(
         UnlockOrigin::Panel,
         state,
         allow_device_passcode,
-        // Nobody can say anything about it there.
-        None,
         on_answered,
         on_done,
         cx,
@@ -226,7 +221,6 @@ fn run(
     origin: UnlockOrigin,
     state: Entity<AppState>,
     allow_device_passcode: bool,
-    key_file: Option<Option<PathBuf>>,
     on_answered: OnAnswered,
     on_done: OnDone,
     cx: &mut App,
@@ -251,7 +245,7 @@ fn run(
         keyfile,
         store,
         generation,
-    } = state.update(cx, |state, cx| state.begin_biometric_unlock(key_file, cx))?;
+    } = state.update(cx, |state, cx| state.begin_biometric_unlock(cx))?;
     // Before anything is unlocked the panel names no vault, and neither does
     // the dialog it asks for.
     let prompt = if origin == UnlockOrigin::Panel {

@@ -525,7 +525,7 @@ fn an_unlock_completes_without_anyone_holding_a_task(cx: &mut TestAppContext) {
     let state = vault.state.clone();
     // Whatever comes back is dropped at once; nothing else holds the attempt.
     cx.update(|cx| {
-        let _ = unlock_from_lock_screen(state, false, None, done, cx);
+        let _ = unlock_from_lock_screen(state, false, done, cx);
     });
     cx.run_until_parked();
 
@@ -551,7 +551,7 @@ fn a_stale_answer_opens_nothing(cx: &mut TestAppContext) {
     let second_state = vault.state.clone();
     let second_done = noting(&answers, "second");
     let then_start_another = Box::new(move |cx: &mut App| {
-        unlock_from_lock_screen(second_state, false, None, second_done, cx)
+        unlock_from_lock_screen(second_state, false, second_done, cx)
             .expect("the second attempt starts");
     });
     let first_done = noting(&answers, "first");
@@ -561,7 +561,6 @@ fn a_stale_answer_opens_nothing(cx: &mut TestAppContext) {
             UnlockOrigin::LockScreen,
             state,
             false,
-            None,
             then_start_another,
             first_done,
             cx,
@@ -586,7 +585,7 @@ fn a_stale_answer_opens_nothing(cx: &mut TestAppContext) {
     // The next attempt starts fresh and opens the vault, once.
     let third_done = noting(&answers, "third");
     let state = vault.state.clone();
-    cx.update(|cx| unlock_from_lock_screen(state, false, None, third_done, cx));
+    cx.update(|cx| unlock_from_lock_screen(state, false, third_done, cx));
     cx.run_until_parked();
     assert_eq!(
         answers.borrow().last(),
@@ -606,7 +605,7 @@ fn a_failed_retrieve_reports_the_error(cx: &mut TestAppContext) {
 
     let done = noting(&answers, "unlock");
     let state = vault.state.clone();
-    cx.update(|cx| unlock_from_lock_screen(state, false, None, done, cx));
+    cx.update(|cx| unlock_from_lock_screen(state, false, done, cx));
     cx.run_until_parked();
 
     assert_eq!(
@@ -991,7 +990,7 @@ fn on_answered_runs_before_the_vault_is_opened(cx: &mut TestAppContext) {
                 let token = confirm(PanelTrigger::ReturnKey).expect("Return confirms");
                 unlock_from_panel(token, state, false, on_answered, done, cx)
             }
-            UnlockOrigin::LockScreen => run(origin, state, false, None, on_answered, done, cx),
+            UnlockOrigin::LockScreen => run(origin, state, false, on_answered, done, cx),
         })
         .expect("the attempt starts");
         cx.run_until_parked();
@@ -1147,7 +1146,7 @@ fn touch_id_brings_back_a_vault_with_unsaved_changes(cx: &mut TestAppContext) {
     let done = noting(&answers, "unlock");
     let state = vault.state.clone();
     cx.update(|cx| {
-        let _ = unlock_from_lock_screen(state, false, None, done, cx);
+        let _ = unlock_from_lock_screen(state, false, done, cx);
     });
     cx.run_until_parked();
     assert_eq!(

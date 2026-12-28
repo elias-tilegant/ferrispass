@@ -34,7 +34,7 @@ use crate::ui::ds::typography::u;
 use crate::ui::vm::lock::{Ask, CostOnScreen, Facts, Figure, Progress, Sensor, Stage, Way};
 use crate::ui::vm::panel::{display_untrusted, vault_name};
 use crate::ui::vm::start as vm;
-use crate::ui::widgets::key_file::{ask_for_key_file, key_file_notes, ways_on};
+use crate::ui::widgets::key_file::{KeyFileOnItsWay, key_file_notes, ways_on};
 use crate::ui::widgets::secret_input::{Secret, SecretInput};
 
 /// What the lock screen of the chosen file keeps.
@@ -53,6 +53,9 @@ pub(super) struct Lock {
     /// What somebody said about a key file, or that there is none. Until then
     /// it is the one beside the vault, if there is one.
     key_file: Option<Option<PathBuf>>,
+    /// One that somebody chooses in the dialog of macOS or has just dropped. It is
+    /// for this page and ends with it.
+    next_key_file: Option<KeyFileOnItsWay>,
 }
 
 impl Lock {
@@ -66,6 +69,7 @@ impl Lock {
             checked: None,
             asks: false,
             key_file: None,
+            next_key_file: None,
         }
     }
 
@@ -220,8 +224,12 @@ impl StartView {
     }
 
     /// Keeps the lock screen in step with the vault it is about: the header
-    /// is read once, and the caret is in the field whenever that comes.
+    /// is read once, and the caret is in the field whenever that comes. A key
+    /// file that is on its way ends, with its dialog, once the page takes none.
     pub(super) fn lock_follows(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.lock.next_key_file.is_some() && !self.wants_a_password(window, cx) {
+            self.lock.next_key_file = None;
+        }
         let asks = self.asks_for_password(window, cx);
         let asked = std::mem::replace(&mut self.lock.asks, asks);
         if asks && !asked {
@@ -300,31 +308,59 @@ impl StartView {
         .detach();
     }
 
-    /// The answer counts for the lock screen it was asked on. Whoever closes the
-    /// dialog without one goes on with the password.
+    /// As on the lock screen of the main window: a second press brings the dialog
+    /// back in front, the answer counts for the page it was asked on, and whoever
+    /// closes the dialog without a file goes on with the password.
     pub(super) fn choose_a_key_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let visit = self.visit;
-        let chosen = ask_for_key_file(cx);
-        cx.spawn_in(window, async move |view, cx| {
-            let chosen = chosen.await;
-            let _ = view.update_in(cx, |view, window, cx| {
-                if view.visit != visit || !view.wants_a_password(window, cx) {
-                    return;
-                }
-                match chosen {
+        if !self.wants_a_password(window, cx) {
+            return;
+        }
+        let asks = self.lock.next_key_file.as_ref();
+        if asks.is_some_and(KeyFileOnItsWay::comes_to_the_front) {
+            return;
+        }
+        self.lock.next_key_file = Some(KeyFileOnItsWay::asked_for(
+            window,
+            cx,
+            |view, file, window, cx| {
+                view.lock.next_key_file = None;
+                match file {
                     Some(file) => view.use_key_file(Some(file), window, cx),
+                    // It comes only while the page asks for a password.
                     None => view.focus_field(&view.lock.password.clone(), window, cx),
                 }
-            });
-        })
-        .detach();
+            },
+        ));
+    }
+
+    /// A file that is called a key file was dropped on the page. If it is none, it
+    /// is what any other file would have been.
+    pub(super) fn drop_a_key_file(
+        &mut self,
+        file: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.lock.next_key_file = Some(KeyFileOnItsWay::dropped(
+            file.clone(),
+            window,
+            cx,
+            |view, found, window, cx| {
+                view.lock.next_key_file = None;
+                match found {
+                    Some(file) => view.use_key_file(Some(file), window, cx),
+                    None => view.take_file(file, cx),
+                }
+            },
+        ));
     }
 
     /// Kept here and not in the state, which goes back to the one beside the
     /// vault after a password that does not fit.
     ///
     /// The vault may have opened while somebody was choosing, or turned out to
-    /// be none. Then there is nothing the key file could be for.
+    /// be none. Then there is nothing the key file could be for. One that is still
+    /// on its way comes too late.
     pub(super) fn use_key_file(
         &mut self,
         file: Option<PathBuf>,
@@ -334,6 +370,7 @@ impl StartView {
         if !self.wants_a_password(window, cx) {
             return;
         }
+        self.lock.next_key_file = None;
         self.lock.key_file = Some(file);
         self.service.update(cx, |service, cx| service.say(None, cx));
         // The password comes next, and the button that was pressed is gone.
@@ -374,6 +411,7 @@ impl StartView {
             wrong_passwords: self.lock.wrong_passwords,
             password_wanted: true,
             key_file_known: self.key_file(cx).is_some(),
+            key_file_said: self.lock.key_file.is_some(),
             password_focused: focused,
             caps_lock: window.capslock().on,
             shield_refused: false,
@@ -514,10 +552,10 @@ impl StartView {
                 Some(cost.exact.clone()),
             ))
         });
-        let chooses = |words, cx: &mut Context<Self>| {
+        let chooses = |says, cx: &mut Context<Self>| {
             self.verb(
                 "start-key-file",
-                words,
+                says,
                 |view, window, cx| view.choose_a_key_file(window, cx),
                 cx,
             )
@@ -529,7 +567,8 @@ impl StartView {
                 |view, window, cx| view.use_key_file(None, window, cx),
                 cx,
             );
-            ways_on(chooses(tr!("lock.key_file.another"), cx), without).into_any_element()
+            let another = chooses(tr!("lock.key_file.another_key_file"), cx);
+            ways_on(another.shows(tr!("lock.key_file.another")), without).into_any_element()
         } else {
             chooses(tr!("lock.key_file.use"), cx).into_any_element()
         };

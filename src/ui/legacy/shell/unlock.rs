@@ -124,7 +124,7 @@ impl AppShell {
             .pending_biometric_enrollment()
             .then(|| password.clone());
 
-        let look_for_key_file = keyfile.is_none() && self.key_file_is_unknown();
+        let look_for_key_file = keyfile.is_none() && self.key_file_is_unknown(cx);
         password::allow_pending_cost(&self.state, cx);
         self.clear_unlock_form(window, cx);
         self.note_password_sent(cx);
@@ -252,7 +252,6 @@ impl AppShell {
         touch_id::unlock_from_lock_screen(
             self.state.clone(),
             self.settings(cx).biometric_allow_passcode_fallback,
-            self.said_about_the_key_file(),
             on_done,
             cx,
         );

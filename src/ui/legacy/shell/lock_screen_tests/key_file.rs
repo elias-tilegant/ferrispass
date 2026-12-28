@@ -3,6 +3,7 @@
 //! to the screen and go from it has a test here.
 
 use super::*;
+use crate::platform::open_panel::fake as open_panel;
 use crate::tr;
 
 /// A vault that opens with `password`, if there is one, and with `key_file`.
@@ -58,7 +59,7 @@ impl Lock {
     fn ways(&self, cx: &TestAppContext) -> [bool; 3] {
         [
             tr!("lock.key_file.use"),
-            tr!("lock.key_file.another"),
+            tr!("lock.key_file.another_key_file"),
             tr!("lock.key_file.without"),
         ]
         .map(|name| self.control(cx, &name).is_some())
@@ -130,7 +131,7 @@ fn a_dialog_that_is_closed_changes_nothing(cx: &mut TestAppContext) {
     let chosen = lock.some_key_file("Haus.keyx", 7);
     for (button, answer) in [
         (tr!("lock.key_file.use"), Some(chosen.clone())),
-        (tr!("lock.key_file.another"), None),
+        (tr!("lock.key_file.another_key_file"), None),
     ] {
         lock.tab_to(cx, &button);
         lock.key(cx, "enter");
@@ -142,22 +143,238 @@ fn a_dialog_that_is_closed_changes_nothing(cx: &mut TestAppContext) {
     }
 }
 
-/// While the dialog is there, a second press opens no other one.
+/// The dialog is no sheet and can lie behind the window. A second press brings it
+/// back in front, and there is still only one.
 #[gpui::test]
-fn one_dialog_asks_at_a_time(cx: &mut TestAppContext) {
+fn a_second_press_brings_the_dialog_back(cx: &mut TestAppContext) {
     app(cx);
     let lock = lock(cx, TouchId::NoSensor, true);
     let [first, second] =
         [("One.keyx", 1), ("Two.keyx", 2)].map(|(name, byte)| lock.some_key_file(name, byte));
+    open_panel::finds(true);
+    lock.press(cx, &tr!("lock.key_file.use"));
+    assert_eq!(open_panel::take(), (0, 0));
+    lock.press(cx, &tr!("lock.key_file.use"));
+    assert_eq!(open_panel::take(), (1, 0));
+    lock.answers(cx, Some(first.clone()));
+    assert!(!cx.did_prompt_for_paths(), "there was only one");
+    assert_eq!(lock.key_file(cx), Some(first));
+    // The next press asks again.
+    lock.press(cx, &tr!("lock.key_file.another_key_file"));
+    lock.answers(cx, Some(second.clone()));
+    assert_eq!(lock.key_file(cx), Some(second));
+    // One that was answered closes by itself.
+    assert_eq!(open_panel::take(), (0, 0));
+}
+
+/// macOS says of no dialog when it comes up. One that cannot be found still waits
+/// for its answer, so a second press opens none beside it.
+#[gpui::test]
+fn a_dialog_that_cannot_be_found_gets_no_second_one(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    let [first, second] =
+        [("One.keyx", 1), ("Two.keyx", 2)].map(|(name, byte)| lock.some_key_file(name, byte));
+    open_panel::finds(false);
     lock.press(cx, &tr!("lock.key_file.use"));
     lock.press(cx, &tr!("lock.key_file.use"));
     lock.answers(cx, Some(first.clone()));
-    assert!(!cx.did_prompt_for_paths());
+    assert!(!cx.did_prompt_for_paths(), "there was only one");
     assert_eq!(lock.key_file(cx), Some(first));
-    // The next press asks again.
-    lock.press(cx, &tr!("lock.key_file.another"));
+    // It was answered, so the next press asks again.
+    lock.press(cx, &tr!("lock.key_file.another_key_file"));
     lock.answers(cx, Some(second.clone()));
     assert_eq!(lock.key_file(cx), Some(second));
+}
+
+/// A dialog that comes up only after FerrisPass has looked for it is brought back
+/// and closed like any other one.
+#[gpui::test]
+fn a_dialog_that_comes_late_is_found(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    let late = lock.some_key_file("Haus.keyx", 7);
+    open_panel::finds(false);
+    lock.press(cx, &tr!("lock.key_file.use"));
+    open_panel::finds(true);
+    lock.press(cx, &tr!("lock.key_file.use"));
+    assert_eq!(open_panel::take(), (1, 0));
+    lock.answers(cx, None);
+    assert!(!cx.did_prompt_for_paths(), "there was only one");
+
+    open_panel::finds(false);
+    lock.press(cx, &tr!("lock.key_file.use"));
+    open_panel::finds(true);
+    lock.in_window(cx, |shell, window, cx| shell.use_key_file(None, window, cx));
+    cx.run_until_parked();
+    assert_eq!(open_panel::take(), (0, 1));
+    lock.answers(cx, Some(late));
+    assert_eq!(lock.key_file(cx), None);
+}
+
+/// Somebody sends the password before macOS has shown the dialog. It is looked for
+/// again and closes once it is there: its file would go nowhere. After two seconds
+/// nobody looks any more.
+#[gpui::test]
+fn a_dialog_that_is_not_there_yet_closes_once_it_comes(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    let late = lock.some_key_file("Haus.keyx", 7);
+    let waits = |cx: &mut TestAppContext, tenths: u64| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100 * tenths));
+        cx.run_until_parked();
+    };
+    for (comes_after, closed) in [(1, 1), (17, 1), (25, 0)] {
+        open_panel::finds(false);
+        lock.press(cx, &tr!("lock.key_file.use"));
+        lock.state
+            .update(cx, |state, cx| state.begin_open(lock.path.clone(), cx));
+        cx.run_until_parked();
+        waits(cx, comes_after);
+        assert_eq!(open_panel::take(), (0, 0), "after {comes_after} tenths");
+        open_panel::finds(true);
+        waits(cx, 3);
+        assert_eq!(open_panel::take(), (0, closed), "{comes_after} tenths");
+        waits(cx, 30);
+        assert_eq!(open_panel::take(), (0, 0), "{comes_after}: only once");
+        lock.answers(cx, Some(late.clone()));
+        let wrong: Result<crate::keepass::VaultDocument, _> =
+            Err(UnlockFailure::WrongPassword { key_file: false });
+        lock.state.update(cx, |state, cx| {
+            assert!(!state.finish_open_attempt(lock.path.clone(), wrong, cx));
+        });
+        cx.run_until_parked();
+        assert_eq!(lock.key_file(cx), None);
+    }
+}
+
+/// Whoever asks again right away gets a new dialog. The one before cannot be told
+/// from it any more, so nobody closes either of them.
+#[gpui::test]
+fn nobody_closes_a_newer_dialog_for_an_older_one(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    let [older, newer] =
+        [("One.keyx", 1), ("Two.keyx", 2)].map(|(name, byte)| lock.some_key_file(name, byte));
+    open_panel::finds(false);
+    lock.press(cx, &tr!("lock.key_file.use"));
+    lock.in_window(cx, |shell, window, cx| shell.use_key_file(None, window, cx));
+    cx.run_until_parked();
+    lock.press(cx, &tr!("lock.key_file.use"));
+    open_panel::finds(true);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(3));
+    cx.run_until_parked();
+    assert_eq!(open_panel::take(), (0, 0));
+    lock.answers(cx, Some(older));
+    assert_eq!(lock.key_file(cx), None);
+    lock.answers(cx, Some(newer.clone()));
+    assert_eq!(lock.key_file(cx), Some(newer));
+}
+
+/// The window lies behind the dialog and has no keyboard, macOS is asked for
+/// something else, a page lies over the screen: it still wants a key file, and the
+/// dialog stays.
+#[gpui::test]
+fn the_dialog_stays_while_the_screen_takes_a_key_file(cx: &mut TestAppContext) {
+    app(cx);
+    for touch_id in [TouchId::NoSensor, TouchId::Ready] {
+        let lock = lock(cx, touch_id, true);
+        let chosen = lock.some_key_file("Haus.keyx", 7);
+        open_panel::finds(true);
+        lock.in_window(cx, |shell, window, cx| {
+            shell.show_password_field(window, cx);
+            shell.choose_a_key_file(window, cx);
+        });
+        cx.run_until_parked();
+        lock.view(cx).deactivate_window();
+        lock.state.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        assert_eq!(open_panel::take(), (0, 0), "{touch_id:?}: behind it");
+        lock.state
+            .update(cx, |state, cx| state.open_overlay(news(), cx));
+        cx.run_until_parked();
+        lock.state.update(cx, |state, cx| state.close_overlay(cx));
+        cx.run_until_parked();
+        lock.activate(cx);
+        assert_eq!(open_panel::take(), (0, 0), "{touch_id:?}: in front again");
+        lock.answers(cx, Some(chosen.clone()));
+        assert_eq!(lock.key_file(cx), Some(chosen));
+    }
+}
+
+/// What somebody says about a key file is about the vault on the screen. Another
+/// one can come there without the list, and its own key file is not known. The
+/// first one still has its own when it comes back.
+#[gpui::test]
+fn what_was_said_is_about_one_vault(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    let said = lock.some_key_file("Haus.keyx", 7);
+    let other = lock.path.with_file_name("other.kdbx");
+    write_vault(&other);
+    lock.press(cx, &tr!("lock.key_file.use"));
+    lock.answers(cx, Some(said.clone()));
+    // It is opened, and the password does not fit.
+    let tries = |cx: &mut TestAppContext, path: &PathBuf| {
+        lock.state.update(cx, |state, cx| {
+            state.begin_open(path.clone(), cx);
+            let counts = (state.key_file_was_said(), state.key_file_to_unlock_with());
+            let wrong = UnlockFailure::WrongPassword { key_file: false };
+            let wrong: Result<crate::keepass::VaultDocument, _> = Err(wrong);
+            assert!(!state.finish_open_attempt(path.clone(), wrong, cx));
+            counts
+        })
+    };
+    for _ in 0..2 {
+        assert_eq!(tries(cx, &lock.path), (true, Some(said.clone())));
+        assert_eq!(lock.key_file(cx), Some(said.clone()));
+        for _ in 0..2 {
+            assert_eq!(tries(cx, &other), (false, None));
+            assert_eq!(lock.key_file(cx), None);
+            assert_eq!(lock.ways(cx), ASKS);
+        }
+    }
+    // Nothing waits any more.
+    let counts = lock.state.update(cx, |state, cx| {
+        state.request_password(lock.path.clone(), cx);
+        state.say_key_file(None, cx);
+        assert!(state.key_file_was_said());
+        state.leave_lock_screen(cx);
+        (state.key_file_was_said(), state.key_file_to_unlock_with())
+    });
+    assert_eq!(counts, (false, None));
+}
+
+/// What somebody does while the dialog is there is newer than its answer. It
+/// closes, and one that comes all the same is not heard.
+#[gpui::test]
+fn what_is_said_meanwhile_ends_the_dialog(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    let [before, late, dropped] = [("One.keyx", 1), ("Two.keyx", 2), ("Three.keyx", 3)]
+        .map(|(name, byte)| lock.some_key_file(name, byte));
+    type Meanwhile<'a> = (&'a dyn Fn(&mut TestAppContext), Option<&'a PathBuf>);
+    let meanwhile: [Meanwhile; 2] = [
+        (&|cx| lock.press(cx, &tr!("lock.key_file.without")), None),
+        (
+            &|cx| lock.bring(cx, "a drop", dropped.clone()),
+            Some(&dropped),
+        ),
+    ];
+    open_panel::finds(true);
+    for (does, counts) in meanwhile {
+        lock.in_window(cx, |shell, window, cx| {
+            shell.use_key_file(Some(before.clone()), window, cx);
+        });
+        cx.run_until_parked();
+        lock.press(cx, &tr!("lock.key_file.another_key_file"));
+        does(cx);
+        assert_eq!(open_panel::take(), (0, 1));
+        lock.answers(cx, Some(late.clone()));
+        assert_eq!(lock.key_file(cx).as_ref(), counts);
+    }
 }
 
 /// The one that lies next to the vault is there without asking, and somebody
@@ -228,7 +445,7 @@ fn a_wrong_password_keeps_the_key_file(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let chosen = lock.some_key_file("Haus.keyx", 7);
-    lock.press(cx, &tr!("lock.key_file.another"));
+    lock.press(cx, &tr!("lock.key_file.another_key_file"));
     lock.answers(cx, Some(chosen.clone()));
     for _ in 0..3 {
         lock.type_and_return(cx, "wrong");
@@ -255,7 +472,7 @@ fn a_key_file_that_cannot_be_read_is_said_below_its_name(cx: &mut TestAppContext
     lock.press(cx, &tr!("lock.key_file.use"));
     for (at, unreadable) in [gone, folder].into_iter().enumerate() {
         if at > 0 {
-            lock.press(cx, &tr!("lock.key_file.another"));
+            lock.press(cx, &tr!("lock.key_file.another_key_file"));
         }
         lock.answers(cx, Some(unreadable.clone()));
         lock.type_and_return(cx, "pw");
@@ -275,7 +492,7 @@ fn a_key_file_that_cannot_be_read_is_said_below_its_name(cx: &mut TestAppContext
         assert!(name.bottom() <= said.top() && said.bottom() <= ways.top());
         assert_eq!(name.left(), said.left());
     }
-    lock.press(cx, &tr!("lock.key_file.another"));
+    lock.press(cx, &tr!("lock.key_file.another_key_file"));
     lock.answers(cx, Some(good.clone()));
     assert_eq!(lock.ask(cx).error, None);
     assert!(lock.bounds(cx, "key-file-wrong").is_none());
@@ -338,6 +555,31 @@ fn touch_id_without_a_key_file_does_not_ask_for_one(cx: &mut TestAppContext) {
     assert_eq!(lock.ways(cx), NOTHING);
 }
 
+/// Whoever has said that it goes without a key file may have been wrong. The way
+/// to one stays, beside Touch ID and after a password that does not fit.
+#[gpui::test]
+fn without_a_key_file_there_is_a_way_back_to_one(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("key_file::without_a_key_file_there_is_a_way_back_to_one") {
+        return;
+    }
+    app(cx);
+    let lock = lock(cx, TouchId::Ready, true);
+    let key_file = lock.some_key_file("Haus.keyx", 7);
+    write_vault_with_key(&lock.path, Some("pw"), &key_file);
+    lock.touch_id_has(cx, &key_file);
+    lock.press(cx, &Way::MasterPassword.second(false));
+    lock.press(cx, &tr!("lock.key_file.without"));
+    assert!(lock.control(cx, &Way::TouchId.second(false)).is_some());
+    assert_eq!(lock.ways(cx), ASKS);
+    lock.type_and_return(cx, "pw");
+    assert_eq!(lock.ask(cx).error, Some(tr!("msg.wrong_master_password")));
+    assert_eq!(lock.ways(cx), ASKS);
+    lock.press(cx, &tr!("lock.key_file.use"));
+    lock.answers(cx, Some(key_file));
+    lock.type_and_return(cx, "pw");
+    assert!(lock.is_open(cx));
+}
+
 /// The key file of Touch ID is somewhere else by now. The screen names it with
 /// the reason, and whatever is chosen instead is for Touch ID as well.
 #[gpui::test]
@@ -354,7 +596,7 @@ fn touch_id_takes_the_key_file_that_is_chosen(cx: &mut TestAppContext) {
     lock.press(cx, &Way::TouchId.button(false));
     assert_eq!(lock.ask(cx).error, Some(tr!("lock.error.key_file")));
     assert_eq!(lock.key_file(cx), Some(gone));
-    lock.press(cx, &tr!("lock.key_file.another"));
+    lock.press(cx, &tr!("lock.key_file.another_key_file"));
     lock.answers(cx, Some(key_file.clone()));
     assert_eq!(lock.key_file(cx), Some(key_file));
     lock.press(cx, &Way::TouchId.second(false));
@@ -377,7 +619,7 @@ fn another_key_file_gives_the_saved_password_another_try(cx: &mut TestAppContext
     lock.press(cx, &Way::TouchId.button(false));
     assert_eq!(lock.ask(cx).error, Some(tr!("lock.error.saved_password")));
     assert!(lock.control(cx, &Way::TouchId.second(false)).is_none());
-    lock.press(cx, &tr!("lock.key_file.another"));
+    lock.press(cx, &tr!("lock.key_file.another_key_file"));
     lock.answers(cx, Some(right));
     lock.press(cx, &Way::TouchId.second(false));
     assert!(lock.is_open(cx));
@@ -464,16 +706,69 @@ fn a_late_answer_gets_nowhere(cx: &mut TestAppContext) {
             shell.choose_a_key_file(window, cx);
         });
         cx.run_until_parked();
+        open_panel::finds(true);
         does(cx);
+        assert_eq!(open_panel::take(), (0, 1), "{case}");
         let before = lock.stage(cx);
         lock.answers(cx, Some(late.clone()));
         assert_eq!(lock.stage(cx), before, "{case}");
         if before.is_some() {
             assert_eq!(lock.key_file(cx), None, "{case}");
         }
-        let kept = lock.in_window(cx, |shell, _, _| shell.said_about_the_key_file());
-        assert_eq!(kept, None, "{case}");
+        let said = lock
+            .state
+            .read_with(cx, |state, _| state.key_file_was_said());
+        assert!(!said, "{case}");
     }
+}
+
+/// The vault opens behind the dialog, or its file turns out to be none: the dialog
+/// closes. A page can lie over the screen as well, and the dialog stays. In no case
+/// a field that nobody sees gets the caret.
+#[gpui::test]
+fn a_closed_dialog_puts_no_caret_into_a_hidden_field(cx: &mut TestAppContext) {
+    if !in_a_home_of_its_own("key_file::a_closed_dialog_puts_no_caret_into_a_hidden_field") {
+        return;
+    }
+    app(cx);
+    let opened = lock(cx, TouchId::NoSensor, true);
+    let key_file = opened.some_key_file("Haus.keyx", 7);
+    write_vault_with_key(&opened.path, Some("pw"), &key_file);
+    opened.press(cx, &tr!("lock.key_file.use"));
+    opened.answers(cx, Some(key_file));
+    open_panel::finds(true);
+    opened.press(cx, &tr!("lock.key_file.another_key_file"));
+    opened.in_window(cx, |shell, window, cx| {
+        shell.show_password_field(window, cx)
+    });
+    opened.type_and_return(cx, "pw");
+    assert!(opened.is_open(cx));
+    assert_eq!(open_panel::take(), (0, 1), "it is open");
+    opened.answers(cx, None);
+    assert!(!opened.password_has_focus(cx));
+
+    let covered = lock(cx, TouchId::NoSensor, true);
+    covered.press(cx, &tr!("lock.key_file.use"));
+    covered
+        .state
+        .update(cx, |state, cx| state.open_overlay(news(), cx));
+    cx.run_until_parked();
+    assert!(!covered.password_has_focus(cx));
+    assert_eq!(open_panel::take(), (0, 0), "a page lies over it");
+    covered.answers(cx, None);
+    assert!(!covered.password_has_focus(cx));
+
+    let lock = lock(cx, TouchId::NoSensor, true);
+    lock.press(cx, &tr!("lock.key_file.use"));
+    lock.state.update(cx, |state, cx| {
+        state.set_unlock_error(UnlockFailure::Format, cx);
+    });
+    cx.run_until_parked();
+    assert!(lock.unusable(cx).is_some());
+    assert!(!lock.password_has_focus(cx));
+    assert_eq!(open_panel::take(), (0, 1), "no password opens it");
+    lock.answers(cx, None);
+    assert!(!lock.password_has_focus(cx));
 }
 
 /// The answer comes while the vault opens or macOS asks for a finger. Nothing
@@ -488,17 +783,22 @@ fn an_answer_while_the_vault_opens_does_nothing(cx: &mut TestAppContext) {
             shell.show_password_field(window, cx);
             shell.choose_a_key_file(window, cx);
         });
+        open_panel::finds(true);
         lock.state.update(cx, |state, cx| match opens {
             true => state.begin_open(lock.path.clone(), cx),
-            false => assert!(state.begin_biometric_unlock(None, cx).is_some()),
+            false => assert!(state.begin_biometric_unlock(cx).is_some()),
         });
         cx.run_until_parked();
+        assert_eq!(open_panel::take(), (0, 1), "opens: {opens}");
         let before = lock.stage(cx);
         lock.answers(cx, Some(late));
         assert_eq!(lock.stage(cx), before);
         assert!(!lock.password_has_focus(cx));
-        let kept = lock.in_window(cx, |shell, _, _| shell.said_about_the_key_file());
-        assert_eq!(kept, None);
+        assert!(
+            !lock
+                .state
+                .read_with(cx, |state, _| state.key_file_was_said())
+        );
     }
 }
 
@@ -539,6 +839,12 @@ fn only_a_key_file_is_taken_for_one(cx: &mut TestAppContext) {
     // The answer was about the other file.
     lock.bring(cx, "a drop", key_file.clone());
     assert_eq!(lock.ask(cx).error, None);
+    // A document of Keynote can be a folder with the name of a key file.
+    let keynote = lock.path.with_file_name("Vortrag.key");
+    std::fs::create_dir(&keynote).expect("a folder");
+    lock.bring(cx, "a drop", keynote);
+    assert_eq!(lock.ask(cx).error, Some(no_vault("Vortrag.key")));
+    assert_eq!(lock.key_file(cx), Some(key_file.clone()));
 
     lock.state.update(cx, |state, cx| {
         state.set_unlock_error(UnlockFailure::Format, cx);
