@@ -48,7 +48,8 @@
 //! in the main window, as the vault menu does (`search_on`). While the main
 //! window has an entry that is not saved yet, that would throw it away, so the
 //! page says so instead and leads there. Nobody is asked in a window they do
-//! not see. What failed stands in the bar until the next key, and VoiceOver
+//! not see. The name of a folder that is being written there needs no answer
+//! and is kept. What failed stands in the bar until the next key, and VoiceOver
 //! reads it out.
 //!
 //! The keyboard stays in the search field and comes back to it after a click,
@@ -107,6 +108,7 @@ use crate::app::unlock::touch_id;
 use crate::launch;
 use crate::platform::key_repeat;
 use crate::tr;
+use crate::ui::AppShell;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::{
     ActionKey, ActionList, Actions, BarNotice, BarStatus, CopyState, CopyThread,
@@ -790,6 +792,10 @@ impl PanelView {
         if self.an_entry_waits(cx) {
             self.entry_waits = true;
             cx.notify();
+            return;
+        }
+        if !AppShell::keeps_what_is_written(cx) {
+            self.show_in_app(InApp::AsItIs, window, cx);
             return;
         }
         let state = self.state.clone();

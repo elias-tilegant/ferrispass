@@ -200,6 +200,24 @@ impl AppShell {
         (self.main_view).update(cx, |view, cx| view.holds_back(then, cx))
     }
 
+    /// For another window that leads to another vault: what somebody was
+    /// writing in this one, and nobody has to be asked about, is kept first.
+    /// That is the name of a folder. `false`: the vault did not take it, and
+    /// this window says why. Then it is the one to show, with its vault.
+    pub(crate) fn keeps_what_is_written(cx: &mut App) -> bool {
+        let main = |shell: &mut Self, _: &mut Context<Self>| {
+            (shell.window_handle, shell.main_view.clone())
+        };
+        let Some((window, view)) = crate::app::with_shared_shell(cx, main) else {
+            return true;
+        };
+        let kept = window.update(cx, |_, window, cx| {
+            view.update(cx, |view, cx| view.keep_the_name(window, cx))
+        });
+        // Nothing is written in a window that is gone.
+        kept.unwrap_or(true)
+    }
+
     /// Whether nothing may lead to another vault now: while a lock waits for a
     /// save, since only that one matters and no other can be opened, and until
     /// the draft in the editor is settled. The view does `then` after that.

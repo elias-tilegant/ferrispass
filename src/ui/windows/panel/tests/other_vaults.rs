@@ -15,12 +15,12 @@ fn own_home(test: &str) -> bool {
     run_in_own_home(module_path!(), test)
 }
 
-fn place(vault: &str) -> PathBuf {
+pub(super) fn place(vault: &str) -> PathBuf {
     format!("/nonexistent/ferrispass-panel-tests/{vault}.kdbx").into()
 }
 
 /// The app with all of these unlocked, and the last one shown.
-fn unlocked(cx: &mut TestAppContext, vaults: &[(&str, &[Fixture])]) -> Harness {
+pub(super) fn unlocked(cx: &mut TestAppContext, vaults: &[(&str, &[Fixture])]) -> Harness {
     let [(first, entries), others @ ..] = vaults else {
         panic!("at least one vault");
     };
@@ -55,7 +55,11 @@ fn three(cx: &mut TestAppContext) -> Harness {
 }
 
 /// The panel with `search` typed, which finds nothing in "Work".
-fn finds_nothing(app: &Harness, cx: &mut TestAppContext, search: &str) -> AnyWindowHandle {
+pub(super) fn finds_nothing(
+    app: &Harness,
+    cx: &mut TestAppContext,
+    search: &str,
+) -> AnyWindowHandle {
     let panel = app.open_panel(cx);
     activate(cx, panel);
     type_into(cx, panel, search);
@@ -64,7 +68,7 @@ fn finds_nothing(app: &Harness, cx: &mut TestAppContext, search: &str) -> AnyWin
 }
 
 /// The vault the main window shows.
-fn shown(app: &Harness, cx: &mut TestAppContext) -> String {
+pub(super) fn shown(app: &Harness, cx: &mut TestAppContext) -> String {
     let path = app.state.read_with(cx, |state, _| {
         let VaultStatus::Open { path, .. } = state.vault_status() else {
             panic!("no vault is open");

@@ -96,6 +96,8 @@ A row shows that vault with the same search. It is the switch of the vault menu 
 
 The switch would throw away an entry in the main window that is not saved yet, and the vault menu asks about that. The panel does not, since the question would stand in a window behind another app. While there is such an entry the page has no rows. It says that the entry has to be saved first, and "Open FerrisPass" leads there. It is looked at again with the press (`search_on`).
 
+The name of a folder that is being written in the main window waits there while the panel is in front. Going on in another vault keeps it first, as a click on that vault in the sidebar does, also under a dialog. If the vault does not take the name, because the folder would lie too deep, the panel stays with this vault and shows the main window, which says why. A question there, such as whether to delete something for good, goes unanswered with its vault, and so does the search of that window; both do in the vault menu too.
+
 One search over all vaults at once is not there yet.
 
 ## The bar
@@ -406,6 +408,7 @@ These came with the question before a production system and a review of the layo
 | Return on a page without a match goes on in the next vault, with the same search | it runs the main action, of which there is none | `return_goes_on_in_the_other_vaults` and others |
 | A row counts only once it was there for 300 ms, and one press takes one | `may_go_on` is always true | `one_press_goes_one_vault_further`; `another_row_has_to_be_seen_first` |
 | An entry that is not saved keeps its vault in front | `an_entry_waits` is always false | `an_entry_that_is_not_saved_is_never_lost` |
+| The name of a folder that is being written stays in its vault | the vault changes without `keeps_what_is_written`; what that says is not heard, each on its own | `the_name_of_a_folder_goes_into_its_own_vault`; `a_name_the_vault_does_not_take_keeps_it_in_front` |
 | What failed goes with its entry | it stays when the entry is gone | `what_failed_goes_with_its_entry` |
 | The field names the vault that is searched while there are others | the placeholder is set once | `return_goes_on_in_the_other_vaults` |
 
