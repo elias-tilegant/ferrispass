@@ -8,7 +8,7 @@ GPUI makes the windows, the menu bar and the Dock menu. What it cannot do is in 
 
 - GPUI cannot move a window, tell whether one is in the Dock, or close a save panel it has opened.
 - It does not tell an action that its key is being held down and repeats.
-- It does not draw a window that nobody can see. macOS keeps the last picture and shows it in Mission Control and the Dock. After a lock that would be the open vault, so `last_picture.rs` makes GPUI draw a new one.
+- It does not draw a window that nobody can see. macOS keeps the last picture and shows it in Mission Control. After a lock that would be the open vault, so `last_picture.rs` makes GPUI draw a new one. The Dock has a picture of its own, taken when the window went there, and drawing does not change it. `dock_picture.rs` puts another one over it.
 
 Some AppKit calls lead straight back into GPUI: a new window size makes it draw, and a panel tells it that its window is no longer in front. Do not make such a call inside an update of the app, where the `App` is already borrowed and GPUI would borrow it again.
 

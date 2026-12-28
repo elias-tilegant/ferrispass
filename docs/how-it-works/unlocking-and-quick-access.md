@@ -18,9 +18,9 @@ The unlock screen shows the prompt automatically when its window is in front. Af
 
 ## Locking
 
-FerrisPass locks when you press ⌘L or the lock button, choose "Lock everything" in a menu, or close the main window, which only hides it. It also locks when the Mac or its display sleeps, the screen locks, the screen saver starts, somebody switches to another user, or you have not used it for a while.
+FerrisPass locks when you press ⌘L or the lock button, choose "Lock everything" in a menu, or close the main window, which only hides it. For closing you can turn that off in the settings. FerrisPass also locks when the Mac or its display sleeps, the screen locks, the screen saver starts, somebody switches to another user, or you have not used it for a while.
 
-All of these go through `lock_all`, which locks every open vault. It turns off secure event input, stops any typing in progress, closes Quick Access and forgets its search, closes the vaults, clears FerrisPass's own copy from the clipboard and deletes the files made to sign in to SAP GUI. The windows then clear their fields. macOS keeps a picture of windows you cannot see, for example for Mission Control, so FerrisPass redraws those too.
+All of these go through `lock_all`, which locks every open vault. It turns off secure event input, stops any typing in progress, closes Quick Access and forgets its search, closes the vaults, clears FerrisPass's own copy from the clipboard and deletes the files made to sign in to SAP GUI. The windows then clear their fields. macOS keeps a picture of windows you cannot see, for example for Mission Control, so FerrisPass redraws those too. The small picture of a window in the Dock does not change when the window is redrawn, so a lock puts a closed chest there.
 
 If an entry has unsaved changes, a lock you start yourself asks about them first. Any other lock does not wait: the draft is lost, and the main window says so.
 
@@ -42,7 +42,7 @@ The check runs every five seconds and compares the time of day, because Rust's `
 
 It is a panel that takes the keyboard without making FerrisPass the active app. When it closes, the cursor is still in the text field of the app you came from, and you can paste. A hidden main window stays hidden. Only commands that need it switch to FerrisPass.
 
-The panel closes on Escape once the search is empty, on ⌘W, when you press the shortcut again, and when it loses the keyboard. The search text comes back if you open it again within two minutes.
+The panel closes on Escape once the search is empty or something has just been copied, on ⌘W, when you press the shortcut again, and when it loses the keyboard. The search text comes back if you open it again within two minutes.
 
 ### While the vault is locked
 
@@ -52,7 +52,7 @@ The panel shows nothing from the vault and never asks for the master password. W
 
 ### What it searches
 
-Quick Access searches the vault that is open in the main window, not other unlocked ones. It looks at titles, addresses, user names, tags and folder names. It also finds a Wi-Fi network by its name and an SAP system by its system ID and client, unless these fields are protected. It does not look at passwords, notes, card numbers or other fields. Entries in the trash do not appear.
+Quick Access searches the vault that the main window shows. If nothing matches, it lists the other unlocked vaults, up to five, and Return goes on with the same search in the one you choose. The main window then shows that vault too. It looks at titles, addresses, user names, tags and folder names. It also finds a Wi-Fi network by its name and an SAP system by its system ID and client, unless these fields are protected. It does not look at passwords, notes, card numbers or other fields. Entries in the trash do not appear.
 
 Every word you type has to match. One or two letters match only at the start, three match anywhere, and longer words may contain a typo.
 

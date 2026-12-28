@@ -21,6 +21,8 @@ Your changes stay in the open vault. FerrisPass keeps trying, usually first afte
 
 If the file is gone, FerrisPass does not create it again by itself, because you may only have moved it. Put it back, and the next try saves to it. If it is gone for good and its folder is still there, choose "What to do" and then "Create it again". FerrisPass writes the open vault to a temporary file, opens that once with the vault's key, and gives it the old name only if no file has it by then. Touch ID and syncing go on as before. If FerrisPass is locked, unlock the vault first. That works without the file.
 
+Sometimes the changes cannot go into the vault's file at all, because it has another password by now or another vault has taken its name. "What to do" then offers "Save an encrypted copy…". FerrisPass writes the whole open vault to a place you choose, and the copy opens with the password and key file that opened the vault. It is a copy and not a save, so the vault still counts as not saved. Lock, discard the changes, unlock the vault again, and carry over from the copy what is missing.
+
 A lock does not drop the changes. Nobody can open the vault without its password, but it stays in memory until a save works or you choose "Discard changes" on the lock screen. "Quit" waits for a save that is still running. After a failed one it warns you once, and if you quit again, the changes are lost. Quitting from the Dock, logging out and shutting down give no warning.
 
 ## When another program has changed the file

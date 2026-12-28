@@ -83,11 +83,11 @@ The master password is never sent over the network. A cloud only gets the encryp
 
 While a field for the master password has the focus, secure event input is on, so other programs do not see the keystrokes. It is turned off when the field loses the focus, when another window comes to the front, and when FerrisPass locks, quits or crashes with a Rust panic. If macOS refuses it, the window says so.
 
-This holds on the unlock screen, in the settings window, in the setup window and on the page that [syncs a vault with a file in the cloud](#connecting-a-vault). The setup window is the one in which you make a new vault or open an existing one. There it covers the password of an existing vault, a password you make up for a new one and its repeat, and the five words you type from memory.
+This holds on the unlock screen, in the settings window, in the setup window and on the page that [syncs a vault with a file in the cloud](#connecting-a-vault). The setup window is the one in which you make a new vault or open an existing one. There it covers the password of an existing vault, a password you make up for a new one and its repeat, and the five words as you type them back.
 
 In the settings window you type the password to turn on Touch ID or to change the master password. It stays in its field until the step is done or you collapse it. Escape, going to another page, using another row, a lock, minimizing and closing the window empty the fields. A lock that asks about an entry that is not saved empties them before you answer. Behind another window they keep what you typed, since that may be where you look the password up, but a password you had made visible is covered.
 
-When a field for a master password is emptied, its memory is freed but not wiped. Only the five fields for the words you type from memory are wiped. The strength of a new master password is checked once, when you submit it. The copies that `zxcvbn`, the library for that, makes of it are freed but not wiped either.
+When a field for a master password is emptied, its memory is freed but not wiped. Only the five fields in which you type back the words are wiped. The strength of a new master password is checked once, when you submit it. The copies that `zxcvbn`, the library for that, makes of it are freed but not wiped either.
 
 ### Making a new vault
 
@@ -120,13 +120,25 @@ If the entry editor has changes you have not saved, a lock you start yourself as
 
 After a lock the main window shows the lock screen, and secure event input is on again while the password field there has the focus. A notice you have not closed yet shows there too, for example that a copy could not be deleted. It names vaults and folders, and nothing from inside a vault.
 
-A window that is covered by others or is in the Dock is redrawn as well, so a capture of it shows the lock screen.
+A window that is covered by others or is in the Dock is redrawn as well, so a capture of it shows the lock screen. The small picture in the Dock is not taken from there, so a lock covers it with one of FerrisPass's own.
+
+Closing the main window locks too, unless you turn that off in the settings. The vaults then stay open without a window until something else locks them. What the window showed is covered, and a master password you had typed there and not sent is dropped.
 
 ### Changes that are not saved yet
 
 If the last changes of a vault are still being saved, a lock puts the vault out of reach at once, and it leaves memory when the save is done. If that save fails, FerrisPass tries again automatically where that can help. The vault then leaves memory with the first save that works, or when you discard the changes.
 
 After a failed save you can unlock the vault again with its changes, whatever became of its file. Only the password and key file it had when it was locked do that, typed or through Touch ID, and no other vault becomes accessible with them.
+
+### An encrypted copy
+
+If a save has failed, "Save an encrypted copy…" writes the whole vault to a place you choose in the macOS save panel. It is a KDBX file with the same master password, key file and encryption settings, and a second file with all of your passwords. FerrisPass does not delete it.
+
+FerrisPass opens the copy once with that key before it writes it. It writes it next to its place, readable only for you, and moves it there once all of it is on the disk. It never replaces a vault and never goes to the place of the vault's own file.
+
+The vault still counts as not saved. FerrisPass says that your changes are in the copy only while a file of the same size and time is at its place.
+
+A lock closes the panel and stops the writing. Encrypting or checking the copy cannot be stopped in the middle, so what it needs stays in memory until it ends, about as long as an unlock takes. The result is thrown away.
 
 ### An unlock in progress
 
@@ -367,7 +379,7 @@ An open eye closes when another app comes to the front, when a dialog opens, whe
 
 FerrisPass can type a user name and a password into another app, which KeePass calls Auto-Type. The shortcut for it is off until you turn it on in the settings under "Quick Access".
 
-Typing needs one macOS permission, Accessibility. FerrisPass uses it for three things: to send the keystrokes, to read the title of the window in front when an attempt starts, and to ask which app has the keyboard before it types. It does not use Screen Recording and never asks for it. The title is compared in memory, may be shown in the main window, and is not stored or logged.
+Typing needs one macOS permission, Accessibility. FerrisPass uses it for three things: to send the keystrokes, to read the title of the window in front when an attempt starts, and to ask which app has the keyboard before it types. macOS asks for the permission when you press the button for it in the settings, or when you want an entry typed with ⇧⌘T and the permission is missing, and never by itself. FerrisPass does not use Screen Recording and never asks for it. The title is compared in memory, may be shown in the main window, and is not stored or logged.
 
 FerrisPass types nothing unless you press one of the two shortcuts or choose the command for it in the menu of an entry or in the Edit menu. A page or an app cannot start it by changing its title.
 

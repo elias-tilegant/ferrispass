@@ -98,7 +98,7 @@ pub fn start_something(&mut self, cx: &mut Context<Self>) {
 
 ## Without a window
 
-Closing the main window locks the vaults and hides the window, and the app keeps running. What has to work then is in `src/app/services/`, such as the clipboard, the settings, the lock with its idle check, the global shortcuts and the menu bar item. `services::lock::lock_all` is the only way to lock. It does all of its work at once and does not wait for a view.
+Closing the main window hides it, and the app keeps running. It also locks the vaults, unless that is turned off in the settings. What has to work then is in `src/app/services/`, such as the clipboard, the settings, the lock with its idle check, the global shortcuts and the menu bar item. `services::lock::lock_all` is the only way to lock. It does all of its work at once and does not wait for a view.
 
 ## Windows and view models
 

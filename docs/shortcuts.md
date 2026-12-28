@@ -22,7 +22,7 @@ Most of these are in the menu bar as well. You can change the two that work in a
 | Generate a password | ⌥⌘G |
 | Lock everything | ⌘L |
 | Settings | ⌘, |
-| Clear the search, then close | Escape |
+| Clear the search, then close. After a copy, close at once | Escape |
 | Close | ⌘W |
 
 | In the main window | |
@@ -47,7 +47,7 @@ Most of these are in the menu bar as well. You can change the two that work in a
 | Show or hide the sidebar | ⌃⌘S |
 | Menu of an entry | ⌃Return |
 | Lock everything | ⌘L |
-| Close the window, which also locks | ⌘W |
+| Close the window, which also locks unless you turn that off | ⌘W |
 | Settings | ⌘, |
 | Sync settings of the vault | ⇧⌘, |
 | Light or dark | ⇧⌘D |
@@ -55,4 +55,4 @@ Most of these are in the menu bar as well. You can change the two that work in a
 
 On a card, ⌘C copies the number, ⇧⌘C the PIN and ⌥⌘C the security code. On a Wi-Fi network, ⌘C copies its name.
 
-When you close the window, FerrisPass keeps running in the Dock and the menu bar. A click on its icon in the Dock brings the window back with the lock screen.
+When you close the window, FerrisPass keeps running in the Dock and the menu bar. A click on its icon in the Dock brings the window back, with the lock screen if closing it has locked.
