@@ -4,6 +4,7 @@ mod after;
 mod answers;
 mod blank_names;
 mod changed_file;
+mod closing;
 mod copies;
 mod covered;
 mod during;

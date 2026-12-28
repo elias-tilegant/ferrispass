@@ -88,4 +88,12 @@ impl AppShell {
         (self.password_input).update(cx, |field, cx| field.set_masked(true, window, cx));
         cx.notify();
     }
+
+    /// The window closes and the vaults stay open. Nothing secret shows when it
+    /// is back, and a master password somebody has typed and not sent does not
+    /// wait in a window nobody can see.
+    pub(crate) fn goes_out_of_sight(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cover_secrets(window, cx);
+        self.clear_typed_password(window, cx);
+    }
 }

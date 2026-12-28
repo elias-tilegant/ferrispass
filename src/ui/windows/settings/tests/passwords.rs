@@ -168,7 +168,7 @@ fn use_the_other_rows(
         (settings, app.uses_touch_id(cx, "Home"))
     };
     let mut changes = 0;
-    for stops in 1..=14 {
+    for stops in 1..=15 {
         cx.update(|cx| change_in_memory(cx, |settings| *settings = AppSettings::default()));
         app.state.update(cx, |state, cx| {
             assert!(state.forget_biometric(&path("Work"), cx));
@@ -200,14 +200,14 @@ fn use_the_other_rows(
 }
 
 /// Whoever uses another row is done with the field: Touch ID of another
-/// vault, the Mac password, the time and the place for the lock, and the time
-/// for a copy.
+/// vault, the Mac password, the time and the place for the lock, the lock when
+/// the window closes, and the time for a copy.
 #[gpui::test]
 fn another_row_takes_the_password_away(cx: &mut TestAppContext) {
     let app = bench(cx);
     app.unlock(cx, "Home");
     app.unlock(cx, "Work");
-    assert_eq!(use_the_other_rows(&app, cx, type_for_touch_id), 5);
+    assert_eq!(use_the_other_rows(&app, cx, type_for_touch_id), 6);
 }
 
 /// The same on the page of a vault, where the buttons lead out of the window.

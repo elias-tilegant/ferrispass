@@ -130,8 +130,9 @@ pub fn run() {
         .with_quit_mode(QuitMode::Explicit)
         .with_assets(assets::AppAssets::new());
 
-    // Cmd+W locks the vault and closes the window without ending the process,
-    // so clicking the Dock icon has to bring it back.
+    // Cmd+W closes the window without ending the process, so clicking the Dock
+    // icon has to bring it back. With the icon in the menu bar switched off it
+    // is the way back that is always there.
     application.on_reopen(show_main_window);
     let incoming = services::incoming::listen(&application);
 

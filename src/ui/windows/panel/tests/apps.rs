@@ -264,12 +264,20 @@ fn no_code_orders_windows_or_unhides_the_app() {
         if panels != expected {
             found.push(format!("{}: {panels} PopUp windows", file.display()));
         }
-        if code.contains("cx.hide(") {
-            hides.push(file.strip_prefix(root).expect("in the repo").to_path_buf());
+        for call in ["cx.hide(", "activation::hide("] {
+            if code.contains(call) {
+                let file = file.strip_prefix(root).expect("in the repo");
+                hides.push((call, file.to_path_buf()));
+            }
         }
     }
     assert!(found.is_empty(), "{found:#?}");
-    assert_eq!(hides, [Path::new("src/app/actions.rs")]);
+    hides.sort();
+    let expected = [
+        ("activation::hide(", "src/app/actions.rs"),
+        ("cx.hide(", "src/platform/activation.rs"),
+    ];
+    assert_eq!(hides, expected.map(|(call, file)| (call, file.into())));
     let activation = std::fs::read_to_string(root.join("src/platform/activation.rs")).unwrap();
     assert!(probe::code_only(&activation).contains("#![forbid(unsafe_code)]"));
 }

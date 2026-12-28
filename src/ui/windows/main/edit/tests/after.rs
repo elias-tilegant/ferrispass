@@ -45,7 +45,7 @@ pub(super) fn failed(cx: &mut TestAppContext) -> App {
 }
 
 /// The same while the file is being written.
-fn on_its_way(cx: &mut TestAppContext) -> Saved {
+pub(super) fn on_its_way(cx: &mut TestAppContext) -> Saved {
     let saved = Saved::open(cx, family());
     saved.app.edit_entry(cx, "Mailbox");
     saved.app.typed(cx, "X");
@@ -139,8 +139,7 @@ fn quitting_does_not_stop_a_save(cx: &mut TestAppContext) {
     assert_eq!(saved.titles(), WITH_THE_CHANGE);
 }
 
-/// Closing the window hides it, which nothing can do in a test. So these end
-/// where it does not close.
+/// Closing the window locks, unless the settings say otherwise: `closing.rs`.
 #[gpui::test]
 fn closing_the_window_waits_for_the_file(cx: &mut TestAppContext) {
     let app = failed(cx);

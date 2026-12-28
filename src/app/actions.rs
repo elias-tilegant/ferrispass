@@ -453,6 +453,11 @@ fn remember_window_geometry(window: &Window, cx: &mut App) {
 /// every other Mac password manager behaves: the Dock icon stays and clicking
 /// it brings the window back at the unlock screen. Quitting is Cmd+Q.
 ///
+/// Whoever has switched the lock off in the settings gets the window out of
+/// sight and nothing else. The vaults stay open for quick access and the menu
+/// bar, the auto-lock goes on, a save that runs goes on, and an entry that is
+/// not saved is there when the window is back. So nothing holds it back.
+///
 /// The window is hidden, not destroyed. The auto-sync timer lives on the
 /// window's view; tearing it down would silently switch off a feature the
 /// user configured. The global shortcuts run at app level
@@ -464,6 +469,14 @@ pub(crate) fn request_window_close(window: &mut Window, cx: &mut App) -> bool {
     // Nothing is locked with this one, so no save has to wait for it.
     if start::is_in_front_of_the_main_one(window, cx) {
         start::closed(window, cx);
+        return false;
+    }
+    // The first start always locks: its pages hold a new master password.
+    let is_the_main_one = start::handle(cx) != Some(window.window_handle());
+    if is_the_main_one && !SettingsStore::handle(cx).read(cx).get().lock_on_close {
+        remember_window_geometry(window, cx);
+        super::with_shared_shell(cx, |shell, cx| shell.goes_out_of_sight(window, cx));
+        activation::hide(cx);
         return false;
     }
     if block_lifecycle_action_while_saving(Some(window), cx) {
@@ -480,7 +493,7 @@ pub(crate) fn request_window_close(window: &mut Window, cx: &mut App) -> bool {
     // Locking is the point: a window that is not on screen must not leave a
     // decrypted vault and a live clipboard behind it.
     lock::lock_all(LockReason::WindowClosed, cx);
-    cx.hide();
+    activation::hide(cx);
     // Always veto the platform close. The window stays alive behind the hide.
     false
 }
