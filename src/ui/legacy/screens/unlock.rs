@@ -650,13 +650,14 @@ fn cost_question(cost: &CostQuestion, cx: &Context<AppShell>) -> Div {
         )
 }
 
-/// The vault itself is what does not work: one button, and why.
+/// The vault itself is what does not work: why, and one button.
 fn another_vault(
     why: SharedString,
     error: Option<SharedString>,
     cx: &mut Context<AppShell>,
 ) -> Div {
     action()
+        .child(said_above([("lock-unusable", NoteTone::Error, why)], cx))
         .child(primary(
             Button::large("lock-choose-vault", tr!("lock.choose_vault")).on_click(cx.listener(
                 |_, _: &ClickEvent, window, cx| {
@@ -665,21 +666,23 @@ fn another_vault(
             )),
             BUTTON_WIDTH,
         ))
-        .child(said_below(
-            [
-                Some(("lock-unusable", NoteTone::Error, why)),
-                error.map(|error| ("lock-error", NoteTone::Error, error)),
-            ]
-            .into_iter()
-            .flatten(),
-            cx,
-        ))
+        .children(error.map(|error| said_below([("lock-error", NoteTone::Error, error)], cx)))
 }
 
 /// What there is to say, in the middle below the button. Two sentences begin
 /// at the same edge.
 pub(super) fn said_below(said: impl IntoIterator<Item = Said>, cx: &Context<AppShell>) -> Div {
-    column(BUTTON_WIDTH).pt(u(dimension::SPACE_12)).child(
+    said_beside(said, cx).pt(u(dimension::SPACE_12))
+}
+
+/// The same above the button, for what somebody has to know before they press
+/// it.
+pub(super) fn said_above(said: impl IntoIterator<Item = Said>, cx: &Context<AppShell>) -> Div {
+    said_beside(said, cx).pb(u(dimension::SPACE_20))
+}
+
+fn said_beside(said: impl IntoIterator<Item = Said>, cx: &Context<AppShell>) -> Div {
+    column(BUTTON_WIDTH).child(
         div()
             .flex()
             .flex_col()

@@ -39,6 +39,10 @@ Now the sheet about a failed save has "Save an encrypted copy…". The panel of 
 
 In the editor of an entry the button of the bar is "What to do" after these two failures and opens the sheet. It used to have none. What was typed since the save goes into the vault first, with "Save".
 
+## The lock screen
+
+**The reason stands above the buttons.** On the screen behind which a failed save waits it stood below, so that a longer reason moved no button. But whoever reads from the top came to the buttons first and learned afterwards what they are about. What is lost with "Discard changes" stands above its button as well. While FerrisPass tries again nothing moves. The screen of a vault that nothing opens, because its file is gone or damaged, has its sentence above the button too.
+
 ## Check by hand
 
 1. Unlock, put the window in the Dock with the yellow button, and lock with the menu bar item. The picture in the Dock is a closed chest. Click it: the window comes up with the lock screen.

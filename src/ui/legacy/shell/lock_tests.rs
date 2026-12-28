@@ -457,18 +457,48 @@ fn the_buttons_behind_the_lock_stay_in_place_while_a_try_runs(cx: &mut TestAppCo
     cx.run_until_parked();
     assert_eq!(buttons(cx), before);
 
-    // The same with a reason that takes another number of lines.
+    // With another reason, which takes another number of lines, the way out that
+    // loses something stays where it is.
     app.state.update(cx, |state, cx| {
         state.pretend_the_reason_is(crate::keepass::SaveTrouble::NotAllowed, cx);
     });
-    assert_eq!(buttons(cx), before);
+    assert_eq!(buttons(cx)[2], before[2]);
     app.state.update(cx, |state, cx| {
         state.pretend_the_reason_is(crate::keepass::SaveTrouble::ChangedElsewhere, cx);
     });
     let [again, unlock, discard] = buttons(cx);
     assert_eq!(again, None, "a button that can't help");
-    assert_eq!(unlock, before[0], "the one that does stands in its place");
-    assert!(discard.is_some(), "and no way out");
+    let sides = |bounds: Option<gpui::Bounds<gpui::Pixels>>| {
+        bounds.map(|bounds| (bounds.left(), bounds.right()))
+    };
+    assert_eq!(sides(unlock), sides(before[0]), "the one that does");
+    assert_eq!(discard, before[2]);
+}
+
+/// Whoever reads from the top knows what a press is about before they come to
+/// the button. That goes for the reason and for what is lost with the changes.
+#[gpui::test]
+fn what_is_wrong_stands_above_the_button(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let main = app.open_window(cx);
+    app.unlock(cx);
+    lock_over_a_save_that_fails(&app, cx);
+    let bounds = |id: &'static str, cx: &mut TestAppContext| {
+        let mut window = gpui::VisualTestContext::from_window(main, cx);
+        let bounds = window.debug_bounds(id);
+        bounds.unwrap_or_else(|| panic!("no {id}"))
+    };
+    let gap = |button: &'static str, cx: &mut TestAppContext| {
+        let words = bounds("fp-text-field-error", cx);
+        f32::from(bounds(button, cx).top() - words.bottom())
+    };
+    let reason = gap("locked-retry-save", cx);
+    app.state
+        .update(cx, |state, cx| state.arm_discard_deferred(true, cx));
+    cx.run_until_parked();
+    let loss = gap("locked-discard-confirm", cx);
+    assert!((reason - 20.).abs() < 0.6, "{reason}");
+    assert_eq!(reason, loss);
 }
 
 /// That the changes are not saved is the title, and that FerrisPass is locked is

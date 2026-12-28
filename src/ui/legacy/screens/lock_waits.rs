@@ -2,9 +2,10 @@
 //! becomes of the change where the password would be.
 //!
 //! What shows is decided in `ui::vm::lock_waits`; this file only draws it. The
-//! title, the name and the button stand where they do on the lock screen, and a
-//! sentence grows downwards from there. The place of the figure above them is
-//! empty: something can still be lost here, and Ferris is not where that is. The other way out is in
+//! title and the name stand where they do on the lock screen. Below them comes
+//! what is wrong, and then the button: whoever reads from the top knows what a
+//! press is about. The place of the figure above them is empty: something can
+//! still be lost here, and Ferris is not where that is. The other way out is in
 //! the strip at the bottom, so neither a try nor a longer reason moves it.
 
 use gpui::{
@@ -13,7 +14,7 @@ use gpui::{
 };
 
 use super::unlock::{
-    BUTTON_WIDTH, action, content, frame, nobody, pending, place, said_below, scrolls,
+    BUTTON_WIDTH, action, content, frame, nobody, pending, place, said_above, said_below, scrolls,
     spoken_heading, strip,
 };
 use crate::tr;
@@ -50,9 +51,9 @@ pub fn render(
         } => {
             let reason = ("locked-reason", NoteTone::Reason, screen.whose(why));
             let action = action()
+                .child(said_above([reason], cx))
                 .child(help(way, can_press, cx))
-                .children(second.map(|second| other_way(second, cx)))
-                .child(said_below([reason], cx));
+                .children(second.map(|second| other_way(second, cx)));
             (action, None)
         }
         Stage::Question {
@@ -60,11 +61,13 @@ pub fn render(
             warns,
             not_now,
         } => {
+            let warns = ("locked-lost", NoteTone::Attention, warns);
+            // It comes and goes with a try, and the button must not move then.
             let not_now = not_now.map(|it| ("locked-not-now", NoteTone::Hint, it));
-            let said = [Some(("locked-lost", NoteTone::Attention, warns)), not_now];
             let action = action()
+                .child(said_above([warns], cx))
                 .child(discard(can_press, cx))
-                .child(said_below(said.into_iter().flatten(), cx));
+                .children(not_now.map(|not_now| said_below([not_now], cx)));
             (action, Some(leave_it(cx)))
         }
     };
@@ -99,8 +102,7 @@ fn help(way: Way, can_press: bool, cx: &mut Context<AppShell>) -> Div {
     )
 }
 
-/// The quiet way below it. It stands above the reason, where the lock screen
-/// has its own, so a longer reason does not move it.
+/// The quiet way below it, where the lock screen has its own.
 fn other_way(way: Way, cx: &mut Context<AppShell>) -> Div {
     let id = id(way);
     let button = Button::quiet(id, way.button()).on_click(cx.listener(

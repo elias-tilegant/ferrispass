@@ -7,8 +7,9 @@
 //! - While the save runs, one line says so. There is nothing to press.
 //! - Once it has failed, one button does the one thing that can help: save
 //!   again, or unlock the vault where somebody has to look at it. The reason
-//!   stands below the button, and the title says that the changes are not
-//!   saved. That FerrisPass is locked is the title of every other day.
+//!   stands above the button, since nobody presses one before they know what it
+//!   is about. The title says that the changes are not saved. That FerrisPass
+//!   is locked is the title of every other day.
 //! - Where that is saving again, unlocking is the quiet second way, whatever
 //!   the reason is. A file that is gone for good never takes a save, and
 //!   without a way in nobody would see these changes again.
