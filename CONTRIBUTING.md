@@ -55,7 +55,7 @@ Send a pull request against `master` that is about one thing. Say what changes f
 
 Start commit subjects with `feat:`, `fix:`, `docs:` or another prefix from [the release process](docs/release-process.md#commit-messages), because the release notes are generated from them.
 
-Much of FerrisPass is written with AI coding agents. Changes made with such tools are welcome under the same conditions as any other. You have to understand what you send and try it yourself.
+Much of FerrisPass is written with AI coding agents, and [AGENTS.md](AGENTS.md) has a few notes for them. Changes made with such tools are welcome under the same conditions as any other. You have to understand what you send and try it yourself.
 
 Contributions are licensed under [GPL-3.0-or-later](LICENSE), like the rest of the project.
 
