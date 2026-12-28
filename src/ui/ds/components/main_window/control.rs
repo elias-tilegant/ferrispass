@@ -98,6 +98,8 @@ pub(in crate::ui::ds::components) struct Press {
     pub name: SharedString,
     pub description: Option<SharedString>,
     pub focus: Option<FocusHandle>,
+    /// A click does what it is for and leaves the keyboard where it is.
+    pub leaves_the_focus: bool,
     pub accessibility_id: Option<AccessibilityId>,
     pub handler: Option<ClickHandler>,
 }
@@ -113,6 +115,7 @@ impl Press {
             name,
             description: None,
             focus: None,
+            leaves_the_focus: false,
             accessibility_id: None,
             handler: None,
         }
@@ -165,6 +168,7 @@ impl Press {
         let focus = self.focus_or_own(window, cx);
         let ringed = focus.is_focused(window) && window.last_input_was_keyboard();
         let presses = self.handler.is_some();
+        let leaves_the_focus = self.leaves_the_focus;
         let element = element
             .id(self.id)
             .role(self.role)
@@ -173,8 +177,14 @@ impl Press {
             .when_some(self.accessibility_id, |this, id| id.apply(this))
             .track_focus(&focus.clone().tab_stop(presses))
             .when_some(self.handler, |this, handler| {
-                keep_press(this, focus)
-                    .cursor_pointer()
+                let this = match leaves_the_focus {
+                    true => this.on_mouse_down(MouseButton::Left, |_, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }),
+                    false => keep_press(this, focus),
+                };
+                this.cursor_pointer()
                     .on_aid_action(accesskit::Action::Click, voiceover_press(handler.clone()))
                     .on_click(move |event, window, cx| {
                         // A control inside a row or a line that takes a click

@@ -1,10 +1,10 @@
 //! The switch of an option, which is on or off.
 //!
-//! [`Switch`](super::super::Switch) is the Kit's switch with its words beside
-//! it, at a fixed size. Here the words stand at the other end of the row, the
-//! track grows with the text, and what is off has an edge that shows on the
-//! sheet, so it is drawn here. A switch that is on has the color of text and
-//! never copper.
+//! [`Switch`](super::super::Switch) is the same one with its words beside it.
+//! Here they stand at the other end of the row. The track grows with the text.
+//! What is off has an edge and a thumb that show on any ground, which the
+//! switch of the GPUI Kit has not, so it is drawn here. A switch that is on has
+//! the color of text and never copper.
 
 use std::rc::Rc;
 
@@ -13,6 +13,8 @@ use gpui::{
     ParentElement as _, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, Window, accesskit, div, prelude::FluentBuilder as _, px,
 };
+
+use gpui_base::TestSupportExt as _;
 
 use super::super::AccessibilityId;
 use super::super::button::PRESSED_OPACITY;
@@ -43,6 +45,7 @@ pub struct Toggle {
     about: Option<SharedString>,
     on: bool,
     focus: Option<FocusHandle>,
+    leaves_the_focus: bool,
     ringed: bool,
     accessibility_id: Option<AccessibilityId>,
     on_flip: Option<FlipHandler>,
@@ -56,6 +59,7 @@ impl Toggle {
             about: None,
             on,
             focus: None,
+            leaves_the_focus: false,
             ringed: false,
             accessibility_id: None,
             on_flip: None,
@@ -73,6 +77,14 @@ impl Toggle {
     /// something it asked.
     pub fn focus_handle(mut self, focus: FocusHandle) -> Self {
         self.focus = Some(focus);
+        self
+    }
+
+    /// A click turns the switch and leaves the keyboard where it is: beside a
+    /// field, somebody goes on typing after it. Tab comes to the switch all the
+    /// same.
+    pub fn leaves_the_focus(mut self) -> Self {
+        self.leaves_the_focus = true;
         self
     }
 
@@ -123,6 +135,8 @@ impl RenderOnce for Toggle {
         let mut press = Press::new(self.id, self.name.unwrap_or_default()).acts_as(Role::Switch);
         press.description = described(self.about, works);
         press.focus = self.focus;
+        press.leaves_the_focus = self.leaves_the_focus;
+        let focus = press.focus_or_own(window, cx);
         press.accessibility_id = self.accessibility_id;
         press.handler = self.on_flip.map(|flip| {
             Rc::new(
@@ -150,6 +164,7 @@ impl RenderOnce for Toggle {
                 } else {
                     this.bg(colors.switch_off_track.hsla).child(
                         div()
+                            .debug_selector(|| "fp-switch-edge".into())
                             .absolute()
                             .inset_0()
                             .rounded_full()
@@ -191,5 +206,9 @@ impl RenderOnce for Toggle {
         .when(!works, |this| this.opacity(OFF))
         .children((ringed || self.ringed).then(|| outside_ring(colors.focus_ring.hsla, None)))
         .min_w(px(0.))
+        // The tests of a screen find the node through this, and whether it has
+        // the focus. In the app it is the plain element.
+        .test_support()
+        .track_focus(&focus.tab_stop(works))
     }
 }
