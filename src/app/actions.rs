@@ -11,8 +11,8 @@ use super::state::{AppState, QuitWaits};
 use crate::app::registry::CommandId;
 use crate::i18n::{Language, current_language};
 use crate::platform::{activation, minimized, named_menus};
-use crate::tr;
 use crate::ui::windows::{connect, start};
+use crate::{tp, tr};
 
 pub const APP_CONTEXT: &str = "FerrisPass";
 
@@ -392,14 +392,14 @@ fn block_lifecycle_action_over_dirty_editor(
 }
 
 /// An entry that waits behind the lock is only in memory. There is no editor
-/// that could ask, so it is as with a failed save: said once, and the second
+/// that could ask, so it is as with a failed save: said once, and the next
 /// attempt goes through.
 fn block_quitting_over_a_waiting_draft(cx: &mut App) -> bool {
-    let warns = super::with_shared_state(cx, |state, _| state.warns_of_a_draft());
-    if warns != Some(true) {
+    let waiting = super::with_shared_state(cx, |state, _| state.warns_of_drafts()).flatten();
+    let Some(waiting) = waiting else {
         return false;
-    }
-    say_what_holds_it_back(None, Some(tr!("save.quit_loses_a_draft")), cx);
+    };
+    say_what_holds_it_back(None, Some(tp!("save.quit_loses_a_draft", waiting)), cx);
     true
 }
 

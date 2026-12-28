@@ -305,8 +305,8 @@ impl From<SyncSession> for VaultSessionId {
 pub(crate) enum QuitWaits {
     /// A save is running and only has to end.
     ForASave,
-    /// The changes to these vaults would be lost. Said once: whoever asks
-    /// again has read it.
+    /// The changes to these vaults would be lost. Said once, until something
+    /// about them changes: whoever asks again has read it.
     WithAWarning(Vec<String>),
 }
 
@@ -323,7 +323,7 @@ pub(crate) fn quit_waits_for() -> Option<QuitWaits> {
     }
     // Told once and asked again: let them out.
     let warned = &signals.warned_before_quitting;
-    (!warned.fetch_xor(true, Ordering::AcqRel)).then_some(QuitWaits::WithAWarning(stalled))
+    (!warned.swap(true, Ordering::AcqRel)).then_some(QuitWaits::WithAWarning(stalled))
 }
 
 /// The vaults in [`SaveSignals::stalled`].

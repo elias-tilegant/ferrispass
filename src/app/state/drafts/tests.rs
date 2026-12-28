@@ -792,30 +792,35 @@ fn a_lock_in_the_middle_keeps_the_draft(cx: &mut TestAppContext) {
     assert!(bench.comes_back(cx).is_some());
 }
 
-/// Whoever quits is told once that something waits, and may go then. Another
-/// draft is another thing to be told of.
+/// Whoever quits is told once what waits, and may go then, however often they
+/// ask. Another draft is another thing to be told of.
 #[gpui::test]
 fn quitting_is_warned_about_once(cx: &mut TestAppContext) {
     let bench = bench(cx);
     let file = bench.open("Home.kdbx", cx);
     let warns =
-        |cx: &mut TestAppContext| bench.state.update(cx, |state, _| state.warns_of_a_draft());
-    assert!(!warns(cx), "nothing waits");
+        |cx: &mut TestAppContext| bench.state.update(cx, |state, _| state.warns_of_drafts());
+    assert_eq!(warns(cx), None, "nothing waits");
     let editor = bench.edit(&file, cx);
     bench.lock_with(editor, cx);
-    assert!(warns(cx));
-    assert!(!warns(cx), "told already");
-    assert!(warns(cx), "and somebody has changed their mind");
+    assert_eq!(warns(cx), Some(1));
+    for _ in 0..3 {
+        assert_eq!(warns(cx), None, "told already");
+    }
     bench.unlock(&file, cx);
     let editor = bench.comes_back(cx).expect("the draft");
-    assert!(!warns(cx), "it is back");
+    assert_eq!(warns(cx), None, "it is back");
     bench.lock_with(editor, cx);
-    assert!(warns(cx));
+    assert_eq!(warns(cx), Some(1));
     // Another one is another thing to lose.
     let work = bench.open("Work.kdbx", cx);
     let editor = bench.edit(&work, cx);
     bench.lock_with(editor, cx);
-    assert!(warns(cx));
+    assert_eq!(warns(cx), Some(2));
+    assert_eq!(warns(cx), None);
+    bench.unlock(&work, cx);
+    assert!(bench.comes_back(cx).is_some());
+    assert_eq!(warns(cx), Some(1), "one is back, and the other still waits");
 }
 
 /// It was opened with the former master password and waits for a free editor.

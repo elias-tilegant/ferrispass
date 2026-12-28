@@ -302,12 +302,14 @@ impl AppState {
         waiting.filter(|draft| draft.path == path).count()
     }
 
-    /// Whether to say that quitting loses an entry that waits here. Said once:
-    /// whoever asks again has read it.
-    pub(crate) fn warns_of_a_draft(&mut self) -> bool {
-        let warned = &mut self.drafts.warned_before_quitting;
-        *warned = !self.drafts.waiting.is_empty() && !*warned;
-        *warned
+    /// How many entries quitting loses, for somebody who has not been told yet.
+    /// They are told once, until another number waits here or another entry.
+    pub(crate) fn warns_of_drafts(&mut self) -> Option<usize> {
+        if self.drafts.waiting.is_empty() || self.drafts.warned_before_quitting {
+            return None;
+        }
+        self.drafts.warned_before_quitting = true;
+        Some(self.drafts.waiting.len())
     }
 
     /// Whether an entry waits for any vault.

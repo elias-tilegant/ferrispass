@@ -9,9 +9,9 @@ use crate::app::services::lock::{LockReason, lock_all};
 use crate::keepass::EntryFile;
 use crate::keepass::draft_key::tests::keys_there;
 use crate::keepass::repository::snapshot_from_database;
-use crate::tr;
 use crate::ui::ds::components::main_window::KindPick;
 use crate::ui::windows::main::tests::change_entry;
+use crate::{tp, tr};
 
 const NAME: EntryField = EntryField::Title;
 const PASSWORD: EntryField = EntryField::Password;
@@ -421,11 +421,55 @@ fn quitting_behind_the_lock_warns_once(cx: &mut TestAppContext) {
         cx.update(way);
         cx.run_until_parked();
         let said = crate::ui::windows::main::tests::window_says(cx);
-        let says = tr!("save.quit_loses_a_draft");
+        let says = tp!("save.quit_loses_a_draft", 1);
         assert!(said.contains(&Some(says)), "{name}: {said:?}");
         assert!(app.a_draft_waits(cx), "{name}");
         assert!(cx.update(actions::quit_from_anywhere), "{name}: once");
     }
+}
+
+/// Two entries wait, and the warning speaks of both.
+#[gpui::test]
+fn quitting_counts_what_waits(cx: &mut TestAppContext) {
+    let app = open(cx, family());
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    let database = app.vault_on_the_disk(cx);
+    app.lock(cx);
+    app.unlock_and_at_once(cx, database, |view, window, cx| {
+        view.edit_new("", None, window, cx);
+    });
+    app.wait(cx, QUESTION_RESTS);
+    app.typed(cx, "Other");
+    app.lock(cx);
+    assert!(!cx.update(actions::quit_from_anywhere));
+    cx.run_until_parked();
+    let [said, _] = crate::ui::windows::main::tests::window_says(cx);
+    assert_eq!(said, Some(tp!("save.quit_loses_a_draft", 2)));
+    assert!(said.is_some_and(|said| said.contains("the 2 entries")));
+}
+
+/// The vault waits with changes that are not in its file, and an entry with what
+/// came after them. Each is said once, and then whoever quits may go. If one of
+/// them changes, that is said again.
+#[gpui::test]
+fn each_warning_before_quitting_is_said_once(cx: &mut TestAppContext) {
+    let app = after::failed(cx);
+    app.go(cx, NAME);
+    app.typed(cx, "Y");
+    app.keys(cx, "cmd-l");
+    assert!(!app.is_open(cx) && app.a_draft_waits(cx));
+    let quits = |cx: &mut TestAppContext| {
+        let quits = cx.update(actions::quit_from_anywhere);
+        cx.run_until_parked();
+        let [said, _] = crate::ui::windows::main::tests::window_says(cx);
+        (quits, said.unwrap_or_default().to_string())
+    };
+    let (gone, said) = quits(cx);
+    assert!(!gone && said.contains("not in its file yet"), "{said}");
+    let (gone, said) = quits(cx);
+    assert!(!gone && said.contains("still waiting here"), "{said}");
+    assert!(quits(cx).0, "both are said");
 }
 
 /// It waits beside an editor of another entry when the vault gets another master
