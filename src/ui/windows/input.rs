@@ -20,9 +20,9 @@ use crate::ui::windows::hud;
 /// Every window of FerrisPass calls this as it is made: its key presses count
 /// ([`count_key_presses`]), and the display after typing goes when somebody
 /// comes to it. When it goes out of sight, or is no longer the active one, macOS
-/// gets a new picture of it, and when it is back it goes to the Dock with its
-/// own again. Quick access has its own way for its keys and for
-/// the display, and it closes then.
+/// gets a new picture of it. The Dock shows none of it while everything is
+/// locked, and when it is back it goes there with its own again. Quick access
+/// has its own way for its keys and for the display, and it closes then.
 pub fn follow<T: 'static>(window: &mut Window, cx: &mut Context<T>) -> Subscription {
     let front = cx.observe_window_activation(window, |_, window, cx| {
         if window.is_window_active() {
@@ -36,6 +36,7 @@ pub fn follow<T: 'static>(window: &mut Window, cx: &mut Context<T>) -> Subscript
     let unseen = cx.observe_window_visibility(window, |_, visibility, _, cx| {
         if visibility == WindowVisibility::Hidden {
             last_picture::renew(cx);
+            dock_picture::went_out_of_sight(cx);
         } else {
             dock_picture::came_back(cx);
         }

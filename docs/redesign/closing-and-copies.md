@@ -9,8 +9,9 @@ macOS takes a small picture of a window as it goes to the Dock, and shows it the
 So a lock gives every window of FerrisPass that is in the Dock a picture of its own (`src/platform/dock_picture.rs`): a closed chest on green ground, in the shape of a window. It is one picture for light and dark, drawn from the parts of the chest in `assets/brand/ferris` and the colors of the light theme.
 
 - **It says nothing about a vault.** Not which one it was, and not how many.
-- **A window that is on its way is caught.** Until it has arrived macOS does not call it one in the Dock. The lock looks again for as long as the way can take.
-- **It goes once the window is back on the screen, and not with the next unlock.** Quick Access can open a vault while the window is still in the Dock, and what the Dock would show then is the old picture.
+- **It is there before the lock is over.** A Mac that locks can be asleep right after that.
+- **A window that is on its way is caught.** Until it has arrived macOS does not call it one in the Dock. The lock looks again for as long as the way can take, and once more when a window goes out of sight while nothing is open. That can be long after the lock, if the Mac went to sleep on the way.
+- **It goes once the window is back on the screen, and not with the next unlock.** Quick Access can open a vault while the window is still in the Dock, and what the Dock would show then is the old picture. Every look takes it from whatever is on the screen, also the one at an unlock.
 - **A window that goes there with an open vault goes as it is.** Passwords that show are covered first, also in the form of an entry.
 
 ## Closing the main window
@@ -49,12 +50,14 @@ In the editor of an entry the button of the bar is "What to do" after these two 
 
 1. Unlock, put the window in the Dock with the yellow button, and lock with the menu bar item. The picture in the Dock is a closed chest. Click it: the window comes up with the lock screen.
 2. The same, but lock while the window is still flying to the Dock.
-3. Put the locked window in the Dock, unlock in Quick Access, and look at the Dock: still the chest. Click it, and put the window there again: now it is the window.
-4. The settings and "About FerrisPass" in the Dock beside it get the same picture.
-5. Switch off "Lock when the main window closes", change an entry without saving, and press Command-W. Quick Access finds entries at once. Click FerrisPass in the Dock: the entry is there with the change.
-6. The same with the red button, and with the icon in the menu bar switched off.
-7. Unlock a vault, put another KDBX file in the place of its file in Finder, change an entry and save. "What to do" opens the sheet, and Return opens the panel with "name date.kdbx". Save it, and the sheet says where it is. Open the copy with the same password: the change is in it.
-8. Go on from there as the sheet says: lock, "Discard changes" names the copy, and the vault opens as it is in the other file.
-9. Choose the place of the vault's own file in the panel and answer "Replace": nothing is replaced, and the sheet says why.
-10. Lock with the menu bar item while the panel is open: it closes, and no file is there.
-11. Lock, move the vault's file to another folder, and click FerrisPass. The screen says that the file is gone. Press "Look again": it is still not there. Move the file back with FerrisPass visible beside Finder, and press it again without clicking the window first: the field for the password is there.
+3. Close the lid while the window flies to the Dock with an open vault. Open it, unlock the Mac, and look at the Dock before you click anything: the chest.
+4. Put the locked window in the Dock, unlock in Quick Access, and look at the Dock: still the chest. Click it, and put the window there again: now it is the window.
+5. Click the window in the Dock and press the shortcut for the lock at once. Then unlock, and put the window in the Dock: it shows itself.
+6. The settings and "About FerrisPass" in the Dock beside it get the same picture.
+7. Switch off "Lock when the main window closes", change an entry without saving, and press Command-W. Quick Access finds entries at once. Click FerrisPass in the Dock: the entry is there with the change.
+8. The same with the red button, and with the icon in the menu bar switched off.
+9. Unlock a vault, put another KDBX file in the place of its file in Finder, change an entry and save. "What to do" opens the sheet, and Return opens the panel with "name date.kdbx". Save it, and the sheet says where it is. Open the copy with the same password: the change is in it.
+10. Go on from there as the sheet says: lock, "Discard changes" names the copy, and the vault opens as it is in the other file.
+11. Choose the place of the vault's own file in the panel and answer "Replace": nothing is replaced, and the sheet says why.
+12. Lock with the menu bar item while the panel is open: it closes, and no file is there.
+13. Lock, move the vault's file to another folder, and click FerrisPass. The screen says that the file is gone. Press "Look again": it is still not there. Move the file back with FerrisPass visible beside Finder, and press it again without clicking the window first: the field for the password is there.

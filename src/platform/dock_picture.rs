@@ -8,68 +8,75 @@
 //! It stays until the window is back on the screen, also if a vault is opened
 //! before that. Without it macOS would show the old picture again.
 //!
-//! One that is still on its way to the Dock as the lock comes is not there yet
-//! for AppKit, so [`cover`] looks a few times. A window that is not in the Dock
-//! never has this picture, or it would go there with it from an open vault.
+//! AppKit says a moment too late that a window has got to the Dock, and a moment
+//! too late that it has left it. So one look is not enough. Each look does both:
+//! while no vault is open it covers what is in the Dock, and it always uncovers
+//! what is on the screen, so no window can keep a picture that another look put
+//! there in between. The looks begin anew with each lock and each unlock, and as
+//! a window goes out of sight or comes back. The first one is over before the
+//! call is: a Mac that locks can be asleep right after that.
 //!
 //! The calls are safe AppKit calls through objc2-app-kit on the main thread.
 
 #![forbid(unsafe_code)]
 
+use std::iter::once;
 use std::time::Duration;
 
 use gpui::{App, Global, Task};
 
 use super::minimized::TO_THE_DOCK;
 
-/// The pauses before each look.
-fn looks() -> impl Iterator<Item = Duration> {
-    [Duration::ZERO, Duration::from_millis(100)]
-        .into_iter()
-        .chain(TO_THE_DOCK)
-}
-
-/// The looks after a lock that are still to come.
-struct Covers(#[allow(dead_code)] Task<()>);
+/// Is there from a lock until a vault is open again.
+struct Covers;
 
 impl Global for Covers {}
 
-/// The same for the windows that come back.
-struct Uncovers(#[allow(dead_code)] Task<()>);
+/// The looks that are still to come. New ones take their place.
+struct Looks(#[allow(dead_code)] Task<()>);
 
-impl Global for Uncovers {}
+impl Global for Looks {}
 
-/// After a lock: every window that is in the Dock, or gets there in the next
-/// seconds, shows the closed chest.
+/// After a lock: every window that is in the Dock, or gets there as long as
+/// nothing is open, shows the closed chest.
 pub fn cover(cx: &mut App) {
-    let covers = cx.spawn(async move |cx| {
-        for pause in looks() {
-            cx.background_executor().timer(pause).await;
-            system::cover();
-        }
-    });
-    cx.set_global(Covers(covers));
+    cx.set_global(Covers);
+    look(cx);
 }
 
-/// A vault is open again. A window that goes to the Dock now may show it.
-pub fn stop_looking(cx: &mut App) {
+/// A vault is open again. A window that goes to the Dock now may show it, and
+/// must not go there with the chest.
+pub fn a_vault_is_open(cx: &mut App) {
     if cx.has_global::<Covers>() {
         cx.remove_global::<Covers>();
     }
+    look(cx);
 }
 
 /// A window shows again: what has come out of the Dock shows itself the next
-/// time it goes there. As it comes AppKit may still count it as in the Dock.
+/// time it goes there.
 pub fn came_back(cx: &mut App) {
-    let uncovers = cx.spawn(async move |cx| {
-        for pause in looks() {
+    look(cx);
+}
+
+/// Nothing of a window shows any more, and it may be on its way to the Dock.
+/// That can be long after the lock, when the Mac went to sleep on the way.
+pub fn went_out_of_sight(cx: &mut App) {
+    if cx.has_global::<Covers>() {
+        look(cx);
+    }
+}
+
+fn look(cx: &mut App) {
+    system::look(cx.has_global::<Covers>());
+    let looks = cx.spawn(async move |cx| {
+        for pause in once(Duration::from_millis(100)).chain(TO_THE_DOCK) {
             cx.background_executor().timer(pause).await;
-            if !system::uncover() {
-                return;
-            }
+            let covers = cx.update(|cx| cx.has_global::<Covers>());
+            system::look(covers);
         }
     });
-    cx.set_global(Uncovers(uncovers));
+    cx.set_global(Looks(looks));
 }
 
 #[cfg(all(target_os = "macos", not(test)))]
@@ -89,10 +96,17 @@ mod system {
         })
     }
 
-    /// Puts the chest on every window that is in the Dock without it.
-    pub(super) fn cover() {
-        let bare = |it: &Retained<NSWindow>| it.isMiniaturized() && it.miniwindowImage().is_none();
-        let bare: Vec<_> = windows().into_iter().filter(bare).collect();
+    /// Takes the chest from every window that is not in the Dock. If it
+    /// `covers`, every other one gets it.
+    pub(super) fn look(covers: bool) {
+        // Nobody else gives a window such a picture.
+        let (covered, bare): (Vec<_>, Vec<_>) =
+            (windows().into_iter()).partition(|it| it.miniwindowImage().is_some());
+        for back in covered.iter().filter(|it| !it.isMiniaturized()) {
+            back.setMiniwindowImage(None);
+        }
+        let bare = bare.into_iter().filter(|it| covers && it.isMiniaturized());
+        let bare: Vec<_> = bare.collect();
         if bare.is_empty() {
             return;
         }
@@ -106,29 +120,12 @@ mod system {
             window.setMiniwindowImage(Some(&chest));
         }
     }
-
-    /// Takes it from every window that is not in the Dock. Whether one still
-    /// has it after that.
-    pub(super) fn uncover() -> bool {
-        // Nobody else gives a window such a picture.
-        let covered = windows().into_iter();
-        let covered = covered.filter(|it| it.miniwindowImage().is_some());
-        let (there, back): (Vec<_>, Vec<_>) = covered.partition(|it| it.isMiniaturized());
-        for window in back {
-            window.setMiniwindowImage(None);
-        }
-        !there.is_empty()
-    }
 }
 
 /// Elsewhere no Dock keeps a picture that we know of.
 #[cfg(all(not(target_os = "macos"), not(test)))]
 mod system {
-    pub(super) fn cover() {}
-
-    pub(super) fn uncover() -> bool {
-        false
-    }
+    pub(super) fn look(_: bool) {}
 }
 
 #[cfg(test)]
@@ -178,21 +175,12 @@ pub(crate) mod fake {
         })
     }
 
-    pub(super) fn cover() {
+    pub(super) fn look(covers: bool) {
         WINDOWS.with_borrow_mut(|windows| {
-            for window in windows.iter_mut().filter(|it| it.is_in_the_dock) {
-                window.is_covered = true;
+            for window in windows {
+                window.is_covered = window.is_in_the_dock && (window.is_covered || covers);
             }
         });
-    }
-
-    pub(super) fn uncover() -> bool {
-        WINDOWS.with_borrow_mut(|windows| {
-            for window in windows.iter_mut().filter(|it| !it.is_in_the_dock) {
-                window.is_covered = false;
-            }
-            windows.iter().any(|it| it.is_covered)
-        })
     }
 }
 
@@ -331,17 +319,22 @@ mod tests {
         cx.run_until_parked();
     }
 
+    /// Longer than all looks take.
+    const LATER: Duration = Duration::from_secs(60);
+
     /// Only a window in the Dock gets the picture, and one that has not got
-    /// there yet as soon as it has.
+    /// there yet as soon as it has. What is there has it before the lock is over:
+    /// after that the Mac can be asleep.
     #[gpui::test]
     fn a_lock_covers_what_is_in_the_dock(cx: &mut TestAppContext) {
         fake::clear();
         for (name, there) in [("main", true), ("settings", false), ("connect", false)] {
             fake::put(name, there);
         }
-        cx.update(cover);
-        wait(cx, Duration::ZERO);
-        assert_eq!(fake::covered(), ["main"]);
+        cx.update(|cx| {
+            cover(cx);
+            assert_eq!(fake::covered(), ["main"]);
+        });
         fake::put("settings", true);
         wait(cx, Duration::from_millis(1200));
         assert_eq!(fake::covered(), ["main", "settings"]);
@@ -351,25 +344,33 @@ mod tests {
         assert_eq!(fake::covered(), ["main", "settings", "connect"]);
     }
 
+    /// The Mac can sleep in the middle of the way, and then the window arrives
+    /// when all looks after the lock are over. It goes out of sight then.
+    #[gpui::test]
+    fn a_window_that_arrives_much_later_is_covered_too(cx: &mut TestAppContext) {
+        fake::clear();
+        fake::put("main", false);
+        cx.update(cover);
+        wait(cx, LATER);
+        cx.update(went_out_of_sight);
+        wait(cx, Duration::from_millis(500));
+        fake::put("main", true);
+        wait(cx, LATER);
+        assert_eq!(fake::covered(), ["main"]);
+    }
+
     /// Going to the Dock with a vault that was opened after the lock is no
-    /// reason for the chest, and neither is going there long after a lock: the
-    /// window shows the lock screen by itself then.
+    /// reason for the chest.
     #[gpui::test]
     fn an_open_vault_goes_to_the_dock_as_it_is(cx: &mut TestAppContext) {
         fake::clear();
         fake::put("main", false);
         cx.update(cover);
         wait(cx, Duration::from_millis(500));
-        cx.update(stop_looking);
+        cx.update(a_vault_is_open);
+        cx.update(went_out_of_sight);
         fake::put("main", true);
-        wait(cx, Duration::from_secs(60));
-        assert!(fake::covered().is_empty());
-
-        fake::put("main", false);
-        cx.update(cover);
-        wait(cx, Duration::from_secs(60));
-        fake::put("main", true);
-        wait(cx, Duration::from_secs(60));
+        wait(cx, LATER);
         assert!(fake::covered().is_empty());
     }
 
@@ -382,8 +383,7 @@ mod tests {
         fake::put("main", true);
         fake::put("settings", true);
         cx.update(cover);
-        wait(cx, Duration::ZERO);
-        cx.update(stop_looking);
+        cx.update(a_vault_is_open);
         assert_eq!(fake::covered(), ["main", "settings"]);
 
         // It comes, and is there a moment later.
@@ -394,7 +394,38 @@ mod tests {
         wait(cx, Duration::from_millis(1200));
         assert_eq!(fake::covered(), ["settings"]);
         fake::put("main", true);
-        wait(cx, Duration::from_secs(60));
+        wait(cx, LATER);
         assert_eq!(fake::covered(), ["settings"], "the vault is open again");
+    }
+
+    /// A lock while the window is on its way back: for AppKit it is still in the
+    /// Dock, and gets the picture after the look that would have taken it away.
+    #[gpui::test]
+    fn a_lock_on_the_way_back_leaves_no_picture(cx: &mut TestAppContext) {
+        fake::clear();
+        fake::put("main", true);
+        cx.update(came_back);
+        wait(cx, Duration::ZERO);
+        cx.update(cover);
+        assert_eq!(fake::covered(), ["main"]);
+        fake::put("main", false);
+        wait(cx, LATER);
+        assert!(fake::covered().is_empty());
+    }
+
+    /// Whatever has kept the picture until then: an open vault goes to the Dock
+    /// as it is.
+    #[gpui::test]
+    fn an_unlock_uncovers_what_is_on_the_screen(cx: &mut TestAppContext) {
+        fake::clear();
+        fake::put("main", true);
+        fake::put("settings", true);
+        cx.update(cover);
+        wait(cx, LATER);
+        fake::put("main", false);
+        cx.update(|cx| {
+            a_vault_is_open(cx);
+            assert_eq!(fake::covered(), ["settings"]);
+        });
     }
 }

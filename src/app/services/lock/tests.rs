@@ -616,8 +616,7 @@ fn a_window_in_the_dock_shows_no_open_vault_after_a_lock(cx: &mut TestAppContext
         wait(cx, 60);
         assert!(dock_picture::fake::covered().is_empty(), "it is open");
         lock(&app, cx);
-        wait(cx, 0);
-        assert_eq!(dock_picture::fake::covered(), ["main"]);
+        assert_eq!(dock_picture::fake::covered(), ["main"], "no time goes by");
         app.unlock("Work", cx);
         wait(cx, 60);
         assert_eq!(dock_picture::fake::covered(), ["main"], "it is still there");

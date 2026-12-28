@@ -127,6 +127,17 @@ fn a_window_that_comes_out_of_the_dock_shows_itself(cx: &mut TestAppContext) {
         assert!(dock_picture::fake::covered().is_empty());
         app.unlock(cx, "Work", consultant());
     }
+
+    // Long after a lock it goes there, and gets the chest as well.
+    app.lock(cx);
+    app.wait(cx, Duration::from_secs(60));
+    app.see(cx)
+        .simulate_visibility_change(WindowVisibility::Visible);
+    app.wait(cx, Duration::from_secs(60));
+    app.goes_out_of_sight(cx);
+    dock_picture::fake::put("main", true);
+    app.wait(cx, Duration::from_secs(60));
+    assert_eq!(dock_picture::fake::covered(), ["main"]);
 }
 
 #[gpui::test]

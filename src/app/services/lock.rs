@@ -323,7 +323,7 @@ impl LockService {
                 last_picture::renew(cx);
                 dock_picture::cover(cx);
             } else if is_open {
-                dock_picture::stop_looking(cx);
+                dock_picture::a_vault_is_open(cx);
             }
         }
     }
