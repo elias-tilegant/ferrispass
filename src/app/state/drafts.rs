@@ -293,7 +293,13 @@ impl AppState {
 
     /// Whether an entry of the vault at `path` waits here.
     pub(crate) fn has_a_draft_of(&self, path: &Path) -> bool {
-        self.drafts.waiting.iter().any(|draft| draft.path == path)
+        self.drafts_of(path) > 0
+    }
+
+    /// How many wait for the vault at `path`.
+    pub(crate) fn drafts_of(&self, path: &Path) -> usize {
+        let waiting = self.drafts.waiting.iter();
+        waiting.filter(|draft| draft.path == path).count()
     }
 
     /// Whether to say that quitting loses an entry that waits here. Said once:

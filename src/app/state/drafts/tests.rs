@@ -1159,29 +1159,3 @@ fn a_new_password_behind_the_lock_lets_the_draft_go(cx: &mut TestAppContext) {
     assert!(!bench.waits(&file, cx));
     assert_eq!(bench.says(cx), [crate::tr!("notice.draft_not_opened")]);
 }
-
-/// The vault cannot be taken off the list, which would leave a draft that
-/// nobody ever sees again.
-#[gpui::test]
-fn a_vault_stays_on_the_list_for_its_draft(cx: &mut TestAppContext) {
-    let bench = bench(cx);
-    let file = bench.open("Home.kdbx", cx);
-    let refused = |cx: &mut TestAppContext| {
-        let state = &bench.state;
-        state.update(cx, |state, cx| state.what_holds_up_removal(&file.path, cx))
-    };
-    bench.lock(cx);
-    assert_eq!(refused(cx), None);
-    bench.unlock(&file, cx);
-    let editor = bench.edit(&file, cx);
-    bench.lock_with(editor, cx);
-    assert_eq!(refused(cx), Some(RemovalRefused::DraftWaits));
-    bench.unlock(&file, cx);
-    assert_eq!(
-        refused(cx),
-        Some(RemovalRefused::DraftWaits),
-        "not yet back"
-    );
-    assert!(bench.comes_back(cx).is_some());
-    assert_eq!(refused(cx), None);
-}

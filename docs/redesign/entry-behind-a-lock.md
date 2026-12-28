@@ -25,7 +25,7 @@ It does not help against somebody who reads the memory of FerrisPass while the v
 - **What the entry was when the editor opened comes back too.** So the questions about a change elsewhere and about an entry that was deleted there are the ones the editor always asks.
 - **It belongs to one vault.** Another vault can be unlocked and used meanwhile. If another entry is being edited when its own vault comes back, or a dialog is open, it waits until that is done. Of two that wait for one vault the newer one comes first. A vault is told by its first folder, which stays the same through saves, merges and new master passwords. Another vault in the same place does not get the entry, even if it has the same master password.
 - **It goes with a vault that waits for its save.** Both are behind the lock then, and one key brings back both.
-- **The vault cannot be taken off the list** while an entry waits for it.
+- **The vault can be taken off the list.** The question before that says first that the unsaved changes are lost, and they go once the vault does. If the vault stays because something could not be deleted, so do they.
 - **The lock screen says that something waits**, not what. If the vault itself has changes that are not in its file, it speaks of those, because somebody has to do something about them.
 
 ## What is lost
@@ -33,6 +33,7 @@ It does not help against somebody who reads the memory of FerrisPass while the v
 - What was typed before the random key was locked away. That takes as long as unlocking the vault, about a second after the editor opened. A notice says so.
 - What is locked in the moment after the master password or the settings of the vault changed, before there is a key for that. A notice says so.
 - A draft whose vault has got another master password or key file elsewhere while it was locked, or has been replaced by another vault. A notice says so once, and says which of the two it is.
+- A draft whose vault is taken off the list.
 - Everything when FerrisPass ends. Quit and the restart for an update warn once. Quit in the Dock, logging out and shutting down ask nobody, as before.
 
 The rule that the clock waits while the Mac is in use and an entry is not saved stays as it is. It is there so that somebody can look something up while they fill in an entry, and a lock in the middle of that is a nuisance even if nothing is lost.
