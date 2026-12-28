@@ -116,6 +116,22 @@ impl Another {
     }
 }
 
+/// What ends the way has no arrow. The one before the next page's word leads a
+/// page back.
+#[gpui::test]
+fn only_a_page_back_has_an_arrow(cx: &mut TestAppContext) {
+    let app = another(Way::New, cx);
+    let arrow = |cx: &mut TestAppContext| {
+        let mut cx = app.start.see(cx);
+        assert!(cx.debug_bounds(BACK).is_some());
+        cx.debug_bounds("fp-start-back-sign").is_some()
+    };
+    app.start.on(cx, Step::Place);
+    assert!(!arrow(cx), "Cancel");
+    app.start.name_it_up_to_the_words(cx, "Mit Pfeil");
+    assert!(arrow(cx), "Back");
+}
+
 /// Everything from its place to the vault in the main window, by keyboard.
 #[gpui::test]
 fn a_new_vault_ends_in_the_main_window(cx: &mut TestAppContext) {

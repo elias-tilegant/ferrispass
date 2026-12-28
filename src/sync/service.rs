@@ -27,6 +27,7 @@ mod there;
 
 pub use there::tie_to_a_file_there;
 
+use crate::domain::ByName;
 use crate::sync::auth::{self, AccessToken, AuthError};
 use crate::sync::config::{self, ConfigError, LastExchange, SyncConfig, SyncProvider};
 use crate::sync::graph::new_file::{self, NotMade};
@@ -215,7 +216,7 @@ pub(super) fn sort_kdbx_files(hits: &mut [DriveItemHit]) {
     hits.sort_by(|a, b| {
         b.last_modified
             .cmp(&a.last_modified)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| ByName::of(&a.name).cmp(&ByName::of(&b.name)))
     });
 }
 

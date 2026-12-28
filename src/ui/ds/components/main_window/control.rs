@@ -603,7 +603,7 @@ impl QuietVerb {
     /// The ring shows whenever the verb has the focus, also after a click:
     /// something brought the focus here that the pointer did not ask for, and
     /// Return would take an answer nobody sees.
-    pub(super) fn rings_for_any_focus(mut self) -> Self {
+    pub(in crate::ui::ds::components) fn rings_for_any_focus(mut self) -> Self {
         self.rings_for_any_focus = true;
         self
     }
@@ -664,7 +664,8 @@ impl QuietVerb {
     }
 
     /// Draws an edge around the verb, for the one way out of a page that asks
-    /// something. It takes no room.
+    /// something, and for the verbs of the settings, which stand among words of
+    /// the same weight. It takes no room.
     pub fn edged(mut self) -> Self {
         self.edged = true;
         self

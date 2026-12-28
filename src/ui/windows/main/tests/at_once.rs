@@ -387,6 +387,54 @@ fn the_list_says_what_waits(cx: &mut TestAppContext) {
     assert_eq!(says(cx), None);
 }
 
+/// With large text in the smallest window what stays open is behind the
+/// answers. A verb on the line says that the page goes on and leads there, and
+/// is gone at the end. The keyboard goes to the first answer then.
+#[gpui::test]
+fn what_stays_open_can_be_read(cx: &mut TestAppContext) {
+    let app = asks(cx, one_of_each().1);
+    app.in_a_small_window(cx);
+    let goes_on = |cx: &mut TestAppContext| app.at(cx, "fp-more-below").is_some();
+    let is_hidden = |cx: &mut TestAppContext| {
+        let note = app.at(cx, "fp-side-note").expect("what stays open");
+        let answers = app.at(cx, "fp-held-block").expect("the answers");
+        note.bottom() > answers.top() + px(4.)
+    };
+    let mut hidden = Vec::new();
+    for language in [Language::English, Language::German] {
+        for text in [TextSize::Standard, TextSize::Large] {
+            cx.update(|cx| ds::apply_choice(ThemeChoice::Light, text, None, cx));
+            shown_in::with(language, || {
+                app.is_asked(cx, one_of_each().1, HashMap::new());
+                app.with(cx, |view, window, cx| view.ask_about_all(window, cx));
+                app.wait(cx, A_MOMENT);
+                let is_hidden = is_hidden(cx);
+                assert_eq!(goes_on(cx), is_hidden, "{language:?}, {text:?}");
+                hidden.extend(is_hidden.then_some((language, text)));
+            });
+        }
+    }
+    assert_eq!(hidden, [(Language::German, TextSize::Large)]);
+
+    shown_in::with(Language::German, || {
+        let heard = heard::again(&mut app.see(cx));
+        assert!(heard::names(&heard).contains(&"Weiterlesen"));
+        app.focus_the_verb_that_leads_on(cx);
+        for _ in 0..8 {
+            if goes_on(cx) {
+                app.tap(cx, "space");
+                app.wait(cx, A_MOMENT);
+            }
+        }
+        assert!(!goes_on(cx) && !is_hidden(cx));
+        assert!(app.asks_about_all(cx), "nothing is answered");
+        app.wait(cx, A_MOMENT);
+        app.tap(cx, "space");
+        let answered = app.answered(cx);
+        assert_eq!(answered[0], "Buchladen von diesem Mac");
+    });
+}
+
 /// Title, numbers and answers stand on one line from the top down, and the
 /// answers are whole in the smallest window, in both languages and at both
 /// sizes of the text.

@@ -73,6 +73,19 @@ fn a_file_with_a_name_that_is_there_replaces_nothing() {
 }
 
 #[test]
+fn a_new_file_has_its_place_among_the_others() {
+    let mut editor = mail();
+    for name in ["Scan 10.pdf", "Scan 9.pdf"] {
+        editor.add_file(file(name, "scan"));
+    }
+    let names = names(&editor);
+    assert_eq!(
+        names,
+        ["Contract.pdf", "key.pem", "Scan 9.pdf", "Scan 10.pdf"]
+    );
+}
+
+#[test]
 fn a_file_has_its_line_above_the_notes() {
     let mut editor = mail();
     editor.set_text(EntryField::Username, "alice");

@@ -1,9 +1,9 @@
 //! What is asked before something ends, in the row it is about.
 //!
 //! It says first what will happen, then come the verb for it and the way
-//! back. Neither is copper, and Return takes neither: the page gives the
-//! focus to the question itself, so that VoiceOver reads it and Escape takes
-//! it back. Tab goes on to the answers.
+//! back. Neither is copper. The keyboard begins on the answer that changes
+//! nothing, with its ring, so Return and Escape both take the question back.
+//! VoiceOver reads what is asked together with that answer.
 
 use std::rc::Rc;
 
@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use super::super::Button;
-use super::super::main_window::{QuietVerb, inside_ring, prose, spoken, width_of};
+use super::super::main_window::{QuietVerb, prose, spoken, width_of};
 use super::moving::Unfolds;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::tokens::dimension;
@@ -36,12 +36,12 @@ pub struct Question {
     verb: Option<(SharedString, Handler)>,
     other: Option<(SharedString, Handler)>,
     cancel: Option<(SharedString, Handler)>,
-    ringed: bool,
 }
 
 impl Question {
     /// `says` is what happens then. The page gives `focus` the focus when it
-    /// asks, and takes it back to the verb that asked.
+    /// asks, and takes it back to the verb that asked. It is the focus of the
+    /// harmless answer: the way back, or the verb where there is none.
     pub fn new(
         id: impl Into<ElementId>,
         focus: &FocusHandle,
@@ -56,7 +56,6 @@ impl Question {
             verb: None,
             other: None,
             cancel: None,
-            ringed: false,
         }
     }
 
@@ -75,7 +74,7 @@ impl Question {
         self
     }
 
-    /// The answer with a surface.
+    /// The answer with a surface. Without a way back it is the harmless one.
     pub fn verb(
         mut self,
         label: impl Into<SharedString>,
@@ -105,12 +104,6 @@ impl Question {
         self
     }
 
-    /// Draws the focus ring without the focus, for a picture of it.
-    pub fn ringed(mut self, ringed: bool) -> Self {
-        self.ringed = ringed;
-        self
-    }
-
     /// Everything it says, for VoiceOver.
     fn whole(&self) -> SharedString {
         let mut whole = self.says.to_string();
@@ -128,8 +121,6 @@ impl RenderOnce for Question {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.ds().colors;
         let whole = self.whole();
-        let focused = self.focus.is_focused(window) && window.last_input_was_keyboard();
-        let ringed = focused || self.ringed;
         let secondary = colors.text_secondary.hsla;
         // One column as wide as the longest word, and each text beside its
         // own, however many lines the one over it takes.
@@ -177,9 +168,12 @@ impl RenderOnce for Question {
             move |event: &ClickEvent, window: &mut Window, cx: &mut App| handler(event, window, cx)
         };
         let verb = self.verb.map(|(label, handler)| {
-            Button::secondary(part("verb"), label)
-                .boxed()
-                .on_click(run(handler))
+            let verb = Button::secondary(part("verb"), label).boxed();
+            let verb = match self.cancel {
+                None => verb.begins_with(&self.focus).description(whole.clone()),
+                Some(_) => verb,
+            };
+            verb.on_click(run(handler))
         });
         let other = self
             .other
@@ -188,6 +182,9 @@ impl RenderOnce for Question {
         let cancel = self.cancel.map(|(label, handler)| {
             QuietVerb::new(part("cancel"), label)
                 .keys("escape")
+                .focus_handle(self.focus)
+                .rings_for_any_focus()
+                .description(whole.clone())
                 .on_click(run(handler))
         });
         let answers = div()
@@ -196,7 +193,8 @@ impl RenderOnce for Question {
             .flex_wrap()
             .items_center()
             .pt(u(dimension::SPACE_12))
-            .gap(u(dimension::SPACE_4))
+            // The ring stands clear of the answer beside it.
+            .gap(u(dimension::SPACE_8))
             .children(verb)
             .children(other)
             .children(cancel);
@@ -205,7 +203,6 @@ impl RenderOnce for Question {
             .debug_selector(|| "fp-question".into())
             .role(Role::Group)
             .aria_label(whole)
-            .track_focus(&self.focus.tab_stop(false))
             .when_some(escape, |this, cancel| {
                 this.on_key_down(move |press: &KeyDownEvent, window, cx| {
                     let key = &press.keystroke;
@@ -242,8 +239,7 @@ impl RenderOnce for Question {
                     .rounded(px(RADIUS))
                     .border_1()
                     .border_color(colors.entry_line.hsla),
-            )
-            .children(ringed.then(|| inside_ring(colors.focus_ring.hsla, Some(RADIUS))));
+            );
         Unfolds::new(self.id, div().pt(u(11.)).child(asks))
     }
 }

@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, TimeZone, Utc};
 
 use crate::app::kinds::{EntryKind, classify};
-use crate::domain::{Strength, VaultEntry};
+use crate::domain::{ByName, Strength, VaultEntry};
 
 /// How many days before its date an entry says that it expires. Two weeks
 /// leave time to ask somebody for a new password.
@@ -231,7 +231,7 @@ fn same_password(entries: &[Checked<'_>]) -> Vec<Option<Shared>> {
     }
     let mut shared = vec![None; entries.len()];
     for mut holders in by_password.into_values().filter(|them| them.len() > 1) {
-        holders.sort_by_cached_key(|at| (entries[*at].entry.title.to_lowercase(), *at));
+        holders.sort_by_cached_key(|at| (ByName::of(&entries[*at].entry.title), *at));
         let logins = logins::logins(holders.iter().map(|at| entries[*at].entry));
         // The first entry of each login, in the order of their numbers.
         let mut first: Vec<usize> = Vec::new();
@@ -297,7 +297,7 @@ fn places_by_title(found: &[Finding], entries: &[Checked<'_>]) -> HashMap<usize,
     named.sort_unstable();
     named.dedup();
     // It leaves entries with the same title as they were.
-    named.sort_by_cached_key(|at| entries[*at].entry.title.to_lowercase());
+    named.sort_by_cached_key(|at| ByName::of(&entries[*at].entry.title));
     named.into_iter().zip(0..).collect()
 }
 

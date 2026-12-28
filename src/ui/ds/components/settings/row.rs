@@ -26,12 +26,16 @@ const APART: f32 = 9.;
 /// Between the words and what operates them, in points.
 const GAP: f32 = 20.;
 
+/// The height of the first line of a row, in points, unless something higher
+/// stands in it.
+const SMALL_LINE: f32 = 18.;
+
 /// Something that operates an option.
 pub trait OptionControl: IntoElement {
     /// The height of the line it stands in, in points. The first line of the
     /// words is centered on it. A control that is no higher than that line
     /// may stand higher than this.
-    const LINE: f32 = 18.;
+    const LINE: f32 = SMALL_LINE;
 
     /// The row tells it what the option is and what follows from it, for
     /// VoiceOver.
@@ -92,7 +96,7 @@ impl OptionRow {
             sentence: None,
             about: None,
             end: End::Nothing,
-            line: 18.,
+            line: SMALL_LINE,
             wide: true,
             close: false,
             under: Vec::new(),
@@ -137,28 +141,35 @@ impl OptionRow {
         self.line = C::LINE;
         // Beside something small the sentence stays under its name, so that
         // the control has the end of the row to itself.
-        self.wide = C::LINE > 18.;
+        self.wide = C::LINE > SMALL_LINE;
         let control = control.called(&self.name, self.about.as_ref());
         self.end = End::Control(control.into_any_element());
         self
     }
 
-    /// Something to do, in the color of text. The last one ends on the edge
-    /// of the column.
+    /// Something to do. All of them look alike, with the edge of a
+    /// [`Pick`](super::Pick), and the last one ends where the column does.
     pub fn verb(self, verb: QuietVerb) -> Self {
-        self.with(verb.tone(VerbTone::Primary))
-    }
-
-    /// Something to do that is second to the rest, such as "Disconnect …".
-    pub fn quieter(self, verb: QuietVerb) -> Self {
-        self.with(verb.tone(VerbTone::Secondary))
-    }
-
-    fn with(mut self, verb: QuietVerb) -> Self {
-        match &mut self.end {
+        let mut row = self.has_verbs();
+        let verb = verb.tone(VerbTone::Primary).edged();
+        match &mut row.end {
             End::Verbs(verbs) => verbs.push(verb),
-            _ => self.end = End::Verbs(vec![verb]),
+            _ => row.end = End::Verbs(vec![verb]),
         }
+        row
+    }
+
+    /// There are verbs in the row at other times. Its first line is as high as
+    /// with them, so its name stays where it is.
+    pub fn has_verbs(mut self) -> Self {
+        self.line = dimension::HEIGHT_CONTROL;
+        self
+    }
+
+    /// The rows around it have a switch where this one has a verb for a while.
+    /// Its name stays as high as theirs, and nothing may stand right below it.
+    pub fn among_switches(mut self) -> Self {
+        self.line = SMALL_LINE;
         self
     }
 
@@ -296,26 +307,11 @@ impl RenderOnce for OptionRow {
             .flex_none()
             .h(u(line))
             .items_center()
-            .gap(u(dimension::SPACE_4));
+            .gap(u(dimension::SPACE_8));
         let end = match self.end {
             End::Nothing => None,
             End::Control(control) => Some(end.child(control)),
-            // A verb has a surface under the pointer, and its word ends on
-            // the edge. That of the next one covers a little of it, and the
-            // words stay together.
-            End::Verbs(verbs) => {
-                let last = verbs.len().saturating_sub(1);
-                let verbs = verbs.into_iter().enumerate().map(|(at, verb)| {
-                    let over = (last - at) as f32 * dimension::SPACE_8;
-                    let verb = if at == last {
-                        verb.ends_at_edge()
-                    } else {
-                        verb
-                    };
-                    div().relative().left(u(over)).child(verb)
-                });
-                Some(end.mr(u(-dimension::SPACE_8)).children(verbs))
-            }
+            End::Verbs(verbs) => Some(end.children(verbs)),
             End::Words(words) => Some(
                 end.text_style(TextStyle::Body)
                     .text_color(colors.text_secondary.hsla)

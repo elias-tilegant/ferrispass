@@ -11,6 +11,7 @@ use gpui::{App, SharedString};
 
 use super::read::VaultSession;
 use super::*;
+use crate::domain::ByName;
 use crate::sync::service::StillConnected;
 
 /// What FerrisPass has stored for a vault besides its place in the list.
@@ -102,7 +103,10 @@ impl AppState {
             Ok(None) => SignInAfterwards::NotUsed,
             Ok(Some(vaults)) if vaults.is_empty() => SignInAfterwards::Deleted,
             Ok(Some(mut vaults)) => {
-                vaults.sort();
+                // As the question names them.
+                vaults.sort_by_cached_key(|path| {
+                    (ByName::of(&self.name_in_the_list(path)), path.clone())
+                });
                 SignInAfterwards::NeededBy(vaults)
             }
             Err(_) => SignInAfterwards::Unknown,

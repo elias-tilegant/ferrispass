@@ -190,6 +190,11 @@ pub fn turn_on() -> SharedString {
     tr!("vault_settings.touch_id.turn_on")
 }
 
+/// Why that button cannot do anything yet, and what a press says then.
+pub fn nothing_typed() -> SharedString {
+    tr!("lock.error.nothing_entered")
+}
+
 /// Why it is not on after the button was pressed.
 pub fn refused(why: TouchIdRefused) -> SharedString {
     match why {

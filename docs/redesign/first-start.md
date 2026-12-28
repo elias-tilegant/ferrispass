@@ -8,7 +8,7 @@ FerrisPass could not make a vault. Whoever had none needed KeePassXC first. This
 
 The key takes Argon2id with 64 MiB, 100 passes and 4 lanes. That is about a second on an M3 Pro and two to four on a phone. The memory stays at 64 MiB because the programs that fill in passwords on an iPhone are ended at about 120 MiB. The numbers are fixed. A busy Mac that measured itself would give its vault less.
 
-Nothing is on the disk before the master password was typed once from memory. Then the file is written next to its place, read back with the password, and put there in one step. A file that is there already is never replaced.
+Nothing is on the disk before the master password was typed once on a page that doesn't show it. Then the file is written next to its place, read back with the password, and put there in one step. A file that is there already is never replaced.
 
 | Where | What happens |
 |---|---|
@@ -30,7 +30,7 @@ How strict it is was measured with made-up passwords, not with single examples. 
 
 A word on our lists stands for 2048 guesses, unless it is cheaper for another reason: a name, a place, the name of the vault, a word that everybody takes. "Mark King 1985!" is refused for a Mark King although both words are on the English list. Three words from our lists are never enough, four nearly always are. Five rolled ones passed in each of 100,000 tries, four fail in 6 of 1000. If one of the five is the name of the person as well, nine in ten thousand fail. That matters only for somebody who types them as an own password: rolled words are not judged. What stands between letters that make no word counts like any other sign, so `k9-m2!x7#p4` from a password manager is fine. Passing is no promise that a password is good.
 
-The confirm step asks for the words from memory. A space goes to the next field, a wrong word is named by its place, and nothing can be pasted into it.
+The confirm step asks for the words and doesn't show them. They may stand on paper by then. A space goes to the next field, a wrong word is named by its place, and nothing can be pasted into it.
 
 ## What is kept, and when it goes
 

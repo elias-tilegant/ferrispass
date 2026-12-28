@@ -365,6 +365,34 @@ fn the_die_asks_for_other_words(cx: &mut TestAppContext) {
     assert_eq!(rolled.get(), 2);
 }
 
+/// A digit stands on a cap, as the key it is. It ends where the page does, and
+/// on a door it is as far from the top as from the side.
+#[gpui::test]
+fn the_digits_are_keys(cx: &mut TestAppContext) {
+    let quiet = |_: &gpui::ClickEvent, _: &mut Window, _: &mut App| {};
+    for door in [false, true] {
+        let cx = probe::window(cx, move |_, _| {
+            let way = match door {
+                true => Door::new(1, DoorSign::File, "Open", "KeePass.", quiet).into_any_element(),
+                false => Ways::new([Way::new(3, "Join", quiet)]).into_any_element(),
+            };
+            div()
+                .debug_selector(|| "page".into())
+                .w(px(300.))
+                .flex()
+                .child(way)
+                .into_any_element()
+        });
+        let mut at = |part| cx.debug_bounds(part).expect(part);
+        let (page, cap) = (at("page"), at("fp-keycap"));
+        let to_the_edge = page.right() - cap.right();
+        match door {
+            true => assert_eq!(to_the_edge, cap.top() - page.top()),
+            false => assert_eq!(to_the_edge, px(0.)),
+        }
+    }
+}
+
 /// The ways say what they are and which digit does the same.
 #[gpui::test]
 fn the_ways_have_names_and_digits(cx: &mut TestAppContext) {

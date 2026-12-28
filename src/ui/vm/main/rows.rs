@@ -39,7 +39,7 @@ use crate::app::OpenVaultId;
 use crate::app::kinds::Sid;
 use crate::app::read::OpenVault;
 use crate::app::settings::ListDensity;
-use crate::domain::FaviconImage;
+use crate::domain::{ByName, FaviconImage};
 use crate::keepass::EntryTimes;
 use crate::tr;
 use crate::ui::ds::components::RowParts;
@@ -463,7 +463,7 @@ fn more_choices(listed: &[&Indexed], filter: Option<&Narrow>) -> (Vec<KindCount>
         .into_iter()
         .filter(|(tag, count)| *count < listed.len() || is_chosen(*tag))
         .collect();
-    tags.sort_by_cached_key(|(tag, _)| tag.to_lowercase());
+    tags.sort_by_cached_key(|(tag, _)| ByName::of(tag));
     let count = tags.len();
     let first = tags.into_iter().enumerate();
     // The one that is chosen is there, or nobody could take it back.

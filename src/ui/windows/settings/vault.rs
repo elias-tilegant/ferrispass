@@ -114,7 +114,8 @@ impl SettingsView {
             Some(Step::Cost(_) | Step::Disconnect(_) | Step::Remove(_))
         );
         let says = row.about.clone().filter(|_| !asks).unwrap_or_default();
-        let mut drawn = OptionRow::new(id, row.name.clone()).about(says);
+        // A verb can go while its work runs, or while its question is there.
+        let mut drawn = OptionRow::new(id, row.name.clone()).has_verbs().about(says);
         drawn = match row.sign {
             Sign::None => drawn,
             Sign::Good => drawn.sign(RowSign::Good),
@@ -142,10 +143,7 @@ impl SettingsView {
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.run(act, &path, window, cx);
                 }));
-            drawn = match act {
-                Act::Disconnect | Act::Remove => drawn.quieter(verb),
-                _ => drawn.verb(verb),
-            };
+            drawn = drawn.verb(verb);
         }
         if !about.is_empty() {
             // How it goes, without a sign.

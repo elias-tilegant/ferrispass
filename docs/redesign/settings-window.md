@@ -33,7 +33,7 @@ A password, a question and the list of orders unfold in the row they are about, 
 - A press belongs to the button it began on. When "Check now" becomes "Restart now" under a finger that is down, nothing is pressed.
 - An order that is changed in another place shows in the open field. Nobody writes an old one back by leaving it.
 - Why something was refused stays under its row for as long as it is so.
-- Return answers no question. Somebody has to go to an answer first, by Tab or with the pointer.
+- The keyboard begins on the answer that changes nothing, and that one shows its ring. A second Return takes the question back, as Escape does.
 - The question whether to accept a slower unlock has two answers that both change something. The one that leaves everything as it is stands out.
 - A row that grows stays in view, and Tab brings the row it goes to into view. In a row that is higher than the page nobody is taken back to its top.
 - A button that is away while its work runs, such as "Sync now", has the keyboard again when it is back, unless somebody has gone elsewhere meanwhile.
@@ -41,6 +41,8 @@ A password, a question and the list of orders unfold in the row they are about, 
 ## Passwords
 
 The fields for a master password belong to the window, so there is one place where they are wiped, and every way out of a step goes through it. Using another row and minimizing the window are ways out too. Behind another window the password stays, because somebody may be looking it up there, but what was made visible is covered at once. While one of them has the keyboard and the window is in front, macOS keeps the keys from other programs. If macOS refuses that, the page says so.
+
+The button of such a step is copper once all of its fields have something. Before that it is gray, and VoiceOver and the tooltip say why. A press on it, or Return in an empty field, says under the first empty field what is missing.
 
 A wrong password stays in its field, selected, so the next key begins anew. The new master password is judged as in the first start. One that is easy to guess is refused, with the reason and with what helps.
 

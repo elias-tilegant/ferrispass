@@ -567,9 +567,11 @@ fn way_back(back: WayBack, window: &mut Window, cx: &mut App) -> impl IntoElemen
                 .text_color(colors.ground_text.hsla)
         })
         .children(has_chevron.then(|| {
-            glyph(FpIcon::ChevronLeft, IconSize::Chip12)
-                .text_color(colors.ground_text_secondary.hsla)
-                .group_hover(GROUP, |style| style.text_color(colors.ground_text.hsla))
+            div().debug_selector(|| "fp-start-back-sign".into()).child(
+                glyph(FpIcon::ChevronLeft, IconSize::Chip12)
+                    .text_color(colors.ground_text_secondary.hsla)
+                    .group_hover(GROUP, |style| style.text_color(colors.ground_text.hsla)),
+            )
         }))
         .child(label.clone());
     let (button, ringed) =

@@ -38,7 +38,7 @@ use crate::app::confirmed::SignInTarget;
 use crate::app::kinds::{self, EntryKind, KEY_SSID, RemoteAccess, RemoteProgram, Sid};
 use crate::app::read::{OpenVault, SnapshotId};
 use crate::app::registry::UrlKind;
-use crate::domain::{FaviconImage, VaultEntry, VaultGroup, whole};
+use crate::domain::{ByName, FaviconImage, VaultEntry, VaultGroup, whole};
 use crate::keepass::{EntryTimes, is_star};
 use crate::launch::sap::user_field;
 use crate::tr;
@@ -633,7 +633,7 @@ fn put_in_order(entries: &mut [Indexed]) {
             entry.kind,
             entry.in_lines,
             entry.own_title.is_none(),
-            entry.own_title.as_ref().map(|title| title.to_lowercase()),
+            entry.own_title.as_ref().map(|title| ByName::of(title)),
             entry.key.clone(),
         )
     });
@@ -780,7 +780,7 @@ fn program_name(program: &RemoteProgram) -> Option<SharedString> {
 fn tags(entry: &VaultEntry) -> Vec<SharedString> {
     let named = entry.tags.iter().filter_map(|tag| names::some_name(tag));
     let mut tags: Vec<_> = named.filter(|tag| !is_star(tag)).collect();
-    tags.sort();
+    tags.sort_by_cached_key(|tag| (ByName::of(tag), tag.clone()));
     tags.dedup();
     tags
 }

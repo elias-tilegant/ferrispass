@@ -184,8 +184,8 @@ lock:
       en: The file is being written right now, and that can’t be stopped. If its storage no longer answers, only “Force Quit” in the Apple menu helps. The changes may be in the file by then.
       de: Die Datei wird gerade geschrieben, das lässt sich nicht abbrechen. Antwortet ihr Speicherort nicht mehr, hilft nur „Sofort beenden“ im Apple-Menü. Die Änderungen können dann schon in der Datei sein.
   choose_vault:
-    en: Choose another vault
-    de: Anderen Tresor wählen
+    en: Choose another vault…
+    de: Anderen Tresor wählen …
   # Below it while the vault's file is not in its place. For whoever has just
   # put it back or connected its disk.
   look_again:

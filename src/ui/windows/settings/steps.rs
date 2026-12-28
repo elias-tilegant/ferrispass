@@ -67,6 +67,16 @@ impl Step {
     }
 }
 
+/// What somebody pressed to have a step done.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Pressed {
+    /// Return in a field.
+    Return(Field),
+    /// The button. A press by VoiceOver leaves the keyboard in the field, so
+    /// where that is says nothing about it.
+    Button,
+}
+
 /// Why nothing happened, and the field it is about, if it is about one.
 pub(super) struct Wrong {
     pub field: Option<Field>,
@@ -117,16 +127,26 @@ impl Fields {
         &self.passwords[field as usize]
     }
 
+    /// The one `input` is.
+    fn field_of(&self, input: &Entity<InputState>) -> Option<Field> {
+        let mut all = [Field::Current, Field::New, Field::Again].into_iter();
+        all.find(|field| self.password(*field) == input)
+    }
+
     /// What was typed. The copy wipes itself.
     pub fn typed(&self, field: Field, cx: &App) -> Zeroizing<String> {
         Zeroizing::new(self.password(field).read(cx).value().to_string())
+    }
+
+    pub fn has_something(&self, field: Field, cx: &App) -> bool {
+        !self.password(field).read(cx).value().is_empty()
     }
 
     pub fn order_has_focus(&self, window: &Window, cx: &App) -> bool {
         self.order.read(cx).focus_handle(cx).is_focused(window)
     }
 
-    fn has_focus(&self, field: Field, window: &Window, cx: &App) -> bool {
+    pub fn has_focus(&self, field: Field, window: &Window, cx: &App) -> bool {
         let input = self.password(field).read(cx);
         input.focus_handle(cx).is_focused(window)
     }
@@ -272,7 +292,7 @@ impl SettingsView {
 
     fn on_password_event(
         &mut self,
-        _: &Entity<InputState>,
+        input: &Entity<InputState>,
         event: &InputEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -281,16 +301,20 @@ impl SettingsView {
             InputEvent::Change => self.typed(cx),
             // One that is held sends once.
             InputEvent::PressEnter { .. } if key_repeat::is_a_repeat() => {}
-            InputEvent::PressEnter { .. } => self.send(window, cx),
+            InputEvent::PressEnter { .. } => {
+                if let Some(field) = self.fields.field_of(input) {
+                    self.send(Pressed::Return(field), window, cx);
+                }
+            }
             InputEvent::Focus | InputEvent::Blur => self.guard_the_keys(window, cx),
         }
     }
 
-    /// Whoever types has read what was wrong.
+    /// Whoever types has read what was wrong. And a field with something in it
+    /// can be what a button has waited for.
     fn typed(&mut self, cx: &mut Context<Self>) {
-        if self.wrong.take().is_some() {
-            cx.notify();
-        }
+        self.wrong = None;
+        cx.notify();
     }
 
     /// Keeps the keys from other programs for as long as one of the password
@@ -316,7 +340,7 @@ impl SettingsView {
     }
 
     /// Whether one of the password fields has the keyboard.
-    fn types_a_password(&self, window: &Window, cx: &App) -> bool {
+    pub(super) fn types_a_password(&self, window: &Window, cx: &App) -> bool {
         [Field::Current, Field::New, Field::Again]
             .into_iter()
             .any(|field| self.fields.has_focus(field, window, cx))
@@ -382,10 +406,10 @@ impl SettingsView {
     }
 
     /// Return in one of the fields, or the button beside or under them.
-    pub(super) fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn send(&mut self, pressed: Pressed, window: &mut Window, cx: &mut Context<Self>) {
         match self.step.clone() {
             Some(Step::TouchId(vault)) => self.turn_on_touch_id(&vault, window, cx),
-            Some(Step::NewPassword(vault)) => self.change_password(&vault, window, cx),
+            Some(Step::NewPassword(vault)) => self.change_password(&vault, pressed, window, cx),
             _ => {}
         }
     }
@@ -413,6 +437,11 @@ impl SettingsView {
 
     fn turn_on_touch_id(&mut self, vault: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let password = self.fields.typed(Field::Current, cx);
+        if password.is_empty() {
+            let field = Some(Field::Current);
+            self.is_wrong(field, touch_id::nothing_typed(), window, cx);
+            return;
+        }
         let done = self
             .state
             .update(cx, |state, cx| state.turn_on_touch_id(vault, &password, cx));
@@ -432,8 +461,12 @@ impl SettingsView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let has_something = self.fields.has_something(Field::Current, cx);
         let send = Button::primary("touch-id-turn-on", touch_id::turn_on())
-            .on_click(cx.listener(|view, _, window, cx| view.send(window, cx)));
+            .why_not((!has_something).then(touch_id::nothing_typed))
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.send(Pressed::Button, window, cx);
+            }));
         let field = self
             .password_field(
                 "touch-id-password",

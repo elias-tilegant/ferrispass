@@ -861,10 +861,7 @@ mod tests {
             texts(&page.type_in.expect("typing in is on"))
         };
         let good = sequence::DEFAULT_SEQUENCE;
-        let later = vec![(
-            Tone::Plain,
-            "FerrisPass can’t type yet. The reason is shown below.".to_owned(),
-        )];
+        let later = vec![(Tone::Plain, "FerrisPass can’t type yet.".to_owned())];
         for field in [Field::Set(keys), Field::Fresh(keys), Field::Worked(keys)] {
             assert_eq!(notes(field.clone(), false, good), later);
             assert_eq!(notes(field.clone(), true, "{NOPE}"), later);

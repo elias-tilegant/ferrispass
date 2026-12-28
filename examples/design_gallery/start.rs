@@ -280,6 +280,15 @@ fn slip() -> Slip {
     )
 }
 
+fn nobody_resets() -> Hint {
+    Hint::plain_to(
+        "start-no-reset",
+        tr!("start.password.nobody_resets"),
+        tr!("start.password.write_down"),
+    )
+    .then(tr!("start.password.sheet"))
+}
+
 /// `to_copy` is `None` after a lock, when the password is gone.
 fn sheet_page(to_copy: Option<SharedString>, shown: bool) -> StartPage {
     let (icon, does) = if shown {
@@ -294,25 +303,26 @@ fn sheet_page(to_copy: Option<SharedString>, shown: bool) -> StartPage {
             tr!("start.sheet.cleared"),
         )
     });
-    StartPage::new(tr!("start.sheet.title"))
+    let row = to_copy.map(|to_copy| {
+        let does = verb("start-show", does);
+        let does = if shown { does.keys("escape") } else { does };
+        StartRow::verb(icon, to_copy, tr!("start.sheet.only_here"), does)
+    });
+    let page = StartPage::new(tr!("start.sheet.title"))
         .lead(tr!("start.sheet.text"))
         .line(Hint::known(
             "start-not-printed",
             FpIcon::Security,
             tr!("start.sheet.not_printed"),
         ))
-        .children(cleared)
-        .child_that_fills(div())
-        .children(to_copy.map(|to_copy| {
-            StartRow::verb(
-                icon,
-                to_copy,
-                tr!("start.sheet.only_here"),
-                verb("start-show", does),
-            )
-            .alone()
-        }))
-        .action(main_action(tr!("start.sheet.print")))
+        .children(cleared);
+    let page = match row {
+        Some(row) if shown => page.first(row.first()),
+        row => page
+            .child_that_fills(div())
+            .children(row.map(StartRow::alone)),
+    };
+    page.action(main_action(tr!("start.sheet.print")))
         .other(verb("start-pdf", tr!("start.sheet.save_pdf")))
         .other(verb(
             "start-without-the-sheet",
@@ -539,12 +549,12 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 .lead(tr!("start.words.text"))
                 .child(tiles)
                 .child(
-                    div().pt(u(14.)).child(
-                        Hint::plain("start-how", tr!("start.words.how"))
-                            .then(tr!("start.password.nobody_resets")),
-                    ),
+                    div()
+                        .pt(u(14.))
+                        .child(Hint::plain("start-how", tr!("start.words.how"))),
                 )
-                .action(main_action(tr!("start.words.keep")))
+                .child(div().pt(u(8.)).child(nobody_resets()))
+                .action(main_action(tr!("start.go_on")))
                 .others(rolled.then(|| verb("start-previous", tr!("start.words.previous"))))
                 .other(verb("start-own", tr!("start.words.own")));
             StartFrame::new(Stage::Low, page).step(2, tr!("start.step", n = 2))
@@ -566,10 +576,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 .lead(tr!("start.own.text"))
                 .child(password(input))
                 .child(div().pt(u(14.)).child(hint))
-                .child(div().pt(u(14.)).child(Hint::plain(
-                    "start-no-reset",
-                    tr!("start.password.nobody_resets"),
-                )))
+                .child(div().pt(u(14.)).child(nobody_resets()))
                 .action(
                     main_action(tr!("start.go_on")).why_not(weak.then(|| tr!("start.own.not_yet"))),
                 )
@@ -682,7 +689,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 .lead(tr!("start.ready.vault.mac", vault = "Persönlich"))
                 .strong("Persönlich")
                 .second(Some(tr!("start.ready.touch_id_later")))
-                .action(main_action(tr!("start.go_on")))
+                .action(main_action(tr!("start.ready.goes_on")))
                 .other(verb("start-to-vault", tr!("start.ready.to_vault")));
             StartFrame::new(Stage::Glad, page).scene(FerrisMoment::glad("start-glad"))
         }
@@ -695,7 +702,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                     tr!("start.ready.not_at_once")
                 ))
                 .strong("142 Einträge")
-                .action(main_action(tr!("start.go_on")))
+                .action(main_action(tr!("start.ready.goes_on")))
                 .other(verb("start-to-vault", tr!("start.ready.to_vault")));
             StartFrame::new(Stage::Glad, page).scene(FerrisMoment::glad("start-glad"))
         }

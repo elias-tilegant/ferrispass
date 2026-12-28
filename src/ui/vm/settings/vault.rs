@@ -15,8 +15,8 @@
 //!   None of them does nothing.
 //! - What somebody has to know before a step stands beside that step, and how
 //!   it went below its row ([`Row::result`]).
-//! - Neither answer of a question is on Return, and Escape is the harmless
-//!   one.
+//! - The keyboard begins on the answer of a question that changes nothing. So
+//!   Return is harmless, and so is Escape.
 //!
 //! Every vault counts as somebody's own. Who else has access, a team password
 //! and the color of a vault come once FerrisPass knows that a vault is shared.
@@ -234,7 +234,7 @@ impl Act {
         match self {
             Self::Unlock => tr!("vault_settings.locked.unlock"),
             Self::ChangePassword => tr!("vault_settings.password.change"),
-            Self::PrintSheet => tr!("start.sheet.print"),
+            Self::PrintSheet => tr!("vault_settings.sheet.print"),
             Self::ShowKeyFile | Self::ShowFile => tr!("vault_settings.file.show"),
             Self::SetUpSync => tr!("vault_settings.sync.set_up"),
             Self::ShowTheWindow => tr!("vault_settings.sync.show_the_window"),

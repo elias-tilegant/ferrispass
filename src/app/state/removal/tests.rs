@@ -1067,7 +1067,10 @@ fn the_sign_in_stays_for_the_vaults_that_need_it(cx: &mut TestAppContext) {
     ) {
         return;
     }
-    let app = bench(&["one", "two", "three", "four"], cx);
+    let app = bench(
+        &["one", "two", "three", "four", "team", "team 9", "team 10"],
+        cx,
+    );
     let save = |config: SyncConfig| crate::sync::config::save(&config).expect("it is written");
     assert_eq!(app.sign_in("one", cx), SignInAfterwards::NotUsed);
     save(icloud(&app.path("one")));
@@ -1081,6 +1084,14 @@ fn the_sign_in_stays_for_the_vaults_that_need_it(cx: &mut TestAppContext) {
     assert_eq!(app.sign_in("two", cx), needed_by("four"));
     assert_eq!(app.sign_in("four", cx), needed_by("two"));
     assert_eq!(app.sign_in("three", cx), SignInAfterwards::Deleted);
+
+    for name in ["team", "team 9", "team 10"] {
+        save(sharepoint(&app.path(name), "somebody@example.invalid"));
+    }
+    // By the name that is shown, which ends before ".kdbx".
+    let teams = ["team", "team 9", "team 10"].map(|name| app.path(name));
+    let needed_by_the_teams = SignInAfterwards::NeededBy(teams.to_vec());
+    assert_eq!(app.sign_in("three", cx), needed_by_the_teams);
 
     // Two accounts can have the same address.
     for (name, id) in [("two", "work"), ("four", "private")] {

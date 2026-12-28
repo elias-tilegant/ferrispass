@@ -23,6 +23,7 @@ use gpui::SharedString;
 
 use super::EntryKey;
 use crate::app::kinds::{SapRole, Sid};
+use crate::domain::ByName;
 
 /// What a system is for, in the order a change travels through them.
 ///
@@ -94,14 +95,20 @@ impl Stop {
 }
 
 /// What two systems need in common to be in one line.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Bond {
     /// The line's name, without regard to case.
-    Named(String),
+    Named(ByName, String),
     /// The first two characters of the system id, and the client.
     Alike(String, String),
     /// Nothing to go by. The system is alone.
     Alone(usize),
+}
+
+impl Bond {
+    fn named(name: String) -> Self {
+        Self::Named(ByName::of(&name), name)
+    }
 }
 
 fn alike(system: &System) -> Option<(String, String)> {
@@ -143,9 +150,9 @@ pub fn lines(systems: &[System]) -> Vec<Line> {
         let next = folders.len();
         let place = *folders.entry(folder).or_insert(next);
         let bond = match (named(system), alike(system)) {
-            (Some(name), _) => Bond::Named(name),
+            (Some(name), _) => Bond::named(name),
             (None, Some(alike)) => match leads.get(&(folder, alike.clone())) {
-                Some(Some(only)) => Bond::Named(only.clone()),
+                Some(Some(only)) => Bond::named(only.clone()),
                 _ => Bond::Alike(alike.0, alike.1),
             },
             (None, None) => Bond::Alone(at),

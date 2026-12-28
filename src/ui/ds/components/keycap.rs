@@ -1,8 +1,9 @@
 //! The keycap: one keystroke as a Mac prints it.
 //!
 //! A keycap never stands alone. Only `ui::ds` can build one, and it does so
-//! in two places: in a [`Shortcut`](super::Shortcut), next to the word for
-//! what the keys do, and in a [`Button`](super::Button), whose name says it.
+//! in three places: in a [`Shortcut`](super::Shortcut), next to the word for
+//! what the keys do, in a [`Button`](super::Button), whose name says it, and
+//! on the ways of a page that lets somebody choose one, whose title does.
 //! For VoiceOver the keys go into `aria_keyshortcuts` on the control they act
 //! on, never into a name: on the button itself, and for a shortcut pair on
 //! the control the screen binds the keys to. The keycap has no node of its
@@ -254,14 +255,15 @@ mod tests {
         found
     }
 
-    /// A keycap never stands alone. Inside the design system three places
+    /// A keycap never stands alone. Inside the design system four places
     /// build one: the shortcut pair, next to the word for what its keys do,
-    /// the button, whose name says it, and the main action of an entry, which
-    /// is a button of its own shape. The test reads every file under
-    /// `src/ui/ds` through `code_only` and finds `Keycap::new`, called or
-    /// passed on as a function, in `shortcut.rs`, `button.rs` and
-    /// `main_action.rs` only, and in each; outside the design system
-    /// `Keycap` cannot be named at all.
+    /// the button, whose name says it, the main action of an entry, which is
+    /// a button of its own shape, and the ways of a page, whose title says
+    /// it. The test reads every file under `src/ui/ds` through
+    /// `code_only` and finds `Keycap::new`, called or passed on as a
+    /// function, in `shortcut.rs`, `button.rs`, `main_action.rs` and `door.rs`
+    /// only, and in each; outside the design system `Keycap` cannot be named
+    /// at all.
     /// A keycap built through a renamed import or a macro is past it.
     #[test]
     fn keycap_never_alone() {
@@ -270,6 +272,7 @@ mod tests {
             ds.join("components/shortcut.rs"),
             ds.join("components/button.rs"),
             ds.join("components/main_window/main_action.rs"),
+            ds.join("components/start/door.rs"),
         ];
         let mut files = Vec::new();
         probe::rust_files(&ds, &mut files);
@@ -292,7 +295,7 @@ mod tests {
         }
         assert!(
             alone.is_empty(),
-            "a keycap stands in a Shortcut or a Button only:\n{}",
+            "a keycap stands beside the word for what it does only:\n{}",
             alone.join("\n")
         );
         for file in &allowed {

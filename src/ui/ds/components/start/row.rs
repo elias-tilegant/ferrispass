@@ -18,6 +18,8 @@ use crate::ui::ds::typography::{TextStyle, TextStyled as _, tabular_figures, u};
 
 /// Between a row that stands alone and the main action.
 const ALONE_BELOW: f32 = 18.;
+/// And between one that comes first and the lead, with the room in it.
+const FIRST_BELOW: f32 = dimension::SPACE_2;
 
 #[derive(IntoElement)]
 pub struct StartRow {
@@ -26,6 +28,7 @@ pub struct StartRow {
     text: SharedString,
     does: AnyElement,
     line_above: bool,
+    below: f32,
 }
 
 impl StartRow {
@@ -62,6 +65,7 @@ impl StartRow {
             text: text.into(),
             does: does.into_any_element(),
             line_above: true,
+            below: 0.,
         }
     }
 
@@ -69,6 +73,14 @@ impl StartRow {
     /// it.
     pub fn alone(mut self) -> Self {
         self.line_above = false;
+        self.below = ALONE_BELOW;
+        self
+    }
+
+    /// For [`StartPage::first`](super::StartPage::first).
+    pub fn first(mut self) -> Self {
+        self.line_above = false;
+        self.below = FIRST_BELOW;
         self
     }
 }
@@ -94,10 +106,8 @@ impl RenderOnce for StartRow {
             .items_center()
             .gap(u(dimension::SPACE_12))
             .py(u(dimension::SPACE_12))
-            .map(|row| match self.line_above {
-                true => row.border_t_1().border_color(line),
-                false => row.mb(u(ALONE_BELOW)),
-            })
+            .mb(u(self.below))
+            .when(self.line_above, |row| row.border_t_1().border_color(line))
             .child(node)
             .child(tile(self.icon, false, cx))
             .child(lines(

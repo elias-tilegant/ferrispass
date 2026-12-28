@@ -26,6 +26,7 @@ use super::folders::Naming;
 use super::index::Index;
 use crate::app::read::{KnownVault, VaultStanding};
 use crate::app::{SyncFailure, SyncQuestion, SyncStatus};
+use crate::domain::ByName;
 use crate::i18n::fmt;
 use crate::ui::ds::components::main_window::neighbors;
 use crate::ui::vm::lock::shown_name;
@@ -548,7 +549,7 @@ pub fn vaults_by_name(vaults: &[KnownVault]) -> Vec<(&KnownVault, SharedString)>
 pub fn sort_by_name<T>(vaults: &mut [T], path: impl Fn(&T) -> &Path) {
     vaults.sort_by_cached_key(|vault| {
         let path = path(vault);
-        (vault_name(path).to_lowercase(), path.to_path_buf())
+        (ByName::of(&vault_name(path)), path.to_path_buf())
     });
 }
 

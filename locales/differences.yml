@@ -728,6 +728,10 @@ differences:
     open:
       en: Stays open
       de: Bleibt offen
+    # On the line over the answers, while some of the page is hidden below.
+    read_on:
+      en: Read on
+      de: Weiterlesen
     folder_open:
       en: The folder “%{name}”. Folders have no earlier versions, so FerrisPass asks about it on its own.
       de: Der Ordner „%{name}“. Für Ordner gibt es keine früheren Versionen, deshalb fragt FerrisPass einzeln.

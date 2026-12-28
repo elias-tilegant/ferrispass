@@ -359,7 +359,7 @@ fn a_file_that_goes_after_it_was_replaced_leaves_the_field(cx: &mut TestAppConte
     assert_eq!(lock.ask(cx).note, Some(note.clone()));
     assert!(lock.password_has_focus(cx));
     lock.draw(cx);
-    assert!(lock.control(cx, "Choose another vault").is_none());
+    assert!(lock.control(cx, &tr!("lock.choose_vault")).is_none());
     // Ferris is not where something can be lost.
     let figure = lock.in_window(cx, |shell, window, cx| {
         shell.lock_screen(window, cx).map(|screen| screen.figure)
