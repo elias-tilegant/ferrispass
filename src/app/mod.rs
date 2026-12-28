@@ -25,12 +25,12 @@ pub use state::{
     EditorDiscard, EditorSave, EditorState, EntryInVault, FaviconDownloadStatus, FileState,
     HealthStamp, HideError, InTheWay, LibrarySelection, NotSynced, NotWritten, Notice, OpenVaultId,
     Overlay, PasswordChange, PasswordRefused, PreviousCopy, PutTogether, RemovalRefused,
-    SaveStatus, SignInAfterwards, StoredForVault, SyncActivity, SyncBinding, SyncFailure,
-    SyncNeeds, SyncOverview, SyncQuestion, SyncStage, SyncStatus, SyncTrouble, TouchIdAfterwards,
-    TouchIdRefused, UnlockPrompt, UnlockedVault, VaultHealth, VaultIcons, VaultPasswords,
-    VaultStatus, VaultSync, VaultToCheck, Version,
+    SaveStatus, SavedCopy, SignInAfterwards, StoredForVault, SyncActivity, SyncBinding,
+    SyncFailure, SyncNeeds, SyncOverview, SyncQuestion, SyncStage, SyncStatus, SyncTrouble,
+    TouchIdAfterwards, TouchIdRefused, UnlockPrompt, UnlockedVault, VaultHealth, VaultIcons,
+    VaultPasswords, VaultStatus, VaultSync, VaultToCheck, Version,
 };
-pub(crate) use state::{FileAt, Held};
+pub(crate) use state::{CopyOf, FileAt, Held};
 
 use crate::ui::AppShell;
 use crate::ui::ds::ActiveTokens as _;

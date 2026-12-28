@@ -44,6 +44,7 @@ mod binding;
 mod browse;
 mod changed_file;
 mod connect;
+mod copies;
 pub mod differences;
 pub(crate) use beside::Fetching;
 use connect::CopyOnItsWay;
@@ -83,6 +84,8 @@ mod updates;
 mod vault_page;
 mod versions;
 
+pub(crate) use copies::CopyOf;
+pub use copies::SavedCopy;
 pub use editor::{EditorDiscard, EditorSave, EditorState, PreviousCopy};
 pub use failed_saves::NotWritten;
 pub(crate) use failed_saves::UnsavedVault;
@@ -436,6 +439,8 @@ pub struct AppState {
     unpersisted_vault_sessions: HashSet<VaultSessionId>,
     /// What went wrong for those of them whose last save failed.
     failed_saves: HashMap<VaultSessionId, failed_saves::FailedSave>,
+    /// Where the last encrypted copy of a vault went that is not saved.
+    saved_copies: HashMap<VaultSessionId, copies::NotedCopy>,
     /// Sessions with a failed save that was to be followed by a push to the
     /// cloud. The last save of the vault brings it along.
     owed_pushes: HashSet<VaultSessionId>,
@@ -773,6 +778,7 @@ impl Default for AppState {
             parked_order: Vec::new(),
             unpersisted_vault_sessions: HashSet::new(),
             failed_saves: HashMap::new(),
+            saved_copies: HashMap::new(),
             owed_pushes: HashSet::new(),
             merged_files: Vec::new(),
             key_changes: HashMap::new(),

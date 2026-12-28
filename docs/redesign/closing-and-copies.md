@@ -23,6 +23,22 @@ Closing locks, as it always did. "Lock when the main window closes" in the setti
 - The window of the first start goes on locking, because a new master password is typed there.
 - A settings file from before reads it as on. An older FerrisPass does not know the setting and locks.
 
+## An encrypted copy
+
+Two failures no save can get over: another file has the name of the vault, or the vault's file has another password by now. FerrisPass overwrites neither. The way out was to note down what had been changed, lock, discard and type it in again, and what somebody notes down there is a password.
+
+Now the sheet about a failed save has "Save an encrypted copy…". The panel of macOS asks where, with the name of the vault and the day in its field, and the whole vault as it is in memory goes there as a KDBX file with the same master password and key file. The sheet stays open and says where the copy is, what opens it and what comes next: lock, discard, unlock, and carry over from the copy what is missing.
+
+- **Where nothing else helps it is the button for Return.** That is after the two failures above. For the others, where a save may still work or somebody can do something about it, the button stands by itself above the row, and Return is still "Save again".
+- **Some failures have no copy.** Of a vault that is larger than FerrisPass opens there would be one that nobody gets into again, and in the old format FerrisPass writes none. With two versions of the same thing somebody only has to choose. A save that is only not confirmed has everything in the file.
+- **A copy is no save.** The vault counts as not saved, FerrisPass goes on trying where that can help, and a lock still waits. `AppState` remembers where the last copy of each vault went and what was in the vault then (`src/app/state/copies.rs`). After the next change the sheet says that the copy does not have it, and after a save that works nobody hears of the copy again.
+- **The question before changes are discarded names the copy**, but only if every vault that waits has one with all of its changes. Otherwise it says that they are lost, as before.
+- **What is typed into an open entry and not saved there is not in the copy,** and the sheet says so.
+- **It is written like a file of an entry** (`src/app/services/save_file.rs`, [save-file.md](save-file.md)): beside its place, for this user alone, and moved there once it is whole. Before that FerrisPass opens what it has written with the vault's key. It never replaces a vault, and it never goes to the place of the vault's own file, also if nothing is there at the moment.
+- A lock closes the panel and stops the writing. Encrypting takes as long as the vault takes to unlock and cannot be stopped in the middle. If the lock comes then, the result is thrown away and nothing gets on the disk.
+
+In the editor of an entry the button of the bar is "What to do" after these two failures and opens the sheet. It used to have none. What was typed since the save goes into the vault first, with "Save".
+
 ## Check by hand
 
 1. Unlock, put the window in the Dock with the yellow button, and lock with the menu bar item. The picture in the Dock is a closed chest. Click it: the window comes up with the lock screen.
@@ -31,3 +47,7 @@ Closing locks, as it always did. "Lock when the main window closes" in the setti
 4. The settings and "About FerrisPass" in the Dock beside it get the same picture.
 5. Switch off "Lock when the main window closes", change an entry without saving, and press Command-W. Quick Access finds entries at once. Click FerrisPass in the Dock: the entry is there with the change.
 6. The same with the red button, and with the icon in the menu bar switched off.
+7. Unlock a vault, put another KDBX file in the place of its file in Finder, change an entry and save. "What to do" opens the sheet, and Return opens the panel with "name date.kdbx". Save it, and the sheet says where it is. Open the copy with the same password: the change is in it.
+8. Go on from there as the sheet says: lock, "Discard changes" names the copy, and the vault opens as it is in the other file.
+9. Choose the place of the vault's own file in the panel and answer "Replace": nothing is replaced, and the sheet says why.
+10. Lock with the menu bar item while the panel is open: it closes, and no file is there.

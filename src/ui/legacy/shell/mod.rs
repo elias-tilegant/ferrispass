@@ -49,6 +49,7 @@ use zeroize::Zeroizing;
 mod added_vault;
 mod auto_type;
 mod commands;
+mod copy;
 mod handlers;
 mod held_file;
 mod inputs;
@@ -97,6 +98,8 @@ pub struct AppShell {
     notices: Entity<crate::ui::windows::main::Notices>,
     /// The focus while the sheet about a failed save is open.
     save_advice_focus: FocusHandle,
+    /// The encrypted copy that sheet offers.
+    copying: copy::Copying,
     /// The vault on screen and whether it was open, as last seen by the
     /// state observer. A change empties the editor and the unlock form before
     /// the other vault is rendered.
@@ -323,6 +326,7 @@ impl AppShell {
             dialog_seen: None,
             notices,
             save_advice_focus: cx.focus_handle(),
+            copying: copy::Copying::default(),
             vault_seen,
             auto_sync_task: None,
             settings,

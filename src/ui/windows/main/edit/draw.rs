@@ -572,7 +572,7 @@ impl Form<'_> {
             }
         };
         let says = EditSays::new("edit-says", self.shape, room);
-        if let Some(words) = editor.failure() {
+        if let Some(words) = editor.failure(self.main.vm.unsaved()) {
             return says.failed(words);
         }
         match editor.deleted {

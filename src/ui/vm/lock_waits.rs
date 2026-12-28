@@ -16,7 +16,8 @@
 //!   changes no button and moves none, it only dims what cannot be pressed
 //!   for the moment.
 //! - Giving the changes up is the other way out. It is quiet, stands away from
-//!   the button and asks first, because nothing brings the changes back.
+//!   the button and asks first, because nothing brings the changes back. Where
+//!   an encrypted copy has all of them, the question says so.
 
 use gpui::SharedString;
 
@@ -46,6 +47,9 @@ pub struct Facts {
     pub written: bool,
     /// How many vaults wait with changes.
     pub vaults: usize,
+    /// The names of the copies, if every vault that waits has one with all of
+    /// its changes in it.
+    pub copies: Vec<SharedString>,
 }
 
 /// What stands below the name of the vault.
@@ -78,7 +82,7 @@ pub enum Stage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Way {
     SaveAgain,
-    /// Somebody has to choose, allow or note something in the vault.
+    /// Somebody has to choose, allow or copy something in the vault.
     Unlock,
 }
 
@@ -106,7 +110,7 @@ impl Facts {
         if self.discards && self.may_discard {
             return Stage::Question {
                 can_press: !self.publishing,
-                warns: tp!("lock.waiting.lost", self.vaults.max(1)),
+                warns: self.warns(),
                 not_now: self.publishing.then(|| tr!("lock.waiting.publishing")),
             };
         }
@@ -124,7 +128,23 @@ impl Facts {
             way,
             can_press: way == Way::Unlock || !self.saving,
             second: (way == Way::SaveAgain).then_some(Way::Unlock),
-            why: save::not_saved(trouble, true).under_the_news(),
+            why: {
+                let text = save::not_saved(trouble, true);
+                let text = match self.copies.is_empty() {
+                    true => text,
+                    false => text.once_copied(trouble, true),
+                };
+                text.under_the_news()
+            },
+        }
+    }
+
+    /// What goes with the changes.
+    fn warns(&self) -> SharedString {
+        let vaults = self.vaults.max(1);
+        match self.copies.first() {
+            Some(file) => tp!("lock.waiting.copied", vaults, file = file),
+            None => tp!("lock.waiting.lost", vaults),
         }
     }
 
@@ -191,6 +211,45 @@ mod tests {
             assert_eq!(way, helps, "{trouble:?}");
             assert_eq!(why, save::not_saved(trouble, true).under_the_news());
         }
+    }
+
+    /// The changes are gone from the vault all the same, so it still asks. But it
+    /// says where they are, if none of them is lost.
+    #[test]
+    fn the_question_names_the_copy() {
+        let asks = |vaults, copies: &[&'static str]| Facts {
+            discards: true,
+            vaults,
+            copies: copies.iter().copied().map(SharedString::from).collect(),
+            ..failed(SaveTrouble::ChangedElsewhere)
+        };
+        let warns = |facts: Facts| match facts.stage() {
+            Stage::Question {
+                can_press: true,
+                warns,
+                ..
+            } => warns,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            warns(asks(1, &["Bank 2026-12-28.kdbx"])),
+            "The changes disappear from this vault forever. You saved them in the copy “Bank \
+             2026-12-28.kdbx”."
+        );
+        assert_eq!(
+            warns(asks(2, &["Bank.kdbx", "Verein.kdbx"])),
+            "The changes disappear from 2 vaults forever. You saved them in your encrypted copies."
+        );
+        assert_eq!(warns(asks(2, &[])), tp!("lock.waiting.lost", 2));
+        // And the screen before it no longer sends anybody back for a copy.
+        let copied = Facts {
+            discards: false,
+            ..asks(1, &["Bank.kdbx"])
+        };
+        let Stage::Failed { why, .. } = copied.stage() else {
+            panic!("it has failed");
+        };
+        assert!(why.ends_with("Discard the changes here, then unlock the vault again."));
     }
 
     /// That work can be lost is the news. A save that runs is none, and what is

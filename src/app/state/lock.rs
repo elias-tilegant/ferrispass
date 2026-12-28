@@ -163,6 +163,7 @@ impl AppState {
         self.only_folders_moved.clear();
         self.deferred_lock_sessions.clear();
         self.failed_saves.clear();
+        self.saved_copies.clear();
         self.owed_pushes.clear();
         self.give_up_key_changes();
         self.lock_requested_after_save = false;

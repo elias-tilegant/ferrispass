@@ -167,6 +167,14 @@ lock:
       other:
         en: The changes that aren’t saved are lost forever, in %{count} vaults.
         de: Die nicht gesicherten Änderungen gehen endgültig verloren, in %{count} Tresoren.
+    # In its place, if every one of the vaults has a copy with these changes.
+    copied:
+      one:
+        en: The changes disappear from this vault forever. You saved them in the copy “%{file}”.
+        de: Die Änderungen verschwinden endgültig aus diesem Tresor. Du hast sie in der Kopie „%{file}“ gesichert.
+      other:
+        en: The changes disappear from %{count} vaults forever. You saved them in your encrypted copies.
+        de: Die Änderungen verschwinden endgültig aus %{count} Tresoren. Du hast sie in deinen verschlüsselten Kopien gesichert.
     discard_now:
       en: Discard changes
       de: Änderungen verwerfen

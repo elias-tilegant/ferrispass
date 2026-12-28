@@ -418,7 +418,7 @@ fn a_refusal_can_be_read_and_answered(cx: &mut TestAppContext) {
         view.refuse(&crate::keepass::MutationError::GroupNotFound, window, cx);
     });
     assert!(!app.asks_to_save(cx));
-    assert!(app.form(cx, |form| form.failure().is_some()));
+    assert!(app.form(cx, |form| form.failure(None).is_some()));
     assert_eq!(app.form(cx, |form| form.scroll.offset().y), gpui::px(0.));
     assert!(app.focus_of(cx, |focus| &focus.save));
 }

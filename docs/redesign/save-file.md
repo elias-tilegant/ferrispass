@@ -2,6 +2,8 @@
 
 A file in an entry could be seen and not used: there was no way out of the vault. "Save As…" is that way, and the only one. FerrisPass opens no file and lets none be dragged out, because either would put a copy somewhere nobody chose.
 
+The encrypted copy of a vault that cannot be saved goes the same way, with the differences [below](#a-copy-of-a-vault).
+
 The code is in `src/app/services/save_file.rs`, the panel in `src/platform/save_panel.rs`, and the rows on the page in `src/ui/windows/main/files.rs`.
 
 ## On the page
@@ -36,6 +38,16 @@ It is the save panel of macOS, as a sheet on the window. It says "The vault does
 - After an error the part beside the place is deleted, and the place is as it was.
 
 Every saved file gets the mark macOS puts on downloads (`com.apple.quarantine`), before its first byte is written. Others can have put a program into a shared vault, and nobody can say later where a file came from. macOS then asks before it opens a program or a script with the mark. It says that FerrisPass saved the file, and when. It names no vault, no entry and no address. FerrisPass writes it itself and not through macOS, which would also enter it in a list of all downloads.
+
+## A copy of a vault
+
+The sheet about a failed save has "Save an encrypted copy…" ([closing-and-copies.md](closing-and-copies.md)). `save_a_copy` uses the same panel, the same part on the disk and the same stop. What is different:
+
+- The panel suggests the name of the vault and the day, and says that the copy is encrypted.
+- FerrisPass has made this file, so it gets no mark of a download.
+- It is encrypted in the background, and opened once with the vault's key, before its first byte is written.
+- The place of the vault's own file is refused, under any name that leads there, and also if nothing is there at the moment.
+- After the move FerrisPass also has macOS write the folder to the disk, because the changes may be nowhere else.
 
 ## When it ends early
 

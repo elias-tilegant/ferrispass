@@ -303,3 +303,115 @@ fn a_failure_is_said(cx: &mut TestAppContext) {
     }
     assert_eq!((app.files(), app.on_their_way()), (1, 0));
 }
+
+/// A copy of the vault at `own`, as the sheet about a failed save asks for it.
+fn press_copy(app: &mut Bench<'_>, own: &Path) -> Heard {
+    use crate::domain::{VaultGroup, VaultSnapshot};
+    let heard = Heard::default();
+    let hears = heard.clone();
+    let database = ::keepass::db::Database::with_config(::keepass::config::DatabaseConfig {
+        kdf_config: ::keepass::config::KdfConfig::Aes { rounds: 1_000 },
+        ..Default::default()
+    });
+    let snapshot = VaultSnapshot::new(VaultGroup::default());
+    let vault = crate::keepass::VaultDocument::new(database, snapshot, "pw".to_string(), None);
+    let today = NaiveDate::from_ymd_opt(2026, 12, 28).expect("a day");
+    app.cx.update(|window, cx| {
+        let hears = move |step, _: &mut App| {
+            if let Step::Ended(ended) = step {
+                hears.borrow_mut().push(ended);
+            }
+        };
+        let window = window.window_handle();
+        save_a_copy(vault.copy(), own, today, window, hears, cx);
+    });
+    app.cx.run_until_parked();
+    heard
+}
+
+/// The panel suggests a name that tells the copy from the vault, and what is
+/// written is a vault that opens with the same password. FerrisPass has made
+/// it, so it has no mark of a download, and nobody else may read it.
+#[gpui::test]
+fn a_copy_of_the_vault_is_a_vault(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut app = bench(cx);
+    let own = app.folder.path().join("Haushalt.kdbx");
+    let heard = press_copy(&mut app, &own);
+    let asks = panel().expect("the panel");
+    assert_eq!(asks.name, "Haushalt 2026-12-28.kdbx");
+    assert_eq!(
+        asks.message,
+        "The copy is encrypted. You unlock it like this vault."
+    );
+    let place = app.folder.path().join(&asks.name);
+    asks.answer(Some(place.clone()));
+    app.cx.run_until_parked();
+    assert_eq!(*heard.borrow(), [Ended::Saved(place.clone())]);
+    let open = crate::keepass::KeePassRepository::open_with_password(&place, "pw");
+    assert!(open.is_ok(), "it does not open");
+    let mode = fs::metadata(&place).expect("it is there").permissions();
+    assert_eq!(mode.mode() & 0o777, 0o600);
+    #[cfg(target_os = "macos")]
+    assert_eq!(xattr::get(&place, "com.apple.quarantine").unwrap(), None);
+    assert_eq!((app.files(), app.on_their_way()), (1, 0));
+}
+
+/// Neither the vault's own file nor another vault is ever replaced by a copy.
+/// Where the own file is gone, or something else is there by now, its place is
+/// still not one for a copy: the next save would take that for the work of
+/// another program.
+#[gpui::test]
+fn a_copy_replaces_no_vault_and_stays_out_of_its_place(cx: &mut TestAppContext) {
+    let mut app = bench(cx);
+    let own = app.folder.path().join("Haushalt.kdbx");
+    let other = app.folder.path().join("Verein.kdbx");
+    let vault = [0x03, 0xD9, 0xA2, 0x9A, 0x67];
+    fs::write(&other, vault).expect("written");
+    let own_place = "That is the place of the vault’s own file. Choose another name or another \
+                     folder.";
+    let is_a_vault = "That is a vault, and FerrisPass does not replace it. Choose another name.";
+    let cases: [(&Path, Option<&[u8]>, &str); 4] = [
+        (&own, Some(&vault), own_place),
+        (&own, Some(b"no vault"), own_place),
+        (&own, None, own_place),
+        (&other, None, is_a_vault),
+    ];
+    for (place, there, expected) in cases {
+        match there {
+            Some(bytes) => fs::write(&own, bytes).expect("written"),
+            None => drop(fs::remove_file(&own)),
+        }
+        let heard = press_copy(&mut app, &own);
+        panel()
+            .expect("the panel")
+            .answer(Some(place.to_path_buf()));
+        app.cx.run_until_parked();
+        let heard = heard.borrow();
+        let [Ended::Failed(trouble)] = heard[..] else {
+            panic!("it has not failed");
+        };
+        assert_eq!(trouble.says(), expected);
+        assert_eq!(fs::read(&own).ok().as_deref(), there);
+        assert_eq!(fs::read(&other).expect("the other vault"), vault);
+    }
+    assert_eq!(app.on_their_way(), 0);
+}
+
+/// The lock ends it like any other file: nothing of it is left.
+#[gpui::test]
+fn a_lock_ends_a_copy(cx: &mut TestAppContext) {
+    let mut app = bench(cx);
+    let own = app.folder.path().join("Haushalt.kdbx");
+    let heard = press_copy(&mut app, &own);
+    let place = app.folder.path().join("Kopie.kdbx");
+    panel().expect("the panel").answer(Some(place));
+    let is_written = |cx: &mut App| !cx.default_global::<AllOnTheirWay>().writing.is_empty();
+    while !app.cx.update(|_, cx| is_written(cx)) {
+        assert!(app.cx.executor().tick(), "nobody writes it");
+    }
+    app.lock();
+    app.cx.run_until_parked();
+    assert_eq!(*heard.borrow(), [Ended::Stopped]);
+    assert_eq!((app.files(), app.on_their_way()), (0, 0));
+}

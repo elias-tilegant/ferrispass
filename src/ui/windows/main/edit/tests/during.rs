@@ -179,7 +179,7 @@ fn a_save_that_fails_after_discard_keeps_what_was_saved(cx: &mut TestAppContext)
         view.goes_to(&alarm, window, cx);
         view.discard_changes(window, cx);
     });
-    assert!(app.form(cx, Editor::failure).is_some());
+    assert!(app.form(cx, |form| form.failure(None)).is_some());
     assert_eq!(app.value(cx, NAME), "MailboxX");
     assert_eq!(app.input(cx, NAME), "MailboxX");
     assert_eq!(app.shown(cx), Some(mailbox));
@@ -203,7 +203,7 @@ fn a_save_that_fails_under_the_question_loses_nothing(cx: &mut TestAppContext) {
         view.goes_to(&alarm, window, cx);
     });
     assert!(!app.asks_to_save(cx));
-    assert!(app.form(cx, Editor::failure).is_some());
+    assert!(app.form(cx, |form| form.failure(None)).is_some());
     assert_eq!(app.value(cx, NAME), "MailboxXY");
     app.with(cx, |view, window, _| {
         assert!(view.save_has_the_keyboard(window));
@@ -250,7 +250,7 @@ fn whoever_came_back_hears_that_the_save_failed(cx: &mut TestAppContext) {
         view.goes_to(&alarm, window, cx);
     });
     assert!(!app.asks_to_save(cx));
-    assert!(app.form(cx, Editor::failure).is_some());
+    assert!(app.form(cx, |form| form.failure(None)).is_some());
     assert_eq!(app.value(cx, NAME), "MailboxXY");
     app.with(cx, |view, window, _| {
         assert!(view.save_has_the_keyboard(window));
@@ -278,7 +278,7 @@ fn nobody_goes_on_after_a_save_that_failed(cx: &mut TestAppContext) {
         assert!(!view.asks_to_save());
         std::fs::rename(&here, &elsewhere).expect("the folder is gone");
     });
-    assert!(app.form(cx, Editor::failure).is_some());
+    assert!(app.form(cx, |form| form.failure(None)).is_some());
     app.with(cx, |view, window, _| {
         assert!(view.save_has_the_keyboard(window));
     });

@@ -24,7 +24,7 @@ impl App {
 
     /// What the bar offers, from left to right.
     fn verbs(&self, cx: &mut TestAppContext) -> Vec<String> {
-        const VERBS: [&str; 9] = [
+        const VERBS: [&str; 10] = [
             "Discard",
             "Keep editing",
             "Cancel",
@@ -32,6 +32,7 @@ impl App {
             "Save",
             "Save again",
             "Choose…",
+            "What to do",
             "Restore and save",
             "Save as a new entry",
         ];
@@ -156,14 +157,15 @@ fn the_page_saves_again_where_the_file_cannot_be_made(cx: &mut TestAppContext) {
 
 /// The bar promises only what can happen. Where the same save never works
 /// there is no button for it, and the keyboard is on "Close". Two versions of
-/// an entry have to be chosen from first.
+/// an entry have to be chosen from first, and where only a copy helps the bar
+/// leads to it.
 #[gpui::test]
 fn no_save_is_offered_where_none_can_work(cx: &mut TestAppContext) {
     use SaveTrouble::*;
     let app = failed(cx);
     let again = ["Discard", "Close", "Save again"];
     assert_eq!(app.verbs(cx), again);
-    let hopeless = [ChangedElsewhere, OtherKey, CostQuestion, TooLarge, TooMuch];
+    let hopeless = [CostQuestion, TooLarge, TooMuch];
     for trouble in hopeless {
         app.fails_because(cx, trouble);
         assert_eq!(app.verbs(cx), ["Discard", "Close"], "{trouble:?}");
@@ -174,9 +176,51 @@ fn no_save_is_offered_where_none_can_work(cx: &mut TestAppContext) {
         assert_eq!(app.verbs(cx), again);
         assert!(app.focus_of(cx, |focus| &focus.save), "{trouble:?}");
     }
-    app.fails_because(cx, BothChanged);
-    assert_eq!(app.verbs(cx), ["Discard", "Close", "Choose…"]);
-    assert!(app.focus_of(cx, |focus| &focus.save));
+    for (trouble, leads_on) in [
+        (BothChanged, "Choose…"),
+        (ChangedElsewhere, "What to do"),
+        (OtherKey, "What to do"),
+    ] {
+        app.fails_because(cx, trouble);
+        assert_eq!(app.verbs(cx), ["Discard", "Close", leads_on]);
+        assert!(app.focus_of(cx, |focus| &focus.save));
+    }
+}
+
+/// Nobody has to note a password down: the form leads to the sheet with the
+/// encrypted copy, by its button and by the shortcut, and stays open below it.
+/// What was typed on goes into the vault first, or no copy would have it. Once
+/// there is a copy the line over the fields says what comes next.
+#[gpui::test]
+fn the_form_leads_to_the_copy(cx: &mut TestAppContext) {
+    let app = failed(cx);
+    app.fails_because(cx, SaveTrouble::ChangedElsewhere);
+    let hears = |words: SharedString, cx: &mut TestAppContext| {
+        let said = heard::again(&mut app.see(cx));
+        let mut said = said.iter().map(|it| format!("{} {}", it.name, it.value));
+        said.any(|it| it.contains(&*words))
+    };
+    assert!(hears(tr!("save.next.changed_elsewhere"), cx));
+    for key in ["enter", "cmd-s"] {
+        app.wait(cx, QUESTION_RESTS);
+        app.tap(cx, key);
+        assert_eq!(app.overlay(cx), Overlay::NotSaved, "{key}");
+        app.tap(cx, "escape");
+        assert!(app.is_editing(cx) && app.overlay(cx) == Overlay::None);
+        app.with(cx, |view, window, cx| {
+            let editor = view.editor.as_ref().expect("open");
+            editor.focus_the_next_step(window, cx);
+        });
+    }
+    app.types_on(cx);
+    assert_eq!(app.verbs(cx), ["Discard", "Close", "Save"]);
+
+    app.state.update(cx, |state, cx| {
+        state.pretend_a_copy_is_there("/nonexistent/Haushalt Kopie.kdbx", cx);
+    });
+    cx.run_until_parked();
+    assert!(hears(tr!("save.next.copied"), cx));
+    assert!(!hears(tr!("save.next.changed_elsewhere"), cx));
 }
 
 /// Two answers need a save whatever the file does: the one on leaving, and the
@@ -188,7 +232,7 @@ fn what_is_asked_can_be_answered_after_any_failure(cx: &mut TestAppContext) {
     app.fails_because(cx, SaveTrouble::TooLarge);
     app.types_on(cx);
     assert_eq!(app.verbs(cx), ["Discard", "Close", "Save again"]);
-    app.fails_because(cx, SaveTrouble::OtherKey);
+    app.fails_because(cx, SaveTrouble::CostQuestion);
     assert_eq!(app.verbs(cx), ["Discard", "Close"]);
     app.goes_to_alarm(cx);
     assert_eq!(app.verbs(cx), ["Discard", "Keep editing", "Save"]);
@@ -400,7 +444,7 @@ fn a_try_that_fails_again_is_no_news_to_who_came_back(cx: &mut TestAppContext) {
     app.answers(cx, "escape");
     assert!(!app.is_editing(cx));
     app.edit_entry(cx, "MailboxX");
-    assert!(app.form(cx, Editor::failure).is_some());
+    assert!(app.form(cx, |form| form.failure(None)).is_some());
     assert!(app.cursor_is_in(cx, EntryField::Title));
     app.is_tried_again(cx);
     assert!(app.cursor_is_in(cx, EntryField::Title));
@@ -530,17 +574,19 @@ fn the_keyboard_is_on_no_button_that_is_not_there(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_refusal_goes_with_what_was_refused(cx: &mut TestAppContext) {
     let app = failed(cx);
-    let failure = app.form(cx, Editor::failure).expect("the reason");
+    let failure = app.form(cx, |form| form.failure(None)).expect("the reason");
     app.with(cx, |view, window, cx| {
         let editor = view.editor.as_mut().expect("open");
         editor.session.set_folder("no folder");
         view.form_changed(window, cx);
     });
     app.answers(cx, "cmd-s");
-    let refusal = app.form(cx, Editor::failure).expect("the refusal");
+    let refusal = app
+        .form(cx, |form| form.failure(None))
+        .expect("the refusal");
     assert_ne!(refusal, failure);
     app.discards_during_a_try(cx);
-    assert_eq!(app.form(cx, Editor::failure), Some(failure));
+    assert_eq!(app.form(cx, |form| form.failure(None)), Some(failure));
 }
 
 /// So does everything else that is only about what was typed.

@@ -1,13 +1,16 @@
-//! Writes a file of an entry to the place somebody chose.
+//! Writes a file of an entry, or a copy of a vault, to the place somebody
+//! chose.
 //!
 //! It is written beside that place and moved there once all of it is on the
 //! disk, so the place holds either what it held before or the whole file. The
 //! part beside it is for this user alone, and it is gone after an error and
 //! after a stop, whenever that comes.
 //!
-//! The file gets the mark macOS puts on downloads, whatever vault it is from:
-//! others can have put a program into it, and macOS asks before opening one
-//! that has the mark.
+//! A file of an entry gets the mark macOS puts on downloads, whatever vault it
+//! is from: others can have put a program into it, and macOS asks before
+//! opening one that has the mark. A copy of a vault is written here and gets
+//! none. It never goes to where the vault has its own file, or had it: a file
+//! that turns up there counts as another program's.
 
 use std::fs;
 use std::io::{self, Read as _};
@@ -18,7 +21,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 #[cfg(target_os = "macos")]
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::keepass::{EntryFile, SaveTrouble, publish_new_no_clobber};
+use crate::keepass::{
+    EntryFile, SaveTrouble, VaultCopy, is_the_same_place, publish_new_no_clobber,
+};
 
 /// So much is written before looking whether to go on.
 const AT_ONCE: usize = 1 << 20;
@@ -55,6 +60,8 @@ pub enum Trouble {
     IsAVault,
     /// Nobody can say whether the file that is there is a vault.
     CannotLook,
+    /// It is where the vault itself has its file, or had it.
+    OwnPlace,
     /// macOS did not open the panel, so nobody was asked for a place.
     NoPanel,
     Disk(SaveTrouble),
@@ -138,6 +145,22 @@ impl Target {
     }
 }
 
+/// What is written.
+pub(super) enum What {
+    File(EntryFile),
+    /// All of a vault, and the place of its own file.
+    Vault {
+        copy: Box<VaultCopy>,
+        own: PathBuf,
+    },
+}
+
+impl From<EntryFile> for What {
+    fn from(file: EntryFile) -> Self {
+        Self::File(file)
+    }
+}
+
 /// A file on its way out of the vault, for whoever writes it and whoever
 /// stops it.
 #[derive(Clone)]
@@ -145,7 +168,9 @@ pub(super) struct Leaving(Arc<State>);
 
 struct State {
     /// What is written, until somebody takes it.
-    file: Mutex<Option<EntryFile>>,
+    what: Mutex<Option<What>>,
+    /// The place of the vault that this is a copy of.
+    own_place: Option<PathBuf>,
     is_stopped: AtomicBool,
     /// What is on the disk beside the place, as long as it is there.
     part: Mutex<Option<PathBuf>>,
@@ -156,17 +181,23 @@ fn held<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Leaving {
-    pub fn new(file: EntryFile) -> Self {
+    pub fn new(what: impl Into<What>) -> Self {
+        let what = what.into();
+        let own_place = match &what {
+            What::File(_) => None,
+            What::Vault { own, .. } => Some(own.clone()),
+        };
         Self(Arc::new(State {
-            file: Mutex::new(Some(file)),
+            what: Mutex::new(Some(what)),
+            own_place,
             is_stopped: AtomicBool::new(false),
             part: Mutex::new(None),
         }))
     }
 
-    /// The file, once. Nothing after a stop.
-    pub fn take(&self) -> Option<EntryFile> {
-        held(&self.0.file).take()
+    /// What is written, once. Nothing after a stop.
+    pub fn take(&self) -> Option<What> {
+        held(&self.0.what).take()
     }
 
     /// From here on nothing of it is written any more, and what waits to be
@@ -217,14 +248,28 @@ impl Leaving {
     }
 
     fn write_beside(&self, target: &Target) -> Result<bool, Trouble> {
+        let own_place = self.0.own_place.as_deref();
+        if own_place.is_some_and(|own| is_the_same_place(&target.path, own)) {
+            return Err(Trouble::OwnPlace);
+        }
         target.can_be_replaced()?;
+        // A folder nobody may write to says so here, before the work.
         let Some(mut out) = self.begin(&target.path)? else {
             return Ok(false);
         };
-        let Some(file) = self.take() else {
-            return Ok(false);
+        // What came out of the vault is let go here, because a disk can take
+        // long to keep what it was given.
+        let is_all_there = match self.take() {
+            Some(What::File(file)) => self.fill(&mut out, file.contents())?,
+            // A stop does not end this in the middle. It ends what comes after.
+            Some(What::Vault { copy, .. }) => {
+                let bytes = copy.encrypted();
+                let bytes = bytes.map_err(|error| Trouble::Disk(error.trouble()))?;
+                self.fill(&mut out, &bytes)?
+            }
+            None => false,
         };
-        if !self.fill(&mut out, file)? {
+        if !is_all_there {
             return Ok(false);
         }
         out.sync_all()?;
@@ -234,10 +279,9 @@ impl Leaving {
     }
 
     /// Writes until all of it is there, and says whether it is: a stop ends it
-    /// with the next piece. The file is let go here, because a disk can take
-    /// long to keep what it was given.
-    fn fill(&self, out: &mut impl io::Write, file: EntryFile) -> io::Result<bool> {
-        for piece in file.contents().chunks(AT_ONCE) {
+    /// with the next piece.
+    fn fill(&self, out: &mut impl io::Write, contents: &[u8]) -> io::Result<bool> {
+        for piece in contents.chunks(AT_ONCE) {
             if self.is_stopped() {
                 return Ok(false);
             }
@@ -260,7 +304,9 @@ impl Leaving {
         let mut new = fs::OpenOptions::new();
         let file = new.write(true).create_new(true).mode(0o600).open(&path)?;
         *part = Some(path);
-        mark(&file);
+        if self.0.own_place.is_none() {
+            mark(&file);
+        }
         Ok(Some(file))
     }
 
@@ -277,6 +323,13 @@ impl Leaving {
             _ => return Err(Trouble::Taken),
         }
         *part = None;
+        if self.0.own_place.is_some()
+            && let Some(folder) = target.path.parent()
+        {
+            // Somebody may give up the changes in the vault next, because they
+            // are in here. Not every disk can keep a folder at once.
+            let _ = fs::File::open(folder).and_then(|folder| folder.sync_all());
+        }
         Ok(true)
     }
 }
@@ -508,7 +561,7 @@ mod tests {
         for pieces in [3, 1] {
             let leaving = Leaving::new(a_file(Vec::new()));
             let mut disk = Disk(leaving.clone(), 0);
-            let filled = leaving.fill(&mut disk, a_file(vec![7; pieces * AT_ONCE]));
+            let filled = leaving.fill(&mut disk, &vec![7; pieces * AT_ONCE]);
             // Also a stop during the last piece: the disk is not waited for.
             assert!(!filled.expect("this disk takes everything"));
             assert_eq!(disk.1, AT_ONCE);

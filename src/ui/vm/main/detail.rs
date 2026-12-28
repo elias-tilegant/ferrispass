@@ -135,13 +135,24 @@ pub struct Unsaved {
     /// The file is gone, and FerrisPass can make it again. Only the sheet has
     /// the button for that.
     pub can_make_the_file_again: bool,
+    /// All of the changes are in an encrypted copy too.
+    pub copied: bool,
 }
 
 impl Unsaved {
     /// Whether the way out is somewhere else: the question about two versions,
     /// or the sheet with more to press than another save.
     pub fn leads_on(self) -> bool {
-        self.can_make_the_file_again || InTheBar::of(self.trouble) == InTheBar::Choose
+        self.can_make_the_file_again || save::leads_on(self.trouble)
+    }
+
+    /// Everything there is to say about it.
+    pub fn in_full(self) -> SharedString {
+        let text = save::not_saved(self.trouble, false);
+        match self.copied {
+            true => text.once_copied(self.trouble, false).in_full(),
+            false => text.in_full(),
+        }
     }
 }
 
@@ -160,7 +171,7 @@ impl Notice {
 
     pub fn text(self) -> SharedString {
         match self {
-            Self::NotSaved(unsaved) => save::not_saved(unsaved.trouble, false).in_full(),
+            Self::NotSaved(unsaved) => unsaved.in_full(),
             Self::Password(Expiry::In(0)) => tr!("main.notice.expires_today"),
             Self::Password(Expiry::In(days)) => tp!("main.notice.expires_in", days),
             Self::Password(Expiry::Since(0)) => tr!("main.notice.expired_today"),
@@ -170,8 +181,8 @@ impl Notice {
 
     /// The word of the notice's button, when it has one. A save that can
     /// never work is not offered again, with two versions of the same thing it
-    /// is the way to the question, and where the file can be made again it is
-    /// the way to that.
+    /// is the way to the question, and where the file can be made again or only
+    /// a copy helps it is the way to that.
     pub fn verb(self) -> Option<SharedString> {
         match self {
             Self::NotSaved(unsaved) if unsaved.leads_on() => {

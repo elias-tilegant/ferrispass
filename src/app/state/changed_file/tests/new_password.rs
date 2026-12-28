@@ -673,7 +673,7 @@ fn the_page_names_no_key_that_does_not_fit(cx: &mut TestAppContext) {
         ),
         (
             true,
-            "Unlock the vault to see your changes, or discard them.",
+            "Unlock the vault and save your changes in an encrypted copy, or discard them.",
         ),
     ] {
         let file = app.open(&format!("{unsaved}.kdbx"), cx);

@@ -161,7 +161,7 @@ fn nothing_asks_for_a_choice_once_there_is_none(cx: &mut TestAppContext) {
                 let is_asked = state.differences(vault).is_some();
                 let foot = view.vm.sidebar().expect("a sidebar").sync;
                 sees.borrow_mut()
-                    .push((is_asked, form.failure().is_some(), foot));
+                    .push((is_asked, form.failure(None).is_some(), foot));
             }
         })
     });
@@ -212,7 +212,7 @@ fn the_question_waits_for_who_types_on(cx: &mut TestAppContext) {
     assert_eq!(app.overlay(cx), Overlay::None);
     assert_eq!(app.form(cx, |form| form.state), BOTH_CHANGED);
     assert_eq!(app.value(cx, EntryField::Username), "nora");
-    assert!(app.form(cx, Editor::failure).is_some());
+    assert!(app.form(cx, |form| form.failure(None)).is_some());
 
     // The button in the sidebar leads to the question, and not over the form
     // while that has something to lose.
