@@ -415,6 +415,52 @@ fn there_is_no_button_where_the_file_cannot_be_made(cx: &mut TestAppContext) {
     assert!(!offers(cx), "the name is taken");
 }
 
+/// The disk comes back without the file, or goes, while nothing is tried. The
+/// sheet looks again as it opens, and does not wait for the next try, which can
+/// be minutes away.
+#[gpui::test]
+fn the_sheet_looks_at_the_folder_as_it_opens(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let folder = app.path.parent().unwrap().to_path_buf();
+    let gone = folder.with_extension("gone");
+    let failure = |cx: &mut TestAppContext| {
+        let failed = |state: &AppState| state.unsaved_vaults().first().copied();
+        app.state.read_with(cx, |state, _| failed(state))
+    };
+    let before = failure(cx);
+    let offers = |cx: &mut TestAppContext| {
+        app.press_help(cx);
+        let offers = app.button(&tr!("save.create_again"), cx).is_some();
+        app.key("escape", cx);
+        offers
+    };
+    fs::rename(&folder, &gone).expect("the disk goes");
+    assert!(!offers(cx), "the folder is gone");
+    fs::rename(&gone, &folder).expect("the disk comes back");
+    assert!(offers(cx), "it came back without the file");
+    app.file_is_back();
+    assert!(!offers(cx), "the file is there");
+    assert_eq!(failure(cx), before, "a save was tried");
+}
+
+/// The folder is a link by now and leads somewhere else. That is not where the
+/// vault was, so nothing would be made there.
+#[gpui::test]
+fn there_is_no_button_where_the_name_leads_elsewhere(cx: &mut TestAppContext) {
+    let app = bench(cx);
+    let folder = app.path.parent().unwrap().to_path_buf();
+    let elsewhere = folder.with_extension("elsewhere");
+    fs::rename(&folder, &elsewhere).expect("the folder moves");
+    std::os::unix::fs::symlink(&elsewhere, &folder).expect("a link");
+    app.key("cmd-s", cx);
+    assert_eq!(app.trouble(cx), Some(SaveTrouble::Missing));
+    app.press_help(cx);
+    let offers = app.button(&tr!("save.create_again"), cx).is_some();
+    fs::remove_file(&folder).expect("the link goes");
+    fs::rename(&elsewhere, &folder).expect("the folder comes back");
+    assert!(!offers);
+}
+
 /// The file comes back between the look and the press, with something in it
 /// that the vault does not have. It is compared as always, and nothing of it
 /// goes.

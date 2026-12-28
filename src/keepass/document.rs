@@ -408,6 +408,22 @@ impl VaultDocument {
         storage.as_ref().map(|state| state.own_revision.name())
     }
 
+    /// Whether the name `target` is free and still leads to where this vault
+    /// had its file. Nowhere else can that be made again. For the background: a
+    /// disk that is gone can keep it waiting. `None` while a save runs.
+    pub(crate) fn old_place_is_free(
+        &self,
+        target: &Path,
+    ) -> Option<impl FnOnce() -> bool + Send + use<>> {
+        let storage = self.storage.try_lock().ok()?;
+        let had = storage.as_ref()?.path.clone();
+        let target = target.to_path_buf();
+        Some(move || {
+            !super::create::is_taken(&target)
+                && canonical_target_path(&target).is_ok_and(|leads_to| leads_to == had)
+        })
+    }
+
     pub fn snapshot(&self) -> &VaultSnapshot {
         self.assert_nothing_slipped_by();
         &self.snapshot
