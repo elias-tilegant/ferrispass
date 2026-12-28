@@ -120,7 +120,7 @@ No lock asks about an entry you are still editing, and none waits for it. [What 
 
 After a lock the main window shows the lock screen, and secure event input is on again while the password field there has the focus. A notice you have not closed yet shows there too, for example that a copy could not be deleted. It names vaults and folders, and nothing from inside a vault.
 
-A window that is covered by others or is in the Dock is redrawn as well, so a capture of it shows the lock screen. The small picture in the Dock is not taken from there, so a lock covers it with a small lock screen that FerrisPass draws. It is the same for every vault and names none.
+A window that is covered by others or is in the Dock is redrawn as well, so a capture of it shows the lock screen. The small picture in the Dock is not taken from there, so a lock covers it with a small lock screen that FerrisPass draws. It is the same for every vault and names none. A window that is still on its way to the Dock is covered within about a second of its arrival.
 
 Closing the main window locks too, unless you turn that off in the settings. The vaults then stay open without a window until something else locks them. What the window showed is covered, and a master password you had typed there and not sent is dropped.
 
@@ -283,7 +283,8 @@ In the main window:
 - the copy commands in the menu of an entry and in the Edit menu
 - ⌘C for the user name while no text field has the focus
 - ⇧⌘C for the password, ⌥⌘C for the one-time code, ⇧⌘L for the address, and ⇧⌘U, the former key for the user name
-- "Copy the previous one", next to the reminder that a new password still has to be changed on the website or in the system. It copies the password the entry had before.
+- "Copy the previous one", next to the question whether you have changed a new password on the website or in the system too. It copies the password the entry had before.
+- in the entry editor, the copy button beside the password, the numbers of a card and your own fields marked protected, and ⇧⌘C. They copy what is in the field at that moment, hidden or not and saved or not, because a new password has to be changed on the website before you save it here.
 - the copy button beside a value of an earlier version of an entry. Clicking the value copies nothing there, and no key does.
 - a copy of either side on the Differences page
 
@@ -300,7 +301,7 @@ There is one more: a password that you have to enter in SAP GUI yourself, see [S
 
 ### Copies FerrisPass does not clear
 
-The standard editing commands on text you select in a field make ordinary copies, without the marks and without the clearing. That applies to ⌘C, ⌘X, the Edit menu and the menu of the field, in a search field and in the unprotected fields of the entry editor: name, user name, address, notes, the names of your own fields and the values of those not marked protected. The password, the key of the one-time code and the values of your own fields marked protected cannot be copied or cut out of the editor at all. Cut does nothing in the search field of Quick Access.
+The standard editing commands on text you select in a field make ordinary copies, without the marks and without the clearing. That applies to ⌘C, ⌘X, the Edit menu and the menu of the field, in a search field and in the unprotected fields of the entry editor: name, user name, address, notes, the names of your own fields and the values of those not marked protected. In the fields of the password, the one-time code and your own fields marked protected, these commands copy and cut nothing. The key of the one-time code cannot be copied out of the editor at all. Cut does nothing in the search field of Quick Access.
 
 What the window for [a copy in the cloud](#connecting-a-vault) puts on the clipboard is an ordinary copy too.
 
@@ -388,12 +389,12 @@ An extra field with the name of a built-in one, such as "Password", is refused, 
 
 For this comparison FerrisPass keeps what the entry held when you opened the editor and what the fields were filled with. The password, the one-time code and the extra fields in these copies are overwritten in memory when the editor closes, when you save and when FerrisPass locks.
 
-A hidden value is in its text field only from the moment you type over it or open its eye until the cursor leaves the field, and it cannot be copied or cut there. The text field is emptied then, and when another takes its place. Every field is emptied when the editor closes or FerrisPass locks. The memory of the text fields is not overwritten.
+A hidden value is in its text field only from the moment you type over it or open its eye until the cursor leaves the field, and ⌘C and ⌘X do nothing there. The text field is emptied then, and when another takes its place. Every field is emptied when the editor closes or FerrisPass locks. The memory of the text fields is not overwritten.
 
 - You can read the key of a one-time code while you type it. It is covered once the cursor leaves the field.
 - A secret of several lines is never put into a text field. Its eye shows it as plain text on the page.
 - The password generator shows the password it has just made until you close the generator, or earlier if an open eye would close then.
-- The number of a card is shown, because people compare it with the card in their hand. It cannot be copied out of its field. It is covered while another app is in front or a dialog lies over the editor.
+- The number of a card is shown, because people compare it with the card in their hand. Only the button beside it copies it. It is covered while another app is in front or a dialog lies over the editor.
 
 An open eye closes when another app comes to the front, when a dialog opens, when FerrisPass locks, and after a minute unless you are in that field. The eye of a value from elsewhere closes after a minute in any case.
 
@@ -611,7 +612,7 @@ Anybody who can write to the place where a vault is stored can replace the file,
 
 ### What is refused
 
-A file of more than 250 MB is not read.
+A file of more than 250 MB is not read, neither as a vault nor as a key file. A folder or a pipe is no key file either.
 
 Before it starts to compute the key, FerrisPass refuses a header that asks for more than 1 GiB of memory, for Argon2 settings that take more than about 80 seconds on a Mac with Apple silicon, or for more than a billion rounds of AES-KDF. If the Argon2 settings take more than a few seconds, you are asked first.
 
@@ -672,7 +673,7 @@ Under `src/platform/`:
 - `login_item.rs` sends messages to `SMAppService` that ask for the state of the login item, register it, remove it and open System Settings. One more goes to the Apple event of the launch and tells whether a login opened FerrisPass. It registers only when you turn on "Open at login" in the settings, or leave the last page of the first setup with that switch on. The page shows the switch, and it is on until you turn it off.
 - `status_item.rs` declares and initializes the Objective-C click target of the menu bar icon and sets the target and action for the button and each menu row. AppKit cannot check that the target responds to the selector. It also sets the button's accessibility value, which AppKit takes as an object of any class.
 - `paper.rs` prints the emergency sheet. CoreGraphics and CoreText calls make a PDF in memory, measure text and draw it. An AppKit call opens the print dialog over a window, with an Objective-C object that is told whether something was printed.
-- `save_panel.rs` has the one AppKit call that closes the panel for saving a file of an entry when a lock comes. The binding marks it `unsafe` because it takes any object as its sender. It gets none.
+- `save_panel.rs` has the one AppKit call that closes the panel for saving a file of an entry when a lock comes, and the dialog for a key file when its answer is no longer needed. The binding marks it `unsafe` because it takes any object as its sender. It gets none.
 - `secret_fd.rs` is for `ferrispass-cli run --secret-fd`:
   - `fcntl` with `F_GETFD` only reads the flags of a descriptor. Before anything is unlocked, it checks that the one the master password is read from is open.
   - `fcntl` with `F_DUPFD_CLOEXEC` moves the read end of each secret's pipe above the descriptors the program gets.
