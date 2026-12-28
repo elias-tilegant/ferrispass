@@ -81,7 +81,10 @@ impl AppShell {
     /// Covers every secret this window shows, for the picture the Dock keeps
     /// of it. They are all still there, and their eyes show them again.
     pub(crate) fn cover_secrets(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        (self.main_view).update(cx, |view, cx| view.cover_secrets(cx));
+        self.main_view.update(cx, |view, cx| {
+            view.cover_secrets(cx);
+            view.hide_in_the_editor(cx);
+        });
         (self.password_input).update(cx, |field, cx| field.set_masked(true, window, cx));
         cx.notify();
     }
