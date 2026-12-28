@@ -585,18 +585,37 @@ fn menu_opens_settings_after_an_overdue_lock_took_the_draft(cx: &mut TestAppCont
 #[gpui::test]
 fn a_fresh_input_does_not_hide_an_overdue_lock_from_the_menu(cx: &mut TestAppContext) {
     let app = setup(cx);
-    let item = actions::in_the_app_menu(cx, &tr!("menu.app.settings"));
-    for (held_up, locks) in [(IDLE / 2, false), (IDLE, true)] {
+    for (held_up, locks) in [(230, false), (240, true)] {
         activity::reset(SystemTime::now());
-        cx.update(|cx| {
-            lock::lock_if_overdue(cx);
-            lock::hold_up_the_checks(held_up + Duration::from_secs(5), cx);
-            activity::touch(ActivitySource::WindowInput);
-            cx.dispatch_action(item.as_ref());
-        });
+        assert!(!cx.update(lock::lock_if_overdue));
+        fake::right_click();
+        cx.run_until_parked();
+        activity::time_passes(Duration::from_secs(held_up));
+        activity::touch(ActivitySource::WindowInput);
+        fake::dismiss_menu();
         cx.run_until_parked();
         let is_locked = app.state.read_with(cx, |state, _| is_locked(state));
-        assert_eq!(is_locked, locks, "after {held_up:?}");
+        assert_eq!(is_locked, locks, "after {held_up} s");
+    }
+}
+
+/// The click on the item can wait until the pointer has moved over a window. It
+/// counts for when it was, so whoever was back in time stays.
+#[gpui::test]
+fn a_click_on_the_item_that_waited_is_not_forgotten(cx: &mut TestAppContext) {
+    let app = setup(cx);
+    let seconds = Duration::from_secs;
+    for (clicked_before, locks) in [(18, false), (2, true)] {
+        // Ten seconds less than the time in the settings, and twenty more.
+        activity::reset(SystemTime::now() - seconds(230));
+        assert!(!cx.update(lock::lock_if_overdue));
+        activity::time_passes(seconds(20));
+        activity::touch(ActivitySource::WindowInput);
+        fake::right_click_at(SystemTime::now() - seconds(clicked_before));
+        fake::dismiss_menu();
+        cx.run_until_parked();
+        let is_locked = app.state.read_with(cx, |state, _| is_locked(state));
+        assert_eq!(is_locked, locks, "{clicked_before} s before");
     }
 }
 

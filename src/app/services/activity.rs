@@ -31,9 +31,11 @@
 //! - While an entry has changes that nobody has saved, the Mac's idle time
 //!   can hold off the lock as well ([`lock_is_due_with`]). It does not move
 //!   this clock, so the clipboard and all the rest go by it as before.
-//! - A check that comes late does not believe a fresh input ([`idle_since`]).
-//!   An open menu holds up the checks, and the first thing somebody does who
-//!   comes back sets both clocks to nothing before the next one.
+//! - An open menu holds up the checks, and the first thing somebody does who
+//!   comes back sets both clocks to nothing. So a check that comes late counts
+//!   the longest break since the one before as well ([`check`]). What is late
+//!   and how long a break was goes by [`Instant`]: setting the time of the Mac
+//!   makes no break, and sleep locks by itself.
 //!
 //! [`Instant`]: std::time::Instant
 
@@ -67,32 +69,35 @@ pub enum ActivitySource {
 /// every caller says where its input comes from, which is what the list of
 /// call sites in `tests/architecture.rs` is checked against.
 pub fn touch(_source: ActivitySource) {
-    with_last_input(|last| last.set(SystemTime::now()));
+    with_clock(|clock| clock.touch(SystemTime::now(), Instant::now()));
 }
 
 /// Record a queued click at the time it occurred. A delayed event must
 /// neither give the vault a new interval nor replace a more recent input
 /// or unlock baseline. Preserve a future baseline for the clock rollback check.
 pub(super) fn touch_at(_source: ActivitySource, at: SystemTime) {
-    with_last_input(|last| {
-        let mut current = last.0.lock().unwrap_or_else(PoisonError::into_inner);
-        *current = (*current).max(at);
-    });
+    let waited = SystemTime::now().duration_since(at).unwrap_or_default();
+    let steady = before(Instant::now(), waited);
+    with_clock(|clock| clock.touch(clock.last_input.max(at), steady));
 }
 
 /// Start counting idle time from `now`, whatever came before. The auto-lock
 /// task calls this when it starts. Nothing else in the app may: a reset holds
 /// off the lock just as input does.
 pub fn reset(now: SystemTime) {
-    with_last_input(|last| last.set(now));
+    with_clock(|clock| {
+        *clock = Clock {
+            last_input: now,
+            unseen: None,
+        }
+    });
 }
 
 /// How long the app has been idle at `now`. A `now` before the last input,
 /// which only a clock that went backwards produces, reads as
 /// [`Duration::MAX`], so the lock is due instead of postponed.
 pub fn idle_for(now: SystemTime) -> Duration {
-    let last = with_last_input(LastInput::get);
-    now.duration_since(last).unwrap_or(Duration::MAX)
+    with_clock(|clock| clock.idle_for(now))
 }
 
 /// Whether the auto-lock is due after `idle`. `threshold` is the setting;
@@ -107,8 +112,8 @@ pub const LONGEST_FOR_CHANGES: Duration = Duration::from_secs(60 * 60);
 
 /// Whether the auto-lock is due when the user may also have chosen to lock
 /// after the Mac has been idle. `app_idle` is this clock, `mac_idle` what
-/// `platform::system_idle::idle_for` reported, both as [`Check::after`] gives
-/// them. `has_changes` asks whether the lock would throw away what somebody
+/// `platform::system_idle::idle_for` reported, both as [`check`] gives them.
+/// `has_changes` asks whether the lock would throw away what somebody
 /// typed into an entry, and only if the answer counts. The thresholds are the
 /// two settings, `None` meaning off.
 ///
@@ -146,93 +151,176 @@ pub fn lock_is_due_with(
     lock_is_due(mac_idle.unwrap_or(app_idle), app_threshold)
 }
 
-/// How far apart two checks can be before the second one is late. The timer is
-/// not exact, and a check that is a little late has nothing to catch up on.
+/// How long after a check the next one has to have come. The timer is not
+/// exact, so this is more than the time between two.
 pub const LATE: Duration = Duration::from_secs(3 * IDLE_CHECK_SECS);
 
-/// How long nobody was there, as far as a check can tell. `idle` is what a clock
-/// says now, `before` what it said at the check before, and `passed` the time in
-/// between.
+/// How long nobody was there, as far as a check can tell.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Idle {
+    pub app: Duration,
+    pub mac: Result<Duration, IdleError>,
+}
+
+/// A look at both clocks, `now` on the wall and `steady` on the one that nobody
+/// can set. `mac_idle` is what macOS says.
 ///
-/// On time that is what the clock says. Late it is the longest break that can
-/// have been: from the input before the last check to the latest one. Somebody
-/// goes away with a menu open, no check runs, and the click with which somebody
-/// comes back is the latest input. Without this the vault would stay open. If
-/// there was no input in between, both are the same.
-pub fn idle_since(idle: Duration, before: Duration, passed: Duration) -> Duration {
-    if passed <= LATE {
-        return idle;
+/// While the checks come on time, the answer is what the clocks say. If
+/// somebody goes away with a menu open, no check comes, and the click with
+/// which somebody comes back sets the clocks to nothing. So an input that comes
+/// later than [`LATE`] after the last check ends a break that no check has seen.
+/// The next one counts the longest of these as well, each from one input to the
+/// next. An input that comes sooner ends none, as between two checks on time:
+/// whoever is back by then is there, whatever holds up the next check.
+///
+/// Input in FerrisPass is input on the Mac too. Of the input in other apps
+/// macOS names only the last one, so a late check knows of none before that.
+pub fn check(now: SystemTime, steady: Instant, mac_idle: Result<Duration, IdleError>) -> Idle {
+    with_clock(|clock| clock.check(now, steady, mac_idle))
+}
+
+/// As if so much time had gone by without a check and without input.
+#[cfg(test)]
+pub(crate) fn time_passes(by: Duration) {
+    with_clock(|clock| {
+        clock.last_input -= by;
+        if let Some(unseen) = &mut clock.unseen {
+            unseen.last_check -= by;
+            for breaks in [&mut unseen.app, &mut unseen.mac] {
+                breaks.last_input -= by;
+                breaks.longest = breaks.longest.map(|end| end - by);
+            }
+        }
+    });
+}
+
+/// So long before `at`, or `at` where the clock does not reach back that far.
+fn before(at: Instant, by: Duration) -> Instant {
+    at.checked_sub(by).unwrap_or(at)
+}
+
+struct Clock {
+    /// The time of the last input. It starts at the epoch, so a clock that was
+    /// never set reads as idle for decades and the lock is due, not held off.
+    last_input: SystemTime,
+    /// What there was since the last check. `None` before the first one.
+    unseen: Option<Unseen>,
+}
+
+/// On the steady clock. It stands still while the Mac sleeps, but sleep locks
+/// by itself.
+struct Unseen {
+    last_check: Instant,
+    app: Breaks,
+    mac: Breaks,
+}
+
+impl Clock {
+    const NEVER_SET: Self = Self {
+        last_input: SystemTime::UNIX_EPOCH,
+        unseen: None,
+    };
+
+    fn idle_for(&self, now: SystemTime) -> Duration {
+        now.duration_since(self.last_input).unwrap_or(Duration::MAX)
     }
-    idle.max(before.saturating_add(passed).saturating_sub(idle))
-}
 
-/// What the clocks said at a check of the auto-lock.
-#[derive(Clone, Copy, Debug)]
-pub struct Check {
-    /// The time on the wall, which goes on while the Mac sleeps.
-    at: SystemTime,
-    /// A clock that stands still then, and that nobody can set back.
-    steady: Instant,
-    pub app_idle: Duration,
-    pub mac_idle: Result<Duration, IdleError>,
-}
-
-impl Check {
-    pub fn new(at: SystemTime, steady: Instant, mac_idle: Result<Duration, IdleError>) -> Self {
-        Self {
-            at,
-            steady,
-            app_idle: idle_for(at),
-            mac_idle,
+    fn touch(&mut self, at: SystemTime, steady: Instant) {
+        self.last_input = at;
+        if let Some(unseen) = &mut self.unseen {
+            unseen.app.end_with(steady, unseen.last_check);
+            unseen.mac.end_with(steady, unseen.last_check);
         }
     }
 
-    /// The same check, so much earlier.
-    #[cfg(test)]
-    pub fn earlier(self, by: Duration) -> Self {
+    fn check(
+        &mut self,
+        now: SystemTime,
+        steady: Instant,
+        mac_idle: Result<Duration, IdleError>,
+    ) -> Idle {
+        let app_idle = self.idle_for(now);
+        let unseen = self.unseen.get_or_insert_with(|| {
+            let nothing = Breaks::none_since(before(steady, app_idle));
+            Unseen {
+                last_check: steady,
+                app: nothing,
+                mac: nothing,
+            }
+        });
+        if let Ok(idle) = mac_idle {
+            (unseen.mac).end_with(before(steady, idle), unseen.last_check);
+        }
+        let idle = Idle {
+            app: app_idle.max(unseen.app.longest()),
+            mac: mac_idle.map(|idle| idle.max(unseen.mac.longest())),
+        };
+        *unseen = Unseen {
+            last_check: steady,
+            app: Breaks::none_since(unseen.app.last_input),
+            mac: Breaks::none_since(unseen.mac.last_input),
+        };
+        idle
+    }
+}
+
+/// The breaks between the inputs on one clock.
+#[derive(Clone, Copy)]
+struct Breaks {
+    last_input: Instant,
+    /// The longest one that no check has seen, from one input to the next.
+    longest: [Instant; 2],
+}
+
+impl Breaks {
+    fn none_since(last_input: Instant) -> Self {
         Self {
-            at: self.at - by,
-            ..self
+            last_input,
+            longest: [last_input; 2],
         }
     }
 
-    /// The same with [`idle_since`] for both clocks. If macOS had no answer at
-    /// the check before, this clock stands in for the Mac's, as it does in
-    /// [`lock_is_due_with`].
-    pub fn after(self, before: &Self) -> Self {
-        let on_the_wall = self.at.duration_since(before.at).unwrap_or_default();
-        let passed = on_the_wall.max(self.steady.saturating_duration_since(before.steady));
-        let mac_before = before.mac_idle.unwrap_or(before.app_idle);
-        Self {
-            app_idle: idle_since(self.app_idle, before.app_idle, passed),
-            mac_idle: (self.mac_idle).map(|idle| idle_since(idle, mac_before, passed)),
-            ..self
+    fn longest(&self) -> Duration {
+        length(self.longest)
+    }
+
+    /// There was input at `at`.
+    fn end_with(&mut self, at: Instant, last_check: Instant) {
+        let was_due = at.saturating_duration_since(last_check) > LATE;
+        let [start, end] = self.longest;
+        if at >= self.last_input {
+            if was_due {
+                self.longest = longer(self.longest, [self.last_input, at]);
+            }
+            self.last_input = at;
+        } else if start < at && at < end {
+            // A click that waited in a queue: somebody was there in between.
+            let rest = [at, end];
+            self.longest = if was_due {
+                longer([start, at], rest)
+            } else {
+                rest
+            };
         }
     }
 }
 
-/// The time of the last input. It starts at the epoch, so a clock that was
-/// never set reads as idle for decades and the lock is due, not held off.
-struct LastInput(Mutex<SystemTime>);
+fn length([start, end]: [Instant; 2]) -> Duration {
+    end.saturating_duration_since(start)
+}
 
-impl LastInput {
-    const fn new() -> Self {
-        Self(Mutex::new(SystemTime::UNIX_EPOCH))
-    }
-
-    fn get(&self) -> SystemTime {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn set(&self, at: SystemTime) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = at;
+fn longer(one: [Instant; 2], other: [Instant; 2]) -> [Instant; 2] {
+    if length(one) >= length(other) {
+        one
+    } else {
+        other
     }
 }
 
 #[cfg(not(test))]
-fn with_last_input<R>(f: impl FnOnce(&LastInput) -> R) -> R {
-    static LAST_INPUT: LastInput = LastInput::new();
-    f(&LAST_INPUT)
+fn with_clock<R>(f: impl FnOnce(&mut Clock) -> R) -> R {
+    static CLOCK: Mutex<Clock> = Mutex::new(Clock::NEVER_SET);
+    f(&mut CLOCK.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 /// Unit tests run side by side in one process, each on a thread of its own,
@@ -241,11 +329,11 @@ fn with_last_input<R>(f: impl FnOnce(&LastInput) -> R) -> R {
 /// another test is watching. Integration tests and the app use the static;
 /// `tests/idle_clock.rs` checks it.
 #[cfg(test)]
-fn with_last_input<R>(f: impl FnOnce(&LastInput) -> R) -> R {
+fn with_clock<R>(f: impl FnOnce(&mut Clock) -> R) -> R {
     thread_local! {
-        static LAST_INPUT: LastInput = const { LastInput::new() };
+        static CLOCK: Mutex<Clock> = const { Mutex::new(Clock::NEVER_SET) };
     }
-    LAST_INPUT.with(f)
+    CLOCK.with(|clock| f(&mut clock.lock().unwrap_or_else(PoisonError::into_inner)))
 }
 
 #[cfg(test)]
@@ -594,88 +682,276 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn a_late_check_does_not_believe_a_fresh_input() {
-        let day = minutes(24 * 60);
-        for before in [Duration::ZERO, minutes(2)] {
-            // On time the clock is right, however long it was before.
-            for passed in [Duration::ZERO, LATE - SECOND, LATE] {
-                assert_eq!(idle_since(SECOND, before, passed), SECOND);
-                assert_eq!(idle_since(minutes(9), before, passed), minutes(9));
-            }
-            for passed in [LATE + SECOND, minutes(20), day] {
-                let nobody_came = before + passed;
-                assert_eq!(idle_since(nobody_came, before, passed), nobody_came);
-                // Whoever comes back does it at the end, also when the check
-                // comes a moment after that.
-                assert_eq!(idle_since(Duration::ZERO, before, passed), nobody_came);
-                let a_moment = nobody_came - SECOND;
-                assert_eq!(idle_since(SECOND, before, passed), a_moment);
-            }
-        }
-        // Somebody who has just been busy elsewhere, and a check held up for
-        // less than the time in the settings.
-        assert!(!lock_is_due(
-            idle_since(SECOND, SECOND, FOUR_MINUTES - SECOND),
-            Some(FOUR_MINUTES)
-        ));
-        // A clock that was set back keeps its answer.
-        assert_eq!(idle_since(Duration::MAX, SECOND, minutes(1)), Duration::MAX);
-        assert_eq!(idle_since(SECOND, Duration::MAX, SECOND), SECOND);
+    /// The two settings, and whether an entry has changes.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Setting {
+        AppIdle,
+        AppIdleWithChanges,
+        MacIdle,
     }
 
-    /// Both clocks, up to the lock and from both sides of each limit.
+    const ALL_SETTINGS: [Setting; 3] = [
+        Setting::AppIdle,
+        Setting::AppIdleWithChanges,
+        Setting::MacIdle,
+    ];
+
+    /// Somebody at a Mac that locks after four minutes, second by second.
+    struct Somebody {
+        setting: Setting,
+        clock: Clock,
+        now: SystemTime,
+        steady: Instant,
+        last_on_the_mac: Instant,
+        locked: bool,
+    }
+
+    impl Somebody {
+        /// Has just used FerrisPass, and a check has just seen it.
+        fn under(setting: Setting) -> Self {
+            let (now, steady) = (SystemTime::now(), Instant::now());
+            let mut clock = Clock::NEVER_SET;
+            clock.touch(now, steady);
+            let mut somebody = Self {
+                setting,
+                clock,
+                now,
+                steady,
+                last_on_the_mac: steady,
+                locked: false,
+            };
+            somebody.check();
+            somebody
+        }
+
+        fn waits(&mut self, seconds: u64) -> &mut Self {
+            self.now += SECOND * u32::try_from(seconds).unwrap();
+            self.steady += SECOND * u32::try_from(seconds).unwrap();
+            self
+        }
+
+        /// Input that FerrisPass hears of.
+        fn is_here(&mut self) -> &mut Self {
+            self.clock.touch(self.now, self.steady);
+            self.is_elsewhere()
+        }
+
+        /// Input that only macOS knows of.
+        fn is_elsewhere(&mut self) -> &mut Self {
+            self.last_on_the_mac = self.steady;
+            self
+        }
+
+        fn idle(&mut self) -> Idle {
+            let on_the_mac = self.steady - self.last_on_the_mac;
+            self.clock.check(self.now, self.steady, Ok(on_the_mac))
+        }
+
+        fn check(&mut self) -> &mut Self {
+            let idle = self.idle();
+            let changes = self.setting == Setting::AppIdleWithChanges;
+            let (app, mac) = match self.setting {
+                Setting::MacIdle => (None, Some(FOUR_MINUTES)),
+                _ => (Some(FOUR_MINUTES), None),
+            };
+            self.locked |= lock_is_due_with(idle.app, idle.mac, || changes, app, mac);
+            self
+        }
+
+        /// The checks come on time, with or without input in another app.
+        fn is_away_for(&mut self, seconds: u64, works_elsewhere: bool) -> &mut Self {
+            for _ in 0..seconds / IDLE_CHECK_SECS {
+                self.waits(IDLE_CHECK_SECS);
+                if works_elsewhere {
+                    self.is_elsewhere();
+                }
+                self.check();
+            }
+            self
+        }
+
+        fn is_locked(&self) -> bool {
+            self.locked
+        }
+    }
+
+    /// Whoever is back before the lock was due stays, also if a menu holds up the
+    /// next check and a click ends it.
     #[test]
-    fn a_check_catches_up_on_both_clocks() {
-        let (now, steady) = (SystemTime::now(), Instant::now());
-        // The first check, and a second one `on_the_wall` and `steady_passed`
-        // later, with input right before each.
-        let due = |on_the_wall: i64, steady_passed: Duration, idle_then: Duration, thresholds| {
-            let at = match u64::try_from(on_the_wall) {
-                Ok(later) => now + Duration::from_secs(later),
-                Err(_) => now - Duration::from_secs(on_the_wall.unsigned_abs()),
-            };
-            reset(now - idle_then);
-            let first = Check::new(now, steady, Ok(idle_then));
-            reset(at);
-            let second = Check::new(at, steady + steady_passed, Ok(Duration::ZERO));
-            let [raw, seen] = [second, second.after(&first)];
-            let (app, mac, has_changes): (Option<Duration>, Option<Duration>, bool) = thresholds;
-            let is_due = |check: Check| {
-                lock_is_due_with(check.app_idle, check.mac_idle, || has_changes, app, mac)
-            };
-            assert!(!is_due(raw), "the input is fresh");
-            is_due(seen)
-        };
-        let four = Some(FOUR_MINUTES);
-        for thresholds in [(four, None, false), (four, None, true), (None, four, false)] {
-            for (passed, idle_then, is_due) in [
-                (5_i64, minutes(3) + SECOND * 59, false),
-                (15, minutes(3) + SECOND * 59, false),
-                (16, minutes(3) + SECOND * 43, false),
-                (16, minutes(3) + SECOND * 44, true),
-                (239, Duration::ZERO, false),
-                (240, Duration::ZERO, true),
-                (20 * 60, Duration::ZERO, true),
-            ] {
-                let steady_passed = Duration::from_secs(passed.unsigned_abs());
-                let case = format!("{thresholds:?}: {passed} s after {idle_then:?}");
-                assert_eq!(
-                    due(passed, steady_passed, idle_then, thresholds),
-                    is_due,
-                    "{case}"
-                );
-                // The clock set back in between hides nothing and adds nothing.
-                assert_eq!(
-                    due(-3600, steady_passed, idle_then, thresholds),
-                    is_due,
-                    "{case}"
+    fn who_is_back_in_time_stays_whatever_a_menu_holds_up() {
+        for (setting, away, works_elsewhere) in [
+            (Setting::AppIdle, 230, false),
+            (Setting::AppIdle, 230, true),
+            (Setting::AppIdleWithChanges, 230, false),
+            (Setting::AppIdleWithChanges, 3590, true),
+            (Setting::MacIdle, 230, false),
+        ] {
+            for closes_here in [true, false] {
+                let mut who = Somebody::under(setting);
+                who.is_away_for(away, works_elsewhere);
+                who.waits(1).is_here().waits(1).is_here().waits(15);
+                if closes_here {
+                    who.is_here();
+                } else {
+                    who.is_elsewhere();
+                }
+                who.check();
+                assert!(
+                    !who.is_locked(),
+                    "{setting:?} after {away} s, {closes_here}"
                 );
             }
-            // The Mac asleep: the steady clock stood still.
-            assert!(due(8 * 3600, SECOND * 5, Duration::ZERO, thresholds));
-            assert!(!due(60, SECOND * 5, Duration::ZERO, thresholds));
         }
+    }
+
+    /// A menu stays open and nobody is there. Whether FerrisPass hears of the click
+    /// that ends it does not matter, nor does a check a moment later.
+    #[test]
+    fn a_break_that_no_check_has_seen_counts() {
+        for setting in ALL_SETTINGS {
+            for (open_for, is_due) in [(239, false), (240, true), (241, true), (1200, true)] {
+                for closes_here in [true, false] {
+                    for a_moment in [0, 3] {
+                        let mut who = Somebody::under(setting);
+                        who.waits(1).is_here().waits(open_for);
+                        if closes_here {
+                            who.is_here();
+                        } else {
+                            who.is_elsewhere();
+                        }
+                        who.waits(a_moment).check();
+                        // FerrisPass's own clock runs on if it hears nothing.
+                        let runs_on = setting == Setting::AppIdle && !closes_here;
+                        assert_eq!(
+                            who.is_locked(),
+                            is_due || runs_on && a_moment > 0,
+                            "{setting:?}: {open_for} s, {closes_here}, {a_moment}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// The input before the last check belongs to the break as well.
+    #[test]
+    fn an_input_ends_an_unseen_break_only_when_the_check_was_due() {
+        assert_eq!(LATE, SECOND * 15);
+        for setting in ALL_SETTINGS {
+            for (back_after, is_due) in [(14, false), (15, false), (16, true)] {
+                for comes_here in [true, false] {
+                    if !comes_here && setting == Setting::AppIdle {
+                        continue;
+                    }
+                    let mut who = Somebody::under(setting);
+                    who.is_away_for(230, false).waits(back_after);
+                    if comes_here {
+                        who.is_here();
+                    } else {
+                        who.is_elsewhere();
+                    }
+                    who.waits(2).check();
+                    assert_eq!(who.is_locked(), is_due, "{setting:?}: {back_after} s");
+                }
+            }
+        }
+    }
+
+    /// FerrisPass and the Mac each have a longest break, and it need not be the
+    /// same one.
+    #[test]
+    fn each_clock_has_a_longest_break_of_its_own() {
+        for (alone, is_due) in [(239, false), (240, true)] {
+            let mut who = Somebody::under(Setting::AppIdleWithChanges);
+            // Five minutes in another app, then nobody.
+            who.is_away_for(280, true).waits(20).is_here();
+            who.waits(alone).is_here().check();
+            assert_eq!(who.is_locked(), is_due, "{alone} s");
+        }
+    }
+
+    /// Nobody was away for an entry that is saved a moment after somebody is back.
+    #[test]
+    fn saving_after_work_in_another_app_does_not_lock() {
+        for closes_here in [true, false] {
+            let mut who = Somebody::under(Setting::AppIdleWithChanges);
+            who.is_away_for(300, true).waits(1).is_here();
+            who.setting = Setting::AppIdle;
+            who.waits(20);
+            if closes_here {
+                who.is_here();
+            }
+            who.check();
+            assert!(!who.is_locked(), "{closes_here}");
+        }
+    }
+
+    /// Whoever sets the clock on the wall is there, and only that clock moves.
+    #[test]
+    fn a_clock_that_is_set_makes_no_check_late() {
+        let hour = minutes(60);
+        for setting in ALL_SETTINGS {
+            for held_up in [5, 20] {
+                for sets_back in [false, true] {
+                    let mut who = Somebody::under(setting);
+                    who.waits(held_up);
+                    if sets_back {
+                        who.now -= hour;
+                    } else {
+                        who.now += hour;
+                    }
+                    who.is_here().check();
+                    let case = format!("{setting:?}: {held_up} s, back {sets_back}");
+                    assert!(!who.is_locked(), "{case}");
+                }
+            }
+            // It hides no break either.
+            let mut who = Somebody::under(setting);
+            who.waits(1200).now -= hour;
+            who.is_here().check();
+            assert!(who.is_locked(), "{setting:?}");
+        }
+    }
+
+    /// A click on the menu bar item can wait in a queue until the pointer has moved
+    /// over a window. It counts for when it was.
+    #[test]
+    fn a_click_that_waited_counts_for_when_it_was() {
+        // The click, and then the first input that is heard, after the last check.
+        for (click, heard, is_due) in [
+            (2, 17, false),
+            (15, 20, false),
+            (16, 20, true),
+            (2, 241, false),
+            (2, 242, true),
+            (300, 310, true),
+        ] {
+            for setting in ALL_SETTINGS {
+                let mut who = Somebody::under(setting);
+                who.is_away_for(230, false);
+                let at = who.steady + SECOND * click;
+                who.waits(heard).is_here();
+                who.clock.touch(who.now, at);
+                who.check();
+                assert_eq!(who.is_locked(), is_due, "{setting:?}: {click} s, {heard} s");
+            }
+        }
+    }
+
+    #[test]
+    fn a_check_counts_a_break_once() {
+        let mut who = Somebody::under(Setting::AppIdle);
+        who.waits(200).is_here().waits(1);
+        let seen = SECOND * 200;
+        let idle = |app, mac| Idle { app, mac: Ok(mac) };
+        assert_eq!(who.idle(), idle(seen, seen));
+        assert_eq!(who.waits(5).idle(), idle(SECOND * 6, SECOND * 6));
+        // Before the first check there is nothing to catch up on.
+        let mut clock = Clock::NEVER_SET;
+        let (now, steady) = (SystemTime::now(), Instant::now());
+        clock.touch(now, steady);
+        let first = clock.check(now + minutes(9), steady + minutes(9), Ok(SECOND));
+        assert_eq!(first, idle(minutes(9), SECOND));
     }
 
     /// Without an answer from macOS this clock stands in, before and now.
@@ -689,13 +965,14 @@ mod tests {
             (Ok(Duration::ZERO), no_answer),
             (no_answer, no_answer),
         ] {
-            reset(now);
-            let first = Check::new(now, steady, then);
-            reset(now + later);
-            let second = Check::new(now + later, steady + later, reading).after(&first);
+            let mut clock = Clock::NEVER_SET;
+            clock.touch(now, steady);
+            clock.check(now, steady, then);
+            clock.touch(now + later, steady + later);
+            let idle = clock.check(now + later, steady + later, reading);
             for (app, mac) in [(Some(FOUR_MINUTES), None), (None, Some(FIFTEEN_MINUTES))] {
                 assert!(
-                    lock_is_due_with(second.app_idle, second.mac_idle, || true, app, mac),
+                    lock_is_due_with(idle.app, idle.mac, || true, app, mac),
                     "{then:?}, {reading:?}"
                 );
             }

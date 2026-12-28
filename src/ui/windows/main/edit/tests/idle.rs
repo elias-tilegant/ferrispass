@@ -4,10 +4,13 @@
 
 use std::time::{Duration, SystemTime};
 
+use gpui::{point, px};
+
 use super::after::failed;
 use super::*;
+use crate::app::actions;
 use crate::app::services::activity::{self, LONGEST_FOR_CHANGES};
-use crate::app::services::lock::{IDLE_CHECK_SECS, hold_up_the_checks, idle_check_runs};
+use crate::app::services::lock::{IDLE_CHECK_SECS, idle_check_runs};
 use crate::app::services::settings::change_in_memory;
 use crate::platform::system_idle::{self, IdleError};
 
@@ -173,41 +176,123 @@ fn changes_keep_the_other_vaults_open_as_well(cx: &mut TestAppContext) {
     }
 }
 
+/// How a menu closes that has held up the checks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Closes {
+    /// With a click into the window.
+    Here,
+    /// With one that FerrisPass does not hear of.
+    Elsewhere,
+    /// With a command of the menu.
+    WithACommand,
+}
+
+const ANY_WAY: [Closes; 3] = [Closes::Here, Closes::Elsewhere, Closes::WithACommand];
+
+impl App {
+    /// Whether the vault is still open after a menu that was open for `time`.
+    /// Nobody did anything else, and macOS knows of the input that closed it.
+    fn outlasts_a_menu(&self, cx: &mut TestAppContext, time: Duration, closes: Closes) -> bool {
+        activity::time_passes(time);
+        cx.update(|cx| system_idle::fake::install_idle(cx, Duration::ZERO));
+        match closes {
+            Closes::Here => self.click(cx, point(px(2.), px(2.))),
+            Closes::Elsewhere => {}
+            Closes::WithACommand => {
+                let item = actions::in_the_app_menu(cx, &crate::tr!("menu.app.settings"));
+                cx.update(|cx| cx.dispatch_action(item.as_ref()));
+                cx.run_until_parked();
+            }
+        }
+        self.wait(cx, Duration::from_secs(IDLE_CHECK_SECS));
+        self.is_open(cx)
+    }
+}
+
 /// Somebody opens a menu and goes away. An open menu holds up the checks, and
 /// the click with which somebody comes back sets the clocks to nothing before
-/// the next one. The vault is not open for whoever that is.
+/// the next one. The vault is not open for whoever that is, and changes do not
+/// keep it open: nobody was at the Mac.
 #[gpui::test]
 fn a_menu_that_stays_open_keeps_nothing_open(cx: &mut TestAppContext) {
-    // Somebody is there at the check before, and again right before the late one.
-    let outlasts = |app: &App, cx: &mut TestAppContext, away: Duration| {
-        assert!(app.outlasts(cx, Duration::ZERO, Duration::ZERO));
-        cx.update(|cx| hold_up_the_checks(away, cx));
-        app.outlasts(cx, Duration::ZERO, Duration::ZERO)
-    };
     for (here, on_the_mac, with_changes) in [
         (Some(240), None, true),
         (Some(240), None, false),
         (None, Some(240), false),
         (Some(3600), Some(240), true),
     ] {
-        let cx = &mut cx.new_app();
-        let app = changed(cx);
-        if !with_changes {
-            app.keys(cx, "backspace");
+        for closes in ANY_WAY {
+            let cx = &mut cx.new_app();
+            cx.update(actions::init);
+            let app = changed(cx);
+            if !with_changes {
+                app.keys(cx, "backspace");
+            }
+            cx.update(|cx| {
+                change_in_memory(cx, |settings| {
+                    settings.auto_lock_secs = here;
+                    settings.mac_idle_lock_secs = on_the_mac;
+                })
+            });
+            cx.run_until_parked();
+            let case = format!("{here:?}, {on_the_mac:?}, {with_changes}, {closes:?}");
+            assert!(app.outlasts(cx, Duration::ZERO, Duration::ZERO), "{case}");
+            // Ten seconds less, for a computer that is slow at this moment.
+            let nearly = FOUR_MINUTES - SECOND * 10;
+            assert!(app.outlasts_a_menu(cx, nearly, closes), "{case}: too soon");
+            assert!(app.outlasts(cx, Duration::ZERO, Duration::ZERO), "{case}");
+            let away = Duration::from_secs(20 * 60);
+            assert!(!app.outlasts_a_menu(cx, away, closes), "{case}: still open");
         }
-        cx.update(|cx| {
-            change_in_memory(cx, |settings| {
-                settings.auto_lock_secs = here;
-                settings.mac_idle_lock_secs = on_the_mac;
-            })
-        });
-        cx.run_until_parked();
-        let case = format!("{here:?}, {on_the_mac:?}, {with_changes}");
-        // Ten seconds less, for a computer that is slow at this moment.
-        let nearly = FOUR_MINUTES - SECOND * 10;
-        assert!(outlasts(&app, cx, nearly), "{case}: it was no four minutes");
-        let away = FOUR_MINUTES + SECOND * 10;
-        assert!(!outlasts(&app, cx, away), "{case}: it stayed open");
+    }
+}
+
+/// Whoever is back in time is there. A menu that is open for a moment after that
+/// brings nothing back from before.
+#[gpui::test]
+fn who_is_back_in_time_loses_nothing_to_a_menu(cx: &mut TestAppContext) {
+    let nearly = |limit: Duration| limit - SECOND * 10;
+    for closes in ANY_WAY {
+        for (with_changes, here, on_the_mac) in [
+            (true, nearly(LONGEST_FOR_CHANGES), SECOND),
+            (true, nearly(FOUR_MINUTES), nearly(FOUR_MINUTES)),
+            (false, nearly(FOUR_MINUTES), nearly(FOUR_MINUTES)),
+        ] {
+            let cx = &mut cx.new_app();
+            cx.update(actions::init);
+            let app = changed(cx);
+            let case = format!("{closes:?}, {with_changes}, {here:?}");
+            assert!(app.outlasts(cx, here, on_the_mac), "{case}");
+            activity::time_passes(SECOND);
+            app.typed(cx, "Y");
+            if !with_changes {
+                app.keys(cx, "backspace backspace");
+            }
+            assert!(app.outlasts_a_menu(cx, SECOND * 16, closes), "{case}");
+            assert!(app.is_editing(cx), "{case}");
+            let typed = if with_changes { "MailboxXY" } else { "Mailbox" };
+            assert_eq!(app.value(cx, EntryField::Title), typed, "{case}");
+        }
+    }
+}
+
+/// The changes have kept the vault open while somebody was busy in another app.
+/// Once they are saved nothing keeps it open, and nobody was away.
+#[gpui::test]
+fn saving_right_after_work_in_another_app_does_not_lock(cx: &mut TestAppContext) {
+    for closes in ANY_WAY {
+        let cx = &mut cx.new_app();
+        cx.update(actions::init);
+        let saved = Saved::open(cx, family());
+        let app = &saved.app;
+        locks_after_four_minutes(cx);
+        app.edit_entry(cx, "Mailbox");
+        app.typed(cx, "X");
+        assert!(app.outlasts(cx, FIVE_MINUTES, SECOND));
+        activity::time_passes(SECOND);
+        app.keys(cx, "cmd-s");
+        assert!(!app.is_editing(cx), "it is saved");
+        assert!(app.outlasts_a_menu(cx, SECOND * 16, closes), "{closes:?}");
     }
 }
 
