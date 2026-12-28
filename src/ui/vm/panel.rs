@@ -70,6 +70,10 @@
 //!   with Escape, another selection, a new search, another copy, also one
 //!   made outside the panel, a lock and when the panel closes. When the next
 //!   code starts, [`PanelVm::may_run`] is asked before it is copied.
+//! - A copy is what somebody came for: after one, Escape closes the panel and
+//!   keeps the search ([`PanelVm::escape_empties_the_search`]), whichever row
+//!   is selected by then. The last try counts, so a copy that was refused
+//!   leaves Escape as it was. Typing and an empty search do too.
 //! - The selected entry shows in a preview next to the list
 //!   ([`PanelVm::preview`]), from the first row on, so that nothing moves
 //!   when something is typed. The model holds which entry and what of it may
@@ -609,6 +613,24 @@ impl BarNote {
             Self::WaitingForCode | Self::TypedDropped => Some(BarStatus::Note(self.text())),
         }
     }
+
+    /// Whether something is on the clipboard now that somebody asked for, or
+    /// `None` for a note that is about no copy.
+    fn was_copied(self) -> Option<bool> {
+        match self {
+            Self::CopiedPassword
+            | Self::CopiedUser
+            | Self::CopiedCode
+            | Self::CopiedAddress
+            | Self::CopiedNetwork
+            | Self::CopiedCardNumber
+            | Self::CopiedPin
+            | Self::CopiedSecurityCode
+            | Self::CopiedText => Some(true),
+            Self::CopyAgain => Some(false),
+            Self::PressAgain | Self::WaitingForCode | Self::TypedDropped => None,
+        }
+    }
 }
 
 /// What the panel copies.
@@ -857,6 +879,9 @@ pub struct PanelVm {
     /// one only.
     parked_vaults: usize,
     bar_note: Option<BarNote>,
+    /// Something was copied since the search was typed, and the last try to
+    /// copy worked.
+    copied: bool,
     /// Counts what the bar had to say, so that VoiceOver reads the same words
     /// again when the same thing happens again.
     said: usize,
@@ -885,6 +910,7 @@ impl std::fmt::Debug for PanelVm {
             .field("vault_open", &self.vault_name.is_some())
             .field("parked_vaults", &self.parked_vaults)
             .field("bar_note", &self.bar_note)
+            .field("copied", &self.copied)
             .field("error", &self.error)
             .field("actions_open", &self.actions.is_some())
             .field("unlocked_for_query", &self.unlocked_for_query)
@@ -913,6 +939,7 @@ impl Default for PanelVm {
             vault_name: None,
             parked_vaults: 0,
             bar_note: None,
+            copied: false,
             said: 0,
             flashing: None,
             error: None,
@@ -981,6 +1008,7 @@ impl PanelVm {
             self.parked_vaults = 0;
             self.actions = None;
             self.question = None;
+            self.copied = false;
             self.set_results(Vec::new());
             return;
         };
@@ -1037,6 +1065,7 @@ impl PanelVm {
         self.in_view.reveal();
         self.waiting_code = None;
         self.bar_note = None;
+        self.copied = false;
         self.actions = None;
         self.question = None;
         self.unlocked_for_query = false;
@@ -1378,11 +1407,19 @@ impl PanelVm {
     /// An earlier failure is over then, and so is a wait for a one-time
     /// code: the last copy is the one that counts.
     pub fn note(&mut self, note: BarNote) {
+        self.copied = note.was_copied().unwrap_or(self.copied);
         self.bar_note = Some(note);
         self.said += 1;
         self.error = None;
         self.waiting_code = None;
         self.question = None;
+    }
+
+    /// Whether Escape empties the search before it closes the panel. After a
+    /// copy it closes and the search stays, as with ⌘W. Without a row the
+    /// page in its place says that Escape empties the search, and it does.
+    pub fn escape_empties_the_search(&self) -> bool {
+        !self.query.is_empty() && (!self.copied || self.results.is_empty())
     }
 
     /// The row of the entry with this id shows the color of the copy flash,
@@ -1401,6 +1438,12 @@ impl PanelVm {
     /// before is no longer the latest news and goes, and so does the action
     /// list, in whose place the bar says it.
     pub fn fail(&mut self, error: PanelError) {
+        if matches!(
+            error,
+            PanelError::CopyFailed(_) | PanelError::NothingToCopy(_)
+        ) {
+            self.copied = false;
+        }
         self.error = Some(error);
         self.said += 1;
         self.actions = None;
@@ -1546,6 +1589,7 @@ impl PanelVm {
         self.hint = None;
         self.remembered_at = Some(now);
         self.bar_note = None;
+        self.copied = false;
         self.error = None;
         self.actions = None;
     }

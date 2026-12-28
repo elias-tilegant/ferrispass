@@ -381,7 +381,7 @@ fn the_system_stays_readable_next_to_clear_now(
             let start = system.len() + "as pet".len();
             assert_eq!(shown[..start], about[..start], "{size:?}: {shown}");
             // The question, the search, the panel.
-            keys(cx, panel, "escape escape escape");
+            keys(cx, panel, "escape cmd-a backspace escape");
         }
     }
 }

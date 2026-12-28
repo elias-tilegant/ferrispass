@@ -2,6 +2,7 @@
 //! panel as a second window, driven by its keys and actions.
 
 mod action_list;
+mod after_a_copy;
 pub(crate) mod apps;
 mod copying;
 mod presses;
@@ -424,6 +425,12 @@ fn keys_at_once(cx: &mut TestAppContext, panel: AnyWindowHandle, keystrokes: &st
         let_go(cx, panel, keystroke);
     }
     cx.run_until_parked();
+}
+
+/// Empties the search for another one in the same panel. After a copy Escape
+/// would close it.
+fn empty_the_search(cx: &mut TestAppContext, panel: AnyWindowHandle) {
+    keys_at_once(cx, panel, "cmd-a backspace");
 }
 
 /// Lets go of the key `keystroke`. A key that closed the panel goes up in
@@ -2659,7 +2666,7 @@ fn copies_go_through_the_clipboard_service_and_keep_the_panel_open(cx: &mut Test
     assert_eq!(app.copied(), (2, Some("nora@example.com".to_string())));
     assert_eq!(note(cx), Some(tr!("quick.footer.copied.user")));
 
-    keys(cx, panel, "escape");
+    empty_the_search(cx, panel);
     type_into(cx, panel, "two factor");
     keys(cx, panel, "alt-cmd-c");
     let (writes, code) = app.copied();
@@ -2673,7 +2680,7 @@ fn copies_go_through_the_clipboard_service_and_keep_the_panel_open(cx: &mut Test
     assert!(panel_is_open(cx));
 
     // Moving the selection takes the note away.
-    keys(cx, panel, "escape");
+    empty_the_search(cx, panel);
     keys(cx, panel, "down");
     assert_eq!(note(cx), None);
 }
@@ -2847,7 +2854,7 @@ fn what_the_panel_says_stays_in_its_bar(cx: &mut TestAppContext) {
         ),
     ] {
         if !app.query(cx).is_empty() {
-            keys(cx, panel, "escape");
+            empty_the_search(cx, panel);
         }
         type_into(cx, panel, query);
         heard();
@@ -3164,7 +3171,7 @@ fn a_copy_marks_the_entry_as_recently_used(cx: &mut TestAppContext) {
     type_into(cx, panel, "webmail");
     keys(cx, panel, "cmd-shift-c");
     assert_eq!(app.recently_used(cx), ["Webmail"]);
-    keys(cx, panel, "escape");
+    empty_the_search(cx, panel);
     type_into(cx, panel, "vpn");
     keys(cx, panel, "cmd-c");
     assert_eq!(app.recently_used(cx), ["Nordhafen VPN", "Webmail"]);

@@ -830,7 +830,7 @@ fn the_thread_shows_the_copy_under_the_search_field(cx: &mut TestAppContext) {
     assert!(later.size.width < line.size.width, "it gets shorter");
 
     // The panel goes and comes back; the copy is still there.
-    keys(cx, panel, "escape escape");
+    keys(cx, panel, "escape");
     assert!(!panel_is_open(cx));
     panel = app.open_panel(cx);
     activate(cx, panel);
@@ -1305,7 +1305,7 @@ fn what_just_happened_is_never_cut(cx: &mut TestAppContext, large: &mut TestAppC
                     seen.push((what, language, model, parts));
                 };
                 if !app.query(cx).is_empty() {
-                    keys(cx, panel, "escape");
+                    empty_the_search(cx, panel);
                 }
                 type_into(cx, panel, "s4q");
                 keys_at_once(cx, panel, "cmd-shift-c");
@@ -1314,11 +1314,11 @@ fn what_just_happened_is_never_cut(cx: &mut TestAppContext, large: &mut TestAppC
                 note(cx, "a copied password", true);
                 keys(cx, panel, "cmd-c");
                 note(cx, "a copied user name", true);
-                keys_at_once(cx, panel, "escape");
+                empty_the_search(cx, panel);
                 type_into(cx, panel, "s4q");
                 keys_at_once(cx, panel, "cmd-shift-c");
                 note(cx, "too early, after a copy", true);
-                keys_at_once(cx, panel, "escape");
+                empty_the_search(cx, panel);
                 let vm = app.vm(cx);
                 for error in errors() {
                     vm.update(cx, |vm, cx| {
@@ -1886,7 +1886,7 @@ fn the_keys_in_the_action_list_work_in_the_panel(cx: &mut TestAppContext) {
     assert_eq!(error_of(&app, cx), Some(PanelError::WebsiteFailed));
     assert!(panel_is_open(cx));
 
-    keys(cx, panel, "escape");
+    empty_the_search(cx, panel);
     type_into(cx, panel, "sales");
     keys(cx, panel, "alt-enter");
     assert_eq!(

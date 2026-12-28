@@ -493,8 +493,9 @@ impl PanelView {
 
     /// One press of Escape takes away one layer, the one on top: the question,
     /// a wait for the next one-time code, the action list, the text of the
-    /// search, the panel. Holding it takes away no more than that. Cmd+W
-    /// closes the panel at once. Neither does anything else.
+    /// search, the panel. After a copy the text is no layer: the panel closes
+    /// and keeps it, as with Cmd+W. Holding it takes away no more than that.
+    /// Cmd+W closes the panel at once. Neither does anything else.
     fn on_close(&mut self, action: &ClosePanel, window: &mut Window, cx: &mut Context<Self>) {
         if action.clear_search_first && self.is_held_down(HeldKey::Escape, cx) {
             return;
@@ -523,7 +524,7 @@ impl PanelView {
             self.close(window, cx);
             return;
         }
-        if action.clear_search_first && !self.vm.read(cx).query().is_empty() {
+        if action.clear_search_first && self.vm.read(cx).escape_empties_the_search() {
             self.search
                 .update(cx, |input, cx| input.set_value("", window, cx));
             let state = self.state.clone();
