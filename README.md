@@ -4,7 +4,7 @@ A password manager for the Mac. Your passwords are in one encrypted file, the va
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/readme/main-dark.webp">
-  <img src="docs/img/readme/main-light.webp" width="1770" height="1206" alt="The main window: folders on the left, the entries in the middle, the entry of a city library on the right">
+  <img src="docs/img/readme/main-light.webp" alt="The main window: folders on the left, the entries in the middle, the entry of a city library on the right. Ferris the crab sits on top of the window.">
 </picture>
 
 The vault is an ordinary KeePass file (`.kdbx`). KeePassXC opens it on Windows and Linux, and there are apps for iPhone and Android that open it too. FerrisPass needs no account and has no server. It is free, and it speaks English and German.
@@ -21,7 +21,7 @@ Press ⌃⌥⌘P (Control, Option, Command and P) in any app and type a few lett
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/readme/quick-access-dark.webp">
-  <img src="docs/img/readme/quick-access-light.webp" width="720" height="468" alt="Quick Access: a search for lib has found the entry of the city library">
+  <img src="docs/img/readme/quick-access-light.webp" width="720" alt="Quick Access: a search for lib has found the entry of the city library">
 </picture>
 
 - **Logins, cards, Wi-Fi, notes and servers** each have the fields they need, and you can add your own. There are folders, tags, favorites and attached files.
