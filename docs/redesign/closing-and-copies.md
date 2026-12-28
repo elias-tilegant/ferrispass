@@ -6,11 +6,13 @@ Three things around the end of a vault on the screen: what the Dock shows after 
 
 macOS takes a small picture of a window as it goes to the Dock, and shows it there until the window is back. Drawing the window again changes nothing about it. A vault that locked by itself afterwards was still in the Dock, small but there.
 
-So a lock gives every window of FerrisPass that is in the Dock a picture of its own (`src/platform/dock_picture.rs`): a closed chest on green ground, in the shape of a window. It is one picture for light and dark, drawn from the parts of the chest in `assets/brand/ferris` and the colors of the light theme.
+So a lock gives every window of FerrisPass that is in the Dock a tile of its own (`src/platform/dock_picture.rs`): the lock screen as a small window, with Ferris asleep on the chest, "FerrisPass is locked" in the language of the app, the field with its button, and the icon of FerrisPass over the corner. It is light or dark as FerrisPass is at the lock, also where that was chosen in the settings and macOS looks different.
 
-- **It says nothing about a vault.** Not which one it was, and not how many.
-- **It is there before the lock is over.** A Mac that locks can be asleep right after that.
-- **A window that is on its way is caught.** Until it has arrived macOS does not call it one in the Dock. The lock looks again for as long as the way can take, and once more when a window goes out of sight while nothing is open. That can be long after the lock, if the Mac went to sleep on the way.
+- **It looks like a window because it is a view.** macOS stretches the picture an app gives a window for the Dock (`miniwindowImage`) over the whole square, and leaves out the icon it puts on the windows of other apps. A view in the tile keeps its shape. The icon is missing there too, so FerrisPass draws it: the one of the running app, in the place where macOS has it.
+- **It says nothing about a vault.** Not which one it was, and not how many. All that reaches it is light or dark and the title from the catalogue.
+- **It is there before the lock is over,** or, for a window that is still on its way to the Dock, once that has arrived, up to about a second later. A Mac that locks can be asleep right after that. So what takes time, the drawing, the icon and the font, is made ready two seconds after an unlock, and a lock only puts it together.
+- **Ferris is the one of the lock screen.** He is drawn from the same parts in the same pose (`Ferris::asleep_as_svg`), so a change there is one here.
+- **A window that is on its way is caught.** Until it has arrived there may be nothing to draw on. The lock looks again for as long as the way can take, and once more when a window goes out of sight while nothing is open. That can be long after the lock, if the Mac went to sleep on the way. Each look draws a tile that has the view again: as long as the Dock has no tile for the window macOS draws nothing, and does not say so.
 - **It goes once the window is back on the screen, and not with the next unlock.** Quick Access can open a vault while the window is still in the Dock, and what the Dock would show then is the old picture. Every look takes it from whatever is on the screen, also the one at an unlock.
 - **A window that goes there with an open vault goes as it is.** Passwords that show are covered first, also in the form of an entry.
 
@@ -50,12 +52,12 @@ In the editor of an entry the button of the bar is "What to do" after these two 
 
 ## Check by hand
 
-1. Unlock, put the window in the Dock with the yellow button, and lock with the menu bar item. The picture in the Dock is a closed chest. Click it: the window comes up with the lock screen.
+1. Unlock, put the window in the Dock with the yellow button, and lock with the menu bar item. The Dock shows a small window with Ferris asleep, "FerrisPass is locked" and the icon of FerrisPass at the bottom right. Click it: the window comes up with the lock screen.
 2. The same, but lock while the window is still flying to the Dock.
-3. Close the lid while the window flies to the Dock with an open vault. Open it, unlock the Mac, and look at the Dock before you click anything: the chest.
-4. Put the locked window in the Dock, unlock in Quick Access, and look at the Dock: still the chest. Click it, and put the window there again: now it is the window.
+3. Close the lid while the window flies to the Dock with an open vault. Open it, unlock the Mac, and look at the Dock before you click anything: the small locked window.
+4. Put the locked window in the Dock, unlock in Quick Access, and look at the Dock: still the locked one. Change the look in the settings and lock again: it has the new one. Unlock, click it, and put the window there again: now it shows the vault.
 5. Click the window in the Dock and press the shortcut for the lock at once. Then unlock, and put the window in the Dock: it shows itself.
-6. The settings and "About FerrisPass" in the Dock beside it get the same picture.
+6. The settings in the Dock beside it get the same picture. With "Dark" chosen in the settings on a light Mac it is dark.
 7. Switch off "Lock when the main window closes", change an entry without saving, and press Command-W. Quick Access finds entries at once. Click FerrisPass in the Dock: the entry is there with the change.
 8. The same with the red button, and with the icon in the menu bar switched off.
 9. Unlock a vault, put another KDBX file in the place of its file in Finder, change an entry and save. "What to do" opens the sheet, and Return opens the panel with "name date.kdbx". Save it, and the sheet says where it is. Open the copy with the same password: the change is in it.

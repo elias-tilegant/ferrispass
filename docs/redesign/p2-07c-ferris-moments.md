@@ -30,7 +30,7 @@ The chest and the die are controls and no figures, so they keep the times of con
 
 ## Where he may appear, and where never
 
-He may appear on a page that has nothing to show, and on the lock screen. There he fills a space that is empty anyway, and nobody is in the middle of something.
+He may appear on a page that has nothing to show, and on the lock screen. There he fills a space that is empty anyway, and nobody is in the middle of something. The small lock screen that stands in the Dock for a locked window has him too, asleep as on the large one.
 
 He never appears
 

@@ -617,6 +617,10 @@ fn a_window_in_the_dock_shows_no_open_vault_after_a_lock(cx: &mut TestAppContext
         assert!(dock_picture::fake::covered().is_empty(), "it is open");
         lock(&app, cx);
         assert_eq!(dock_picture::fake::covered(), ["main"], "no time goes by");
+        // It says that FerrisPass is locked, and not which vault was open.
+        let shows = dock_picture::fake::shown("main").expect("it is covered");
+        assert_eq!(shows.title, "FerrisPass is locked");
+        assert!(!format!("{shows:?}").contains("Work"));
         app.unlock("Work", cx);
         wait(cx, 60);
         assert_eq!(dock_picture::fake::covered(), ["main"], "it is still there");
