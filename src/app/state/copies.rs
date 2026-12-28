@@ -5,13 +5,26 @@
 //! what somebody can lose, so this remembers for each vault where the last one
 //! went and what was in the vault then. The question before changes are given
 //! up may name it only as long as nothing was changed since.
+//!
+//! Nor may anything name a copy that is gone: somebody can delete it, move it or
+//! take its disk away, and would give up the only changes there are because
+//! FerrisPass said they are in it. So its place is looked at again and again as
+//! long as the copy is remembered, off the foreground. A look that takes too
+//! long finds nothing. For the question that counts only from its own look on.
 
-use gpui::SharedString;
+use gpui::{SharedString, Task};
 
 use super::*;
+use crate::app::services::save_file::Written;
 use crate::keepass::{SaveTrouble, VaultCopy};
 
-/// The last copy of a vault that is not saved.
+/// Between two looks at the place of a copy.
+const AGAIN: Duration = Duration::from_secs(2);
+
+/// A disk that has not answered by then may be gone.
+const PATIENCE: Duration = Duration::from_secs(1);
+
+/// The last copy of a vault that is not saved. It is at its place.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SavedCopy {
     pub place: PathBuf,
@@ -42,6 +55,13 @@ pub(super) struct NotedCopy {
     place: PathBuf,
     folder: SharedString,
     generation: u64,
+    /// What it looked like there. One that could not be seen even then is
+    /// never named.
+    written: Option<Written>,
+    /// Whether the last look has found it.
+    is_there: bool,
+    /// The looks at its place. They end with this.
+    looks: Task<()>,
 }
 
 impl AppState {
@@ -63,12 +83,13 @@ impl AppState {
         })
     }
 
-    /// The copy is at `place`, whole and on the disk. It is remembered as long
-    /// as the vault is not saved.
+    /// The copy is at `place`, whole and on the disk, and looked like `written`
+    /// right after that. It is remembered as long as the vault is not saved.
     pub(crate) fn copy_is_saved(
         &mut self,
         of: CopyOf,
         place: PathBuf,
+        written: Option<Written>,
         cx: &mut Context<Self>,
     ) -> SavedCopy {
         let folder = where_it_is(&place.to_string_lossy());
@@ -79,14 +100,75 @@ impl AppState {
         };
         if self.why_not_saved(of.session).is_some() {
             let noted = NotedCopy {
+                looks: Self::look_after_the_copy(of.session, &place, written, cx),
                 place,
                 folder,
                 generation: of.generation,
+                written,
+                is_there: written.is_some(),
             };
             self.saved_copies.insert(of.session, noted);
             cx.notify();
         }
         copy
+    }
+
+    /// Looks at `place` now and then, for as long as the task is kept.
+    fn look_after_the_copy(
+        session: VaultSessionId,
+        place: &Path,
+        written: Option<Written>,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let Some(written) = written else {
+            return Task::ready(());
+        };
+        let place = place.to_path_buf();
+        cx.spawn(async move |state, cx| {
+            loop {
+                let nobody_answers = cx.spawn({
+                    let state = state.clone();
+                    async move |cx| {
+                        cx.background_executor().timer(PATIENCE).await;
+                        let _ =
+                            state.update(cx, |state, cx| state.copy_is_there(session, false, cx));
+                    }
+                });
+                let place = place.clone();
+                let look = cx.background_spawn(async move {
+                    #[cfg(test)]
+                    tests::the_disk_answers().await;
+                    written.is_at(&place)
+                });
+                let is_there = look.await;
+                drop(nobody_answers);
+                let told = state.update(cx, |state, cx| state.copy_is_there(session, is_there, cx));
+                if told.is_err() {
+                    return;
+                }
+                cx.background_executor().timer(AGAIN).await;
+            }
+        })
+    }
+
+    fn copy_is_there(&mut self, session: VaultSessionId, is_there: bool, cx: &mut Context<Self>) {
+        if let Some(noted) = self.saved_copies.get_mut(&session)
+            && noted.is_there != is_there
+        {
+            noted.is_there = is_there;
+            cx.notify();
+        }
+    }
+
+    /// Somebody is asked whether the changes may go. What was seen before does
+    /// not count for that: until a new look has found a copy there is none.
+    pub(super) fn look_for_the_copies_anew(&mut self, cx: &mut Context<Self>) {
+        for (session, noted) in &mut self.saved_copies {
+            if noted.written.is_some() {
+                noted.is_there = false;
+                noted.looks = Self::look_after_the_copy(*session, &noted.place, noted.written, cx);
+            }
+        }
     }
 
     fn generation_of(&self, session: VaultSessionId) -> Option<u64> {
@@ -99,13 +181,17 @@ impl AppState {
         self.active_vault_session_id == Some(of.session)
     }
 
-    /// The last copy of the open vault, as long as the vault is not saved.
+    /// The last copy of the open vault, as long as the vault is not saved and
+    /// the copy is where it went.
     pub fn saved_copy(&self) -> Option<SavedCopy> {
         self.copy_of(self.active_vault_session_id?)
     }
 
     fn copy_of(&self, session: VaultSessionId) -> Option<SavedCopy> {
         let noted = self.saved_copies.get(&session)?;
+        if !noted.is_there {
+            return None;
+        }
         let now = self.generation_of(session);
         Some(SavedCopy {
             place: noted.place.clone(),
@@ -125,7 +211,9 @@ impl AppState {
             session,
             generation: self.generation_of(session).expect("a vault"),
         };
-        self.copy_is_saved(of, PathBuf::from(place), cx);
+        self.copy_is_saved(of, PathBuf::from(place), None, cx);
+        // Nobody looks for it, since there was nothing to see.
+        self.copy_is_there(session, true, cx);
     }
 
     /// Whether one of the vaults behind the lock has another password or key
@@ -136,8 +224,8 @@ impl AppState {
     }
 
     /// Where the changes are besides, if every vault that waits behind the lock
-    /// has a copy with all of them. One that has none makes this empty: giving
-    /// the changes up gives up those of every vault.
+    /// has a copy with all of them, and the copy is there. One that has none
+    /// makes this empty: giving the changes up gives up those of every vault.
     pub fn copies_behind_the_lock(&self) -> Vec<PathBuf> {
         let mut held: Vec<_> = self.deferred_lock_sessions.keys().copied().collect();
         held.sort_by_key(|session| self.place_behind_the_lock(*session));
@@ -149,107 +237,4 @@ impl AppState {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::keepass::SaveTrouble;
-
-    /// A vault that is not saved, and changes with `change`.
-    fn unsaved(state: &mut AppState, name: &str, cx: &mut Context<AppState>) -> VaultSessionId {
-        let path = PathBuf::from(format!("/nonexistent/ferrispass-copies/{name}.kdbx"));
-        let document = VaultDocument::new(
-            Database::new(),
-            VaultSnapshot::new(crate::domain::VaultGroup::default()),
-            "pw".to_string(),
-            None,
-        );
-        state.open_for_test(path.clone(), document);
-        let session = state.active_vault_session_id.expect("the vault is open");
-        state.mark_vault_session_unpersisted(session);
-        state.save_failed(&path, session, SaveTrouble::ChangedElsewhere, false, cx);
-        session
-    }
-
-    fn change(state: &mut AppState) {
-        let vault = state.document_for_test();
-        let root = vault.database().root().id().to_string();
-        vault.create_group(&root, "Neu").expect("a folder");
-    }
-
-    fn copy(state: &mut AppState, file: &str, cx: &mut Context<AppState>) -> PathBuf {
-        let place = PathBuf::from(format!("/nonexistent/ferrispass-copies/{file}"));
-        let of = state.copy_of_the_open_vault().expect("a copy").of;
-        state.copy_is_saved(of, place.clone(), cx);
-        place
-    }
-
-    /// It counts for what was in the vault at the press and no longer than the
-    /// next change. The vault is as little saved as before.
-    #[gpui::test]
-    fn a_copy_has_what_was_there_and_saves_nothing(cx: &mut gpui::TestAppContext) {
-        let state = cx.new(|_| AppState::default());
-        state.update(cx, |state, cx| {
-            let session = unsaved(state, "Haushalt", cx);
-            assert_eq!(state.saved_copy(), None);
-            let place = copy(state, "Kopie.kdbx", cx);
-            let saved = state.saved_copy().expect("it is known");
-            assert!(saved.is_current && saved.place == place);
-            assert_eq!(state.save_trouble(), Some(SaveTrouble::ChangedElsewhere));
-            assert_eq!(state.unsaved_vaults().len(), 1);
-            // One more try that fails changes nothing about it.
-            let path = state.path_for_vault_session(session).expect("a path");
-            state.save_failed(&path, session, SaveTrouble::ChangedElsewhere, false, cx);
-            assert!(state.saved_copy().is_some_and(|copy| copy.is_current));
-            change(state);
-            assert!(state.saved_copy().is_some_and(|copy| !copy.is_current));
-            copy(state, "Kopie 2.kdbx", cx);
-            assert!(state.saved_copy().is_some_and(|copy| copy.is_current));
-            // Saved, and nobody needs a copy or hears of one.
-            state.mark_vault_session_persisted(session);
-            state.save_worked(session);
-            assert_eq!(state.saved_copy(), None);
-        });
-    }
-
-    /// A vault that is saved gets no copy: that would be one more file with all
-    /// of the passwords.
-    #[gpui::test]
-    fn there_is_no_copy_of_a_saved_vault(cx: &mut gpui::TestAppContext) {
-        let state = cx.new(|_| AppState::default());
-        state.update(cx, |state, cx| {
-            assert!(state.copy_of_the_open_vault().is_none(), "no vault");
-            let session = unsaved(state, "Haushalt", cx);
-            let of = state.copy_of_the_open_vault().expect("a copy").of;
-            state.mark_vault_session_persisted(session);
-            state.save_status = SaveStatus::Saved;
-            assert!(state.copy_of_the_open_vault().is_none());
-            // A save got through while the copy was written.
-            state.copy_is_saved(of, PathBuf::from("/nonexistent/Kopie.kdbx"), cx);
-            assert_eq!(state.saved_copy(), None);
-        });
-    }
-
-    /// The question before the changes are given up may only name copies if no
-    /// vault that waits loses anything.
-    #[gpui::test]
-    fn behind_the_lock_only_copies_of_everything_count(cx: &mut gpui::TestAppContext) {
-        let state = cx.new(|_| AppState::default());
-        state.update(cx, |state, cx| {
-            unsaved(state, "Haushalt", cx);
-            let first = copy(state, "Haushalt Kopie.kdbx", cx);
-            state.park_for_test();
-            let session = unsaved(state, "Verein", cx);
-            assert!(state.copies_behind_the_lock().is_empty(), "no lock waits");
-            state.quarantine_sessions_for_deferred_lock();
-            assert_eq!(state.vaults_behind_the_lock().len(), 2);
-            assert!(state.copies_behind_the_lock().is_empty(), "one has none");
-            let generation = state.generation_of(session).expect("it waits");
-            let of = CopyOf {
-                session,
-                generation,
-            };
-            let place = PathBuf::from("/nonexistent/ferrispass-copies/Verein Kopie.kdbx");
-            state.copy_is_saved(of, place.clone(), cx);
-            assert_eq!(state.copies_behind_the_lock(), [first, place]);
-        });
-    }
-}
+mod tests;

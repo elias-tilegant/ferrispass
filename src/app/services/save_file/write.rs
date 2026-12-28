@@ -98,6 +98,37 @@ fn identity_of(path: &Path) -> Option<Identity> {
     })
 }
 
+/// What a file looks like right after it was written, to find out later whether
+/// it is still the one at that place.
+///
+/// The disk and the number of the file are not in it: a disk that was away in
+/// between can have given others to all of its files. It can also have rounded
+/// the time, a stick to two seconds. So only a file of the same size from the
+/// same moment passes for this one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Written {
+    size: u64,
+    /// In seconds.
+    at: i64,
+}
+
+impl Written {
+    /// What is at `place` now. This waits for the disk.
+    pub(crate) fn now_at(place: &Path) -> Option<Self> {
+        let about = fs::symlink_metadata(place).ok()?;
+        about.is_file().then(|| Self {
+            size: about.size(),
+            at: about.mtime(),
+        })
+    }
+
+    /// Whether this file is still at `place`. This waits for the disk.
+    pub(crate) fn is_at(self, place: &Path) -> bool {
+        Self::now_at(place)
+            .is_some_and(|there| there.size == self.size && there.at.abs_diff(self.at) <= 2)
+    }
+}
+
 /// The place somebody chose, and the file that was there at that moment. It is
 /// the one macOS has asked about, and nothing else is replaced.
 pub(super) struct Target {

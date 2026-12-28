@@ -274,6 +274,9 @@ impl AppState {
 
     pub fn arm_discard_deferred(&mut self, armed: bool, cx: &mut Context<Self>) {
         self.discard_deferred_armed = armed;
+        if armed {
+            self.look_for_the_copies_anew(cx);
+        }
         cx.notify();
     }
 

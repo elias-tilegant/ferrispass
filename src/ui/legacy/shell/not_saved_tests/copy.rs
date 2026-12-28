@@ -96,14 +96,30 @@ fn the_lock_screen_names_the_copy(cx: &mut TestAppContext) {
         };
         assert!(why.contains(&*tp!("save.next.discard_copied", 1)), "{why}");
     });
-    app.state
-        .update(cx, |state, cx| state.arm_discard_deferred(true, cx));
-    app.lock_screen(cx, |screen| {
-        let Stage::Question { warns, .. } = screen.facts.stage() else {
-            panic!("it asks");
-        };
-        assert!(warns.contains("“Work copy.kdbx”"), "{warns}");
-    });
+    let warns = |cx: &mut TestAppContext| {
+        app.lock_screen(cx, |screen| match screen.facts.stage() {
+            Stage::Question { warns, .. } => warns,
+            other => panic!("{other:?}"),
+        })
+    };
+    let asks = |it: bool, cx: &mut TestAppContext| {
+        app.state
+            .update(cx, |state, cx| state.arm_discard_deferred(it, cx));
+        cx.run_until_parked();
+    };
+    asks(true, cx);
+    assert!(warns(cx).contains("“Work copy.kdbx”"));
+
+    // Somebody has moved it. These changes would be the only ones there are.
+    asks(false, cx);
+    let away = app.place("moved.kdbx");
+    fs::rename(&place, &away).expect("moved");
+    asks(true, cx);
+    assert_eq!(warns(cx), tp!("lock.waiting.lost", 1));
+    asks(false, cx);
+    fs::rename(&away, &place).expect("back");
+    asks(true, cx);
+    assert!(warns(cx).contains("“Work copy.kdbx”"));
     app.state
         .update(cx, |state, cx| state.discard_deferred_saves_and_lock(cx));
     cx.run_until_parked();

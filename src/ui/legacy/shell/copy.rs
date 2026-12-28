@@ -62,8 +62,10 @@ impl AppShell {
         };
         let words = match ended {
             Ended::Stopped => None,
-            Ended::Saved(place) => {
-                let copy = (self.state).update(cx, |state, cx| state.copy_is_saved(of, place, cx));
+            Ended::Saved(place, looks) => {
+                let copy = self
+                    .state
+                    .update(cx, |state, cx| state.copy_is_saved(of, place, looks, cx));
                 Some(the_copy_is(&copy))
             }
             Ended::Failed(trouble) => {

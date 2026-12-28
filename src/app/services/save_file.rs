@@ -26,8 +26,8 @@ use async_channel::Sender;
 use chrono::NaiveDate;
 use gpui::{AnyWindowHandle, App, AsyncApp, Global, SharedString, Task};
 
-pub use write::Trouble;
 use write::{Leaving, Target, What};
+pub use write::{Trouble, Written};
 
 use crate::keepass::{EntryFile, SaveTrouble, VaultCopy};
 use crate::tr;
@@ -44,7 +44,9 @@ pub enum Step {
 /// How it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ended {
-    Saved(PathBuf),
+    /// Where it is, and what it looks like there. `None` if the disk does not
+    /// say so any more.
+    Saved(PathBuf, Option<Written>),
     /// Somebody cancelled, a lock came first, or the panel asks about another
     /// file.
     Stopped,
@@ -250,13 +252,17 @@ async fn write_to(file: &Leaving, place: PathBuf, cx: &AsyncApp) -> Ended {
         // First of all, because macOS has asked about what is there now.
         let target = Target::chosen(place);
         let written = file.write(&target);
-        (written, target.into_path())
+        let place = target.into_path();
+        match written {
+            Ok(true) => {
+                let looks = Written::now_at(&place);
+                Ended::Saved(place, looks)
+            }
+            Ok(false) => Ended::Stopped,
+            Err(trouble) => Ended::Failed(trouble),
+        }
     });
-    match written.await {
-        (Ok(true), path) => Ended::Saved(path),
-        (Ok(false), _) => Ended::Stopped,
-        (Err(trouble), _) => Ended::Failed(trouble),
-    }
+    written.await
 }
 
 /// Closes the panel. What is being written goes on. For a lock that waits for

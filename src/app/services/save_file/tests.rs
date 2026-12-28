@@ -16,6 +16,34 @@ use crate::app::services::lock::lock_waits;
 /// How it ended, once it has.
 type Heard = Rc<RefCell<Vec<Ended>>>;
 
+/// It is at `place`, as it is there now.
+fn saved(place: &Path) -> Ended {
+    let looks = Written::now_at(place);
+    assert!(looks.is_some(), "nothing is there");
+    Ended::Saved(place.to_path_buf(), looks)
+}
+
+/// Some sticks keep the time of a file only to two seconds. A file from another
+/// time is another one.
+#[test]
+fn a_file_is_known_by_its_time_to_two_seconds() {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let folder = TempDir::new().expect("a folder");
+    let place = folder.path().join("Kopie.kdbx");
+    let file = fs::File::create(&place).expect("a file");
+    let at = |second: u64| {
+        let time = UNIX_EPOCH + Duration::from_secs(second);
+        file.set_modified(time).expect("a time");
+    };
+    at(1_800_000_000);
+    let written = Written::now_at(&place).expect("it is there");
+    for (second, is_the_same) in [(-3, false), (-2, true), (0, true), (2, true), (3, false)] {
+        at(1_800_000_000_u64.saturating_add_signed(second));
+        assert_eq!(written.is_at(&place), is_the_same, "{second} seconds");
+    }
+}
+
 /// A file that is half written to `folder`.
 pub(crate) fn half_written(folder: &Path, cx: &mut App) {
     let contents = Zeroizing::new(b"in the vault".to_vec());
@@ -90,7 +118,7 @@ fn the_panel_asks_and_the_file_is_there(cx: &mut TestAppContext) {
     let place = app.folder.path().join("Mein Vertrag.pdf");
     asks.answer(Some(place.clone()));
     app.cx.run_until_parked();
-    assert_eq!(*heard.borrow(), [Ended::Saved(place.clone())]);
+    assert_eq!(*heard.borrow(), [saved(&place)]);
     assert_eq!(fs::read(place).expect("it is there"), b"in the vault");
     assert_eq!((app.files(), app.on_their_way()), (1, 0));
 }
@@ -115,7 +143,7 @@ fn whoever_wants_the_file_hears_that_it_is_written(cx: &mut TestAppContext) {
         panel().expect("the panel").answer(chosen);
         app.cx.run_until_parked();
         let expected = match chooses {
-            true => vec![Step::Writes, Step::Ended(Ended::Saved(place))],
+            true => vec![Step::Writes, Step::Ended(saved(&place))],
             false => vec![Step::Ended(Ended::Stopped)],
         };
         assert_eq!(*steps.borrow(), expected);
@@ -152,7 +180,7 @@ fn a_second_panel_does_not_come_up(cx: &mut TestAppContext) {
     let place = app.folder.path().join("Vertrag.pdf");
     asks.answer(Some(place.clone()));
     app.cx.run_until_parked();
-    assert_eq!(*first.borrow(), [Ended::Saved(place)]);
+    assert_eq!(*first.borrow(), [saved(&place)]);
     // And the next one asks again.
     app.press("Rechnung.pdf");
     app.cx.run_until_parked();
@@ -345,7 +373,7 @@ fn a_copy_of_the_vault_is_a_vault(cx: &mut TestAppContext) {
     let place = app.folder.path().join(&asks.name);
     asks.answer(Some(place.clone()));
     app.cx.run_until_parked();
-    assert_eq!(*heard.borrow(), [Ended::Saved(place.clone())]);
+    assert_eq!(*heard.borrow(), [saved(&place)]);
     let open = crate::keepass::KeePassRepository::open_with_password(&place, "pw");
     assert!(open.is_ok(), "it does not open");
     let mode = fs::metadata(&place).expect("it is there").permissions();
