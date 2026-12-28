@@ -120,7 +120,7 @@ No lock asks about an entry you are still editing, and none waits for it. [What 
 
 After a lock the main window shows the lock screen, and secure event input is on again while the password field there has the focus. A notice you have not closed yet shows there too, for example that a copy could not be deleted. It names vaults and folders, and nothing from inside a vault.
 
-A window that is covered by others or is in the Dock is redrawn as well, so a capture of it shows the lock screen. The small picture in the Dock is not taken from there, so a lock covers it with one of FerrisPass's own.
+A window that is covered by others or is in the Dock is redrawn as well, so a capture of it shows the lock screen. The small picture in the Dock is not taken from there, so a lock covers it with a small lock screen that FerrisPass draws. It is the same for every vault and names none.
 
 Closing the main window locks too, unless you turn that off in the settings. The vaults then stay open without a window until something else locks them. What the window showed is covered, and a master password you had typed there and not sent is dropped.
 
