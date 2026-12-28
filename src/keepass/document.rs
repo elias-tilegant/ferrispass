@@ -1853,6 +1853,16 @@ impl SavePayload {
             true => SaveError::ExternalModification(path),
             false => SaveError::UnboundTargetExists(path),
         };
+        // A name can also be taken with nothing there to compare with, see
+        // `is_taken`. For a vault that had its file there, that is still gone.
+        let is_free = |path: &Path| match (path.exists(), super::create::is_taken(path)) {
+            (false, false) => Ok(()),
+            (false, true) if has_had_a_file => {
+                let nothing = io::Error::from(io::ErrorKind::NotFound);
+                Err(SaveError::ResolveTarget(nothing))
+            }
+            _ => Err(there_is_one(path.to_path_buf())),
+        };
 
         // A stable sidecar lock coordinates aliases and separate FerrisPass
         // processes. Locking the vault inode itself would stop coordinating as
@@ -1861,10 +1871,7 @@ impl SavePayload {
         let _target_lock = acquire_target_lock(&write_path)?;
         match &expected_revision {
             Some(revision) => verify_disk_revision(&write_path, revision)?,
-            None if write_path.exists() => {
-                return Err(there_is_one(write_path));
-            }
-            None => {}
+            None => is_free(&write_path)?,
         }
         reject_hardlinked_target(&write_path)?;
 
@@ -1917,18 +1924,13 @@ impl SavePayload {
         // sidecar lock and (where supported by the other client) target inode
         // lock are still held. Nothing expensive may run between this check
         // and publication.
-        match &expected_revision {
-            Some(revision) => {
-                if let Err(error) = verify_disk_revision(&write_path, revision) {
-                    let _ = fs::remove_file(&tmp_path);
-                    return Err(error);
-                }
-            }
-            None if write_path.exists() => {
-                let _ = fs::remove_file(&tmp_path);
-                return Err(there_is_one(write_path));
-            }
-            None => {}
+        let is_as_expected = match &expected_revision {
+            Some(revision) => verify_disk_revision(&write_path, revision),
+            None => is_free(&write_path),
+        };
+        if let Err(error) = is_as_expected {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(error);
         }
         if let Err(error) = reject_hardlinked_target(&write_path) {
             let _ = fs::remove_file(&tmp_path);
@@ -3074,6 +3076,81 @@ mod tests {
         let error = asked().save_to(&path).expect_err("it is in iCloud");
         assert_eq!(error.trouble(), SaveTrouble::Missing);
         assert!(!path.exists());
+    }
+
+    /// The name can be taken at any moment of the save. A link that leads
+    /// nowhere and a file that waits in iCloud Drive take it as well, although
+    /// nothing is there to open. Nothing is made next to them.
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_is_taken_meanwhile_is_not_used() {
+        use keepass::config::KdfConfig;
+        use std::time::Duration;
+
+        for (what, is_new) in [("link", false), ("icloud", false), ("icloud", true)] {
+            for is_written in [false, true] {
+                let case = format!("{what}, new vault {is_new}, while it is written {is_written}");
+                let tmp = TempDir::new().expect("tempdir");
+                let path = tmp.path().join("gone.kdbx");
+                let mut payload = if is_new {
+                    let snapshot = VaultSnapshot::new(VaultGroup::default());
+                    VaultDocument::new(Database::new(), snapshot, "vault-pw".into(), None)
+                        .save_payload()
+                } else {
+                    vault_without_its_file(&path)
+                        .save_payload()
+                        .and_make_the_file_again()
+                };
+                // Long enough for the other one to come in between.
+                if let KdfConfig::Argon2 { iterations, .. } =
+                    &mut payload.database.config.kdf_config
+                {
+                    *iterations = 100;
+                }
+                let lock = fs::File::create(lock_file_of(&path)).expect("the lock file");
+                lock.lock().expect("another save");
+                let target = path.clone();
+                let save = std::thread::spawn(move || payload.save_to(&target).map(|_| ()));
+                if is_written {
+                    lock.unlock().expect("its turn");
+                    let is_there =
+                        |file: &fs::DirEntry| file.file_name().to_string_lossy().ends_with(".tmp");
+                    while !fs::read_dir(tmp.path())
+                        .unwrap()
+                        .any(|it| is_there(&it.unwrap()))
+                    {
+                        assert!(!save.is_finished(), "{case}: it was too fast");
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                } else {
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                match what {
+                    "link" => {
+                        std::os::unix::fs::symlink(tmp.path().join("nowhere.kdbx"), &path)
+                            .expect("a link");
+                    }
+                    _ => fs::write(tmp.path().join(".gone.kdbx.icloud"), "").expect("a stand-in"),
+                }
+                if !is_written {
+                    lock.unlock().expect("its turn");
+                }
+
+                let error = save.join().expect("the save").expect_err(&case);
+                let is_right = match is_new {
+                    true => matches!(error, SaveError::UnboundTargetExists(_)),
+                    false => error.trouble() == SaveTrouble::Missing,
+                };
+                assert!(is_right, "{case}: {error}");
+                assert!(!path.exists(), "{case}");
+                let mut left = fs::read_dir(tmp.path()).unwrap().map(|it| it.unwrap());
+                let is_ours = |name: &str| name.ends_with(".tmp") || name == "nowhere.kdbx";
+                assert!(
+                    !left.any(|it| is_ours(&it.file_name().to_string_lossy())),
+                    "{case}"
+                );
+            }
+        }
     }
 
     #[test]
