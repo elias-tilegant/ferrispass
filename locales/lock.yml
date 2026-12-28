@@ -186,6 +186,15 @@ lock:
   choose_vault:
     en: Choose another vault
     de: Anderen Tresor wählen
+  # Below it while the vault's file is not in its place. For whoever has just
+  # put it back or connected its disk.
+  look_again:
+    en: Look again
+    de: Erneut prüfen
+  # What a press on it says, if nothing has changed.
+  still_missing:
+    en: The file is still not there.
+    de: Die Datei ist noch nicht da.
   # No error: the changes that waited went into the file while the password was
   # being checked. Once more, and the vault opens from its file.
   saved_meanwhile:

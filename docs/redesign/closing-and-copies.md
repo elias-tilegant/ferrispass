@@ -43,6 +43,8 @@ In the editor of an entry the button of the bar is "What to do" after these two 
 
 **The reason stands above the buttons.** On the screen behind which a failed save waits it stood below, so that a longer reason moved no button. But whoever reads from the top came to the buttons first and learned afterwards what they are about. What is lost with "Discard changes" stands above its button as well. While FerrisPass tries again nothing moves. The screen of a vault that nothing opens, because its file is gone or damaged, has its sentence above the button too.
 
+**A file that is missing can be looked for again.** FerrisPass looks when the lock screen comes up and each time its window comes to the front. Somebody who connects a disk with the window in front of them had to go to another app and back. Now "Look again" stands below "Choose another vault", which is still the main button. If the file is there, the field for the password comes. If not, a sentence below the buttons says so.
+
 ## Check by hand
 
 1. Unlock, put the window in the Dock with the yellow button, and lock with the menu bar item. The picture in the Dock is a closed chest. Click it: the window comes up with the lock screen.
@@ -55,3 +57,4 @@ In the editor of an entry the button of the bar is "What to do" after these two 
 8. Go on from there as the sheet says: lock, "Discard changes" names the copy, and the vault opens as it is in the other file.
 9. Choose the place of the vault's own file in the panel and answer "Replace": nothing is replaced, and the sheet says why.
 10. Lock with the menu bar item while the panel is open: it closes, and no file is there.
+11. Lock, move the vault's file to another folder, and click FerrisPass. The screen says that the file is gone. Press "Look again": it is still not there. Move the file back with FerrisPass visible beside Finder, and press it again without clicking the window first: the field for the password is there.

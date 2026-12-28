@@ -103,7 +103,9 @@ pub fn render(
             cx,
         ),
         Stage::Opening => pending(tr!("lock.opening"), cx),
-        Stage::Unusable { why, error } => another_vault(why.clone(), error.clone(), cx),
+        Stage::Unusable { why, error } => {
+            another_vault(why.clone(), error.clone(), screen.waits_for_the_file, cx)
+        }
         Stage::Ask(ask) => match &ask.password {
             Some(field) => password_way(ask, field, &screen, shell, cx),
             None => one_button(ask, cx),
@@ -650,10 +652,13 @@ fn cost_question(cost: &CostQuestion, cx: &Context<AppShell>) -> Div {
         )
 }
 
-/// The vault itself is what does not work: why, and one button.
+/// The vault itself is what does not work: why, and one button. A file that is
+/// not there can be back by now, so there is a second look at it. What came of
+/// that stands below, where it moves neither button.
 fn another_vault(
     why: SharedString,
     error: Option<SharedString>,
+    waits_for_the_file: bool,
     cx: &mut Context<AppShell>,
 ) -> Div {
     action()
@@ -666,6 +671,12 @@ fn another_vault(
             )),
             BUTTON_WIDTH,
         ))
+        .when(waits_for_the_file, |this| {
+            let look_again = Button::quiet("lock-look-again", tr!("lock.look_again")).on_click(
+                cx.listener(|shell, _: &ClickEvent, window, cx| shell.look_again(window, cx)),
+            );
+            this.child(div().pt(u(dimension::SPACE_12)).child(look_again))
+        })
         .children(error.map(|error| said_below([("lock-error", NoteTone::Error, error)], cx)))
 }
 

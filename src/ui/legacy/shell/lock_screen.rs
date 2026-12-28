@@ -157,6 +157,8 @@ pub(super) struct LockVisit {
     /// What sent the attempt under way.
     sent_by: Option<Input>,
     look: Option<Task<()>>,
+    /// Somebody has asked for that look, and hears if it changed nothing.
+    looks_again: bool,
 }
 
 /// The lock screen on its way out.
@@ -175,6 +177,8 @@ pub struct LockScreen {
     pub vault: SharedString,
     pub path: SharedString,
     pub stage: Stage,
+    /// Whether to offer another look for the vault's file.
+    pub waits_for_the_file: bool,
     pub figure: Figure,
     pub shake: Option<Shake>,
     /// For [`Figure::SaysNo`]. None once somebody types again.
@@ -198,6 +202,7 @@ impl AppShell {
             vault: self.shown_vault_name(path, cx),
             path: path.display().to_string().into(),
             stage: facts.stage(),
+            waits_for_the_file: facts.waits_for_the_file(),
             figure: facts.figure(),
             shake: self.visit.shake,
             no: self.visit.no.clone(),
@@ -660,6 +665,16 @@ impl AppShell {
         });
     }
 
+    /// "Look again" on the screen of a vault whose file is not there. A file
+    /// that is back changes the screen, and one that is not gets a sentence.
+    pub(crate) fn look_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // It goes before the look, so that a second press shows as well.
+        self.visit.answer = None;
+        self.visit.looks_again = true;
+        self.look_for_vault_file(window, cx);
+        cx.notify();
+    }
+
     /// Looks whether the vault's file is where it was, and for a key file
     /// next to it if none is known, off the foreground: it may lie on a share
     /// that takes its time to answer. Nothing waits for the answer: until it
@@ -677,6 +692,13 @@ impl AppShell {
             let (file, key_file) = look.await;
             let _ = shell.update_in(cx, |shell, window, cx| {
                 shell.take_key_file(key_file, cx);
+                let is_asked = std::mem::take(&mut shell.visit.looks_again);
+                let still_missing = crate::tr!("lock.still_missing");
+                if file != VaultFile::Missing {
+                    shell.says_no_longer(&still_missing, cx);
+                } else if is_asked {
+                    shell.answer(still_missing, cx);
+                }
                 let before = shell.visit.file.replace(file);
                 if before == Some(file) {
                     return;
