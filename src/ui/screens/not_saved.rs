@@ -18,12 +18,12 @@ use gpui_base::{FocusTrapElement as _, TestSupportExt as _};
 
 use crate::app::actions::SaveVault;
 use crate::tr;
-use crate::ui::app_shell::AppShell;
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::main_window::{Announcement, prose};
 use crate::ui::ds::components::{Button, NoteTone, box_shadows, field_note};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
+use crate::ui::shell::AppShell;
 use crate::ui::vm;
 use crate::ui::vm::save::CopyButton;
 

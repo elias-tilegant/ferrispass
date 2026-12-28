@@ -51,8 +51,8 @@ use crate::ui::ds::components::main_window::{EntryShape, MainAction, QuietVerb};
 use crate::ui::ds::components::start::{DropArea, StartFrame};
 use crate::ui::ds::components::{after_the_caret, forget_refused_paste};
 use crate::ui::ds::{ActiveTokens as _, DsTokens};
+use crate::ui::secret_input::SecretInput;
 use crate::ui::vm::panel::vault_name;
-use crate::ui::widgets::secret_input::SecretInput;
 use crate::ui::windows::held_file::{HeldFile, key_file_among};
 use crate::ui::windows::{input, main};
 

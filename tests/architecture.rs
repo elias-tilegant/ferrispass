@@ -1428,7 +1428,7 @@ fn lists_ask_one_place_for_the_order_of_names() {
     let mut found = Vec::new();
     for (rel, path) in rust_sources(root) {
         let is_ours = rel.starts_with("src/") && !rel.contains("tests");
-        if !is_ours || rel.starts_with("src/ui/ds/") || rel.starts_with("src/ui/legacy/") {
+        if !is_ours || rel.starts_with("src/ui/ds/") {
             continue;
         }
         let source = fs::read_to_string(&path).expect("a source file");
@@ -1495,8 +1495,8 @@ fn an_order_of_its_own_is_found() {
 /// beside him.
 const FERRIS_PLACES: &[&str] = &[
     "src/platform/dock_picture/drawing.rs",
-    "src/ui/legacy/screens/unlock.rs",
-    "src/ui/legacy/shell/lock_screen.rs",
+    "src/ui/screens/unlock.rs",
+    "src/ui/shell/lock_screen.rs",
     "src/ui/vm/connect.rs",
     "src/ui/vm/connect/which.rs",
     "src/ui/vm/join.rs",
@@ -2046,7 +2046,7 @@ const TOUCH_ID_CALL_SITES: &[(&str, &str, &str)] = &[
     ("src/app/unlock/touch_id.rs", "run", "retrieve"),
     // The unlock screen: the Touch ID button and its automatic prompt.
     (
-        "src/ui/legacy/shell/unlock.rs",
+        "src/ui/shell/unlock.rs",
         "start_biometric_unlock",
         "unlock_from_lock_screen",
     ),
@@ -2120,16 +2120,12 @@ const LOCK_CALL_SITES: &[(&str, &str, &str)] = &[
     // The main window: Cmd+L, the lock button, and Escape on the unlock
     // screen with no vault to go back to.
     (
-        "src/ui/legacy/shell/handlers.rs",
+        "src/ui/shell/handlers.rs",
         "on_action_lock_vault",
         "lock_all",
     ),
-    (
-        "src/ui/legacy/shell/secrets.rs",
-        "click_lock_vault",
-        "lock_all",
-    ),
-    ("src/ui/legacy/shell/lock.rs", "cancel_unlock", "lock_all"),
+    ("src/ui/shell/secrets.rs", "click_lock_vault", "lock_all"),
+    ("src/ui/shell/lock.rs", "cancel_unlock", "lock_all"),
     // Lock everything in the menu bar item, in the menu of the Dock and in the
     // one of the app. The quick access panel's key and
     // its row in the action list call the panel's function of the same name,
@@ -2971,7 +2967,7 @@ fn raw_flow_entries_are_found() {
 }
 
 /// The shell file with the lock screen's Touch ID.
-const LOCK_SCREEN_SOURCE: &str = "src/ui/legacy/shell/unlock.rs";
+const LOCK_SCREEN_SOURCE: &str = "src/ui/shell/unlock.rs";
 
 /// The functions there that raise the automatic prompt or run an attempt on
 /// their own. None of them may be visible beyond the shell: the lock screen's

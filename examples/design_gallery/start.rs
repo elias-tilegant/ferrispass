@@ -19,8 +19,8 @@ use ferrispass::ui::ds::components::{
 };
 use ferrispass::ui::ds::icons::FpIcon;
 use ferrispass::ui::ds::typography::u;
+use ferrispass::ui::secret_input::SecretInput;
 use ferrispass::ui::vm::start::no_vault;
-use ferrispass::ui::widgets::secret_input::SecretInput;
 use gpui::{
     AnyElement, App, AppContext as _, Div, Entity, FocusHandle, InteractiveElement as _,
     IntoElement, ParentElement as _, ScrollHandle, SharedString, Styled as _, Window, div, px,

@@ -76,7 +76,7 @@ Reduce Motion is read from `cx.reduce_motion()`. gpui-base reads the macOS setti
 
 The two springs are `spring_soft()`, 350 ms with a damping ratio of 1.0, for the sidebar, columns and the strength meter, and `spring_firm()`, 300 ms with 0.9, for things that snap into place. In gpui-base the duration is the period of the undamped spring. Next to them are the hold times (the HUD's success 1.5 s, the flash after a copy 120 ms, the copy button's check 1.2 s, the copper thread's end color 1.5 s), the delay before progress shows (400 ms) and the update rates of the copper thread (12 Hz), the one-time code ring (10 Hz), the menu bar fill (1 Hz) and the breath of Ferris (10 Hz). `Shake` is how a field answers a wrong password: three swings in 320 ms, also after a key press, and none with Reduce Motion.
 
-The kind of the last input comes from the main window's root handlers in `src/ui/legacy/shell/render.rs`. They already see every key press, click, scroll and pointer move to count it for the auto-lock; next to each count they now call `motion::note_input`, and `motion::last_input(cx)` reads it back. The value is a global that is only written when the kind changes.
+The kind of the last input comes from the listeners in `src/ui/windows/input.rs`. They already see every key press, click, scroll and pointer move to count it for the auto-lock; next to the count they call `motion::note_input`, and `motion::last_input(cx)` reads it back. The value is a global that is only written when the kind changes.
 
 `Moment` is the gate for Ferris's moments. `may_run(occasion, input, cx)` answers once per occasion: the first start and the first success once at all, waking up once per unlock, after `begin_unlock`. The caller passes the input that finished the step: a Touch ID success is `Input::System` even when Return opened the prompt, so Ferris wakes up; Return in the password field is `Input::Keyboard`, so he does not, and shows himself awake at once. Asking uses the occasion up whether the moment runs or not. The lock screen asks for waking up as a vault opens (see [p1a-18a-lock-screen.md](p1a-18a-lock-screen.md)); nothing asks for the other two yet.
 
@@ -104,7 +104,7 @@ Glyphs, in `src/ui/ds/icons.rs`:
 - `a_glyph_renders_as_a_mask_in_the_text_color`: every glyph renders through GPUI's own SVG renderer and covers part of its square; `glyph` passes the color on and lays out at 12, 16 and 20 points.
 - `fp_icons_fit_the_tile_and_the_icon_button`: a tile and an icon button take a glyph and draw.
 
-Motion, in `src/ui/ds/motion.rs`, `src/ui/ds/kit_theme.rs` and `src/ui/legacy/shell/render.rs`:
+Motion, in `src/ui/ds/motion.rs`, `src/ui/ds/kit_theme.rs` and `src/ui/shell/render.rs`:
 
 - `duration_is_zero_after_keyboard_input`, `duration_is_a_short_fade_with_reduce_motion`, `duration_follows_the_token_for_pointer_input_without_reduce_motion`, `springs_are_off_with_reduce_motion`.
 - `a_moment_runs_once_per_occasion`, `the_wake_moment_runs_once_per_unlock`, `the_wake_moment_runs_after_touch_id_but_not_after_return_in_the_password_field`.

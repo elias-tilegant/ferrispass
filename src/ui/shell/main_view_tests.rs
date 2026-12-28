@@ -22,7 +22,7 @@ use crate::ui::windows::main::tests::{consultant, open, unsaved, window_says};
 fn one_place_knows_what_lies_over_the_window() {
     let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ui");
     let mut files = Vec::new();
-    for folder in ["legacy/shell", "windows"] {
+    for folder in ["shell", "windows"] {
         probe::rust_files(&ui.join(folder), &mut files);
     }
     let mut asks = Vec::new();

@@ -14,7 +14,7 @@ After an update the sidebar has one quiet line, "New in version 1.0". It leads t
 | `src/ui/ds/components/news/` | the parts of the page |
 | `src/ui/windows/news.rs`, `news/sheet.rs` | the page put together, its keys and what its buttons do |
 | `src/ui/windows/main/whats_new.rs` | the page in the main window, and the way back |
-| `src/ui/legacy/shell/news.rs` | who gets it where: the open vault, or the page alone while everything is locked |
+| `src/ui/shell/news.rs` | who gets it where: the open vault, or the page alone while everything is locked |
 | `scripts/news-for-update.sh` | puts the words of the last versions into `update.json` |
 
 ## Who reads what

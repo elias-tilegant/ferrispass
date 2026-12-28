@@ -18,11 +18,11 @@ use super::unlock::{
     spoken_heading, strip,
 };
 use crate::tr;
-use crate::ui::app_shell::{AppShell, WaitingLock};
 use crate::ui::ds::ActiveTokens as _;
 use crate::ui::ds::components::{Button, ButtonSize, NoteTone};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
+use crate::ui::shell::{AppShell, WaitingLock};
 use crate::ui::vm::lock_waits::{Stage, Way};
 
 pub fn render(

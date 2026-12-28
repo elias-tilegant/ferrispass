@@ -23,11 +23,11 @@ use crate::tr;
 use crate::ui::ds::components::main_window::gone_above;
 use crate::ui::ds::components::{BreathPhase, No, Ride, WakeUp};
 use crate::ui::ds::motion::{self, Input, Shake};
+use crate::ui::key_file::KeyFileOnItsWay;
 use crate::ui::vm::lock::{
     Ask, CostOnScreen, Facts, Figure, KeyFile, Progress, Sensor, Stage, shown_name, title,
 };
 use crate::ui::vm::panel::vault_name;
-use crate::ui::widgets::key_file::KeyFileOnItsWay;
 use crate::ui::windows::start;
 
 /// What the lock screen keeps for as long as the window lives.

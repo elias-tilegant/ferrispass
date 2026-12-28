@@ -12,7 +12,7 @@ use ferrispass::ui::ds::components::main_window::{
     KindWords, KindsOpen, OtherVersion, PasswordField, PlaceChoice, PlaceList, PlaceWord,
     RemovedField, RuleKind, RuleList, SaveButton, SaysRoom, SelectField,
 };
-use ferrispass::ui::widgets::secret_input::SecretInput;
+use ferrispass::ui::secret_input::SecretInput;
 use ferrispass::{tp, tr};
 use gpui_component::input::TextareaState;
 

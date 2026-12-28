@@ -2163,7 +2163,7 @@ fn minimize_reaches_the_main_window_from_inside_it(cx: &mut TestAppContext) {
 fn no_handler_reads_the_active_window() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    for dir in ["src/app", "src/ui/legacy/shell"] {
+    for dir in ["src/app", "src/ui/shell"] {
         probe::rust_files(&root.join(dir), &mut files);
     }
     assert!(
@@ -2174,7 +2174,7 @@ fn no_handler_reads_the_active_window() {
     assert!(
         files
             .iter()
-            .any(|file| file.ends_with("src/ui/legacy/shell/secrets.rs"))
+            .any(|file| file.ends_with("src/ui/shell/secrets.rs"))
     );
     let found: Vec<String> = files
         .iter()

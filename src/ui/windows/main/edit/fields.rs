@@ -31,10 +31,10 @@ use crate::ui::ds::components::{OneLine, fits_one_line};
 use crate::ui::ds::icons::FpIcon;
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::{TextStyle, TextStyled as _, u};
+use crate::ui::secret_input::{Secret, SecretInput};
 use crate::ui::shown::{line, line_of_a_secret};
 use crate::ui::vm::main::{field_name, file_name, role_word};
 use crate::ui::vm::readable::readable;
-use crate::ui::widgets::secret_input::{Secret, SecretInput};
 use crate::{tp, tr};
 
 /// The width of the name of an own field, in points.

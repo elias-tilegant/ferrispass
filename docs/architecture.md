@@ -152,7 +152,7 @@ pub fn start_some_async_thing(&mut self, cx: &mut Context<Self>) {
 
 Reference implementation: `try_restore_sync_binding` in `app/state/binding.rs`, whose completion body is split out as `apply_sync_binding_restore` so it can be tested. Copy that shape for any new async operation. No line number here: it would be wrong by the next commit.
 
-`AppShell` (in `src/ui/legacy/shell/`, split the same way) is the root of the main window: it has the lock screen, the sheets over a vault and the commands, and draws `MainView` (`src/ui/windows/main/`) while a vault is open. It subscribes to `AppState` via `cx.observe`. AppShell never mutates AppState directly - it dispatches actions or calls public methods on the `Entity<AppState>`.
+`AppShell` (in `src/ui/shell/`, split the same way) is the root of the main window: it has the lock screen, the sheets over a vault and the commands, and draws `MainView` (`src/ui/windows/main/`) while a vault is open. It subscribes to `AppState` via `cx.observe`. AppShell never mutates AppState directly - it dispatches actions or calls public methods on the `Entity<AppState>`.
 
 What has to work without a window lives in `src/app/services/`, one global for each: the clipboard, the settings, the lock with its idle check, the launch files, the global shortcuts, what macOS has allowed (the login item, typing into other apps), the command for Terminal and the menu bar item. `services::lock::lock_all` is the only way to lock.
 
@@ -329,7 +329,7 @@ enter the runtime synchronously. That Tokio runtime is the only one: everything 
 
 GPUI is element-based, not retained-tree. Every render of a screen produces a fresh element tree. State changes trigger re-renders via `cx.notify()` on the relevant `Entity`. GPUI Kit (gpui-component, gpui-base) provides h_flex/v_flex layout, theme-aware styling, and ready-made widgets (Input, Slider, Icon).
 
-The lock screen and what is shown in its place or over a vault live in `src/ui/legacy/screens/` (still reachable as `crate::ui::screens`) and follow the convention:
+The lock screen and what is shown in its place or over a vault live in `src/ui/screens/` and follow the convention:
 
 ```rust
 pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> AnyElement {

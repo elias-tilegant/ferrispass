@@ -31,11 +31,11 @@ use crate::ui::ds::components::{
 };
 use crate::ui::ds::motion::{self, Input};
 use crate::ui::ds::typography::u;
+use crate::ui::key_file::{KeyFileOnItsWay, key_file_notes, ways_on};
+use crate::ui::secret_input::{Secret, SecretInput};
 use crate::ui::vm::lock::{Ask, CostOnScreen, Facts, Figure, Progress, Sensor, Stage, Way};
 use crate::ui::vm::panel::{display_untrusted, vault_name};
 use crate::ui::vm::start as vm;
-use crate::ui::widgets::key_file::{KeyFileOnItsWay, key_file_notes, ways_on};
-use crate::ui::widgets::secret_input::{Secret, SecretInput};
 
 /// What the lock screen of the chosen file keeps.
 pub(super) struct Lock {

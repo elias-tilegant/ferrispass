@@ -23,10 +23,10 @@ use crate::ui::ds::components::Button;
 use crate::ui::ds::components::settings::{AskField, InView, NoteSign, RowNote, RowText, Unfolds};
 use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
+use crate::ui::secret_input::{Secret, SecretInput};
 use crate::ui::vm::settings::new_password::Field;
 use crate::ui::vm::settings::vault::Act;
 use crate::ui::vm::settings::{Page, quick, touch_id};
-use crate::ui::widgets::secret_input::{Secret, SecretInput};
 
 /// How far the eye of a password field goes towards the edge, in points. The
 /// Kit leaves room there for an edge of its own.
