@@ -46,7 +46,7 @@ In the editor of an entry the button of the bar is "What to do" after these two 
 
 **The reason stands above the buttons.** On the screen behind which a failed save waits it stood below, so that a longer reason moved no button. But whoever reads from the top came to the buttons first and learned afterwards what they are about. What is lost with "Discard changes" stands above its button as well. While FerrisPass tries again nothing moves. The screen of a vault that nothing opens, because its file is gone or damaged, has its sentence above the button too.
 
-**A file that is missing can be looked for again.** FerrisPass looks when the lock screen comes up and each time its window comes to the front. Somebody who connects a disk with the window in front of them had to go to another app and back. Now "Look again" stands below "Choose another vault", which is still the main button. If the file is there, the field for the password comes. If not, a sentence below the buttons says so.
+**A file that is missing can be looked for again.** FerrisPass looks when the lock screen comes up and each time its window comes to the front. Somebody who connects a disk with the window in front of them had to go to another app and back. Now "Look again" stands below "Choose another vault…", which is still the main button. If the file is there, the field for the password comes. If not, a sentence below the buttons says so.
 
 ## Check by hand
 

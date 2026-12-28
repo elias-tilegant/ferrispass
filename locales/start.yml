@@ -351,8 +351,8 @@ start:
       en: Hide
       de: Verbergen
     print:
-      en: Print emergency sheet
-      de: Notfallblatt drucken
+      en: Print emergency sheet…
+      de: Notfallblatt drucken …
     # Beside it, and not "Later": what the page shows is not shown again.
     go_without:
       en: Go on without the sheet

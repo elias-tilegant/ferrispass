@@ -234,7 +234,7 @@ impl Act {
         match self {
             Self::Unlock => tr!("vault_settings.locked.unlock"),
             Self::ChangePassword => tr!("vault_settings.password.change"),
-            Self::PrintSheet => tr!("start.sheet.print"),
+            Self::PrintSheet => tr!("vault_settings.sheet.print"),
             Self::ShowKeyFile | Self::ShowFile => tr!("vault_settings.file.show"),
             Self::SetUpSync => tr!("vault_settings.sync.set_up"),
             Self::ShowTheWindow => tr!("vault_settings.sync.show_the_window"),

@@ -104,6 +104,47 @@ fn an_ellipsis_is_one_sign() {
     }
 }
 
+/// A button that opens a window or a dialog, or asks for more, ends in one, and
+/// a button that does its work at once does not. These are the ones that stand
+/// side by side somewhere.
+#[test]
+fn what_asks_for_more_ends_in_an_ellipsis() {
+    let asks = [
+        "lock.choose_vault",
+        "lock.key_file.use",
+        "menu.file.switch_vault",
+        "save.copy.button",
+        "start.existing.choose",
+        "start.place.other.title",
+        "start.sheet.print",
+        "start.sheet.save_pdf",
+        "vault_settings.password.change",
+        "vault_settings.remove.ask",
+        "vault_settings.sheet.print",
+        "vault_settings.sync.disconnect",
+        "vault_settings.sync.set_up",
+    ];
+    let acts = [
+        "lock.look_again",
+        "start.go_on",
+        "start.ready.goes_on",
+        "start.sheet.go_without",
+        "vault_settings.file.show",
+        "vault_settings.icons.get",
+        "vault_settings.new_password.change",
+        "vault_settings.sync.now",
+    ];
+    for language in Language::ALL {
+        let catalogue = catalogue(language);
+        for (keys, more) in [(&asks[..], true), (&acts[..], false)] {
+            for key in keys {
+                let text = &catalogue[*key];
+                assert_eq!(text.ends_with('…'), more, "{language:?}, {key}: {text}");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_wrong_ellipsis_is_found() {
     let (english, german) = (Language::English, Language::German);

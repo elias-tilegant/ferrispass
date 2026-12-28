@@ -66,10 +66,13 @@ vault_settings:
     gone:
       en: It is no longer where it was. Without it the vault does not unlock any more. Put it back now, because FerrisPass also locks by itself.
       de: Sie liegt nicht mehr dort, wo sie war. Ohne sie geht der Tresor nicht mehr auf. Leg sie jetzt zurück, denn FerrisPass sperrt auch von selbst.
-  # The row for the emergency sheet has its name, its sentence and its button
-  # from the first start: `start.paper.title`, `start.sheet.text` and
-  # `start.sheet.print`. This comes after it for a vault with a key file.
+  # The row for the emergency sheet has its name and its sentence from the first
+  # start: `start.paper.title` and `start.sheet.text`.
   sheet:
+    print:
+      en: Print…
+      de: Drucken …
+    # After the sentence, for a vault with a key file.
     key_file:
       en: The sheet says nothing about the key file.
       de: Von der Schlüsseldatei steht auf dem Blatt nichts.
