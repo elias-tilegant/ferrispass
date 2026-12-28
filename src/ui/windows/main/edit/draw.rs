@@ -565,11 +565,8 @@ impl Form<'_> {
         let editor = self.editor;
         let session = &editor.session;
         let room = match session.kind() {
-            EditKind::Note => SaysRoom::Note,
-            EditKind::Server | EditKind::Sap => SaysRoom::Steps,
-            EditKind::Login | EditKind::Wifi | EditKind::Card | EditKind::Remote => {
-                SaysRoom::Action
-            }
+            EditKind::Sap => SaysRoom::Kept,
+            _ => SaysRoom::Open,
         };
         let says = EditSays::new("edit-says", self.shape, room);
         let unsaved = self.main.vm.unsaved().map(|unsaved| Unsaved {

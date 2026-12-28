@@ -101,7 +101,7 @@ A control without a handler is no stop for Tab and has no hand for a pointer.
 
 ## The editor
 
-The same axis. A field starts 11 before the axis, so a value stays where it is when somebody starts to edit. Tile, name, user and password do not move; `nothing_jumps_when_somebody_starts_to_edit` measures it.
+The same axis. A field starts 11 before the axis, so a value does not move sideways when somebody starts to edit. Tile and name keep their height. The fields come up into the room of the main action, all by the same amount; `only_the_fields_come_up_when_somebody_starts_to_edit` measures it.
 
 | Part | For | Not for |
 |---|---|---|
@@ -110,7 +110,7 @@ The same axis. A field starts 11 before the axis, so a value stays where it is w
 | `EditTitle` | Tile and name, and under it a word for the kind and one for the place | A third word, which gets an `EditLine` |
 | `KindWords` | What the entry is. A new one has the kinds as words while they fit beside the axis, otherwise one word opens a list of them | Deciding which kinds there are: it shows what it is given |
 | `PlaceWord` with a `PlaceList` | The vault and the folder in one word, with a plain list, or with a tree and a line to search in | Moving the entry: the caller does that when it saves |
-| `EditSays` | One sentence about the whole entry, in the room the main action has while it is read: what is missing, that it changed elsewhere, that saving failed. The names in it lead to their fields | A wrong value, which says so under its field |
+| `EditSays` | One sentence about the whole entry between its head and its fields: what is missing, that it changed elsewhere, that saving failed. Without one the fields begin right under the head. An SAP system keeps the line, because there it comes and goes while somebody types. The names in it lead to their fields | A wrong value, which says so under its field |
 | `EditLine` | A label with one field, or a few short ones beside each other, which close up first and then go on in a second line | Two long fields: each needs its line |
 | `EditField` | Typing: one line, several lines, or a frame around an input of the caller's. A press anywhere in the frame is one in the field | A password, for which there is `PasswordField` |
 | `HiddenField` | A hidden secret with tools of the caller's, such as the key of a one-time code. Typing or pasting replaces all of it | A password or a number, for which there is `PasswordField` |
@@ -265,7 +265,7 @@ Names, hosts and icons are made up. The lock button is the chest, `Chest`, whose
 | The middle is cut cleanly, and as little of it as possible | `nothing_stands_beside_the_ellipsis`, `a_value_without_its_middle_fills_its_room` |
 | The sidebar takes no room from the entry | `the_sidebar_grows_into_free_room_only` |
 | The samples of a private person say nothing about work | `a_private_vault_says_nothing_about_work` |
-| From reading to editing nothing moves | `nothing_jumps_when_somebody_starts_to_edit`, `a_value_stays_where_it_was`, `a_line_is_as_high_as_one_that_is_read`, `a_sentence_moves_nothing` |
+| From reading to editing only the fields come up, all by the same amount, and nothing moves sideways | `only_the_fields_come_up_when_somebody_starts_to_edit`, `a_value_stays_where_it_was`, `a_line_is_as_high_as_one_that_is_read`, `a_sentence_moves_nothing` |
 | One change can be taken back | `the_arrow_takes_one_change_back`, `the_tools_of_two_fields_are_apart` |
 | What was removed says what becomes of it, in its place | `a_removed_field_leaves_its_line` |
 | The number of a card has groups of four, and any other is shown as it was typed | `the_number_of_a_card_has_groups_of_four`, `the_number_of_a_card_shows_in_groups`, `the_number_of_a_card_is_read_in_groups` |

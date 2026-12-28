@@ -13,7 +13,8 @@
 //!    text on the page only while its eye is open. Neither lasts longer than
 //!    the window is in front with nothing over it.
 //! 3. The fields stay where they are while somebody types. The form is laid
-//!    out anew when they are done with a field, or after a press.
+//!    out anew when they are done with a field, or after a press. Only what
+//!    happens to the entry from outside takes a line of its own at once.
 //! 4. A value is judged when the cursor leaves its field.
 //! 5. Whoever would lose something is asked before the editor closes, and
 //!    then gets where they wanted to go ([`MainView::leave_then`]). A lock asks

@@ -337,11 +337,13 @@ fn a_countdown_leaves_the_sidebar_and_the_list_alone(cx: &mut TestAppContext) {
     assert_eq!(entry, 10, "once for each of the ten seconds, then never");
 }
 
-/// Somebody who starts to edit finds everything where it was: the tile, the
-/// name, the user and the password have the same place as before, and where the
-/// narrow entry has less room for labels they only go to the left.
+/// Somebody who starts to edit finds the tile and the name at the height they had.
+/// The room of the main action is gone, so what is below the head comes up, all of
+/// it by the same amount: the user, the password and its dots stay as far apart as
+/// they were. Nothing goes down, and nothing moves sideways, except that the tile
+/// and the labels go to the left where the narrow entry has less room for them.
 #[gpui::test]
-fn nothing_jumps_when_somebody_starts_to_edit(cx: &mut TestAppContext) {
+fn only_the_fields_come_up_when_somebody_starts_to_edit(cx: &mut TestAppContext) {
     let _lock = lock();
     let looks = [
         (SIZES[0], TextSize::Standard, 0.),
@@ -389,12 +391,12 @@ fn nothing_jumps_when_somebody_starts_to_edit(cx: &mut TestAppContext) {
                 let dots = part(cx, "fp-field-dots");
                 let labels = [user, password].map(|label| part(cx, label));
                 let [user, password] = labels;
-                let middles = [tile, title, dots].map(|part| part.center().y);
                 (
                     [title.left(), dots.left()],
                     [user.right(), password.right(), tile.right()],
+                    [tile.center().y, title.center().y],
                     // The box of a label that is read may be taller.
-                    [&middles[..], &[user.top(), password.top()]].concat(),
+                    [user.top(), password.top(), dots.center().y],
                 )
             };
             let read = place(cx, Moment::Read);
@@ -411,6 +413,12 @@ fn nothing_jumps_when_somebody_starts_to_edit(cx: &mut TestAppContext) {
                 for (read, edited) in read.2.iter().zip(&edited.2) {
                     let off = (*read - *edited).abs();
                     assert!(off <= px(0.5), "{at} {moment:?}: {read:?} {edited:?}");
+                }
+                let up: [_; 3] = std::array::from_fn(|part| read.3[part] - edited.3[part]);
+                assert!(up[0] > px(0.5), "{at} {moment:?}: they come up, {up:?}");
+                for part in up {
+                    let apart = (part - up[0]).abs();
+                    assert!(apart <= px(0.5), "{at} {moment:?}: together, {up:?}");
                 }
             }
         }
