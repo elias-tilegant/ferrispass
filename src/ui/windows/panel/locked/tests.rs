@@ -1105,6 +1105,32 @@ fn the_figure_goes_with_the_sentence(cx: &mut TestAppContext) {
     assert!(!crate::ui::ds::components::ferris::drawings::asleep());
 }
 
+/// What the pointer has set off over one file that is gone does not go on over
+/// another one.
+#[gpui::test]
+fn ferris_moves_for_one_file_alone(cx: &mut TestAppContext) {
+    let app = locked_app(cx, Setup::Missing);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    let is_still = || FerrisMoment::beside("", Snag::Nothing).rests_there();
+    assert!(is_still());
+    let him = bounds_of(cx, panel, "fp-ferris").expect("him").center();
+    let mut window = gpui::VisualTestContext::from_window(panel, cx);
+    window.simulate_mouse_move(him, None, gpui::Modifiers::none());
+    window.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.run_until_parked();
+    gpui::VisualTestContext::from_window(panel, cx)
+        .update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+    assert!(!is_still(), "the pointer sets him off");
+    app.state.update(cx, |state, cx| {
+        state.request_password("/nowhere/Other.kdbx".into(), cx);
+    });
+    // Before the main window comes to the front, which stops him as well.
+    assert!(is_still(), "he goes on over another file");
+}
+
 fn in_large_text(cx: &mut TestAppContext) {
     use crate::app::settings::{TextSize, ThemeChoice};
     cx.update(|cx| crate::ui::ds::apply_choice(ThemeChoice::Light, TextSize::Large, None, cx));

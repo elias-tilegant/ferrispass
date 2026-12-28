@@ -428,8 +428,9 @@ impl StartView {
         match figure {
             Figure::Asleep => place.child(sleeping),
             Figure::SaysNo => place.child(sleeping.saying(self.lock.no.clone())),
+            // What somebody set off here does not go on for another file.
             Figure::Beside(snag) => place.child(
-                FerrisMoment::beside("start-lock-ferris", snag)
+                FerrisMoment::beside(("start-lock-ferris", self.visit), snag)
                     .on_the_ground()
                     .width(WIDTH),
             ),

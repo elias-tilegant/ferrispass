@@ -62,6 +62,8 @@
 //!    gets nothing of what was typed: the buffer is wiped as it opens, and
 //!    secure input goes with it.
 
+use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use gpui::{
@@ -237,7 +239,7 @@ pub(super) fn allow_device_passcode(cx: &mut App) -> bool {
 }
 
 /// What the locked panel shows: the case and the number of dots. No vault is
-/// in here but the path in [`Kind::FileMissing`], which nothing reads, so
+/// in here but the path in [`Kind::FileMissing`], which nothing says, so
 /// none can be named.
 #[derive(Clone)]
 pub(super) struct Look {
@@ -466,7 +468,7 @@ fn placeholder_in_its_color(cx: &App) -> gpui::Div {
 /// that assistive technology reads.
 fn assemble(
     built: Built,
-    figure: Figure,
+    ferris: gpui::Div,
     (takes_keys, has_keys): (bool, bool),
     cx: &App,
 ) -> (AnyElement, BarModel) {
@@ -508,14 +510,13 @@ fn assemble(
             .child(div().h_0().overflow_hidden().child(field))
             .into_any_element()
     };
-    let ferris = ferris(figure).into_any_element();
     let body = div()
         .size_full()
         .flex()
         .flex_col()
         .child(line)
         .child(div().flex_1().min_h(px(0.)).child(page(
-            Some(ferris),
+            Some(ferris.into_any_element()),
             title,
             match sentence {
                 Sentence::Plain(text) => text.into_any_element(),
@@ -538,15 +539,20 @@ fn figure(kind: &Kind, holds_changes: bool) -> Figure {
 }
 
 /// He, in a place that is as large for every picture.
-fn ferris(figure: Figure) -> gpui::Div {
+fn ferris(look: &Look) -> gpui::Div {
     let place = div()
         .debug_selector(|| "fp-locked-figure".into())
         .w(u(FERRIS_WIDTH))
         .h(u(FERRIS_WIDTH * 0.8));
-    match figure {
+    match look.figure {
         Figure::Asleep | Figure::SaysNo => place.child(Ferris::asleep().width(FERRIS_WIDTH)),
         Figure::Beside(snag) => {
-            place.child(FerrisMoment::beside("panel-ferris", snag).width(FERRIS_WIDTH))
+            // What somebody set off here does not go on for another file.
+            let file: Arc<Path> = match &look.kind {
+                Kind::FileMissing(path) => path.as_path().into(),
+                _ => Path::new("panel-ferris").into(),
+            };
+            place.child(FerrisMoment::beside(file, snag).width(FERRIS_WIDTH))
         }
         Figure::Away => place,
     }
@@ -981,7 +987,7 @@ impl PanelView {
         // The Touch ID dialog has the keyboard while it is up.
         let has_keys = !self.locked.prompt_up;
         let keys = (look.collects(), has_keys);
-        assemble(self.locked_parts(cx), look.figure, keys, cx)
+        assemble(self.locked_parts(cx), ferris(&look), keys, cx)
     }
 }
 

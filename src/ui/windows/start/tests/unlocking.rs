@@ -117,6 +117,42 @@ fn a_wrong_password_counts_for_its_own_file_alone(cx: &mut TestAppContext) {
     }
 }
 
+/// What the pointer has set off over one file does not go on over the next one,
+/// also if both are no vault.
+#[gpui::test]
+fn ferris_moves_for_one_file_alone(cx: &mut TestAppContext) {
+    use crate::ui::ds::components::{FerrisMoment, Snag};
+    let app = start(cx);
+    let [first, next] = ["Zuerst", "Danach"].map(no_vault);
+    app.opens(cx, &first);
+    app.sends(cx, PASSWORD);
+    assert_eq!(app.error(cx), Some(UnlockFailure::NotAVault));
+    let is_still = || {
+        FerrisMoment::beside("", Snag::Shut)
+            .on_the_ground()
+            .rests_there()
+    };
+    assert!(is_still());
+    let him = app.see(cx).debug_bounds("fp-ferris").expect("him").center();
+    app.see(cx)
+        .simulate_mouse_move(him, None, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.run_until_parked();
+    app.see(cx)
+        .update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+    assert!(!is_still(), "the pointer sets him off");
+    cx.update(|cx| {
+        incoming::open(next, cx);
+        app.state.update(cx, |state, cx| {
+            state.set_unlock_error(UnlockFailure::NotAVault, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(app.error(cx), Some(UnlockFailure::NotAVault));
+    assert!(is_still(), "he goes on over another file");
+}
+
 /// It is not called a wrong password. The field stays, because the page says
 /// to put a good copy back, and that one opens here.
 #[gpui::test]
