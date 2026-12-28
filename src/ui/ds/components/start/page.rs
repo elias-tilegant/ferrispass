@@ -119,6 +119,7 @@ pub struct StartPage {
     strong: Option<Range<usize>>,
     second: Option<SharedString>,
     centered: bool,
+    first: Option<AnyElement>,
     line: Option<Hint>,
     parts: Vec<Part>,
     above: f32,
@@ -149,9 +150,20 @@ struct Middle {
     has_news: bool,
     /// Where the line is that says it, unless the end of the page does.
     line: Option<Bounds<Pixels>>,
+    /// The page had something above its words, see [`StartPage::first`].
+    had_first: bool,
 }
 
 impl Middle {
+    /// What comes above the words has to be seen, also by somebody who had
+    /// scrolled down to what they pressed for it.
+    fn note_first(&mut self, has_first: bool) {
+        let had_first = std::mem::replace(&mut self.had_first, has_first);
+        if has_first && !had_first {
+            self.scroll.set_offset(point(px(0.), px(0.)));
+        }
+    }
+
     /// Notes what went wrong. Another one has to come into view, and the same
     /// one again in a window of another size. The end of the page is there at
     /// once, and a line above it once somebody knows where it is.
@@ -271,6 +283,7 @@ impl StartPage {
             strong: None,
             second: None,
             centered: false,
+            first: None,
             line: None,
             parts: Vec::new(),
             above: CONTENT_ABOVE,
@@ -308,6 +321,13 @@ impl StartPage {
     /// The words stand in the middle under Ferris, and the title is larger.
     pub fn under_ferris(mut self) -> Self {
         self.centered = true;
+        self
+    }
+
+    /// Comes before the lead, so that it is in view however little room the page
+    /// has. The page goes to its top when this comes, wherever it was.
+    pub fn first(mut self, content: impl IntoElement) -> Self {
+        self.first = Some(content.into_any_element());
         self
     }
 
@@ -535,7 +555,9 @@ impl RenderOnce for StartPage {
         let in_the_line = in_the_line.filter(|_| self.wrong.is_none());
         let is_in_the_line = in_the_line.is_some();
         let wrong = self.wrong.or(in_the_line);
+        let has_first = self.first.is_some();
         let scroll = middle.update(cx, |middle, _| {
+            middle.note_first(has_first);
             middle.note(wrong, is_in_the_line, size);
             middle.scroll.clone()
         });
@@ -666,6 +688,7 @@ impl RenderOnce for StartPage {
                                 div()
                                     .flex_none()
                                     .when(centered, |head| head.text_center())
+                                    .children(self.first)
                                     .children(lead)
                                     .children(second)
                                     .children(line),

@@ -520,6 +520,11 @@ impl StartView {
                 self.go_on(window, cx);
                 true
             }
+            // What is open closes first.
+            ("escape", Page::Step(Step::Sheet)) if self.flow(cx).secret_to_copy().is_some() => {
+                self.act(cx, |flow| flow.show_secret(false));
+                true
+            }
             ("escape", _) => {
                 self.back(cx);
                 true

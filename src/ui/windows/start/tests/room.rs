@@ -177,6 +177,70 @@ fn a_new_vault_has_room(cx: &mut TestAppContext) {
     });
 }
 
+/// When the words open, what hides them is in view as a whole, with large text in
+/// a low window as well. Whoever has scrolled down to "Show" does not have to
+/// scroll back. So it is for an own password.
+#[gpui::test]
+fn what_hides_the_words_is_in_view(cx: &mut TestAppContext) {
+    for own in [false, true] {
+        in_german(|| {
+            let app = start(cx);
+            let name = if own {
+                "Eigenes offen"
+            } else {
+                "Wörter offen"
+            };
+            let mut typed = app.up_to_the_words(cx, name);
+            if own {
+                typed = "Regen tuba blechdach sieben".into();
+                app.with(cx, |view, _, cx| {
+                    view.act(cx, FirstStart::look_again);
+                    view.act(cx, FirstStart::make_up_own);
+                });
+                app.type_text(cx, &typed);
+                app.keys(cx, "enter");
+                app.on(cx, Step::Confirm);
+            }
+            app.type_text(cx, &typed);
+            app.keys(cx, "enter");
+            cx.run_until_parked();
+            app.on(cx, Step::Sheet);
+            for (text, width, height) in WINDOWS {
+                cx.update(|cx| ds::apply_choice(ThemeChoice::Light, text, None, cx));
+                app.see(cx).simulate_resize(size(px(width), px(height)));
+                app.with(cx, |view, _, cx| {
+                    view.act(cx, |flow| flow.show_secret(false));
+                });
+                scroll(&app, cx, -900.);
+                app.with(cx, |view, _, cx| {
+                    view.act(cx, |flow| flow.show_secret(true));
+                });
+                cx.run_until_parked();
+                let mut cx = app.see(cx);
+                let [row, title, middle] = ["fp-start-row", "fp-start-title", "fp-start-middle"]
+                    .map(|part| cx.debug_bounds(part).expect(part));
+                let about = format!("{own}, {width} by {height}: {row:?} in {middle:?}");
+                assert!(row.top() >= middle.top(), "{about}");
+                assert!(row.bottom() <= middle.bottom(), "{about}");
+                assert_eq!((row.left(), row.right()), (title.left(), title.right()));
+            }
+            app.close(cx);
+        });
+    }
+}
+
+/// Turns the wheel over the page, up with a plus.
+fn scroll(app: &Start, cx: &mut TestAppContext, by: f32) {
+    let mut window = app.see(cx);
+    let middle = window.debug_bounds("fp-start-middle").expect("the middle");
+    window.simulate_event(ScrollEvent {
+        position: middle.center(),
+        delta: ScrollDelta::Pixels(point(px(0.), px(by))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+}
+
 /// A PDF that could not be saved is said in the middle of the page. It can be
 /// read as a whole, wherever somebody has scrolled to before, and when the
 /// window gets another width.
@@ -196,14 +260,8 @@ fn what_went_wrong_with_the_sheet_is_clear_of_the_fades(cx: &mut TestAppContext)
                         flow.pdf_saved(true);
                     });
                 });
-                let mut window = app.see(cx);
-                let middle = window.debug_bounds("fp-start-middle").expect("the middle");
                 for by in [900., -wheel] {
-                    window.simulate_event(ScrollEvent {
-                        position: middle.center(),
-                        delta: ScrollDelta::Pixels(point(px(0.), px(by))),
-                        ..Default::default()
-                    });
+                    scroll(&app, cx, by);
                 }
                 app.with(cx, |view, _, cx| {
                     view.act(cx, |flow| flow.pdf_saved(false));

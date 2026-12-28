@@ -294,25 +294,26 @@ fn sheet_page(to_copy: Option<SharedString>, shown: bool) -> StartPage {
             tr!("start.sheet.cleared"),
         )
     });
-    StartPage::new(tr!("start.sheet.title"))
+    let row = to_copy.map(|to_copy| {
+        let does = verb("start-show", does);
+        let does = if shown { does.keys("escape") } else { does };
+        StartRow::verb(icon, to_copy, tr!("start.sheet.only_here"), does)
+    });
+    let page = StartPage::new(tr!("start.sheet.title"))
         .lead(tr!("start.sheet.text"))
         .line(Hint::known(
             "start-not-printed",
             FpIcon::Security,
             tr!("start.sheet.not_printed"),
         ))
-        .children(cleared)
-        .child_that_fills(div())
-        .children(to_copy.map(|to_copy| {
-            StartRow::verb(
-                icon,
-                to_copy,
-                tr!("start.sheet.only_here"),
-                verb("start-show", does),
-            )
-            .alone()
-        }))
-        .action(main_action(tr!("start.sheet.print")))
+        .children(cleared);
+    let page = match row {
+        Some(row) if shown => page.first(row.first()),
+        row => page
+            .child_that_fills(div())
+            .children(row.map(StartRow::alone)),
+    };
+    page.action(main_action(tr!("start.sheet.print")))
         .other(verb("start-pdf", tr!("start.sheet.save_pdf")))
         .other(verb(
             "start-without-the-sheet",

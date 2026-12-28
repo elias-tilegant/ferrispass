@@ -178,6 +178,24 @@ fn nobody_leaves_the_sheet_for_later(cx: &mut TestAppContext) {
     assert!(!buttons.iter().any(later), "{buttons:?}");
 }
 
+/// While the words are open for everybody to see, Escape covers them. It is no
+/// way back from here, with the words or without.
+#[gpui::test]
+fn escape_covers_the_words(cx: &mut TestAppContext) {
+    let app = start(cx);
+    app.with_a_vault(cx, "Schnell weg");
+    let are_open = |cx: &mut TestAppContext| app.flow(cx, |flow| flow.secret_to_copy().is_some());
+    app.with(cx, |view, _, cx| {
+        view.act(cx, |flow| flow.show_secret(true));
+    });
+    assert!(are_open(cx));
+    for _ in 0..2 {
+        app.keys(cx, "escape");
+        assert!(!are_open(cx));
+        app.on(cx, Step::Sheet);
+    }
+}
+
 /// There is one more page after "All done", and the button says what is on it.
 #[gpui::test]
 fn the_last_button_says_where_it_leads(cx: &mut TestAppContext) {

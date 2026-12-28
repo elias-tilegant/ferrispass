@@ -376,7 +376,8 @@ impl StartView {
                 move |view, _, cx| view.act(cx, |flow| flow.show_secret(!shown)),
                 cx,
             );
-            StartRow::verb(icon, title, tr!("start.sheet.only_here"), show).alone()
+            let show = if shown { show.keys("escape") } else { show };
+            StartRow::verb(icon, title, tr!("start.sheet.only_here"), show)
         });
         let label = if page.goes_on {
             tr!("start.go_on")
@@ -409,10 +410,16 @@ impl StartView {
         let sheet = StartPage::new(tr!("start.sheet.title"))
             .lead(page.text)
             .line(line)
-            .children(cleared)
-            // The row stands at the end.
-            .child_that_fills(div())
-            .children(row)
+            .children(cleared);
+        // While the words are open, what hides them comes first and is in view
+        // once they open. Before that the row stands at the end.
+        let sheet = match row {
+            Some(row) if shown => sheet.first(row.first()),
+            row => sheet
+                .child_that_fills(div())
+                .children(row.map(StartRow::alone)),
+        };
+        let sheet = sheet
             .action(self.main_action(label, window, cx))
             .other(save)
             .other(second);
