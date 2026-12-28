@@ -178,7 +178,7 @@ impl Editor {
             Some(trouble) if !is_the_answer => trouble,
             _ => return Some(tr!("main.edit.save")),
         };
-        if leads_on(trouble) {
+        if self.has_a_way_out(trouble) {
             // First the vault gets what was typed since then.
             return Some(match self.touched {
                 true => tr!("main.edit.save"),
@@ -192,11 +192,17 @@ impl Editor {
         action(trouble).or_else(|| made_room.then(|| tr!("main.edit.save_again")))
     }
 
-    /// The vault has everything, and its file does not take it before somebody
-    /// has decided what stays, or never. So the button leads to the question,
-    /// or to the sheet with the encrypted copy.
+    /// Whether the way out of `trouble` is somewhere else, as on the page of the
+    /// entry: the question about two versions, or the sheet that has the
+    /// encrypted copy and makes a file again that is gone.
+    pub(super) fn has_a_way_out(&self, trouble: SaveTrouble) -> bool {
+        self.can_make_the_file_again || leads_on(trouble)
+    }
+
+    /// The vault has everything, and another save alone does not bring it into
+    /// the file. So the button leads to what does.
     fn leads_on(&self) -> bool {
-        self.trouble().is_some_and(leads_on)
+        self.trouble().is_some_and(|it| self.has_a_way_out(it))
             && !self.touched
             && self.deleted.is_none()
             && self.asks.is_none()
@@ -206,8 +212,8 @@ impl Editor {
     /// The same for a narrow entry. A button that leads somewhere says so
     /// there as well.
     pub(super) fn save_words_in_short(&self, words: SharedString) -> SharedString {
-        let leads_on = self.deleted.is_none() && self.trouble().is_some_and(leads_on);
-        if leads_on {
+        let trouble = self.trouble().filter(|_| self.deleted.is_none());
+        if trouble.is_some_and(|it| self.has_a_way_out(it)) {
             words
         } else {
             tr!("main.edit.save")
@@ -432,6 +438,7 @@ impl MainView {
         let before = editor.state;
         let state = self.state.read(cx);
         editor.state = state.editor_state(&mut editor.session);
+        editor.can_make_the_file_again = state.the_file_can_be_made_again_for(&editor.session);
         // A sync can put something else in the place of a part of a save that
         // still waits for the file. Only the form has that part then, as if
         // somebody had just typed it.

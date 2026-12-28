@@ -135,6 +135,126 @@ fn a_file_that_is_gone_is_made_again_from_the_page(cx: &mut TestAppContext) {
     assert!(app.is_editing(cx));
 }
 
+/// The form says that the file is gone, so the way to the sheet that makes it
+/// again is right there, by the button and by the shortcut. What was typed since
+/// goes into the vault first and is in the new file. Then the form has nothing
+/// left to save and closes.
+#[gpui::test]
+fn a_file_that_is_gone_is_made_again_from_the_form(cx: &mut TestAppContext) {
+    let saved = Saved::with_a_file(cx);
+    let app = &saved.app;
+    let key = app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    std::fs::remove_file(saved.there()).expect("the file goes");
+    app.keys(cx, "cmd-s");
+    let help = ["Discard", "Close", "What to do"];
+    assert_eq!(app.verbs(cx), help);
+    assert!(app.focus_of(cx, |focus| &focus.save));
+
+    app.types_on(cx);
+    assert_eq!(app.verbs(cx), ["Discard", "Close", "Save"]);
+    app.answers(cx, "cmd-s");
+    assert!(app.is_editing(cx) && app.overlay(cx) == Overlay::None);
+    assert!(!saved.there().exists(), "no save makes the file by itself");
+    assert_eq!(app.verbs(cx), help);
+
+    for key in ["enter", "cmd-s"] {
+        app.wait(cx, QUESTION_RESTS);
+        app.tap(cx, key);
+        assert_eq!(app.overlay(cx), Overlay::NotSaved, "{key}");
+        app.tap(cx, "escape");
+        assert!(app.is_editing(cx) && app.overlay(cx) == Overlay::None);
+        app.with(cx, |view, window, cx| {
+            let editor = view.editor.as_ref().expect("open");
+            editor.focus_the_next_step(window, cx);
+        });
+    }
+    app.wait(cx, QUESTION_RESTS);
+    app.tap(cx, "enter");
+    app.press_in_the_sheet(cx, &tr!("save.create_again"));
+    assert_eq!(app.overlay(cx), Overlay::None);
+    assert!(!app.is_editing(cx), "the file has all of it");
+    assert_eq!(app.unsaved(cx), 0);
+    assert_eq!(app.shown(cx).as_ref(), Some(&key));
+    assert_eq!(app.titles(cx), saved.titles());
+    assert_eq!(saved.titles().len(), 3);
+}
+
+/// Somebody closes the form after such a save and opens the entry again. The
+/// new form knows it from the start.
+#[gpui::test]
+fn a_form_that_opens_later_leads_there_too(cx: &mut TestAppContext) {
+    let saved = Saved::with_a_file(cx);
+    let app = &saved.app;
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    std::fs::remove_file(saved.there()).expect("the file goes");
+    app.keys(cx, "cmd-s");
+    app.answers(cx, "escape");
+    assert!(!app.is_editing(cx));
+    app.keys(cx, "cmd-e");
+    assert!(app.is_editing(cx));
+    assert_eq!(app.verbs(cx), ["Discard", "Close", "What to do"]);
+}
+
+/// Without the folder nothing can be made there, and the form keeps "Save
+/// again". Once the disk is back that is all it takes.
+#[gpui::test]
+fn the_form_saves_again_where_the_file_cannot_be_made(cx: &mut TestAppContext) {
+    let saved = Saved::with_a_file(cx);
+    let app = &saved.app;
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    saved.disk_works(false);
+    app.keys(cx, "cmd-s");
+    assert_eq!(app.verbs(cx), ["Discard", "Close", "Save again"]);
+    saved.disk_works(true);
+    app.answers(cx, "cmd-s");
+    assert!(!app.is_editing(cx));
+    assert_eq!(app.unsaved(cx), 0);
+    assert_eq!(saved.titles(), ["Alarm", "MailboxX", "Savings!"]);
+}
+
+/// Whether the file can be made again can come out a while after the failure.
+/// The button gets another word then, and the verbs beside it move. A press that
+/// began before was not meant for what is there now.
+#[gpui::test]
+fn no_press_is_taken_for_a_verb_that_has_just_come(cx: &mut TestAppContext) {
+    let saved = Saved::with_a_file(cx);
+    let app = &saved.app;
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    std::fs::remove_file(saved.there()).expect("the file goes");
+    saved.disk_works(false);
+    app.keys(cx, "cmd-s");
+    app.wait(cx, QUESTION_RESTS);
+    assert_eq!(app.verbs(cx), ["Discard", "Close", "Save again"]);
+    let tries = |cx: &mut TestAppContext| {
+        app.state
+            .read_with(cx, |state, _| state.unsaved_vaults()[0])
+    };
+    let before = tries(cx);
+
+    // The disk is back without the file.
+    saved.disk_works(true);
+    (app.state).update(cx, |state, cx| state.look_for_the_old_place(cx));
+    cx.run_until_parked();
+    assert_eq!(app.verbs(cx), ["Discard", "Close", "What to do"]);
+    for key in ["enter", "cmd-s", "escape", "cmd-backspace"] {
+        app.tap(cx, key);
+        assert!(app.is_editing(cx), "{key}");
+        assert_eq!(app.overlay(cx), Overlay::None, "{key}");
+    }
+    assert!(
+        tries(cx).is_the_same_failure(&before),
+        "and nothing was saved"
+    );
+    assert_eq!(app.unsaved(cx), 1, "or given up");
+    app.wait(cx, QUESTION_RESTS);
+    app.tap(cx, "enter");
+    assert_eq!(app.overlay(cx), Overlay::NotSaved);
+}
+
 /// Without the folder nothing but the file coming back helps, so the page keeps
 /// "Save again".
 #[gpui::test]
