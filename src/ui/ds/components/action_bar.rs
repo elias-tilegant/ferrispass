@@ -6,7 +6,7 @@
 //! and what it is about, the system and the user, gives way next to it. Next
 //! to the sentence is room for one short status.
 //! When the line gets tight, the action gives what it can do without, such as
-//! the end of a long title or of the name before an `@`, but neither the
+//! the middle of a long title or the end of an address, but neither the
 //! client nor the user ([`Shortcut::gives_way`]). Only then does a status that
 //! adds something, such as "2 identical matches", go, and it goes as a whole.
 //! One that says what just happened, such as "Password copied · 10 s

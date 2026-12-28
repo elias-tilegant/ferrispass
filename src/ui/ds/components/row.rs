@@ -167,8 +167,8 @@ impl RowParts {
     /// The second line, the customer, the client and the user between
     /// middle dots; a row of one line has room for the customer and the
     /// user. What tells the entry from one like it begins either. A user
-    /// name that is an address gives way before its `@`. `None` when there is
-    /// nothing to show.
+    /// name that is an address loses its end and keeps the person. `None` when
+    /// there is nothing to show.
     fn second_line(&self, density: RowDensity) -> Option<FittedText> {
         let before = if density.two_lines() {
             vec![&self.apart, &self.customer, &self.client]
@@ -1345,10 +1345,10 @@ mod tests {
         );
     }
 
-    /// A user name that is an address gives way before its `@`, wherever it
-    /// stands in the second line. Any other user name does not.
+    /// A user name that is an address loses its end, wherever it stands in the
+    /// second line. Any other user name does not.
     #[test]
-    fn an_address_in_the_second_line_gives_way_before_its_domain() {
+    fn an_address_in_the_second_line_loses_its_end() {
         for (density, start) in [
             (RowDensity::Panel48, "Nordhafen AG · Client 100 · "),
             (RowDensity::Compact28, "Nordhafen AG · "),

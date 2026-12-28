@@ -83,8 +83,8 @@
 //!   or the question, or what failed; after it one short state. While that
 //!   state is news, such as a copy or a copy that did not happen, the action
 //!   stands there in its short word and leaves it the room. Otherwise a
-//!   sentence too long for the bar loses the end of a title and of the name
-//!   before an `@`, never the system, the client or the user. What failed
+//!   sentence too long for the bar loses the middle of a title and the end of
+//!   an address, never the system, the client or the person. What failed
 //!   ([`PanelError`]) is set by the action and gone with the next key. Its
 //!   texts name no entry.
 //! - The action list is the command table's view of the selected row
@@ -1891,8 +1891,8 @@ impl Login<'_> {
 
     /// `sentence` with the target and the user in it, such as "Sign in to NHP
     /// 100 Nordhafen as N.WEISS". Where that is too long, first the words
-    /// that are more than the system give way, then the part of a user name
-    /// before its `@`.
+    /// that are more than the system give way, then the end of a user name
+    /// that is an address.
     fn in_words(&self, sentence: impl Fn(char, char) -> SharedString) -> Sentence {
         // Stand-ins, since each language puts the two where it needs them.
         const TARGET: char = '\u{E000}';

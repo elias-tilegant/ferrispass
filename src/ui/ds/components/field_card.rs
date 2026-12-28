@@ -130,9 +130,9 @@ impl Field {
                 .text_color(colors.text_primary.hsla)
         };
         // A user name shows its start and its end: a number at its end is
-        // often what tells two of them apart. One that is an address keeps
-        // its domain and gets shorter before it. The host of an address shows
-        // both ends too, since its end says where it leads.
+        // often what tells two of them apart. One that is an address loses its
+        // end, since the person stands at its start. The host of an address
+        // shows both ends too, since its end says where it leads.
         let both_ends = |value: SharedString, gives: Option<GivesWay>| {
             div().min_w(px(0.)).child(FittedText::new(value, gives))
         };

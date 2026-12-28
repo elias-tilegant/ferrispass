@@ -1099,13 +1099,13 @@ fn only_an_entry_with_nothing_but_a_text_is_a_note(cx: &mut TestAppContext) {
     assert_eq!(super::super::parts::glyph(&hit), FpIcon::TypeRemote);
 }
 
-/// A user name that is an address loses letters before its `@` and keeps the
-/// domain whole, on the row, on the card and in the bar. The title in the
-/// bar gives way before it, but never the system and the client.
+/// A user name that is an address loses its end and keeps the person whole, on
+/// the row, on the card and in the bar. The title in the bar gives way before
+/// it, but never the system and the client.
 #[gpui::test]
-fn an_address_keeps_its_domain_on_the_row_the_card_and_in_the_bar(cx: &mut TestAppContext) {
-    const DOMAIN: &str = "@nordhafen.example";
-    let address = "technischer.benutzer.integration.logistik.europa@nordhafen.example";
+fn an_address_keeps_the_person_on_the_row_the_card_and_in_the_bar(cx: &mut TestAppContext) {
+    const PERSON: &str = "petra.engel";
+    let address = "petra.engel@integration.logistik.europa.nordhafen.example";
     let system = |title| {
         entry(title)
             .user(address)
@@ -1131,24 +1131,23 @@ fn an_address_keeps_its_domain_on_the_row_the_card_and_in_the_bar(cx: &mut TestA
         texts
     };
     let shortened = |text: &str| {
-        let before = text
-            .strip_suffix(DOMAIN)
-            .and_then(|text| text.strip_suffix('…'));
-        before.is_some_and(|before| before.starts_with("te"))
+        text.strip_suffix('…')
+            .is_some_and(|text| address.starts_with(text) && text.starts_with(PERSON))
     };
     let portal = texts("portal");
-    // The card has less room than the row, so it shows less of the name.
+    // The card has less room than the row, so it shows less of the domain.
     let shown: Vec<&String> = portal.iter().filter(|text| shortened(text)).collect();
     let shorter = shown.iter().any(|text| text.len() < shown[0].len());
     let longer = shown.iter().any(|text| text.len() > shown[0].len());
     assert!(shorter || longer, "on the row and on the card: {portal:?}");
-    let name = portal.iter().filter(|text| text.starts_with("tech"));
+    let name = portal.iter().filter(|text| text.starts_with("pe"));
     let cut: Vec<&String> = name.filter(|text| text.contains('…')).collect();
     assert_eq!(cut, shown, "nothing is shortened in another place");
     let bar = texts("nhq 100");
     let bar = bar.iter().rfind(|text| text.contains("NHQ 100"));
     let bar = bar.expect("the sentence of the bar");
-    assert!(bar.contains(&format!("…{DOMAIN}")), "{bar}");
+    assert!(bar.contains(&format!(" as {PERSON}@")), "{bar}");
+    assert!(bar.ends_with('…'), "{bar}");
     assert!(!bar.contains("Bremerhaven"), "{bar}");
 }
 

@@ -377,9 +377,12 @@ fn the_system_stays_readable_next_to_clear_now(
             let shown = drawn.iter().rfind(|text| text.starts_with(system));
             let shown = shown.unwrap_or_else(|| panic!("{about} in {drawn:?}"));
             assert_eq!(shown == about.as_ref(), whole, "{size:?}: {shown}");
-            // More than the first letters of the user.
-            let start = system.len() + "as pet".len();
-            assert_eq!(shown[..start], about[..start], "{size:?}: {shown}");
+            // Only the end goes, and more than the first letters of the person
+            // stay.
+            let start = shown.strip_suffix('…').unwrap_or(shown);
+            assert!(about.starts_with(start), "{size:?}: {shown}");
+            let least = system.len() + "as pet".len();
+            assert!(start.len() >= least, "{size:?}: {shown}");
             // The question, the search, the panel.
             keys(cx, panel, "escape cmd-a backspace escape");
         }
