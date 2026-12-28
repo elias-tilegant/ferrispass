@@ -154,8 +154,8 @@ start:
       en: Your master password
       de: Dein Master-Passwort
     text:
-      en: These five words are your master password. It gets you to all your other passwords. Make up a little story with them and they will stick.
-      de: Diese fünf Wörter sind dein Master-Passwort. Damit kommst du an alle anderen Passwörter. Mach eine kleine Geschichte daraus, dann bleiben sie hängen.
+      en: These five words get you to all your other passwords. Make up a little story with them and they will stick.
+      de: Mit diesen fünf Wörtern kommst du an alle anderen Passwörter. Mach eine kleine Geschichte daraus, dann bleiben sie hängen.
     roll:
       en: Roll again
       de: Neu würfeln
@@ -165,9 +165,6 @@ start:
     how:
       en: All lowercase, with a space in between.
       de: Alles klein, mit einem Leerzeichen dazwischen.
-    keep:
-      en: I have memorized it
-      de: Hab ich mir gemerkt
     own:
       en: I would rather use my own
       de: Lieber ein eigenes
@@ -221,12 +218,23 @@ start:
     # Before the vault is made, on the page with the words and on the one for an
     # own password.
     nobody_resets:
-      en: Nobody can reset it. In a moment you can print an emergency sheet to write it on.
-      de: "Niemand kann es zurücksetzen.\nGleich kannst du ein Notfallblatt drucken, auf das du es schreibst."
+      en: Nobody can reset it.
+      de: Niemand kann es zurücksetzen.
+    # After it in the same line. Nobody has to know five new words by heart at
+    # once.
+    write_down:
+      en: Feel free to write it down.
+      de: Schreib es dir ruhig auf.
+    # And on the line below.
+    sheet:
+      en: In a moment you can print an emergency sheet for it.
+      de: Gleich kannst du dafür ein Notfallblatt drucken.
   confirm:
+    # Over the five words and over an own password. The page before says that it
+    # may be written down, so nobody has to know it by heart here.
     title:
-      en: Now from memory
-      de: Jetzt aus dem Kopf
+      en: Give it a try
+      de: Einmal zur Probe
     words:
       en: "Type the five words.\nThe space bar takes you to the next one."
       de: "Tipp die fünf Wörter ein.\nMit der Leertaste springst du zum nächsten."

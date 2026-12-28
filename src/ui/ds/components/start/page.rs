@@ -794,6 +794,18 @@ impl Hint {
         Self::new(id, Tone::Plain).text(text)
     }
 
+    /// The same with a first sentence that nobody may overlook.
+    pub fn plain_to(
+        id: impl Into<ElementId>,
+        said: impl Into<SharedString>,
+        text: impl Into<SharedString>,
+    ) -> Self {
+        Self {
+            strong: Some(said.into()),
+            ..Self::plain(id, text)
+        }
+    }
+
     /// What helps, on a line of its own.
     pub fn then(mut self, then: impl Into<SharedString>) -> Self {
         self.then = Some(then.into());

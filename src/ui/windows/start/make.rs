@@ -1,5 +1,5 @@
 //! The welcome, and the pages for a vault that is made here: its place, the
-//! words or an own password, once from memory, and the emergency sheet.
+//! words or an own password, typed once as a try, and the emergency sheet.
 
 use gpui::{
     App, Context, ElementInputHandler, Entity, ParentElement as _, PathPromptOptions, Styled as _,
@@ -20,6 +20,7 @@ use crate::ui::ds::components::start::{
 };
 use crate::ui::ds::components::{FerrisMoment, TextField};
 use crate::ui::ds::icons::FpIcon;
+use crate::ui::ds::tokens::dimension;
 use crate::ui::ds::typography::u;
 use crate::ui::vm::start::{self as vm, ChoiceOf, Verdict};
 use crate::ui::widgets::secret_input::{Secret, SecretInput};
@@ -208,12 +209,9 @@ impl StartView {
             .child_that_gives(
                 WordTiles::new(tr!("start.words.title"), words, roll).assistive(self.assistive),
             )
-            .below(
-                14.,
-                Hint::plain("start-how", tr!("start.words.how"))
-                    .then(tr!("start.password.nobody_resets")),
-            )
-            .action(self.main_action(tr!("start.words.keep"), window, cx))
+            .below(14., Hint::plain("start-how", tr!("start.words.how")))
+            .below(dimension::SPACE_8, nobody_resets())
+            .action(self.main_action(tr!("start.go_on"), window, cx))
             .others(previous)
             .other(own);
         self.dotted(StartFrame::new(Stage::Low, page), cx)
@@ -256,10 +254,7 @@ impl StartView {
             .maybe_below(14., self.others_may_listen())
             .maybe_below(14., hint)
             .maybe_below(14., pasted(&self.own, cx))
-            .below(
-                14.,
-                Hint::plain("start-no-reset", tr!("start.password.nobody_resets")),
-            )
+            .below(14., nobody_resets())
             .action(
                 self.main_action(tr!("start.go_on"), window, cx)
                     .why_not(page.why_not),
@@ -483,6 +478,17 @@ impl StartView {
         })
         .detach();
     }
+}
+
+/// What has to be known before the vault is made, on the page with the words
+/// and on the one for an own password.
+fn nobody_resets() -> Hint {
+    Hint::plain_to(
+        "start-no-reset",
+        tr!("start.password.nobody_resets"),
+        tr!("start.password.write_down"),
+    )
+    .then(tr!("start.password.sheet"))
 }
 
 /// What a field for an own password says about a paste it did not take.

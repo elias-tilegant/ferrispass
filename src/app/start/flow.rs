@@ -42,7 +42,7 @@ pub enum Step {
     Words,
     /// A master password somebody makes up.
     Own,
-    /// Now from memory.
+    /// The master password is typed once, as a try.
     Confirm,
     /// The emergency sheet.
     Sheet,
@@ -219,7 +219,7 @@ pub struct FirstStart {
     /// The master password is the own one and not the five words.
     takes_own: bool,
     judged: Judged,
-    /// It was typed from memory, and only the file is missing.
+    /// It was typed once, and only the file is missing.
     confirmed: bool,
     making: Making,
 
@@ -444,8 +444,8 @@ impl FirstStart {
         self.failure
     }
 
-    /// The master password is known by heart, so that this page leads to the
-    /// vault and not to the words.
+    /// The master password was typed once, so that this page leads to the vault
+    /// and not to the words.
     pub fn is_confirmed(&self) -> bool {
         self.confirmed
     }
@@ -572,7 +572,7 @@ impl FirstStart {
         }
     }
 
-    // Now from memory.
+    // Typed once, as a try.
 
     /// Whether the own password is typed again, in one field, and not the
     /// words in five.

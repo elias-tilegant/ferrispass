@@ -106,7 +106,7 @@ pub struct StartView {
     places: FocusHandle,
     slots: Slots,
     name: Entity<InputState>,
-    /// The own password, and the same from memory.
+    /// The own password, and the same once more.
     own: Entity<InputState>,
     again: Entity<InputState>,
     link: Entity<InputState>,
