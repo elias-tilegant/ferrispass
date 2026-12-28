@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::app::services::{one_time_code, settings::change_in_memory};
-use crate::platform::minimized;
+use crate::platform::{dock_picture, minimized};
 
 impl App {
     fn password_on_screen(&self, cx: &mut TestAppContext, key: &EntryKey) -> bool {
@@ -98,6 +98,35 @@ fn a_password_that_went_with_another_app_leaves_no_picture(cx: &mut TestAppConte
     app.see(cx)
         .simulate_visibility_change(WindowVisibility::Hidden);
     assert!(app.has_a_new_picture(cx), "covered a moment later");
+}
+
+/// After a lock the window has another picture in the Dock, and its own again as
+/// soon as it is back: it can come back to its Space and be the active one
+/// already, or show and become that later.
+#[gpui::test]
+fn a_window_that_comes_out_of_the_dock_shows_itself(cx: &mut TestAppContext) {
+    let app = open(cx, consultant());
+    let ways: [fn(&App, &mut TestAppContext); 2] = [
+        |app, cx| {
+            app.see(cx)
+                .simulate_visibility_change(WindowVisibility::Visible);
+        },
+        |app, cx| app.with(cx, |_, window, _| window.activate_window()),
+    ];
+    for comes_back in ways {
+        dock_picture::fake::clear();
+        dock_picture::fake::put("main", true);
+        app.see(cx).deactivate_window();
+        app.goes_out_of_sight(cx);
+        app.lock(cx);
+        app.wait(cx, Duration::from_secs(60));
+        assert_eq!(dock_picture::fake::covered(), ["main"]);
+        dock_picture::fake::put("main", false);
+        comes_back(&app, cx);
+        app.wait(cx, Duration::ZERO);
+        assert!(dock_picture::fake::covered().is_empty());
+        app.unlock(cx, "Work", consultant());
+    }
 }
 
 #[gpui::test]

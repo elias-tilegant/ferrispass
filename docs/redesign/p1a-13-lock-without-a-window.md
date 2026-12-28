@@ -97,7 +97,7 @@ GPUI draws a window when the display asks for a frame. The display asks for none
 
 So FerrisPass asks for that frame itself (`src/platform/last_picture.rs`): when something locks, when an open vault leaves the screen in another way, when a shown password has had its time, and when a window goes out of sight or is no longer the active one, because a shown password goes then too. It asks at once, after a tenth of a second and after another second, for a frame that GPUI put off. A window that can be seen is left alone, and an unlock asks for nothing: a vault is not drawn on a window nobody can see.
 
-A capture of such a window shows the lock screen now. The Dock keeps small pictures of its own; whether they follow has to be looked at, see the end of this page.
+A capture of such a window shows the lock screen now. The Dock does not follow: it keeps the small picture the window went there with, whatever is drawn later. So a lock gives every window in the Dock another one, see [closing-and-copies.md](closing-and-copies.md).
 
 ### A save that fails after the lock
 
@@ -176,4 +176,4 @@ Each was seen to fail with the rule it names taken out.
 4. Sign in to SAP GUI and quit FerrisPass at once from the Dock. The folder `ferrispass-launch-` with your user id in `$TMPDIR` is gone.
 5. Change two settings one right after the other, press Command-Q at once and start again. Both are there, and the window is where it was. The same with Quit in the Dock: both settings are there.
 6. Open the quick access panel over a locked vault, type a few letters and put the Mac to sleep. Wake it up: the panel is gone or its field is empty.
-7. Set the auto-lock to one minute, unlock, and put the window in the Dock with the yellow button. After a minute its picture in the Dock and the window as it comes back show the lock screen. The same with the window covered by another one and a look at Mission Control.
+7. Set the auto-lock to one minute, unlock, and put the window in the Dock with the yellow button. After a minute its picture in the Dock is a closed chest, and the window as it comes back shows the lock screen. The same with the window covered by another one and a look at Mission Control.
