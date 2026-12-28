@@ -7,6 +7,7 @@ use gpui::Pixels;
 use super::apps::{bounds, click, click_at_once, drawn, sales};
 use super::*;
 use crate::i18n::{Language, shown_in};
+use crate::ui::vm::panel::{PanelError, Value};
 
 /// See [`run_in_own_home`]. A vault that comes to the front is the first in the
 /// list of recent vaults, which is a file.
@@ -345,6 +346,35 @@ fn one_vault_without_a_row_is_said_in_words(cx: &mut TestAppContext) {
             });
         }
     });
+}
+
+/// What failed was about an entry. When a sync takes that away and nothing is
+/// found any more, the bar says what Return does now, and Return does it.
+#[gpui::test]
+fn what_failed_goes_with_its_entry(cx: &mut TestAppContext) {
+    if !own_home("what_failed_goes_with_its_entry") {
+        return;
+    }
+    let router = entry("Router").user("admin").password("sp-router");
+    let app = unlocked(cx, &[("Home", &[]), ("Work", &[router, sales()])]);
+    let panel = app.open_panel(cx);
+    activate(cx, panel);
+    type_into(cx, panel, "router");
+    keys(cx, panel, "cmd-shift-l");
+    let nothing = PanelError::NothingToCopy(Value::Address);
+    assert_eq!(bar(cx).notice, Some(BarNotice::Failed(nothing.text())));
+
+    let id = app.id(cx, "Router");
+    let gone = app
+        .state
+        .update(cx, |state, cx| state.delete_entry(&id, cx));
+    assert!(gone.is_ok());
+    cx.run_until_parked();
+    assert!(app.titles(cx).is_empty());
+    assert_eq!(bar(cx).notice, None);
+    assert_eq!(words(cx), Some(search_in("Home")));
+    keys(cx, panel, "enter");
+    assert_eq!(shown(&app, cx), "Home");
 }
 
 /// The action list lies over the rows, which are gone while it is open, and

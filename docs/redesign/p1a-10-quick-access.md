@@ -406,6 +406,7 @@ These came with the question before a production system and a review of the layo
 | Return on a page without a match goes on in the next vault, with the same search | it runs the main action, of which there is none | `return_goes_on_in_the_other_vaults` and others |
 | A row counts only once it was there for 300 ms, and one press takes one | `may_go_on` is always true | `one_press_goes_one_vault_further`; `another_row_has_to_be_seen_first` |
 | An entry that is not saved keeps its vault in front | `an_entry_waits` is always false | `an_entry_that_is_not_saved_is_never_lost` |
+| What failed goes with its entry | it stays when the entry is gone | `what_failed_goes_with_its_entry` |
 | The field names the vault that is searched while there are others | the placeholder is set once | `return_goes_on_in_the_other_vaults` |
 
 The first version took the agents about 18 hours, including review and fixes.

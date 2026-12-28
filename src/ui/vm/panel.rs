@@ -1365,9 +1365,11 @@ impl PanelVm {
             None => {
                 self.selection = ListSelection::first(self.results.len());
                 self.explicit = false;
-                // What the bar said was about the entry that is gone.
+                // What the bar said was about the entry that is gone, and so
+                // was what failed.
                 if shown.is_some() {
                     self.bar_note = None;
+                    self.error = None;
                 }
             }
         }
