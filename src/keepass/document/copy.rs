@@ -40,20 +40,36 @@ impl VaultCopy {
     /// The bytes of the file. They are encrypted, and have been opened once.
     ///
     /// Takes about as long as two unlocks, so it belongs on a background
-    /// thread.
-    pub(crate) fn encrypted(self) -> Result<Vec<u8>, SaveError> {
+    /// thread. Neither half can be stopped in the middle, so `is_stopped` is
+    /// asked between them: after a lock the vault is not decrypted once more.
+    /// `None` then.
+    pub(crate) fn encrypted(
+        self,
+        is_stopped: impl Fn() -> bool,
+    ) -> Result<Option<Vec<u8>>, SaveError> {
+        self.encrypted_and(master_key::check_it_opens, is_stopped)
+    }
+
+    fn encrypted_and(
+        self,
+        check_it_opens: impl FnOnce(&[u8], DatabaseKey) -> Result<(), SaveError>,
+        is_stopped: impl Fn() -> bool,
+    ) -> Result<Option<Vec<u8>>, SaveError> {
         let Self { database, key } = self;
         let mut bytes = Vec::new();
         database
             .save(&mut bytes, key.clone())
             .map_err(encode_error)?;
         drop(database);
+        if is_stopped() {
+            return Ok(None);
+        }
         let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         if size > crate::keepass::limits::MAX_KDBX_BYTES {
             return Err(SaveError::TooLarge);
         }
-        master_key::check_it_opens(&bytes, key)?;
-        Ok(bytes)
+        check_it_opens(&bytes, key)?;
+        Ok(Some(bytes))
     }
 }
 

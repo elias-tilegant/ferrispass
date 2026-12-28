@@ -415,3 +415,32 @@ fn a_lock_ends_a_copy(cx: &mut TestAppContext) {
     assert_eq!(*heard.borrow(), [Ended::Stopped]);
     assert_eq!((app.files(), app.on_their_way()), (0, 0));
 }
+
+/// A write that goes wrong just before the lock is no trouble any more: nobody
+/// can do anything about it, and the lock screen is no place for the words.
+#[gpui::test]
+fn a_lock_right_after_a_failure_is_a_stop(cx: &mut TestAppContext) {
+    let mut app = bench(cx);
+    let own = app.folder.path().join("Haushalt.kdbx");
+    let place = app.folder.path().join("Gibt es nicht/Kopie.kdbx");
+    let mut stopped = 0;
+    for ticks in 0..6 {
+        let heard = press_copy(&mut app, &own);
+        panel().expect("the panel").answer(Some(place.clone()));
+        let is_written = |cx: &mut App| !cx.default_global::<AllOnTheirWay>().writing.is_empty();
+        while !app.cx.update(|_, cx| is_written(cx)) {
+            assert!(app.cx.executor().tick(), "nobody writes it");
+        }
+        for _ in 0..ticks {
+            app.cx.executor().tick();
+        }
+        let was_told = !heard.borrow().is_empty();
+        app.lock();
+        app.cx.run_until_parked();
+        if !was_told {
+            assert_eq!(*heard.borrow(), [Ended::Stopped], "after {ticks}");
+            stopped += 1;
+        }
+    }
+    assert!(stopped > 1, "the lock never came in time");
+}

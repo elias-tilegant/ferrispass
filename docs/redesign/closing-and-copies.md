@@ -36,7 +36,7 @@ Now the sheet about a failed save has "Save an encrypted copy…". The panel of 
 - **The question before changes are discarded names the copy**, but only if every vault that waits has one with all of its changes. Otherwise it says that they are lost, as before.
 - **What is typed into an open entry and not saved there is not in the copy,** and the sheet says so.
 - **It is written like a file of an entry** (`src/app/services/save_file.rs`, [save-file.md](save-file.md)): beside its place, for this user alone, and moved there once it is whole. Before that FerrisPass opens what it has written with the vault's key. It never replaces a vault, and it never goes to the place of the vault's own file, also if nothing is there at the moment.
-- A lock closes the panel and stops the writing. Encrypting takes as long as the vault takes to unlock and cannot be stopped in the middle. If the lock comes then, the result is thrown away and nothing gets on the disk.
+- A lock closes the panel and stops the writing. Encrypting takes as long as the vault takes to unlock and cannot be stopped in the middle. If the lock comes then, the result is thrown away without being opened, and nothing gets on the disk.
 
 In the editor of an entry the button of the bar is "What to do" after these two failures and opens the sheet. It used to have none. What was typed since the save goes into the vault first, with "Save".
 

@@ -182,6 +182,12 @@ fn begin(
             Ok(place) => write_to(&file, place, cx).await,
             Err(ended) => ended,
         };
+        let ended = match ended {
+            // The stop came later than the trouble, and before anybody has
+            // heard of that.
+            Ended::Failed(_) if file.is_stopped() => Ended::Stopped,
+            ended => ended,
+        };
         // Whatever it was, nothing of it waits any longer.
         file.stop();
         cx.update(|cx| {

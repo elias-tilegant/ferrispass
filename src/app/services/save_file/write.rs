@@ -261,11 +261,12 @@ impl Leaving {
         // long to keep what it was given.
         let is_all_there = match self.take() {
             Some(What::File(file)) => self.fill(&mut out, file.contents())?,
-            // A stop does not end this in the middle. It ends what comes after.
             Some(What::Vault { copy, .. }) => {
-                let bytes = copy.encrypted();
-                let bytes = bytes.map_err(|error| Trouble::Disk(error.trouble()))?;
-                self.fill(&mut out, &bytes)?
+                let bytes = copy.encrypted(|| self.is_stopped());
+                match bytes.map_err(|error| Trouble::Disk(error.trouble()))? {
+                    Some(bytes) => self.fill(&mut out, &bytes)?,
+                    None => false,
+                }
             }
             None => false,
         };

@@ -45,7 +45,7 @@ The sheet about a failed save has "Save an encrypted copy…" ([closing-and-copi
 
 - The panel suggests the name of the vault and the day, and says that the copy is encrypted.
 - FerrisPass has made this file, so it gets no mark of a download.
-- It is encrypted in the background, and opened once with the vault's key, before its first byte is written.
+- It is encrypted in the background, and opened once with the vault's key, before its first byte is written. A stop between the two ends it there.
 - The place of the vault's own file is refused, under any name that leads there, and also if nothing is there at the moment.
 - After the move FerrisPass also has macOS write the folder to the disk, because the changes may be nowhere else.
 
@@ -56,6 +56,8 @@ The sheet about a failed save has "Save an encrypted copy…" ([closing-and-copi
 A lock that asks about an unsaved entry first closes the panel, because the question is behind it. What is being written goes on until the lock is there.
 
 Some disks delete no file that is open. Then the part goes as soon as FerrisPass has closed it.
+
+A write that fails and is stopped before anybody has heard of it counts as stopped. After a lock nobody needs the reason.
 
 Whoever stops and whoever writes share one mutex for the part on the disk: after a stop no part is made, and none is moved. A random test goes through the orders in which that can happen.
 

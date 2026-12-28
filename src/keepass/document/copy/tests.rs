@@ -55,6 +55,11 @@ impl Bench {
     }
 }
 
+fn all_of(copy: VaultCopy) -> Vec<u8> {
+    let bytes = copy.encrypted(|| false).expect("it can be written");
+    bytes.expect("nobody stops it")
+}
+
 /// With a password, with a key file beside it, and with a key file alone.
 #[test]
 fn the_copy_has_everything_and_opens_as_the_vault_does() {
@@ -64,7 +69,7 @@ fn the_copy_has_everything_and_opens_as_the_vault_does() {
         vault
             .change_entry(&app.entry, |draft| draft.username = "nora".to_string())
             .expect("the entry is there");
-        let bytes = vault.copy().encrypted().expect("it can be written");
+        let bytes = all_of(vault.copy());
         let place = app.folder.path().join("Kopie.kdbx");
         fs::write(&place, bytes).expect("the copy");
         let copy = app.open(&place, key).expect("the copy opens");
@@ -85,7 +90,7 @@ fn a_copy_is_no_save() {
         .expect("the entry is there");
     let before = (vault.generation(), vault.own_revision(), vault.is_in_file());
     let file = fs::read(&app.path).expect("the file");
-    vault.copy().encrypted().expect("it can be written");
+    all_of(vault.copy());
     let after = (vault.generation(), vault.own_revision(), vault.is_in_file());
     assert_eq!(after, before);
     assert_eq!(fs::read(&app.path).expect("the file"), file);
@@ -105,7 +110,18 @@ fn a_copy_does_not_wait_for_a_save() {
     let vault = app.open(&app.path, KEY).expect("it opens");
     let storage = Arc::clone(&vault.storage);
     let _runs = storage.lock().expect("nobody has it");
-    vault.copy().encrypted().expect("it can be written");
+    all_of(vault.copy());
+}
+
+/// A lock that comes while it is encrypted ends it there. Whoever asks has let
+/// go of the vault by then, and it is not decrypted again.
+#[test]
+fn a_stop_ends_a_copy_before_it_is_opened() {
+    let app = bench(KEY, false);
+    let vault = app.open(&app.path, KEY).expect("it opens");
+    let opened = |_: &[u8], _| panic!("it was opened after the stop");
+    let copy = vault.copy().encrypted_and(opened, || true);
+    assert!(copy.expect("no error").is_none());
 }
 
 /// The vault's own place is known by any of its names, also once its file is
