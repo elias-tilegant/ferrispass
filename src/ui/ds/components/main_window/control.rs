@@ -507,7 +507,10 @@ pub struct QuietVerb {
     on: Underlay,
     keys: Option<&'static str>,
     keys_unseen: bool,
+    /// What stands there instead of the label.
+    shown: Option<SharedString>,
     icon: Option<FpIcon>,
+    icon_size: IconSize,
     done: bool,
     chevron: Option<FpIcon>,
     expanded: Option<bool>,
@@ -518,6 +521,7 @@ pub struct QuietVerb {
     busy: bool,
     chosen: bool,
     edged: bool,
+    boxed: bool,
     at_edge: bool,
     ringed: bool,
     rings_for_any_focus: bool,
@@ -537,7 +541,9 @@ impl QuietVerb {
             on: Underlay::Entry,
             keys: None,
             keys_unseen: false,
+            shown: None,
             icon: None,
+            icon_size: IconSize::Standard16,
             done: false,
             chevron: None,
             expanded: None,
@@ -548,6 +554,7 @@ impl QuietVerb {
             busy: false,
             chosen: false,
             edged: false,
+            boxed: false,
             at_edge: false,
             ringed: false,
             rings_for_any_focus: false,
@@ -632,10 +639,23 @@ impl QuietVerb {
         self
     }
 
+    /// What is seen of the label, where the line around it says the rest.
+    /// VoiceOver reads all of it.
+    pub(super) fn shows(mut self, words: impl Into<SharedString>) -> Self {
+        self.shown = Some(words.into());
+        self
+    }
+
     /// A glyph before the word.
     pub fn icon(mut self, icon: FpIcon) -> Self {
         self.icon = Some(icon);
         self
+    }
+
+    /// The same, no higher than the letters.
+    pub(super) fn small_icon(mut self, icon: FpIcon) -> Self {
+        self.icon_size = IconSize::Chip12;
+        self.icon(icon)
     }
 
     /// A green check before the word, which then says what has been done.
@@ -668,6 +688,20 @@ impl QuietVerb {
     /// the same weight. It takes no room.
     pub fn edged(mut self) -> Self {
         self.edged = true;
+        self
+    }
+
+    /// A button beside other buttons, and not a word in a line: it has its
+    /// surface at rest, with a hairline around it. The edge of a field is
+    /// stronger, so nobody takes the one for the other.
+    pub(super) fn boxed(mut self) -> Self {
+        self.boxed = true;
+        self
+    }
+
+    /// The id for UI tests, where a part of this folder hands on the one it got.
+    pub(super) fn identified(mut self, id: Option<AccessibilityId>) -> Self {
+        self.press.accessibility_id = id;
         self
     }
 
@@ -743,7 +777,13 @@ impl QuietVerb {
         if rests {
             self.press.handler = None;
         }
-        let hover = self.on.hover(colors);
+        let paper = self.on.hover(colors);
+        let boxed = self.boxed;
+        let (surface, hover) = if boxed {
+            (Some(paper), paper.blend(primary.opacity(0.06)))
+        } else {
+            (None, paper)
+        };
         let focus = self.on.focus(colors);
         let (height, radius) = match self.size {
             VerbSize::Line => (dimension::HEIGHT_CONTROL, dimension::RADIUS_MD),
@@ -763,7 +803,9 @@ impl QuietVerb {
         let word_is_last = self.chevron.is_none() && shown_keys.is_none();
         let whole = (self.wordless || short.is_some() || self.keys_unseen)
             .then(|| with_keys(&self.press.name, keys.as_ref()));
-        let label = short.unwrap_or_else(|| self.press.name.clone());
+        let label = short
+            .or(self.shown)
+            .unwrap_or_else(|| self.press.name.clone());
         let drawn = |icon, size| {
             glyph(icon, size)
                 .flex_none()
@@ -771,7 +813,13 @@ impl QuietVerb {
                 .group_hover(GROUP, move |style| style.text_color(primary))
         };
         let body = div()
-            .debug_selector(|| "fp-quiet-verb".into())
+            .debug_selector(move || {
+                if boxed {
+                    "fp-boxed-verb".into()
+                } else {
+                    "fp-quiet-verb".into()
+                }
+            })
             .group(GROUP)
             .relative()
             .flex()
@@ -791,6 +839,7 @@ impl QuietVerb {
                 }
             })
             .text_color(ink)
+            .when_some(surface, |this, surface| this.bg(surface))
             .when(self.at_edge && word_is_last, |this| this.ends_at_edge())
             .when(chosen, |this| this.bg(colors.row_selected_bg.hsla))
             .when(!rests, |this| {
@@ -801,7 +850,7 @@ impl QuietVerb {
                     let ok = colors.status_ok_text.hsla;
                     return glyph(icon, IconSize::Standard16).flex_none().text_color(ok);
                 }
-                drawn(icon, IconSize::Standard16)
+                drawn(icon, self.icon_size)
             }))
             .children((!self.wordless).then(|| {
                 let words = CutValue::at_end(label).or(fewer).into_any_element();
@@ -863,14 +912,18 @@ impl QuietVerb {
                 .when_some(keys, |this, keys| this.aria_keyshortcuts(keys))
                 .when_some(self.expanded, |this, open| this.aria_expanded(open)),
         )
-        .children(self.edged.then(|| {
+        .children((self.edged || boxed).then(|| {
             div()
                 .debug_selector(|| "fp-verb-edge".into())
                 .absolute()
                 .inset_0()
                 .rounded(px(radius))
                 .border_1()
-                .border_color(colors.border_control.hsla)
+                .border_color(if boxed {
+                    colors.entry_line.hsla
+                } else {
+                    colors.border_control.hsla
+                })
         }))
         .children((ringed || shows_ring).then(|| outside_ring(focus, Some(radius))))
     }

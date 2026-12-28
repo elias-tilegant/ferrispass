@@ -91,7 +91,7 @@ Names come from people and labels in several languages, so any of them can be to
 | The ring of a code | Is left out whole, before anything beside it is cut | `Yielding` |
 | The verb that clears a copy | Is cut at its end, with a tooltip. Beside a shown secret it is left out whole, so that the secret does not move | `FieldLine` |
 
-A part never lies on another, and nothing reaches out of its line. Where a line has room for some of its parts, the rest goes on below: the fields of an `EditLine`, each with its label, the words of an `AddLine`, and the question of an `EditBar` under its answers. In a narrow entry the verbs of that bar lose their keys, the count its long words.
+A part never lies on another, and nothing reaches out of its line. Where a line has room for some of its parts, the rest goes on below: the fields of an `EditLine`, each with its label, the buttons of an `AddLine`, and the question of an `EditBar` under its answers. In a narrow entry the verbs of that bar lose their keys, the count its long words.
 
 A name written from right to left starts at the right and fades at the left.
 
@@ -120,7 +120,7 @@ The same axis. A field starts 11 before the axis, so a value stays where it is w
 | `SelectField` | A value to pick. It opens nothing itself | Free text |
 | `EditNote` | A line under a field: a hint, what was rolled, or what is wrong with the value | A failure to save, for which there is `EditSays::failed` |
 | `RemovedField` | What becomes of a value somebody removed, where its field was, with the arrow that brings it back. Is another field with the same label left, an `EditNote` under that one says it | A question whether to remove it |
-| `AddLine` | What the entry can have besides, a word each | What it has already |
+| `AddLine` | What the entry can have besides, a small button each | What it has already |
 
 A changed value has a dark, heavier label and an arrow in its field that takes this one change back: `changed` and `on_undo` of every field, and of the words under the name. Color is not needed to see it.
 

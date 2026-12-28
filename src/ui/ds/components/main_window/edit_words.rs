@@ -2,12 +2,13 @@
 //! line of what else an entry can have.
 //!
 //! A word stands on the axis like any other text. Its surface shows under the
-//! pointer and while its list is open, and reaches 6 around it.
+//! pointer and while its list is open, and reaches 6 around it. What can be
+//! added is a row of buttons, which begins where the fields begin.
 
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    App, ClickEvent, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _,
     Styled as _, Window, div, prelude::FluentBuilder as _, px,
 };
@@ -16,9 +17,9 @@ use super::super::AccessibilityId;
 use super::super::button::{ClickHandler, PRESSED_OPACITY};
 use super::EntryShape;
 use super::axis::label;
-use super::control::{Press, Tool, outside_ring};
+use super::control::{Press, QuietVerb, Tool, VerbTone, outside_ring};
 use super::drop_list::cover;
-use super::editor::{Change, edit_line, label_words};
+use super::editor::{Change, INSET, edit_line, label_words};
 use super::mark::VaultMark;
 use super::name::FadingName;
 use super::nodes::spoken;
@@ -31,10 +32,12 @@ use crate::ui::ds::typography::{MEDIUM, TextStyle, TextStyled as _, u};
 /// How far the surface of a word reaches beyond it, in points.
 const AROUND: f32 = dimension::SPACE_6;
 
-/// The height of a word and of one in the line of what can be added, in
-/// points.
+/// The height of a word, in points.
 const WORD: f32 = 22.;
-const ADDED: f32 = 24.;
+
+/// The room over the line of what can be added, in points. With the one under
+/// the last field it is half as much again as between two fields.
+const OVER_ADDS: f32 = dimension::SPACE_16;
 
 /// The group a word makes for its text, which fades on another color under
 /// the pointer.
@@ -51,8 +54,6 @@ pub(super) struct Word {
     pub ringed: bool,
     pub style: TextStyle,
     pub height: f32,
-    /// Stands out from the text around it by its weight.
-    pub medium: bool,
 }
 
 impl Word {
@@ -71,7 +72,6 @@ impl Word {
             ringed: false,
             style: TextStyle::Body,
             height: WORD,
-            medium: false,
         }
     }
 
@@ -104,7 +104,7 @@ impl Word {
             .when(open, |this| this.bg(hover))
             .text_style(self.style)
             .text_color(ink)
-            .when(changed || self.medium, |this| this.font_weight(MEDIUM))
+            .when(changed, |this| this.font_weight(MEDIUM))
             .hover(move |style| style.bg(hover).text_color(over))
             .children(
                 self.mark
@@ -224,26 +224,30 @@ impl AddLine {
 }
 
 impl RenderOnce for AddLine {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let shape = self.shape;
         let title = tr!("main.edit.add");
-        let words: Vec<AnyElement> = self
-            .words
-            .into_iter()
-            .map(|(words, handler, id)| {
-                // "Add" stands before all of them, and somebody who hears one
-                // word hears it, too.
-                let name = tr!("main.edit.add_one", field = words);
-                // Not its place: the next word would have the focus of one
-                // that left the line.
-                let mut word = Word::new((self.id.clone(), words.clone()), name, words);
-                word.press = word.press.handler(Some(handler));
-                word.press.accessibility_id = id;
-                word.height = ADDED;
-                word.medium = true;
-                word.alone(window, cx).into_any_element()
-            })
-            .collect();
+        let words = self.words.into_iter().map(|(words, handler, id)| {
+            // "Add" stands before all of them, and somebody who hears one word
+            // hears it, too.
+            let name = tr!("main.edit.add_one", field = words);
+            let at = format!("fp-add {words}");
+            // Not its place: the next word would have the focus of one that
+            // left the line.
+            let verb = QuietVerb::new((self.id.clone(), words.clone()), name)
+                .shows(words)
+                .small_icon(FpIcon::Plus)
+                .tone(VerbTone::Primary)
+                .boxed()
+                .identified(id)
+                .on_click(move |event, window, cx| handler(event, window, cx));
+            div()
+                .debug_selector(move || at)
+                .flex()
+                .max_w_full()
+                .child(verb)
+        });
+        let words: Vec<_> = words.collect();
         let value = spoken(
             div()
                 .id(self.id)
@@ -253,12 +257,13 @@ impl RenderOnce for AddLine {
         .debug_selector(|| "fp-edit-adds".into())
         .flex()
         .flex_wrap()
-        .pt(u(dimension::SPACE_6 + 1.))
-        .gap_y(u(dimension::SPACE_4))
-        .gap_x(u(18.))
+        .gap(u(dimension::SPACE_8))
+        .when(!shape.stacked(), |this| this.ml(px(-INSET)))
         .children(words);
         let label = label_words(label(shape, title), false, cx.ds().colors);
-        edit_line(shape, Some(label), 11., div().child(value), cx)
+        // Level with the words of the first row.
+        let level = (dimension::HEIGHT_CONTROL - TextStyle::Callout.line_height()) / 2.;
+        edit_line(shape, Some(label), level, div().child(value), cx).pt(u(OVER_ADDS))
     }
 }
 
@@ -266,9 +271,12 @@ impl RenderOnce for AddLine {
 mod tests {
     use std::cell::RefCell;
 
-    use gpui::{Modifiers, TestAppContext};
+    use gpui::{AppContext as _, Entity, Modifiers, Pixels, TestAppContext};
+    use gpui_component::input::InputState;
 
     use super::super::super::probe;
+    use super::super::editor::{EditField, EditLine};
+    use super::super::facts::{Fact, Facts};
     use super::super::nodes::heard;
     use super::*;
 
@@ -354,8 +362,8 @@ mod tests {
     }
 
     /// Everything that can be added is a button with the whole sentence as its
-    /// name, and a press runs its own handler. The words go on in the next line
-    /// and stay whole.
+    /// name, and a press runs its own handler. The buttons go on in the next
+    /// row and stay whole.
     #[gpui::test]
     fn what_can_be_added(cx: &mut TestAppContext) {
         const WORDS: [&str; 5] = [
@@ -383,17 +391,17 @@ mod tests {
         assert_eq!(
             heard::names(&said),
             [
+                // The group around them.
+                "Add",
                 "Add: One-time code",
                 "Add: Valid until",
                 "Add: Tags",
                 "Add: Custom field",
                 "Add: File",
-                // The group around them is built last.
-                "Add",
             ]
         );
-        assert_eq!(said[5].role, Role::Group);
-        assert!(said[..5].iter().all(|node| node.pressable));
+        assert_eq!(said[0].role, Role::Group);
+        assert!(said[1..].iter().all(|node| node.pressable));
 
         let mut heights = Vec::new();
         for width in [628., 400.] {
@@ -408,14 +416,102 @@ mod tests {
                     .into_any_element()
             });
             let whole = cx.debug_bounds("whole").expect("the line");
-            let last = cx.debug_bounds("fp-word").expect("the last word");
-            assert!(last.right() <= whole.right() + px(AROUND), "{width}");
+            let last = cx.debug_bounds("fp-add File").expect("the last button");
+            assert!(last.right() <= whole.right(), "{width}");
             assert_eq!(cx.debug_bounds("fp-name-fade"), None, "nothing is cut");
             heights.push(whole.size.height);
             cx.simulate_click(last.center(), Modifiers::default());
         }
         assert!(heights[1] > heights[0], "{heights:?}");
         assert_eq!(*pressed.borrow(), [4, 4]);
+    }
+
+    /// The buttons begin where the fields begin and are 8 apart, from the next
+    /// row as well. Over them is clearly more room than between two fields.
+    /// What the entry says of itself comes after a hairline that is as long as
+    /// a field.
+    #[gpui::test]
+    fn what_can_be_added_is_a_group_of_its_own(cx: &mut TestAppContext) {
+        const WORDS: [&str; 5] = ["Valid until", "Tags", "Web address", "Custom field", "File"];
+        let widths = [700., 480., 330.];
+        for (text, width) in [13., 15.]
+            .into_iter()
+            .flat_map(|text| widths.map(|w| (text, w)))
+        {
+            let shape = EntryShape::for_width(px(width), px(text));
+            let case = &format!("{width} wide, text {text}");
+            let state: Rc<RefCell<Option<Entity<InputState>>>> = Rc::default();
+            let cx = probe::window(cx, move |window, cx| {
+                window.set_rem_size(px(text));
+                let mut state = state.borrow_mut();
+                let state = state.get_or_insert_with(|| cx.new(|cx| InputState::new(window, cx)));
+                let line = |at: &'static str| {
+                    let line = EditLine::new(shape, at).field(EditField::new(at, at, state));
+                    div().debug_selector(move || at.into()).child(line)
+                };
+                let adds = WORDS
+                    .into_iter()
+                    .fold(AddLine::new("add", shape), |adds, word| {
+                        adds.word(word, nothing)
+                    });
+                let changed = Facts::new("changed", shape, [Fact::new("Changed", "today")]);
+                div()
+                    .ml(shape.left() + px(shape.margin()))
+                    .w(px(width - 2. * shape.margin()))
+                    .child(line("first"))
+                    .child(line("second"))
+                    .child(adds)
+                    .child(changed.edited())
+                    .into_any_element()
+            });
+            let points = |points: f32| px((points * text / 13.).round());
+            let mut at = |part: &'static str| cx.debug_bounds(part).expect(part);
+            // The field of the first line lies in it as the one of the second.
+            let [first, second] = ["first", "second"].map(&mut at);
+            let field = at("fp-edit-field");
+            let between = field.top() - (field.bottom() - (second.top() - first.top()));
+            let buttons = [
+                "fp-add Valid until",
+                "fp-add Tags",
+                "fp-add Web address",
+                "fp-add Custom field",
+                "fp-add File",
+            ]
+            .map(&mut at);
+            let near = |one: Pixels, other: Pixels| (one - other).abs() <= px(0.5);
+            assert_eq!(buttons[0].left(), field.left(), "{case}");
+            for pair in buttons.windows(2) {
+                let [one, next] = pair else { unreachable!() };
+                assert!(near(one.size.height, points(28.)), "{case}: {one:?}");
+                if near(one.top(), next.top()) {
+                    assert!(near(next.left() - one.right(), points(8.)), "{case}");
+                } else {
+                    assert_eq!(next.left(), field.left(), "{case}");
+                    assert!(near(next.top() - one.bottom(), points(8.)), "{case}");
+                }
+            }
+            // Its box is as high as all rows, the word stands in the first.
+            let label = at("fp-label Add");
+            let word = label.top() + points(TextStyle::Callout.line_height()) / 2.;
+            if !shape.stacked() {
+                assert!(near(word, buttons[0].center().y), "{case}: {label:?}");
+            }
+
+            let over = buttons[0].top() - field.bottom();
+            let under = at("fp-edit-hairline");
+            let room = under.top() - buttons[4].bottom();
+            // In a narrow entry the label of the next field is between two.
+            if !shape.stacked() {
+                assert!(over >= between * 1.4, "{case}: {over:?}, {between:?}");
+                assert!(room > between, "{case}: {room:?}, {between:?}");
+            }
+            assert!(near(room, points(20.)), "{case}: {room:?}");
+            assert_eq!(
+                (under.left(), under.size.width),
+                (field.left(), field.size.width)
+            );
+            assert!(at("fp-fact").top() >= under.bottom() + points(8.), "{case}");
+        }
     }
 
     /// A word that leaves the line takes its focus with it. The one that moves
