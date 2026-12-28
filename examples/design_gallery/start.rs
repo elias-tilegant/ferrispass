@@ -682,7 +682,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                 .lead(tr!("start.ready.vault.mac", vault = "Persönlich"))
                 .strong("Persönlich")
                 .second(Some(tr!("start.ready.touch_id_later")))
-                .action(main_action(tr!("start.go_on")))
+                .action(main_action(tr!("start.ready.goes_on")))
                 .other(verb("start-to-vault", tr!("start.ready.to_vault")));
             StartFrame::new(Stage::Glad, page).scene(FerrisMoment::glad("start-glad"))
         }
@@ -695,7 +695,7 @@ pub fn window(samples: &Samples, moment: Moment, cx: &App) -> AnyElement {
                     tr!("start.ready.not_at_once")
                 ))
                 .strong("142 Einträge")
-                .action(main_action(tr!("start.go_on")))
+                .action(main_action(tr!("start.ready.goes_on")))
                 .other(verb("start-to-vault", tr!("start.ready.to_vault")));
             StartFrame::new(Stage::Glad, page).scene(FerrisMoment::glad("start-glad"))
         }

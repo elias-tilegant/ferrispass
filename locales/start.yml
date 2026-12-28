@@ -544,6 +544,10 @@ start:
     here:
       en: Everything is here
       de: Alles da
+    # The main button. The page after it shows the shortcut.
+    goes_on:
+      en: Get to know Quick Access
+      de: Schnellzugriff kennenlernen
     vault:
       mac:
         en: Your vault “%{vault}” is on this Mac, encrypted.

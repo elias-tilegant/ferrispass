@@ -178,6 +178,22 @@ fn nobody_leaves_the_sheet_for_later(cx: &mut TestAppContext) {
     assert!(!buttons.iter().any(later), "{buttons:?}");
 }
 
+/// There is one more page after "All done", and the button says what is on it.
+#[gpui::test]
+fn the_last_button_says_where_it_leads(cx: &mut TestAppContext) {
+    let app = start(cx);
+    app.with_a_vault(cx, "Fast fertig");
+    app.with(cx, |view, _, cx| view.act(cx, FirstStart::sheet_done));
+    app.on(cx, Step::Ready);
+    let said = heard::again(&mut app.see(cx));
+    let names = heard::names(&said);
+    for name in ["Get to know Quick Access", "Go to the vault"] {
+        assert!(names.contains(&name), "{names:?}");
+    }
+    app.keys(cx, "enter");
+    app.on(cx, Step::Reach);
+}
+
 /// "Go on without the sheet" goes once there is one, and it may be what Tab
 /// came to.
 #[gpui::test]

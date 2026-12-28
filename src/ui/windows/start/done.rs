@@ -39,7 +39,7 @@ impl StartView {
             .lead(lead)
             .strong(&page.strong)
             .second(second)
-            .action(self.main_action(tr!("start.go_on"), window, cx))
+            .action(self.main_action(tr!("start.ready.goes_on"), window, cx))
             .other(to_vault);
         StartFrame::new(Stage::Glad, sheet).scene(FerrisMoment::glad("start-glad"))
     }
