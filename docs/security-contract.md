@@ -85,7 +85,7 @@ While a field for the master password has the focus, secure event input is on, s
 
 This holds on the unlock screen, in the settings window, in the setup window and on the page that [syncs a vault with a file in the cloud](#connecting-a-vault). The setup window is the one in which you make a new vault or open an existing one. There it covers the password of an existing vault, a password you make up for a new one and its repeat, and the five words as you type them back.
 
-In the settings window you type the password to turn on Touch ID or to change the master password. It stays in its field until the step is done or you collapse it. Escape, going to another page, using another row, a lock, minimizing and closing the window empty the fields. A lock that asks about an entry that is not saved empties them before you answer. Behind another window they keep what you typed, since that may be where you look the password up, but a password you had made visible is covered.
+In the settings window you type the password to turn on Touch ID or to change the master password. It stays in its field until the step is done or you collapse it. Escape, going to another page, using another row, a lock, minimizing and closing the window empty the fields. Behind another window they keep what you typed, since that may be where you look the password up, but a password you had made visible is covered.
 
 When a field for a master password is emptied, its memory is freed but not wiped. Only the five fields in which you type back the words are wiped. The strength of a new master password is checked once, when you submit it. The copies that `zxcvbn`, the library for that, makes of it are freed but not wiped either.
 
@@ -93,7 +93,7 @@ When a field for a master password is emptied, its memory is freed but not wiped
 
 For a new vault FerrisPass makes a master password of five random words, or you choose your own. Then it offers an emergency sheet to print, on which you write the password by hand. That page can show the password once more, so that you can copy it down.
 
-Until you leave that page, FerrisPass keeps in memory the five words, any it made before them, a password of your own and what you typed to repeat it. Then they are wiped. A lock, closing the window, quitting and a change of the master password in the settings wipe them earlier. If a lock first asks about an entry that is not saved, they are wiped before you answer. The same holds when you make another vault while the main window is open.
+Until you leave that page, FerrisPass keeps in memory the five words, any it made before them, a password of your own and what you typed to repeat it. Then they are wiped. A lock, closing the window, quitting and a change of the master password in the settings wipe them earlier. The same holds when you make another vault while the main window is open.
 
 Some copies are freed but not wiped:
 
@@ -116,13 +116,35 @@ A lock closes every vault, whether it comes from you, the auto-lock or the Mac's
 
 Quitting deletes the files for SAP GUI too, even if you quit from the Dock or log out.
 
-If the entry editor has changes you have not saved, a lock you start yourself asks about them first, and so does closing the window. The auto-lock, sleep and the lock screen do not ask, and what you typed into the editor is lost.
+No lock asks about an entry you are still editing, and none waits for it. [What becomes of the entry](#an-entry-you-have-not-saved) is described below.
 
 After a lock the main window shows the lock screen, and secure event input is on again while the password field there has the focus. A notice you have not closed yet shows there too, for example that a copy could not be deleted. It names vaults and folders, and nothing from inside a vault.
 
 A window that is covered by others or is in the Dock is redrawn as well, so a capture of it shows the lock screen. The small picture in the Dock is not taken from there, so a lock covers it with one of FerrisPass's own.
 
 Closing the main window locks too, unless you turn that off in the settings. The vaults then stay open without a window until something else locks them. What the window showed is covered, and a master password you had typed there and not sent is dropped.
+
+### An entry you have not saved
+
+If FerrisPass locks while you are editing an entry, what you typed is kept. It waits in memory, encrypted, until that vault is unlocked and somebody is in the main window. The editor then opens again as it was. This holds for every lock.
+
+For that, FerrisPass makes a random 256-bit key when an editor opens. The key is wrapped in a small KDBX file, which is never written to disk and opens only with the key of the vault. The settings for the key derivation are the vault's own. At the lock the entry is sealed with XChaCha20-Poly1305 and the random key is wiped. If the vault gets another master password or other settings while an entry waits, the entry is sealed again for those once the vault is open.
+
+Somebody with a copy of the memory of a locked FerrisPass can try master passwords on the small file. Each try takes the same key derivation as on the vault file itself. This has three limits:
+
+- A vault with [changes that are not saved yet](#changes-that-are-not-saved-yet) stays decrypted in memory with its key, and the entry can be read with that key.
+- If FerrisPass locks while it is still wrapping or unwrapping the random key, both keys are in memory until that is done, about as long as an unlock takes.
+- The KeePass library and the text fields do not wipe every buffer, so traces of the random key and of what you typed can stay in memory that was freed.
+
+The changes are lost if
+
+- you quit FerrisPass. The Quit command and the restart for an update warn you once and say how many entries wait. Quitting from the Dock, logging out and shutting down do not.
+- FerrisPass locks in the first moment after the editor opened or the master password changed, before the random key is wrapped
+- the vault no longer opens with the master password and key file it had at the lock
+- another vault is in the place of this one
+- you remove the vault from the list. The question before that says so.
+
+If you did not cause the loss yourself, a notice in the main window says what happened. A copy of the same vault, such as a backup you put back, counts as the same vault and gets the entry.
 
 ### Changes that are not saved yet
 
@@ -155,7 +177,7 @@ FerrisPass locks after 4 minutes without input. You can change the time in the s
 - a global shortcut
 - a click on the menu bar icon
 
-By default, input in other apps counts only while the entry editor has changes you have not saved. FerrisPass then locks when neither FerrisPass nor the Mac has had input for the time you set, and at the latest one hour after the last input in FerrisPass. This lets you look something up while you fill in an entry, because an automatic lock drops what the editor has not saved. Until then every open vault stays open, not only the one with the entry. If macOS cannot say when the last input was, or if you set an hour or more, only input in FerrisPass counts.
+By default, input in other apps counts only while the entry editor has changes you have not saved. FerrisPass then locks when neither FerrisPass nor the Mac has had input for the time you set, and at the latest one hour after the last input in FerrisPass. This lets you look something up while you fill in an entry without having to unlock again. Until then every open vault stays open, not only the one with the entry. If macOS cannot say when the last input was, or if you set an hour or more, only input in FerrisPass counts.
 
 This moves only the lock. The clipboard is still cleared on time.
 
@@ -625,6 +647,7 @@ A file made for the purpose can still be slow to open, to merge or to scroll thr
 |---|---|---|
 | Vault file | what the header of the .kdbx names | derived from the master password |
 | Key derivation | what the header names: Argon2d, Argon2id or AES-KDF | the parameters are in the file |
+| Entry that waits behind a lock | XChaCha20-Poly1305 | random, wrapped in a KDBX file in memory with the key of the vault |
 | Microsoft sign-in | none, stored as received | macOS Keychain, service `ferrispass-sync` |
 | Signature of an update | minisign, Ed25519 | public key in the app, private key with the maintainer and in the secrets of the release workflow on GitHub |
 | Download of an update | TLS, `reqwest` with rustls | root certificates of the system |

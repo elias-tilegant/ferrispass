@@ -122,7 +122,7 @@ Two rules hold for the model of the main window:
 
 ## Where secrets are
 
-While a vault is unlocked, or locked with changes that are not saved yet, the decrypted entries and the key are in the memory of the process. Of the master password only the SHA-256 is kept, which KDBX needs to save the file again.
+While a vault is unlocked, or locked with changes that are not saved yet, the decrypted entries and the key are in the memory of the process. Of the master password only the SHA-256 is kept, which KDBX needs to save the file again. An entry that was open in the editor at a lock waits in memory as well, [encrypted](security-contract.md#an-entry-you-have-not-saved).
 
 Touch ID, once you turn it on for a vault, keeps the master password in the login keychain. To sign in to SAP GUI, FerrisPass writes the password of that entry to a file that only your macOS account can read, and deletes it after 30 seconds by default, and when it locks or quits. The security contract says what guards [the keychain item](security-contract.md#touch-id-and-the-login-keychain) and [the file](security-contract.md#signing-in-to-sap-gui).
 
@@ -178,6 +178,7 @@ If you change one of these, ask somebody else to review it:
 |---|---|
 | `src/keepass/document.rs` | saves a damaged vault |
 | `src/keepass/document/editing/` | loses a typed password, or says it is saved when it is not |
+| `src/keepass/draft_key.rs`, `src/app/state/drafts.rs` | makes guessing the master password cheap, or leaves a typed password readable behind the lock |
 | `src/keepass/merge.rs`, `src/keepass/merge/` | loses a change from one of two copies |
 | `src/keepass/repository.rs` | shows wrong data or leaks a password |
 | `src/app/services/lock.rs` | leaves a vault open |

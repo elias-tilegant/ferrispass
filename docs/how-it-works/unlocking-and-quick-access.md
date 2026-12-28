@@ -22,7 +22,7 @@ FerrisPass locks when you press ⌘L or the lock button, choose "Lock everything
 
 All of these go through `lock_all`, which locks every open vault. It turns off secure event input, stops any typing in progress, closes Quick Access and forgets its search, closes the vaults, clears FerrisPass's own copy from the clipboard and deletes the files made to sign in to SAP GUI. The windows then clear their fields. macOS keeps a picture of windows you cannot see, for example for Mission Control, so FerrisPass redraws those too. The small picture of a window in the Dock does not change when the window is redrawn, so a lock puts a closed chest there.
 
-If an entry has unsaved changes, a lock you start yourself asks about them first. Any other lock does not wait: the draft is lost, and the main window says so.
+If an entry has unsaved changes, no lock asks about them or waits. The draft is sealed and stays in memory, and the editor opens with it again after the unlock. An unlock is slow on purpose, and a lock must not be, so the slow part is done in advance: when an editor opens, FerrisPass makes a random key and wraps it in a small KDBX file in memory, with the vault's key and its settings (`src/keepass/draft_key.rs`). The lock only has to seal the draft with the random key and wipe it. Sealing with a key taken quickly from the master password would be simpler, but then a guess at the draft would be the cheap way to the master password of the whole vault. When the drafts are sealed, opened and dropped is in `src/app/state/drafts.rs`.
 
 A vault with changes that are not saved yet is out of reach at once, but stays decrypted in memory until a save works or [you discard them](saving-and-syncing.md#when-a-save-fails).
 
@@ -30,7 +30,7 @@ When the Mac wakes, FerrisPass locks again in case it missed that the Mac went t
 
 ## The idle clock
 
-By default FerrisPass locks after four minutes without input to FerrisPass. Input is a key, a click or a scroll in one of its windows, the pointer moving over the one in front, a global shortcut, a click on the menu bar icon, or an action by VoiceOver or Voice Control. Syncing does not count, and work in other apps only counts while the entry editor has unsaved changes. The lock then waits until the Mac has been idle for the same time as well, but no longer than an hour after the last input to FerrisPass (`lock_is_due_with` in `src/app/services/activity.rs`). Without that, somebody who spends five minutes in a browser collecting the details for an entry would lose it.
+By default FerrisPass locks after four minutes without input to FerrisPass. Input is a key, a click or a scroll in one of its windows, the pointer moving over the one in front, a global shortcut, a click on the menu bar icon, or an action by VoiceOver or Voice Control. Syncing does not count, and work in other apps only counts while the entry editor has unsaved changes. The lock then waits until the Mac has been idle for the same time as well, but no longer than an hour after the last input to FerrisPass (`lock_is_due_with` in `src/app/services/activity.rs`). Without that, somebody who spends five minutes in a browser collecting the details for an entry would have to unlock again in the middle of it.
 
 You can have it count input to the whole Mac instead. That includes input made by programs, so a tool that moves the mouse keeps the vault open.
 
