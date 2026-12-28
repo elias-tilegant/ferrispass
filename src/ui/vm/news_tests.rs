@@ -68,7 +68,7 @@ fn who_comes_from_0_9_reads_what_is_true_for_everybody() {
     assert_eq!(notice.title, "Eine Sicherheitslücke ist geschlossen");
     assert!(notice.texts[0].starts_with("Bis Version 0.9.4 "));
     let to_do = "Nutzt du den Tresor auf mehreren Macs, aktualisiere FerrisPass auf allen. \
-                 Versionen vor 0.9.6 können darin noch Dateien verlieren.";
+                 Versionen vor 0.9.6 können noch Dateien aus Einträgen verlieren.";
     assert_eq!(notice.to_do.as_deref(), Some(to_do));
     assert_eq!(page.to_do, None, "it stands there once");
     let (label, changed) = page.changed.as_ref().expect("three keys");

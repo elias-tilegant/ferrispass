@@ -29,8 +29,8 @@
         "en": "If you use the vault on several Macs, update FerrisPass on all of them."
       },
       {
-        "de": "Versionen vor 0.9.6 können darin noch Dateien verlieren.",
-        "en": "Versions before 0.9.6 can still lose files in it."
+        "de": "Versionen vor 0.9.6 können noch Dateien aus Einträgen verlieren.",
+        "en": "Versions before 0.9.6 can still lose files in entries."
       }
     ]
   },
