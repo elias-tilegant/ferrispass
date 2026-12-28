@@ -34,10 +34,14 @@ impl OtherVault {
     /// What a press on its row does, and what of that gets shorter where the
     /// room ends.
     pub fn label(&self) -> (SharedString, Vec<GivesWay>) {
-        let words = tr!("quick.no_match.search_in", vault = self.name);
-        let at = words.find(self.name.as_ref());
+        // A stand-in, since a vault can be called what the words around its
+        // name say.
+        const NAME: char = '\u{E000}';
+        let words = tr!("quick.no_match.search_in", vault = NAME);
+        let at = words.find(NAME);
         let name = at.map(|at| GivesWay::name(at..at + self.name.len()));
-        (words, name.into_iter().collect())
+        let words = words.replacen(NAME, &self.name, 1);
+        (words.into(), name.into_iter().collect())
     }
 }
 
@@ -117,6 +121,7 @@ impl OtherVaults {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::{Language, shown_in};
 
     fn paths(names: &[&str]) -> Vec<PathBuf> {
         let path = |name: &&str| PathBuf::from(format!("/vaults/{name}.kdbx"));
@@ -208,12 +213,31 @@ mod tests {
         assert_eq!(read("Z", &["A", "Z"]).more(), 0);
     }
 
-    /// The name gets shorter, not what the row does.
+    /// The name gets shorter, not what the row does, also when a vault is
+    /// called like one of the words around its name.
     #[test]
     fn the_name_gives_way() {
-        let others = read("Z", &["Club", "Z"]);
-        let (words, gives) = others.rows()[0].label();
-        assert_eq!(words, "Search in \u{201c}Club\u{201d}");
-        assert_eq!(gives.len(), 1);
+        for (language, name) in [
+            (Language::English, "Club"),
+            (Language::English, "Search"),
+            (Language::English, "in"),
+            (Language::German, "In"),
+            (Language::German, "suchen"),
+        ] {
+            shown_in::with(language, || {
+                let others = read("Z", &[name, "Z"]);
+                let (words, gives) = others.rows()[0].label();
+                assert_eq!(words, tr!("quick.no_match.search_in", vault = name));
+                let before = words
+                    .find(['\u{201c}', '\u{201e}'])
+                    .expect("the name is in quotes");
+                let start = before + '\u{201c}'.len_utf8();
+                assert_eq!(
+                    gives,
+                    [GivesWay::name(start..start + name.len())],
+                    "{name}: {words}"
+                );
+            });
+        }
     }
 }
