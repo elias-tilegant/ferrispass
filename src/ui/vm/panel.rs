@@ -623,8 +623,9 @@ impl BarNote {
         }
     }
 
-    /// Whether something is on the clipboard now that somebody asked for, or
-    /// `None` for a note that is about no copy.
+    /// Whether the last press put on the clipboard what somebody asked for.
+    /// `None` for a note that says nothing about that. A press that came too
+    /// early did not, whatever it was for.
     fn was_copied(self) -> Option<bool> {
         match self {
             Self::CopiedPassword
@@ -636,8 +637,8 @@ impl BarNote {
             | Self::CopiedPin
             | Self::CopiedSecurityCode
             | Self::CopiedText => Some(true),
-            Self::CopyAgain => Some(false),
-            Self::PressAgain | Self::WaitingForCode | Self::TypedDropped => None,
+            Self::CopyAgain | Self::PressAgain => Some(false),
+            Self::WaitingForCode | Self::TypedDropped => None,
         }
     }
 }

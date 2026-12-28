@@ -242,6 +242,27 @@ fn a_copy_that_did_not_happen_leaves_escape_as_it_was(cx: &mut TestAppContext) {
     }
 }
 
+/// The same with a press that came too early and was for no copy: whoever
+/// wanted more than the copy is not done.
+#[gpui::test]
+fn a_press_that_came_too_early_leaves_escape_as_it_was(cx: &mut TestAppContext) {
+    let system = entry("Sales NHD 200")
+        .user("NWEISS_DEV")
+        .password("sp-nhd")
+        .field("SAP_HOST", "nhd.example")
+        .field("SAP_INSTANCE", "00")
+        .field("SAP_CLIENT", "200");
+    let app = open_app(cx, &[sales(), system]);
+    let panel = searched(&app, cx);
+    keys(cx, panel, "cmd-shift-c");
+    let arrow = to_the_other(&app, cx);
+    keys_at_once(cx, panel, &format!("{arrow} enter"));
+    assert_eq!(app.selected_title(cx).as_deref(), Some("Sales NHD 200"));
+    assert_eq!(status(cx), Some(tr!("quick.footer.press_again")));
+    assert!(launches().is_empty());
+    assert_escape_empties(&app, cx, "Return that came too early");
+}
+
 /// Before a production system the bar asks. The question goes first, and
 /// nothing was copied by it.
 #[gpui::test]
