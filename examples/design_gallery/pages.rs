@@ -26,10 +26,10 @@ use ferrispass::domain::FaviconImage;
 use ferrispass::ui::ds::ActiveTokens as _;
 use ferrispass::ui::ds::components::{
     ActionBar, ActionKey, ActionList, Actions, BarNotice, BarStatus, Button, ButtonKind,
-    ButtonSize, CapsuleField, Chip, ChipTone, CopyState, CopyThread, FieldCard, IconButton,
-    NoteTone, OtpRing, OtpSize, ResultList, Row, RowDensity, RowParts, SearchGroup, SearchLine,
-    SecretField, Shortcut, Switch, TextField, ThreadState, Tile, VaultBadge, field_note,
-    initial_for,
+    ButtonSize, CapsuleField, Chip, ChipTone, CopyState, CopyThread, FieldCard, GivesWay,
+    IconButton, NoteTone, OtpRing, OtpSize, PageRow, PageRows, ResultList, Row, RowDensity,
+    RowParts, SearchGroup, SearchLine, SecretField, Shortcut, Switch, TextField, ThreadState, Tile,
+    VaultBadge, field_note, initial_for,
 };
 // What the page "Ferris" shows.
 use ferrispass::ui::ds::components::{
@@ -1281,6 +1281,25 @@ fn result_row(
     }
 }
 
+/// Rows for two other vaults, one with a name that is too long.
+fn page_rows(id: &'static str, covered: bool) -> PageRows {
+    let vaults = ["Club", "The shared vault of everybody at 14 Linden Street"];
+    let rows = vaults.iter().enumerate().map(|(at, vault)| {
+        let label = tr!("quick.no_match.search_in", vault = vault);
+        let begins = label.find(vault).unwrap_or_default();
+        PageRow {
+            id: (id, at).into(),
+            icon: FpIcon::Search,
+            gives: vec![GivesWay::name(begins..begins + vault.len())],
+            label,
+        }
+    });
+    let name = tr!("quick.no_match.other_vaults");
+    PageRows::new(id, name, rows.collect(), |_, _, _, _| {})
+        .selected(Some(1), tr!("quick.no_match.text", vault = VAULT))
+        .covered(covered)
+}
+
 /// The list in the search group with five rows and the second selected, the
 /// group with an empty list, and the list on its own with nothing selected.
 /// The group with the empty list shows the field over an empty box. It
@@ -1331,6 +1350,13 @@ fn result_lists(samples: &Samples) -> Div {
                 )
                 .description(tr!("quick.no_match.text", vault = VAULT)),
             )],
+        ),
+        section(
+            "rows on a page, the second selected, and under the action list",
+            [
+                boxed(dimension::WIDTH_PANEL, 96., page_rows("page-rows", false)),
+                boxed(dimension::WIDTH_PANEL, 96., page_rows("covered-rows", true)),
+            ],
         ),
         section(
             "list on its own, nothing selected",

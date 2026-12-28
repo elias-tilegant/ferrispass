@@ -5,6 +5,7 @@ mod action_list;
 mod after_a_copy;
 pub(crate) mod apps;
 mod copying;
+mod other_vaults;
 mod presses;
 mod question;
 
@@ -19,7 +20,7 @@ use gpui::{
     WindowBackgroundAppearance, WindowKind,
 };
 
-use super::parts::{action_bar, rows_of, search_group};
+use super::parts::{action_bar, missing, rows_of, search_group};
 use super::*;
 use crate::app::actions::{
     self, ClosePanel, MinimizeWindow, PanelMoveDown, PanelMoveUp, PanelSelect,
@@ -588,7 +589,7 @@ fn group_of(model: &PanelVm, window: &mut Window, cx: &mut App) -> SearchGroup {
     search_group(
         model,
         &input,
-        &vault,
+        missing(model, &vault, false).as_ref(),
         &model.bar(Default::default()),
         CopyThread::new("thread", ThreadState::Idle),
         &WeakEntity::new_invalid(),
@@ -1046,7 +1047,6 @@ fn the_selected_row_carries_the_bars_text_and_the_empty_group_says_what_is_missi
 
     // No row: the group says what stands in the place of the rows.
     type_into(cx, panel, "zzz");
-    vm.update(cx, |vm, _| vm.assume_parked_vaults(1));
     assert!(app.titles(cx).is_empty());
     let described = |cx: &mut TestAppContext| {
         let model = vm.read_with(cx, |vm, _| vm.clone());
@@ -1070,7 +1070,7 @@ fn the_selected_row_carries_the_bars_text_and_the_empty_group_says_what_is_missi
     let expected = format!(
         "{}. {}",
         tr!("quick.no_match.text", vault = "team-beratung"),
-        tr!("quick.no_match.open_vault_only")
+        tr!("quick.no_match.hint")
     );
     assert_eq!(described(cx).as_deref(), Some(expected.as_ref()));
 
@@ -1681,12 +1681,11 @@ fn the_bar_names_client_and_user_only_as_signing_in_uses_them(cx: &mut TestAppCo
 
 /// The search field's name says where it searches, "Search in
 /// team-beratung". The model has the vault's name, and in the source
-/// `render` hands that name to `render_open` and that to `search_group`,
-/// which names the field with it: the test platform
-/// builds no accessibility tree, and the field's node is the Kit input's,
-/// which only the design system reads.
+/// `search_group` names the field with it: the test platform builds no
+/// accessibility tree, and the field's node is the Kit input's, which only the
+/// design system reads.
 #[gpui::test]
-fn the_field_names_the_vault_and_the_bar_mentions_parked_vaults(cx: &mut TestAppContext) {
+fn the_field_names_the_vault_and_the_bar_mentions_the_others(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
     let _panel = app.open_panel(cx);
     let vm = app.vm(cx);
@@ -1699,22 +1698,20 @@ fn the_field_names_the_vault_and_the_bar_mentions_parked_vaults(cx: &mut TestApp
     let parts = squeezed(&source_of("src/ui/windows/panel/parts.rs"));
     let group = function(&parts, "fnsearch_group(");
     assert!(
-        group.contains(
+        group.contains("letvault=vm.vault_name().cloned().unwrap_or_default();")
+            && group.contains(
             r#"SearchLine::new("panel-search",search,tr!("quick.header.searching_vault",vault=vault),)"#
         ),
         "the search field is not named after the vault it searches: {group}"
     );
-    let view = squeezed(&source_of("src/ui/windows/panel/view.rs"));
-    let render = function(&view, "fnrender(");
-    let open = function(&view, "fnrender_open(");
-    assert!(
-        render.contains("letopen=self.vm.read(cx).vault_name().cloned();")
-            && render.contains("Some(vault)=>self.render_open(&vault,window,cx)")
-            && open.contains("search_group(vm,&self.search,vault,"),
-        "render hands search_group another name than the model's: {render}"
-    );
     assert_eq!(status(cx), None, "no other vault, no note");
-    vm.update(cx, |vm, _| vm.assume_parked_vaults(2));
+    // Another one is unlocked, and this one comes back to the front.
+    let database = app.database(cx);
+    let other = "/nonexistent/ferrispass-panel-tests/kunde-nord.kdbx";
+    app.put(cx, other, &sample());
+    app.state.update(cx, |state, _| state.park_for_test());
+    app.put_database(cx, VAULT, database);
+    app.open_panel(cx);
     assert_eq!(status(cx), Some(tr!("quick.footer.other_vaults")));
 }
 

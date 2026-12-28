@@ -9,6 +9,11 @@ quick:
     placeholder:
       en: Search…
       de: Suchen …
+    # In its place while more than one vault is unlocked: only this one is
+    # searched.
+    in_vault:
+      en: Search in “%{vault}”…
+      de: In „%{vault}“ suchen …
   footer:
     # The bar at the bottom of the panel, one line of text. It starts with what
     # Return does for the selected entry. Signing in names the user.
@@ -171,14 +176,28 @@ quick:
     hint:
       en: Esc clears the search.
       de: Esc leert die Suche.
-    # In place of the hint while other vaults are unlocked.
-    open_vault_only:
-      en: You can search your other vaults in the main window.
-      de: Deine anderen Tresore durchsuchst du im Hauptfenster.
-    # The panel cannot unlock another vault; the main window switches to it.
-    unlock:
-      en: Switch in main window
-      de: Im Hauptfenster wechseln
+    # A row for each other vault that is unlocked. It shows that vault, with
+    # the same search. The bar says the same next to ⏎.
+    search_in:
+      en: Search in “%{vault}”
+      de: In „%{vault}“ suchen
+    # The name of these rows for VoiceOver.
+    other_vaults:
+      en: Other vaults
+      de: Andere Tresore
+    # In place of the hint, when there are more of them than rows.
+    more_vaults:
+      one:
+        en: You can switch to %{count} more vault in the main window.
+        de: Zu %{count} weiteren Tresor wechselst du im Hauptfenster.
+      other:
+        en: You can switch to %{count} more vaults in the main window.
+        de: Zu %{count} weiteren Tresoren wechselst du im Hauptfenster.
+    # In place of the hint and the rows, while the main window has an entry in
+    # which something is not saved. Another vault would take it away.
+    entry_waits:
+      en: An entry in the main window isn’t saved yet. Save it first, then you can search your other vaults here.
+      de: Im Hauptfenster ist ein Eintrag noch nicht gesichert. Sichere ihn zuerst, dann kannst du hier auch in anderen Tresoren suchen.
   # There can be one vault or several, and nothing here counts them.
   locked:
     # As on the lock screen.

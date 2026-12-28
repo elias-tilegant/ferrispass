@@ -75,6 +75,10 @@ There is a constructor for each value: `user`, `password`, `code` and `address`.
 
 None of the parts binds a key or knows one. They show the keys they are given, or those of the command table.
 
+## Rows on a page
+
+`PageRows` are the rows on a page that stands in the place of an empty list, such as one for each other vault. They are 320 points wide and as high as a compact row, all alike whatever their words are, with a glyph and a label that gets shorter where it says it may (`FittedText`). The one Return takes has the color of a selected result. As with the results, the keyboard stays in the search field: the rows are a list box, the selected one is its active descendant and has the page's title as its description, so VoiceOver says why it is there. Under the action list their room stays empty. They report their first frame to the same `ResultsDrawn` as a list does, for the 300 ms that Return waits.
+
 ## Thread and flash
 
 `CopyThread` is a line of 2 points in copper whose length is the share of the time a copy has left. When the copy is cleared the whole line takes the color of success for 1.5 seconds. `CopyClock` (`src/app/services/copy_clock.rs`) follows the clipboard service and tells the view when to draw: at most twelve times a second while a copy counts down, and never without one, as it then has no timer. Once a second it asks the service whether the copy is still the newest thing on the clipboard, by the change count alone; if something else was copied, the thread goes away without the color of success. A copy that is kept has no thread and no timer. `CopyClock::shown` asks the service each time it is called and answers for the thread and for "Clear now" at once, so both are right whenever the panel is drawn, as it is when it opens or comes to the front. A copy that is kept has the button and no thread. A click on the thread clears the copy.

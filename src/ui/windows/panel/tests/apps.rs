@@ -485,7 +485,7 @@ fn no_match_and_an_empty_vault_say_what_helps(cx: &mut TestAppContext, empty: &m
     assert!(vm.read_with(cx, |vm, _| vm.nothing_saved() && !vm.no_match()));
     assert!(drawn(cx, panel, "fp-panel-page"));
     let said = vm.read_with(cx, |vm, _| {
-        missing(vm, &"team-beratung".into()).map(|m| m.title)
+        missing(vm, &"team-beratung".into(), false).map(|m| m.title)
     });
     assert_eq!(said, Some(tr!("quick.empty.text", vault = "team-beratung")));
 }
@@ -1400,34 +1400,30 @@ fn production() -> Fixture {
 // ---------------------------------------- no match and what has failed --
 
 /// A search without a match names the vault searched and offers a new entry
-/// with its keys; Unlock only while another vault is unlocked besides the
-/// open one. Cmd+N closes the panel and starts a new entry in the main
-/// window.
+/// with its keys. Cmd+N closes the panel and starts a new entry in the main
+/// window. What it says with other vaults is in `other_vaults`.
 #[gpui::test]
-fn no_match_names_the_vault_and_offers_unlock_only_with_a_parked_vault(cx: &mut TestAppContext) {
+fn no_match_names_the_vault_and_offers_a_new_entry(cx: &mut TestAppContext) {
     let app = open_app(cx, &sample());
     let panel = app.open_panel(cx);
     type_into(cx, panel, "zzz");
     let vm = app.vm(cx);
     assert!(vm.read_with(cx, |vm, _| vm.no_match()));
-    let parts = |cx: &mut TestAppContext| {
-        vm.read_with(cx, |vm, _| {
-            let parts = missing(vm, &"team-beratung".into()).expect("a page");
-            (parts.title, parts.text, parts.unlock.is_some())
-        })
-    };
-    assert_eq!(
-        parts(cx),
-        (
-            tr!("quick.no_match.text", vault = "team-beratung"),
-            tr!("quick.no_match.hint"),
-            false
-        )
-    );
-    vm.update(cx, |vm, _| vm.assume_parked_vaults(1));
-    let (_, text, unlock) = parts(cx);
-    assert!(unlock, "Unlock with a parked vault");
-    assert_eq!(text, tr!("quick.no_match.open_vault_only"));
+    // An entry that is not saved holds nothing up with one vault.
+    for entry_waits in [false, true] {
+        let page = vm.read_with(cx, |vm, _| {
+            missing(vm, &"team-beratung".into(), entry_waits)
+        });
+        let page = page.expect("a page");
+        assert_eq!(
+            [page.title, page.text],
+            [
+                tr!("quick.no_match.text", vault = "team-beratung"),
+                tr!("quick.no_match.hint"),
+            ]
+        );
+        assert!(page.new_entry.is_some() && page.open_app.is_none() && !page.goes_on);
+    }
 
     keys(cx, panel, "cmd-n");
     assert!(!panel_is_open(cx), "Cmd+N closes the panel");
