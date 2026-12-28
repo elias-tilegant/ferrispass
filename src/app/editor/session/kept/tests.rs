@@ -218,7 +218,7 @@ fn a_large_draft_is_sealed() {
 
     let settings = keepass::config::DatabaseConfig::default();
     let vault = || keepass::DatabaseKey::new().with_password("pw");
-    let key = DraftKey::make(&settings, vault()).expect("a key");
+    let key = DraftKey::make(settings.kdf_config.clone(), vault()).expect("a key");
     for (count, megabytes) in [(0, 0), (1, 10), (10, 10), (25, 10), (100, 10)] {
         let mut dice = Dice(1);
         let files = (0..count).map(|number| {

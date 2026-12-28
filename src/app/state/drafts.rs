@@ -136,8 +136,8 @@ impl AppState {
             return;
         }
         let (number, settings) = (document.key_number(), document.database().config.clone());
-        let (key, with) = (document.database_key(), settings.clone());
-        let made = cx.background_spawn(async move { DraftKey::make(&with, key) });
+        let (key, cost) = (document.database_key(), settings.kdf_config.clone());
+        let made = cx.background_spawn(async move { DraftKey::make(cost, key) });
         let task = cx.spawn(async move |this, cx| {
             let made = made.await;
             let _ = this.update(cx, |state, _| {

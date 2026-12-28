@@ -1,5 +1,7 @@
 use std::cell::Cell;
 
+use keepass::config::DatabaseVersion;
+
 use super::*;
 use crate::keepass::packed::tests::Dice;
 
@@ -40,7 +42,7 @@ impl SealedDraft {
     /// All that is there of it, in one piece.
     pub(crate) fn bytes_for_test(&self) -> Vec<u8> {
         let numbers: [&[u8]; 2] = [&self.nonce, &self.tag];
-        [&numbers.concat(), &self.wrapped.file, &self.sealed]
+        [&numbers.concat(), &*self.wrapped.file, &self.sealed]
             .map(Vec::as_slice)
             .concat()
     }
@@ -58,19 +60,12 @@ impl SealedDraft {
 
 const SETTINGS: KdfConfig = KdfConfig::Aes { rounds: 1_000 };
 
-fn settings() -> DatabaseConfig {
-    DatabaseConfig {
-        kdf_config: SETTINGS,
-        ..DatabaseConfig::default()
-    }
-}
-
 fn vault_key(password: &str) -> DatabaseKey {
     DatabaseKey::new().with_password(password)
 }
 
 fn made() -> DraftKey {
-    DraftKey::make(&settings(), vault_key("pw")).expect("a key")
+    DraftKey::make(SETTINGS, vault_key("pw")).expect("a key")
 }
 
 const TEXT: &[u8] = b"a draft with a \xc3\xa9 in it";
@@ -123,7 +118,7 @@ fn what_stays_has_neither_the_draft_nor_its_key() {
         tag,
         sealed,
     } = sealed;
-    for bytes in [&wrapped.file, &sealed, &nonce.to_vec(), &tag.to_vec()] {
+    for bytes in [&*wrapped.file, &sealed, &nonce.to_vec(), &tag.to_vec()] {
         for part in TEXT.windows(8) {
             assert!(!has(bytes, part), "a piece of the draft");
         }
@@ -154,7 +149,7 @@ fn a_guess_costs_what_it_costs_on_the_vault() {
             kdf_config,
             ..DatabaseConfig::default()
         };
-        let key = DraftKey::make(&settings, vault_key("pw")).expect("a key");
+        let key = DraftKey::make(settings.kdf_config.clone(), vault_key("pw")).expect("a key");
         let opened = Database::parse(&key.wrapped.file, vault_key("pw")).expect("the file");
         assert_eq!(opened.config.kdf_config, settings.kdf_config);
         assert!(key.costs(&settings));
@@ -164,6 +159,20 @@ fn a_guess_costs_what_it_costs_on_the_vault() {
         };
         assert!(!key.costs(&other));
     }
+}
+
+/// Nobody can write such a vault, and its entries can be edited all the same.
+/// The file for the key is a new one that costs as much.
+#[test]
+fn a_vault_in_an_old_format_has_a_key_too() {
+    let vault = include_bytes!("../../../tests/fixtures/kdbx3/keepass-rs.kdbx");
+    let vault = Database::parse(vault, vault_key("demopass")).expect("the vault");
+    assert!(matches!(vault.config.version, DatabaseVersion::KDB3(_)));
+    let cost = vault.config.kdf_config;
+    let key = DraftKey::make(cost.clone(), vault_key("demopass")).expect("a key");
+    let opened = Database::parse(&key.wrapped.file, vault_key("demopass")).expect("the file");
+    assert!(matches!(opened.config.version, DatabaseVersion::KDB4(_)));
+    assert_eq!(opened.config.kdf_config, cost);
 }
 
 #[test]

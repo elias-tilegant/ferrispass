@@ -10,7 +10,11 @@
 //!    256 bits of the system's random source. That one is locked away in a tiny
 //!    KeePass file that is only in memory: it has nothing in it but this key,
 //!    and the key and the key derivation settings of the vault. Writing it takes
-//!    as long as saving the vault does, so it is done in the background.
+//!    as long as saving the vault does, so it is done in the background. The
+//!    file is always KDBX 4, whatever the vault is. FerrisPass cannot write the
+//!    older formats, but an entry of such a vault can be edited like any other.
+//!    What a guess costs is in the settings of the key derivation, which KDBX 4
+//!    knows all of, and not in the format.
 //! 2. At the lock the draft is sealed with the random key. That takes no key
 //!    derivation, so no lock ever waits. Then the random key is wiped. What is
 //!    left is the tiny file and the sealed draft.
@@ -28,7 +32,8 @@
 //! What it does not protect from:
 //!
 //! - Somebody who can read the memory while the vault is unlocked. The entry is
-//!   on the screen then, and so are the random key and the key of the vault.
+//!   on the screen then, and the random key and the key of the vault are in
+//!   memory.
 //! - Traces of the random key. The KeePass library does not wipe every buffer it
 //!   writes and reads a file with, so parts of the tiny file can stay in memory
 //!   that is free until something else is written there. The same is true of the
@@ -74,7 +79,9 @@ pub(crate) struct DraftKey {
 
 /// The tiny file with the random key in it. Only the key of the vault opens it.
 struct Wrapped {
-    file: Vec<u8>,
+    /// Wiped as well once it is not wanted any more: one that opens with the
+    /// former master password is no smaller a find than the vault's old file.
+    file: Zeroizing<Vec<u8>>,
     /// What a guess on it costs.
     cost: KdfConfig,
 }
@@ -106,26 +113,25 @@ impl fmt::Debug for SealedDraft {
 pub(crate) struct Locked(Arc<Wrapped>);
 
 impl DraftKey {
-    /// Rolls a key and locks it away with that of the vault, which has these
-    /// settings. It takes as long as saving the vault, so this belongs on a
-    /// background thread. `None` if there is no such file, for a vault in the
-    /// old format for one.
-    pub(crate) fn make(settings: &DatabaseConfig, vault: DatabaseKey) -> Option<Self> {
+    /// Rolls a key and locks it away with that of the vault, on which a guess
+    /// costs `cost`. It takes as long as saving the vault, so this belongs on a
+    /// background thread. `None` if the system has no random numbers, or not
+    /// the memory that the key derivation asks for.
+    pub(crate) fn make(cost: KdfConfig, vault: DatabaseKey) -> Option<Self> {
         let mut random = Random::default();
         OsRng.try_fill_bytes(random.as_mut_slice()).ok()?;
-        let settings = DatabaseConfig {
+        let mut database = Database::with_config(DatabaseConfig {
+            kdf_config: cost.clone(),
             // Packed it would go through more buffers that nobody wipes.
             compression_config: CompressionConfig::None,
-            public_custom_data: None,
-            ..settings.clone()
-        };
-        let cost = settings.kdf_config.clone();
-        let mut database = Database::with_config(settings);
+            ..DatabaseConfig::default()
+        });
         let mut root = database.root_mut();
         let mut entry = root.add_entry();
+        // The library takes this copy over as it is and wipes it.
         entry.set_protected(fields::PASSWORD, String::clone(&as_text(&random)));
-        let mut file = Vec::new();
-        database.save(&mut file, vault).ok()?;
+        let mut file = Zeroizing::default();
+        database.save(&mut *file, vault).ok()?;
         let wrapped = Arc::new(Wrapped { file, cost });
         Some(Self {
             random,

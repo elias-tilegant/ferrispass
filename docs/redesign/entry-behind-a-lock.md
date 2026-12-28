@@ -8,7 +8,7 @@ The seal is `src/keepass/draft_key.rs`, when it is used is `src/app/state/drafts
 
 Whoever gets a copy of the memory while the vault is locked can try master passwords on what they find there. They can do that with the vault's file as well, so a draft must not be the cheaper place to try. A key that comes from the master password by a fast way, such as HKDF or SHA-256, would make it exactly that, and what a guess finds is the master password of the whole vault.
 
-1. When an entry is opened to edit it, FerrisPass rolls a random key of 256 bits. It goes into a KDBX file in memory that holds nothing else and has the key and the key derivation settings of the vault. That takes as long as a save, so it runs in the background, once for each unlock.
+1. When an entry is opened to edit it, FerrisPass rolls a random key of 256 bits. It goes into a KDBX file in memory that holds nothing else and has the key and the key derivation settings of the vault. That takes as long as a save, so it runs in the background, once for each unlock. The file is KDBX 4 whatever the vault is: an entry of a vault in an older format can be edited too, although FerrisPass cannot write that format.
 2. At the lock the form is written into bytes and sealed with the random key by XChaCha20-Poly1305, in place. Then the key and the form are wiped. The small file and the sealed bytes stay.
 3. After the unlock the key of the vault opens the small file in the background, and the random key in it the draft. Then both go.
 
