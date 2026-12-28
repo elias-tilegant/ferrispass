@@ -742,8 +742,8 @@ main:
       de: Öffne einen Eintrag und drück ⌘D, dann steht er hier.
     playful:
       text:
-        en: "This star belongs to Ferris.\nPress ⌘D to give an entry its own."
-        de: "Der Stern hier gehört Ferris.\nDeine vergibst du mit ⌘D."
+        en: "This star belongs to Ferris.\nOpen an entry and press ⌘D for your own."
+        de: "Der Stern hier gehört Ferris.\nÖffne einen Eintrag und drück ⌘D für deinen eigenen."
     show_all:
       en: Show all entries
       de: Alle Einträge zeigen
