@@ -73,14 +73,14 @@ fn expected(stage: SyncStage) -> ([&'static str; 2], Act) {
         // Of a new copy nothing has come to this Mac.
         SyncStage::Failed(MayNotChange) => (
             [
-                "Mit diesem Konto darfst du die Datei nicht ändern. Was hilft, steht",
+                "Mit diesem Konto darfst du die Datei nicht ändern.",
                 "Dieses Konto darf die Datei dort nur lesen. Was von dort kam, hast du schon.",
             ],
             Act::Settings,
         ),
         SyncStage::Failed(NoRoom) => (
             [
-                "Dort, wo die Kopie liegt, ist kein Platz mehr. Was hilft, steht",
+                "Dort, wo die Kopie liegt, ist kein Platz mehr.",
                 "Dort fehlt Platz. Was von dort kam, hast du schon.",
             ],
             Act::Settings,
@@ -166,7 +166,7 @@ fn only_what_goes_on_by_itself_says_so() {
             (
                 Language::German,
                 "von selbst",
-                "Gleiche später noch einmal ab.",
+                "Versuch es später noch einmal.",
             ),
         ] {
             for by_itself in [true, false] {

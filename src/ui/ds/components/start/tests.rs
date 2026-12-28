@@ -17,7 +17,7 @@ use zeroize::Zeroizing;
 
 use super::super::main_window::nodes::heard::{Heard, names, of, press, read_out};
 use super::super::main_window::{EntryShape, GONE_ROWS, MainAction, QuietVerb};
-use super::super::{Switch, probe};
+use super::super::{Snag, Switch, probe};
 use super::frame::Slide;
 use super::page::find;
 use super::*;
@@ -165,7 +165,7 @@ fn hints_are_read_out_politely(cx: &mut TestAppContext) {
             .child(Hint::good("a", "The link points to a file."))
             .child(Hint::attention_to(
                 "b",
-                "That would be guessed quickly.",
+                "That would not take long to guess.",
                 Some("Too short.".into()),
             ))
             .child(Hint::danger("c", "The third word was different.").then("Look again."))
@@ -181,7 +181,10 @@ fn hints_are_read_out_politely(cx: &mut TestAppContext) {
         read_out(&heard),
         [
             ("The link points to a file.", Live::Polite),
-            ("That would be guessed quickly. Too short.", Live::Polite),
+            (
+                "That would not take long to guess. Too short.",
+                Live::Polite
+            ),
             ("The third word was different. Look again.", Live::Polite),
         ]
     );
@@ -424,6 +427,38 @@ fn the_text_of_a_way_takes_a_second_line(cx: &mut TestAppContext) {
     let mut high = |way: &'static str| cx.debug_bounds(way).expect("a way").size.height;
     let (short, long, alone) = (high("fp-way-1"), high("fp-way-2"), high("fp-way-3"));
     assert!(alone < short && short < long, "{alone} {short} {long}");
+}
+
+/// One line under the title or two: the titles of two doors begin at the same
+/// height, and the doors are as high as they always are.
+#[gpui::test]
+fn the_titles_of_two_doors_are_in_line(cx: &mut TestAppContext) {
+    let nothing = |_: &gpui::ClickEvent, _: &mut Window, _: &mut App| {};
+    let cx = probe::window(cx, move |window, _| {
+        window.set_rem_size(px(TEXT_SIZE_STANDARD));
+        div()
+            .w(px(380.))
+            .gap(px(12.))
+            .flex()
+            .child(Door::new(1, DoorSign::Chest, "New", "Short.", nothing))
+            .child(Door::new(
+                2,
+                DoorSign::File,
+                "Open",
+                "Words in two lines, not more.",
+                nothing,
+            ))
+            .into_any_element()
+    });
+    let mut at = |part: &'static str| cx.debug_bounds(part).expect(part);
+    let [short, long] = ["fp-door-title-1", "fp-door-title-2"].map(&mut at);
+    assert_eq!(short.top(), long.top());
+    // What stands under the longer one takes two lines.
+    let [first, second] = ["fp-door-1", "fp-door-2"].map(&mut at);
+    let under = f32::from(second.bottom() - long.bottom()) - 14.;
+    assert!((under - 2. - 32.).abs() < 1.5, "{under}");
+    assert_eq!(first.size.height, px(126.));
+    assert_eq!(second.size.height, px(126.));
 }
 
 #[gpui::test]
@@ -680,6 +715,47 @@ fn a_low_window_takes_the_air_away() {
         Stage::Asleep.sinks_in(300.),
         Stage::Asleep.sinks_in(WINDOW.1)
     );
+}
+
+/// Ferris beside what went wrong takes room that nobody needs. In a low window,
+/// and over a page that is long, he is gone as a whole, and the page is where it
+/// is without him.
+#[gpui::test]
+fn he_is_there_whole_or_not_at_all(cx: &mut TestAppContext) {
+    let higher = Rc::new(Cell::new(0.));
+    let last = higher.clone();
+    let cx = probe::window(cx, move |window, _| {
+        window.set_rem_size(px(TEXT_SIZE_STANDARD));
+        let part = div().flex_none().h(px(last.get()));
+        let page = StartPage::new("Title").child(part).action(go());
+        Stage::beside("him", Snag::NoAccess, page).into_any_element()
+    });
+    let mut look = |high: f32, part: f32| {
+        higher.set(part);
+        cx.simulate_resize(size(px(WINDOW.0), px(high)));
+        cx.executor().advance_clock(Duration::from_secs(1));
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        let sheet = cx.debug_bounds("fp-start-sheet").expect("the sheet");
+        let him = cx.debug_bounds("fp-start-beside").expect("he");
+        let is_there = him.left() < px(WINDOW.0);
+        if is_there {
+            assert_eq!(him.center().x, px(WINDOW.0 / 2.));
+            assert!((him.bottom() - sheet.top()).abs() < px(1.), "his feet");
+            assert!(him.top() > px(44.), "{him:?} is in the first line");
+        }
+        (is_there, f32::from(sheet.top()))
+    };
+    assert_eq!(look(WINDOW.1, 10.), (true, 156.));
+    assert_eq!(look(569., 10.), (true, 146.));
+    assert_eq!(look(540., 10.), (true, 146.));
+    assert_eq!(look(539., 10.), (false, 44.), "a low window");
+    assert_eq!(look(WINDOW.1, 10.), (true, 156.));
+    let (is_there, edge) = look(WINDOW.1, 330.);
+    assert!(!is_there && edge < 146., "a long page: {edge}");
+    assert_eq!(look(WINDOW.1, 900.), (false, 44.), "one that scrolls");
 }
 
 /// Somebody clicks, and the next page says that something went wrong: its

@@ -48,6 +48,28 @@ impl App {
         assert_eq!(state, EditorState::NotSaved(trouble));
     }
 
+    /// Presses the button at the end of the notice on the page, once it has
+    /// stood there for a moment.
+    fn presses_the_notice(&self, cx: &mut TestAppContext) {
+        self.wait(cx, QUESTION_RESTS);
+        let notice = self.at(cx, "fp-notice").expect("a notice");
+        self.click(cx, point(notice.right() - px(16.), notice.top() + px(14.)));
+    }
+
+    fn opens_the_sheet(&self, cx: &mut TestAppContext) {
+        self.presses_the_notice(cx);
+        assert_eq!(self.overlay(cx), Overlay::NotSaved);
+        assert!(self.at(cx, "not-saved").is_some());
+    }
+
+    fn press_in_the_sheet(&self, cx: &mut TestAppContext, name: &str) {
+        let all = self
+            .see(cx)
+            .update(|window, _| gpui_base::test_support::snapshots(window));
+        let button = all.iter().find(|node| node.label() == Some(name));
+        self.click(cx, button.expect("the button").bounds().center());
+    }
+
     fn types_on(&self, cx: &mut TestAppContext) {
         self.go(cx, EntryField::Title);
         self.typed(cx, "Y");
@@ -71,6 +93,65 @@ impl App {
         let now = self.state.read_with(cx, |state, _| state.unsaved_vaults());
         assert!(now.first().is_some_and(|now| *now != vault), "it was tried");
     }
+}
+
+/// The file is deleted while somebody edits an entry. Its page leads to the
+/// sheet that can make the file again, and the entry stays open with what was
+/// saved in it. "Save again" in the sheet is still only that, for Return too.
+#[gpui::test]
+fn a_file_that_is_gone_is_made_again_from_the_page(cx: &mut TestAppContext) {
+    let saved = Saved::with_a_file(cx);
+    let app = &saved.app;
+    let key = app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    std::fs::remove_file(saved.there()).expect("the file goes");
+    app.keys(cx, "cmd-s");
+    let state = app.form(cx, |form| form.state);
+    assert_eq!(state, EditorState::NotSaved(SaveTrouble::Missing));
+    app.answers(cx, "escape");
+    assert!(!app.is_editing(cx));
+
+    let (again, help) = (tr!("save.again"), tr!("save.what_to_do"));
+    assert_eq!(app.shown(cx).as_ref(), Some(&key));
+    assert!(app.is_heard(cx, &help) && !app.is_heard(cx, &again));
+    app.opens_the_sheet(cx);
+    app.tap(cx, "enter");
+    assert_eq!(app.overlay(cx), Overlay::None);
+    assert!(!saved.there().exists(), "Return only saves again");
+    assert_eq!(app.unsaved(cx), 1);
+
+    app.opens_the_sheet(cx);
+    app.press_in_the_sheet(cx, &tr!("save.create_again"));
+    assert_eq!(app.overlay(cx), Overlay::None);
+    assert_eq!(app.unsaved(cx), 0);
+    assert_eq!(app.at(cx, "fp-notice"), None, "the trouble is gone");
+    assert_eq!(saved.titles(), ["Alarm", "MailboxX", "Savings!"]);
+    assert_eq!(app.shown(cx).as_ref(), Some(&key), "it is still open");
+    assert_eq!(app.titles(cx), ["Alarm", "MailboxX", "Savings!"]);
+    let listens = app.with(cx, |view, window, _| view.list_focus.is_focused(window));
+    assert!(listens, "the keyboard is back");
+    app.keys(cx, "cmd-e");
+    assert!(app.is_editing(cx));
+}
+
+/// Without the folder nothing but the file coming back helps, so the page keeps
+/// "Save again".
+#[gpui::test]
+fn the_page_saves_again_where_the_file_cannot_be_made(cx: &mut TestAppContext) {
+    let saved = Saved::with_a_file(cx);
+    let app = &saved.app;
+    app.edit_entry(cx, "Mailbox");
+    app.typed(cx, "X");
+    saved.disk_works(false);
+    app.keys(cx, "cmd-s");
+    app.answers(cx, "escape");
+    let (again, help) = (tr!("save.again"), tr!("save.what_to_do"));
+    assert!(app.is_heard(cx, &again) && !app.is_heard(cx, &help));
+    saved.disk_works(true);
+    app.presses_the_notice(cx);
+    assert_eq!(app.overlay(cx), Overlay::None);
+    assert_eq!(app.unsaved(cx), 0);
+    assert_eq!(saved.titles(), ["Alarm", "MailboxX", "Savings!"]);
 }
 
 /// The bar promises only what can happen. Where the same save never works

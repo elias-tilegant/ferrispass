@@ -43,7 +43,6 @@ use crate::ui::vm::main::{
     ProductionQuestion, SystemRole, TheVersions,
 };
 use crate::ui::vm::question::QUESTION_RESTS;
-use crate::ui::vm::save::InTheBar;
 use crate::ui::vm::security::Tone;
 use crate::{tp, tr};
 
@@ -351,11 +350,11 @@ impl On<'_> {
         };
         let verb = QuietVerb::new("main-notice-verb", verb);
         line.verb(match notice {
-            Notice::NotSaved(unsaved) => match InTheBar::of(unsaved.trouble) {
-                InTheBar::Choose => verb.on_click(on(self.this, |main, click, window, cx| {
+            Notice::NotSaved(unsaved) => match unsaved.leads_on() {
+                true => verb.on_click(on(self.this, |main, click, window, cx| {
                     main.verb_above_the_buttons(click, window, cx, MainView::about_the_failed_save);
                 })),
-                InTheBar::WhatToDo => verb.on_click(on(self.this, |main, click, window, cx| {
+                false => verb.on_click(on(self.this, |main, click, window, cx| {
                     main.verb_above_the_buttons(click, window, cx, |main, window, cx| {
                         window.dispatch_action(Box::new(SaveVault), cx);
                         main.back_to_the_list(click, window, cx);
@@ -738,7 +737,7 @@ pub(super) fn answers_for_good<F: Fn(&ClickEvent, &mut Window, &mut App) + 'stat
         shape,
         tr!("main.action.delete_forever_confirmed"),
     )
-    .calm(true)
+    .as_an_answer()
     .on_click(pressed(Button::DeleteForever))
     .second(QuietVerb::new("main-second", tr!("common.cancel")).on_click(pressed(Button::KeepIt)))
     .state(heard(this, StateLine::asks("main-asks", question)))

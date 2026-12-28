@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::platform::key_repeat;
+use crate::ui::ds::components::main_window::heard;
 
 impl Start {
     /// The key is down for a while.
@@ -160,7 +161,25 @@ fn the_focus_does_not_stay_on_what_is_gone(cx: &mut TestAppContext) {
     assert!(on_the_page(cx), "so that Return is the button again");
 }
 
-/// "Later" goes once there is a sheet, and it may be what Tab came to.
+/// The page shows the password for the last time, so the way on says that it is
+/// one without the sheet, and nothing on the page is for later.
+#[gpui::test]
+fn nobody_leaves_the_sheet_for_later(cx: &mut TestAppContext) {
+    let app = start(cx);
+    app.with_a_vault(cx, "Kein Später");
+    app.on(cx, Step::Sheet);
+    let said = heard::again(&mut app.see(cx));
+    let buttons: Vec<&str> = (said.iter().filter(|it| it.pressable))
+        .map(|it| it.name.as_str())
+        .collect();
+    let without = tr!("start.sheet.go_without");
+    assert!(buttons.contains(&&*without), "{buttons:?}");
+    let later = |it: &&str| it.to_lowercase().contains("later");
+    assert!(!buttons.iter().any(later), "{buttons:?}");
+}
+
+/// "Go on without the sheet" goes once there is one, and it may be what Tab
+/// came to.
 #[gpui::test]
 fn a_button_that_goes_hands_the_focus_to_the_page(cx: &mut TestAppContext) {
     for tabs in 1..=4 {

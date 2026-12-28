@@ -237,8 +237,9 @@ fn another_vault_says_that_somebody_has_to_decide() {
 fn an_answered_entry_says_that_nothing_has_changed_yet() {
     let cloud = Other::Cloud(CloudPlace::ICloudDrive);
     for (other, here) in [(cloud, "from this Mac"), (Other::File, "from FerrisPass")] {
-        let until_then =
-            format!("It is saved after the last answer. Until then you see the entry {here} here.");
+        let until_then = format!(
+            "All answers are saved after the last one. Until then you see the entry {here} here."
+        );
         assert_eq!(
             says_of(&two_passwords(), other, true),
             ["Answered, not saved yet", &until_then]

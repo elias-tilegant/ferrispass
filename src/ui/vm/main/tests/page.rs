@@ -800,9 +800,8 @@ fn a_failed_save_is_the_one_notice_there_is_room_for() {
         let notice = window.entry().notice.expect("a notice");
         assert_eq!(
             notice.text(),
-            "Nicht gesichert. Die Datei ließ sich nicht schreiben. Deine Änderungen sind noch in \
-             FerrisPass, aber nicht in der Datei. FerrisPass versucht es weiter, solange es \
-             offen ist."
+            "Nicht gesichert. Die Datei ließ sich nicht schreiben. FerrisPass hat deine \
+             Änderungen noch. FerrisPass versucht es weiter, solange es offen ist."
         );
         assert_eq!(notice.verb().as_deref(), Some("Erneut sichern"));
         assert!(notice.is_trouble());
@@ -826,7 +825,7 @@ fn a_failed_save_says_why_and_offers_what_can_help() {
         let same = crate::ui::vm::save::not_saved(trouble, false).in_full();
         assert_eq!(notice.text(), same, "every window says the same");
         let text = notice.text();
-        let promise = text.contains("keeps trying") || text.contains("saves by itself");
+        let promise = text.contains("keeps trying") || text.contains("save automatically");
         assert_eq!(promise, promises, "{text}");
         assert_eq!(notice.verb().is_some(), again, "{text}");
     }
@@ -866,7 +865,14 @@ fn a_failed_save_leaves_the_plain_words() {
         let Page::NoMatch(page) = window.page() else {
             panic!("{:?}", window.page());
         };
-        assert!(!page.ferris && !page.sentence.contains("Ferris"));
+        assert!(page.ferris.is_none() && !page.sentence.contains("Ferris"));
+        window.state.remember_for_test(LOCKED_VAULT);
+        window.refresh();
+        let Page::NoMatch(page) = window.page() else {
+            panic!("{:?}", window.page());
+        };
+        assert_eq!(page.locked.len(), 1);
+        assert_eq!(page.ferris, None, "beside a locked vault as well");
         window.vm.clear_search();
         let vault = window.state.open_vault().expect("a vault").id().session();
         let vault = crate::app::OpenVaultId::of(vault).expect("open");
@@ -1958,19 +1964,24 @@ fn ferris_stands_under_no_match_only_when_every_vault_was_searched() {
             vaults.iter().map(|vault| vault.name.to_string()).collect()
         };
         let page = no_match(&[VAULT], false);
-        assert!(page.ferris);
+        assert_eq!(page.ferris, Some(Looked::Everywhere));
         assert!(page.sentence.starts_with("Ferris"));
         assert_eq!(page.query, "no such thing");
         assert_eq!(names(&page.searched), ["Beratung"]);
 
         let page = no_match(&[LOCKED_VAULT], false);
-        assert!(!page.ferris);
-        assert!(!page.sentence.contains("Ferris"));
+        assert_eq!(page.ferris, Some(Looked::NotInTheLocked));
+        assert!(!page.sentence.contains("Ferris"), "he does not say he has");
         assert_eq!(names(&page.locked), ["Archiv"]);
 
         let page = no_match(&[], true);
-        assert!(!page.ferris, "an unlocked vault he did not look into");
+        assert_eq!(page.ferris, None, "an unlocked vault he did not look into");
         assert_eq!(names(&page.not_searched), ["Privat"]);
+
+        let page = no_match(&[LOCKED_VAULT], true);
+        assert_eq!(page.ferris, Some(Looked::NotInTheLocked));
+        assert_eq!(names(&page.not_searched), ["Privat"]);
+        assert_eq!(names(&page.locked), ["Archiv"]);
     });
 }
 

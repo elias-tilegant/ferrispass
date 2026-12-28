@@ -39,7 +39,7 @@ use crate::launch::sap::{
 };
 use crate::launch::{self, LaunchError};
 use crate::ui::ds::components::main_window::TileLetter;
-use crate::ui::vm::save;
+use crate::ui::vm::save::{self, InTheBar};
 use crate::{tp, tr};
 
 /// Whether SAP GUI is on this Mac. Nothing in the app looks for it yet, so
@@ -132,6 +132,17 @@ pub struct Unsaved {
     /// The next try is running. The sentence stays meanwhile, and the button
     /// waits in its place.
     pub trying: bool,
+    /// The file is gone, and FerrisPass can make it again. Only the sheet has
+    /// the button for that.
+    pub can_make_the_file_again: bool,
+}
+
+impl Unsaved {
+    /// Whether the way out is somewhere else: the question about two versions,
+    /// or the sheet with more to press than another save.
+    pub fn leads_on(self) -> bool {
+        self.can_make_the_file_again || InTheBar::of(self.trouble) == InTheBar::Choose
+    }
 }
 
 /// The one notice the page has room for.
@@ -158,10 +169,14 @@ impl Notice {
     }
 
     /// The word of the notice's button, when it has one. A save that can
-    /// never work is not offered again, and with two versions of the same
-    /// thing it is the way to the question.
+    /// never work is not offered again, with two versions of the same thing it
+    /// is the way to the question, and where the file can be made again it is
+    /// the way to that.
     pub fn verb(self) -> Option<SharedString> {
         match self {
+            Self::NotSaved(unsaved) if unsaved.leads_on() => {
+                Some(InTheBar::of(unsaved.trouble).label())
+            }
             Self::NotSaved(unsaved) => save::action(unsaved.trouble),
             Self::Password(_) => Some(tr!("main.notice.change_password")),
         }

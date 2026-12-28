@@ -1,9 +1,18 @@
 //! Saves that did not reach their file: what went wrong, how often in a row,
 //! and what the next try has to bring along. When the next try comes is up to
 //! `services::save_retry`.
+//!
+//! A file that is gone is never made again by itself, whoever starts the save:
+//! it may only have been moved, and then there would be two. Where its folder
+//! still is, FerrisPass offers it, and [`AppState::make_the_file_again`] is the
+//! only way to it.
 
+use gpui::Task;
+
+use super::save::Onto;
 use super::*;
 use crate::keepass::{SaveError, SaveTrouble};
+use crate::platform::finder;
 
 /// Why a save did not work.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -12,6 +21,8 @@ pub struct NotWritten {
     /// The error in its own words, which are English. Only where the trouble
     /// has no name of its own, since a window quotes them then.
     exactly: Option<String>,
+    /// See [`Self::the_file_can_be_made_again`].
+    can_make_the_file_again: bool,
 }
 
 impl NotWritten {
@@ -19,6 +30,22 @@ impl NotWritten {
         Self {
             trouble,
             exactly: (trouble == SaveTrouble::Other).then(|| error.to_string()),
+            can_make_the_file_again: false,
+        }
+    }
+
+    /// Whether the file is gone while its folder is there and takes a new one.
+    /// Nobody knows it before somebody has looked at the folder.
+    pub fn the_file_can_be_made_again(&self) -> bool {
+        self.trouble == SaveTrouble::Missing && self.can_make_the_file_again
+    }
+
+    /// The file is gone, and its folder is there.
+    #[cfg(test)]
+    pub(crate) fn only_the_file_is_missing() -> Self {
+        Self {
+            can_make_the_file_again: true,
+            ..SaveTrouble::Missing.into()
         }
     }
 
@@ -32,6 +59,7 @@ impl From<SaveTrouble> for NotWritten {
         Self {
             trouble,
             exactly: None,
+            can_make_the_file_again: false,
         }
     }
 }
@@ -52,7 +80,7 @@ impl From<&str> for NotWritten {
 
 /// The last save of a vault failed. Kept until a later one is through or the
 /// changes are given up.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct FailedSave {
     why: NotWritten,
     /// Tries in a row that failed, since the last time somebody asked.
@@ -65,6 +93,9 @@ pub(super) struct FailedSave {
     /// The question failed too, so everything is written again next time. What
     /// the file has still waits for that word.
     question_failed: bool,
+    /// The last look at the folder, while it takes. See
+    /// [`AppState::look_at_the_folder`].
+    look: Option<Task<()>>,
 }
 
 /// A vault with changes that are not in its file, and nobody writing them.
@@ -89,6 +120,7 @@ impl AppState {
             failures: 1,
             unconfirmed: None,
             question_failed: false,
+            look: None,
         };
         self.failed_saves.insert(session, failed);
         self.save_status = SaveStatus::Failed(why);
@@ -197,14 +229,25 @@ impl AppState {
             // The file may still have an older state that waits for that word.
             let now = self.document_generation_for_session(target, session_id);
             let unconfirmed = before.and_then(|it| it.unconfirmed);
+            let is_missing = why.trouble == SaveTrouble::Missing;
+            // Until the look at the folder is through, what is known stays, or
+            // a button would come and go with every try.
+            let known = before.is_some_and(|it| it.why.the_file_can_be_made_again());
             let failed = FailedSave {
-                why: why.clone(),
+                why: NotWritten {
+                    can_make_the_file_again: is_missing && known,
+                    ..why.clone()
+                },
                 tries: tries.saturating_add(1),
                 failures: failures.wrapping_add(1),
                 unconfirmed,
                 question_failed: unconfirmed.is_some() && unconfirmed == now,
+                look: None,
             };
             self.failed_saves.insert(session_id, failed);
+            if is_missing {
+                self.look_at_the_folder(target, session_id, cx);
+            }
             if sync_after {
                 self.owed_pushes.insert(session_id);
             }
@@ -227,6 +270,83 @@ impl AppState {
         }
         self.apply_save_status_for_session(target, session_id, SaveStatus::Failed(why), cx);
         cx.notify();
+    }
+
+    /// Finds out whether the file could be made again, in the background: a disk
+    /// that is gone can keep whoever asks for it waiting.
+    fn look_at_the_folder(
+        &mut self,
+        target: &Path,
+        session_id: VaultSessionId,
+        cx: &mut Context<Self>,
+    ) {
+        let document = self.document_for_session(target, session_id);
+        // A save that runs looks by itself if it fails.
+        let Some(is_free) = document.and_then(|it| it.old_place_is_free(target)) else {
+            return;
+        };
+        let folder = target.parent().map(Path::to_path_buf);
+        let look = cx.background_spawn(async move {
+            is_free() && folder.is_some_and(|folder| finder::takes_a_file(&folder))
+        });
+        self.go_by_the_look(look, session_id, cx);
+    }
+
+    /// Goes by what `look` finds, unless another one begins before it is
+    /// through: that one has seen the disk later.
+    fn go_by_the_look(
+        &mut self,
+        look: Task<bool>,
+        session_id: VaultSessionId,
+        cx: &mut Context<Self>,
+    ) {
+        let failed = self.failed_saves.get_mut(&session_id);
+        let Some(failed) = failed.filter(|it| it.why.trouble == SaveTrouble::Missing) else {
+            return;
+        };
+        // The one before it ends here.
+        failed.look = Some(cx.spawn(async move |this, cx| {
+            let can_make_it = look.await;
+            let _ = this.update(cx, |state, cx| {
+                if let Some(failed) = state.failed_saves.get_mut(&session_id) {
+                    failed.why.can_make_the_file_again = can_make_it;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// Looks at the folder of the open vault once more if its file was gone, for
+    /// somebody who wants to know what to do about it now. Its disk can be back,
+    /// and until the next try nobody else finds out.
+    pub(crate) fn look_for_the_old_place(&mut self, cx: &mut Context<Self>) {
+        let VaultStatus::Open { path, .. } = &self.vault else {
+            return;
+        };
+        let target = path.clone();
+        if let Some(session_id) = self.active_vault_session_id
+            && self.trouble_of(session_id) == Some(SaveTrouble::Missing)
+        {
+            self.look_at_the_folder(&target, session_id, cx);
+        }
+    }
+
+    /// Makes the file of the open vault again in its old place, with everything
+    /// in the vault. Only for somebody who has asked for this very thing, and
+    /// for one save. If another one is under way, it is the one after that,
+    /// unless there is a file by then.
+    pub fn make_the_file_again(&mut self, cx: &mut Context<Self>) {
+        let VaultStatus::Open { path, .. } = &self.vault else {
+            return;
+        };
+        let target = path.clone();
+        let Some(session_id) = self.active_vault_session_id else {
+            return;
+        };
+        let failed = self.failed_saves.get(&session_id);
+        if failed.is_some_and(|it| it.why.the_file_can_be_made_again()) {
+            self.start_writing(target, session_id, true, Onto::ItsOldPlace, cx);
+        }
     }
 
     /// Notes that the file has the vault as it was at `generation`, and that
@@ -273,6 +393,7 @@ impl AppState {
         };
         failed.unconfirmed = Some(generation);
         failed.why = SaveTrouble::Unconfirmed.into();
+        failed.look = None;
         true
     }
 
@@ -444,6 +565,14 @@ impl AppState {
         (hopeless, session.0)
     }
 
+    /// Whether changes wait behind the lock and all of them are in their files
+    /// already, only macOS has not confirmed that yet.
+    pub fn changes_behind_the_lock_are_written(&self) -> bool {
+        let mut held = self.deferred_lock_sessions.keys().peekable();
+        held.peek().is_some()
+            && held.all(|session| self.trouble_of(*session) == Some(SaveTrouble::Unconfirmed))
+    }
+
     /// Whether saving again can do anything for the vault the screen behind
     /// the lock speaks of.
     pub fn saving_again_can_help(&self) -> bool {
@@ -493,6 +622,87 @@ mod tests {
         });
     }
 
+    /// A look that waited for a disk that was gone says what was there before.
+    /// It does not come after a later one.
+    #[gpui::test]
+    fn only_the_last_look_at_the_folder_counts(cx: &mut gpui::TestAppContext) {
+        let state = cx.new(|_| AppState::default());
+        let session = state.update(cx, |state, cx| {
+            let (path, session) = open(state, "work");
+            state.mark_vault_session_unpersisted(session);
+            state.save_failed(&path, session, SaveTrouble::Missing, false, cx);
+            session
+        });
+        let slow = std::time::Duration::from_secs(60);
+        for found in [true, false] {
+            state.update(cx, |state, cx| {
+                let timer = cx.background_executor().timer(slow);
+                let waited = cx.background_spawn(async move {
+                    timer.await;
+                    !found
+                });
+                state.go_by_the_look(waited, session, cx);
+                state.go_by_the_look(Task::ready(found), session, cx);
+            });
+            for _ in 0..2 {
+                cx.run_until_parked();
+                state.read_with(cx, |state, _| {
+                    let why = state.save_advice().expect("it failed");
+                    assert_eq!(why.the_file_can_be_made_again(), found);
+                });
+                cx.executor().advance_clock(slow);
+            }
+        }
+    }
+
+    /// Somebody takes the last change back, and what is open is in the file. A
+    /// look at the folder that still runs has nothing to add to that.
+    #[gpui::test]
+    fn a_look_ends_with_the_reason_it_was_for(cx: &mut gpui::TestAppContext) {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            let (path, session) = open(state, "work");
+            state.mark_vault_session_unpersisted(session);
+            state.save_failed(&path, session, SaveTrouble::Missing, false, cx);
+            state.go_by_the_look(Task::ready(true), session, cx);
+            let failed = state.failed_saves.get_mut(&session).expect("it failed");
+            failed.unconfirmed = Some(1);
+            assert!(state.still_waits_for_confirmation(session, 1));
+        });
+        cx.run_until_parked();
+        state.read_with(cx, |state, _| {
+            let unconfirmed = NotWritten::from(SaveTrouble::Unconfirmed);
+            assert_eq!(state.save_advice(), Some(&unconfirmed));
+        });
+    }
+
+    /// The disk is back, and it is full. Nothing of the missing file is left in
+    /// what is said about that.
+    #[gpui::test]
+    fn another_reason_knows_nothing_of_the_missing_file(cx: &mut gpui::TestAppContext) {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            let (path, session) = open(state, "work");
+            state.mark_vault_session_unpersisted(session);
+            state.save_failed(&path, session, SaveTrouble::Missing, false, cx);
+            let failed = state.failed_saves.get_mut(&session).expect("it failed");
+            failed.why = NotWritten::only_the_file_is_missing();
+            let plain = |trouble: SaveTrouble| NotWritten::from(trouble);
+            state.save_failed(&path, session, SaveTrouble::Missing, false, cx);
+            assert_eq!(
+                state.save_advice(),
+                Some(&NotWritten::only_the_file_is_missing())
+            );
+            // The status is only about the save that failed.
+            assert_eq!(
+                state.save_status,
+                SaveStatus::Failed(plain(SaveTrouble::Missing))
+            );
+            state.save_failed(&path, session, SaveTrouble::NoRoom, false, cx);
+            assert_eq!(state.save_advice(), Some(&plain(SaveTrouble::NoRoom)));
+        });
+    }
+
     /// A sync writes to the file of a vault that has nothing unsaved, too. If
     /// that fails, the sheet has the same reason for it as for any other.
     #[gpui::test]
@@ -535,6 +745,26 @@ mod tests {
             state.publish_stalled_save();
             let vaults: Vec<_> = (0..4).map(|index| format!("vault-{index}.kdbx")).collect();
             assert_eq!(stalled_save_vaults(), vaults);
+        });
+    }
+
+    /// Said only of changes that are there, and only if it is true for all.
+    #[gpui::test]
+    fn written_are_only_changes_that_wait(cx: &mut gpui::TestAppContext) {
+        let state = cx.new(|_| AppState::default());
+        state.update(cx, |state, cx| {
+            let are_written = AppState::changes_behind_the_lock_are_written;
+            assert!(!are_written(state), "nothing waits");
+            let mut waits = |name: &str, trouble: SaveTrouble| {
+                state.park_active();
+                let (path, session) = open(state, name);
+                state.mark_vault_session_unpersisted(session);
+                state.save_failed(&path, session, trouble, false, cx);
+                state.quarantine_sessions_for_deferred_lock();
+                are_written(state)
+            };
+            assert!(waits("work", SaveTrouble::Unconfirmed));
+            assert!(!waits("home", SaveTrouble::NoRoom), "one is in no file");
         });
     }
 

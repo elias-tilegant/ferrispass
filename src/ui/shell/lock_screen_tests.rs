@@ -16,14 +16,14 @@ use crate::clipboard::{AccessBehavior, fake::FakePasteboard};
 use crate::i18n::{Language, shown_in};
 use crate::keepass::limits::{Argon2Variant, KdfCost};
 use crate::platform::secure_input::fake::FakeApi;
-use crate::ui::ds::components::BreathPhase;
 use crate::ui::ds::components::announced;
 use crate::ui::ds::components::ferris::drawings;
 use crate::ui::ds::components::main_window::heard::{self, Heard};
+use crate::ui::ds::components::{BreathPhase, Snag};
 use crate::ui::ds::motion::{self, Input};
 use crate::ui::ds::typography::u;
 use crate::ui::secret_input::Secret;
-use crate::ui::vm::lock::{Ask, KeyFile, Stage, Way};
+use crate::ui::vm::lock::{Ask, Figure, KeyFile, Stage, Way};
 use crate::ui::vm::question::QUESTION_RESTS;
 use crate::ui::vm::start::no_vault;
 use crate::ui::windows::main::STRIP;
@@ -33,6 +33,8 @@ use gpui_component::Root;
 use keepass::config::{DatabaseConfig, KdfConfig};
 use keepass::{Database, DatabaseKey};
 use std::sync::Arc;
+
+mod unsaved;
 
 /// The sentence about the file of this vault.
 fn missing(lock: &Lock) -> SharedString {
@@ -738,6 +740,145 @@ fn a_wrong_password_shakes_the_field_once_and_the_third_adds_a_hint(cx: &mut Tes
         );
         assert_eq!(lock.bounds(cx, "fp-ferris"), ferris, "Ferris stays put");
     }
+}
+
+/// Ferris answers the attempt, also one that Return has sent, and nothing
+/// waits for him: the sentence, the field and the caret are there in the first
+/// frame, and a key pressed in the middle of his "no" goes into the field.
+#[gpui::test]
+fn ferris_says_no_and_holds_nothing_up(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    let place = lock.bounds(cx, "fp-ferris");
+    let everything = |cx: &mut TestAppContext| {
+        ["lock-title FerrisPass is locked", "lock-vault"].map(|part| lock.bounds(cx, part))
+    };
+    let words = everything(cx);
+    for by in [Input::Keyboard, Input::Pointer, Input::Keyboard] {
+        lock.send(cx, "wrong", by);
+        let ask = lock.ask(cx);
+        assert_eq!(ask.error, Some(crate::tr!("msg.wrong_master_password")));
+        assert!(lock.password_has_focus(cx), "{by:?}: ready at once");
+        // The same answer each time.
+        for _ in 0..8 {
+            assert!(lock.next_frame(cx, Duration::from_millis(37)) > 0);
+            let moves = drawings::eyes_open() && !drawings::has_said_no();
+            assert!(moves, "{by:?}: he moves");
+        }
+        lock.next_frame(cx, Duration::from_millis(37));
+        assert!(drawings::has_said_no(), "{by:?}: and an eye stays open");
+        assert_eq!(lock.bounds(cx, "fp-ferris"), place, "{by:?}");
+        assert_eq!(everything(cx), words, "{by:?}");
+    }
+    lock.next_frame(cx, Duration::from_secs(60));
+    assert!(drawings::has_said_no(), "until somebody types again");
+
+    // The first key ends it, at rest and on the way.
+    cx.simulate_input(lock.handle(), "p");
+    cx.run_until_parked();
+    assert!(drawings::asleep());
+    lock.key(cx, "enter");
+    lock.next_frame(cx, Duration::from_millis(80));
+    assert!(drawings::eyes_open() && !drawings::has_said_no());
+    cx.simulate_input(lock.handle(), "pw");
+    assert_eq!(lock.typed(cx), 2, "nothing typed is lost");
+    lock.next_frame(cx, Duration::from_millis(8));
+    assert!(drawings::asleep());
+    lock.key(cx, "enter");
+    assert!(!drawings::has_said_no());
+}
+
+/// With Reduce Motion the eye is open from the first frame on, and nothing
+/// moves.
+#[gpui::test]
+fn with_reduce_motion_ferris_says_no_with_a_look(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    for _ in 0..2 {
+        lock.send(cx, "wrong", Input::Keyboard);
+        assert!(drawings::has_said_no());
+        lock.next_frame(cx, Duration::from_millis(27));
+        assert_eq!(lock.next_frame(cx, Duration::from_millis(27)), 0);
+        assert!(drawings::has_said_no());
+        cx.simulate_input(lock.handle(), "p");
+        cx.run_until_parked();
+        assert!(drawings::asleep());
+        lock.key(cx, "backspace");
+    }
+}
+
+/// Another vault, and an answer about something else: he has nothing to say
+/// to either.
+#[gpui::test]
+fn ferris_says_no_about_this_password_alone(cx: &mut TestAppContext) {
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, true);
+    lock.send(cx, "wrong", Input::Keyboard);
+    lock.next_frame(cx, Duration::from_millis(400));
+    assert!(drawings::has_said_no());
+    lock.in_window(cx, |shell, _, cx| {
+        shell.answer("Something else.".into(), cx)
+    });
+    cx.run_until_parked();
+    assert!(drawings::asleep());
+
+    lock.send(cx, "wrong", Input::Keyboard);
+    lock.next_frame(cx, Duration::from_millis(400));
+    assert!(drawings::has_said_no());
+    let other = lock.path.with_file_name("other.kdbx");
+    write_vault(&other);
+    lock.state
+        .update(cx, |state, cx| state.request_password(other, cx));
+    cx.run_until_parked();
+    assert!(drawings::asleep());
+}
+
+/// Whether the file is there is answered so fast that no frame may lie between
+/// two vaults whose files are gone. What the pointer set off is for one of them.
+#[gpui::test]
+fn ferris_moves_for_one_vault_alone(cx: &mut TestAppContext) {
+    use crate::ui::ds::components::{FerrisMoment, Snag};
+    app(cx);
+    let lock = lock(cx, TouchId::NoSensor, false);
+    let is_still = || FerrisMoment::beside("", Snag::Nothing).rests_there();
+    assert!(is_still());
+    let him = lock.bounds(cx, "fp-ferris").expect("him").center();
+    let mut view = lock.view(cx);
+    view.simulate_mouse_move(him, None, Modifiers::default());
+    view.run_until_parked();
+    lock.next_frame(cx, Duration::from_millis(200));
+    assert!(!is_still(), "the pointer sets him off");
+    let other = lock.path.with_file_name("gone as well.kdbx");
+    lock.state.update(cx, |state, cx| {
+        state.request_password(other, cx);
+        state.set_unlock_error(UnlockFailure::FileMissing, cx);
+    });
+    assert!(is_still(), "he goes on for another vault");
+}
+
+/// A file that is gone and one that is no vault have a picture of their own,
+/// where he slept, and nothing below it moves for that.
+#[gpui::test]
+fn the_figure_tells_what_is_wrong_with_the_file(cx: &mut TestAppContext) {
+    app(cx);
+    let place = lock(cx, TouchId::NoSensor, true).bounds(cx, "lock-figure");
+    let gone = lock(cx, TouchId::NoSensor, false);
+    let shows = |lock: &Lock, cx: &mut TestAppContext| {
+        lock.in_window(cx, |shell, window, cx| {
+            shell.lock_screen(window, cx).expect("the screen").figure
+        })
+    };
+    assert_eq!(shows(&gone, cx), Figure::Beside(Snag::Nothing));
+    assert_eq!(gone.bounds(cx, "lock-figure"), place);
+    assert!(!drawings::asleep());
+
+    let shut = lock(cx, TouchId::NoSensor, true);
+    std::fs::write(&shut.path, b"not a vault").expect("write the file");
+    shut.send(cx, "pw", Input::Keyboard);
+    assert_eq!(shows(&shut, cx), Figure::Beside(Snag::Shut));
+    assert_eq!(shut.bounds(cx, "lock-figure"), place);
+    assert!(!drawings::asleep());
 }
 
 /// The answer comes in while another window is in front, or that window comes
@@ -2211,9 +2352,10 @@ mod places {
     use crate::app::settings::{TextSize, ThemeChoice};
     use crate::ui::ds::tokens::ActiveTokens as _;
     use crate::ui::ds::{self, A11yPrefs, Appearance};
+    use crate::ui::windows::main::LEAST_SIZE;
 
     /// The window as it first opens, one of the pictures, and the smallest.
-    const SIZES: [(f32, f32); 3] = [(1120., 760.), (960., 700.), (860., 560.)];
+    const SIZES: [(f32, f32); 3] = [(1120., 760.), (960., 700.), LEAST_SIZE];
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum State {
@@ -2324,7 +2466,8 @@ mod places {
             .simulate_resize(gpui::size(gpui::px(size.0), gpui::px(size.1)));
         cx.run_until_parked();
         let unit = ds::text_size_points(text) / ds::text_size_points(TextSize::Standard);
-        let figure = lock.bounds(cx, "fp-ferris").expect("the figure");
+        // Whichever picture stands there.
+        let figure = lock.bounds(cx, "lock-figure").expect("the figure");
         let name = lock.bounds(cx, "lock-vault").expect("the name");
         let scrolls = lock.in_window(cx, |shell, _, _| {
             f32::from(shell.lock_scroll().max_offset().y)

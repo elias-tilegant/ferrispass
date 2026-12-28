@@ -30,10 +30,14 @@ versions:
     other:
       en: "%{count} more"
       de: "%{count} weitere"
-  # The first line of the list: the entry as it is, and not a version.
+  # The first line of the list: the entry as it is, and not a version. VoiceOver
+  # reads the first of the two, without the head over it.
   as_it_is:
     en: Current version
     de: Jetziger Stand
+  now:
+    en: Nothing, this is the entry now
+    de: Nichts, so ist der Eintrag jetzt
   # Another program has written the entry again without changing it.
   nothing:
     en: nothing

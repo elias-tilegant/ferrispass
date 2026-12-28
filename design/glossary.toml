@@ -175,7 +175,7 @@ avoid_en = ["tenant"]
 [[term]]
 id = "network"
 de = ["Erst verbinden", "Weg ins Netz", "Router"]
-en = ["Connect first", "Way into the network", "router"]
+en = ["Connect first", "Remote access", "router"]
 avoid_de = ["Route"]
 
 [[term]]

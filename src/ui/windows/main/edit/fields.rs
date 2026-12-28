@@ -703,6 +703,7 @@ impl Form<'_> {
                 };
                 EditNote::new(id, format!("{made_of} {old}")).then(next)
             }
+            Some(AfterRoll::New(question)) => EditNote::new(id, made_of).then(question),
             None => EditNote::new(id, made_of),
         };
         Some(note.away(away))

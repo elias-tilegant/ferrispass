@@ -9,6 +9,18 @@ enum Writing {
     OnlyConfirm(Box<dyn FnOnce() -> Result<SaveReceipt, SaveError> + Send>),
 }
 
+/// What a save may write to.
+#[derive(Clone, Copy)]
+pub(super) enum Onto<'a> {
+    /// The file as the vault knows it, and nothing else.
+    ItsFile,
+    /// What another program has written there, and exactly that.
+    Changed(&'a ChangedFile),
+    /// The place where the file was, if it is gone. Only for somebody who has
+    /// asked for it.
+    ItsOldPlace,
+}
+
 impl AppState {
     /// Spawn an atomic save of the open vault on a background thread.
     ///
@@ -121,17 +133,16 @@ impl AppState {
 
     /// The next save of the vault: its whole content, or only the question
     /// that is still open when the file has it already. A new master password
-    /// goes along with whatever is written. `over` as for
-    /// [`Self::request_save_over`].
+    /// goes along with whatever is written.
     fn what_to_write(
         &self,
         target: &Path,
         session_id: VaultSessionId,
-        over: Option<&ChangedFile>,
+        onto: Onto,
     ) -> Option<Writing> {
         let document = self.document_for_session(target, session_id)?;
         let new_key = self.new_key_for(session_id);
-        if over.is_none()
+        if matches!(onto, Onto::ItsFile)
             && new_key.is_none()
             && self.only_confirmation_is_missing(target, session_id)
         {
@@ -139,9 +150,12 @@ impl AppState {
                 document.confirm_last_save(target),
             )));
         }
-        let payload = match over {
-            Some(file) => document.save_payload_over(document.database().clone(), file),
-            None => self.save_payload_for_session(target, session_id)?,
+        let payload = match onto {
+            Onto::ItsFile => self.save_payload_for_session(target, session_id)?,
+            Onto::Changed(file) => document.save_payload_over(document.database().clone(), file),
+            Onto::ItsOldPlace => {
+                (self.save_payload_for_session(target, session_id)?).and_make_the_file_again()
+            }
         };
         Some(Writing::All(Box::new(match new_key {
             Some(new) => payload.with_key(new),
@@ -175,7 +189,7 @@ impl AppState {
         if let Some(document) = self.document_for_session(&target, session_id) {
             document.has_something_from_elsewhere();
         }
-        self.start_writing(target, session_id, true, Some(file), cx);
+        self.start_writing(target, session_id, true, Onto::Changed(file), cx);
     }
 
     /// Run or queue a save for an exact vault session. The per-path slot still
@@ -187,15 +201,36 @@ impl AppState {
         sync_after: bool,
         cx: &mut Context<Self>,
     ) {
-        self.start_writing(target, session_id, sync_after, None, cx);
+        self.start_writing(target, session_id, sync_after, Onto::ItsFile, cx);
     }
 
-    fn start_writing(
+    /// Starts the save that waited for the one that had the slot. The file is
+    /// only made again if that one has failed because there is none.
+    pub(super) fn start_what_waited(
+        &mut self,
+        target: PathBuf,
+        queued: &QueuedSave,
+        sync_after: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session_id) = queued.pending_session else {
+            return;
+        };
+        let makes_it = queued.makes_the_file_again == Some(session_id)
+            && self.trouble_of(session_id) == Some(SaveTrouble::Missing);
+        let onto = match makes_it {
+            true => Onto::ItsOldPlace,
+            false => Onto::ItsFile,
+        };
+        self.start_writing(target, session_id, sync_after, onto, cx);
+    }
+
+    pub(super) fn start_writing(
         &mut self,
         target: PathBuf,
         session_id: VaultSessionId,
         sync_after: bool,
-        over: Option<&ChangedFile>,
+        onto: Onto,
         cx: &mut Context<Self>,
     ) {
         if !self.save_session_is_retained(&target, session_id) {
@@ -210,6 +245,9 @@ impl AppState {
         if let Some(queued) = self.saves_in_flight.get_mut(&target) {
             queued.pending_session = Some(session_id);
             queued.sync_after |= sync_after;
+            if matches!(onto, Onto::ItsOldPlace) {
+                queued.makes_the_file_again = Some(session_id);
+            }
             self.apply_save_status_for_session(&target, session_id, SaveStatus::Saving, cx);
             return;
         }
@@ -217,7 +255,7 @@ impl AppState {
         // then bailing left the session counted as unpersisted with no writer
         // running: quit stayed vetoed, the status never left `Saving`, and the
         // discard escape waits for `Failed`, which would never arrive.
-        let Some(payload) = self.what_to_write(&target, session_id, over) else {
+        let Some(payload) = self.what_to_write(&target, session_id, onto) else {
             self.end_a_change_nobody_writes(session_id, SaveTrouble::Other, cx);
             self.save_failed(&target, session_id, SaveTrouble::Other, sync_after, cx);
             return;
@@ -245,7 +283,8 @@ impl AppState {
                 let is_the_writer = writer.is_some_and(|queued| queued.owner == session_id);
                 if is_the_writer && matches!(result, Err(SaveError::ExternalModification(_))) {
                     // Another program wrote the file. This save goes on with
-                    // what is there now, and keeps its slot until then.
+                    // what is there now, and keeps its slot until then. No
+                    // merge makes a file again.
                     state.merge_with_the_file(target, session_id, sync_after, cx);
                     return;
                 }
@@ -313,9 +352,7 @@ impl AppState {
                 // newest bytes are what reach the server - pushing now would
                 // upload state the trailing save is about to supersede.
                 let push = queued.sync_after || sync_after;
-                if let Some(pending_session) = queued.pending_session {
-                    state.start_save(target.clone(), pending_session, push, cx);
-                }
+                state.start_what_waited(target.clone(), &queued, push, cx);
                 if state.go_on_with_the_new_key(&target, push || owed_push, cx) {
                     return;
                 }

@@ -1,7 +1,7 @@
 //! The sheet that says what to do about a vault that is not saved.
 //!
 //! The status bar has room for the reason and a button; here is all of it,
-//! with the one thing FerrisPass can do about it. What it says is decided in
+//! with what FerrisPass can do about it. What it says is decided in
 //! `ui::vm::save`; this file only draws it.
 //!
 //! Tab stays among its buttons, Return presses the default one and Escape
@@ -33,7 +33,17 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> Option<AnyElement
     let colors = cx.ds().colors;
     let close = Button::secondary("not-saved-close", tr!("action.close.label"))
         .on_click(cx.listener(|shell, _: &ClickEvent, _, cx| shell.close_save_advice(cx)));
-    let buttons = match sheet.action {
+    let create_again = sheet.create_again.map(|label| {
+        Button::secondary("not-saved-create-again", label).on_click(cx.listener(
+            |shell, _: &ClickEvent, _, cx| {
+                // As after "Save again": what comes of it shows in the bar.
+                shell.close_save_advice(cx);
+                let state = shell.state().clone();
+                state.update(cx, |state, cx| state.make_the_file_again(cx));
+            },
+        ))
+    });
+    let mut buttons = match sheet.action {
         Some(action) => vec![
             close,
             Button::primary("not-saved-action", action)
@@ -42,6 +52,10 @@ pub fn render(shell: &AppShell, cx: &mut Context<AppShell>) -> Option<AnyElement
         ],
         None => vec![close.default_button()],
     };
+    // Between the two, and Tab goes the same way.
+    if let Some(create_again) = create_again {
+        buttons.insert(1, create_again);
+    }
     let text = div()
         .id("not-saved-text")
         .flex()

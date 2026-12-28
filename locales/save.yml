@@ -147,8 +147,8 @@ save:
     en: The file is written, but macOS has not confirmed it yet.
     de: Die Datei ist geschrieben, aber macOS hat das noch nicht bestätigt.
   still_here:
-    en: Your changes are still in FerrisPass, but not in the file.
-    de: Deine Änderungen sind noch in FerrisPass, aber nicht in der Datei.
+    en: FerrisPass still has your changes.
+    de: FerrisPass hat deine Änderungen noch.
   # What happens next, or what to do where trying again cannot help alone.
   # With changed_elsewhere, other_key, cost_question, too_large and too_much
   # the same save never works, and there is no "Save again" below them. With
@@ -158,14 +158,19 @@ save:
       en: FerrisPass keeps trying while it is running.
       de: FerrisPass versucht es weiter, solange es offen ist.
     no_room:
-      en: Make some room, and FerrisPass saves by itself.
+      en: Free up some space, and FerrisPass will save automatically.
       de: Schaff etwas Platz, dann sichert FerrisPass von selbst.
     not_allowed:
       en: Allow FerrisPass to access this folder in System Settings under “Privacy & Security”, “Files & Folders”, or check in Finder whether the file and its disk can be written to. Then save again.
-      de: Erlaub FerrisPass den Zugriff auf diesen Ordner in den Systemeinstellungen unter „Datenschutz & Sicherheit“, „Dateien & Ordner“, oder prüf im Finder, ob sich Datei und Laufwerk beschreiben lassen. Dann sichere erneut.
+      de: Erlaub FerrisPass den Zugriff auf diesen Ordner in den Systemeinstellungen unter „Datenschutz & Sicherheit“, „Dateien & Ordner“, oder prüf im Finder, ob sich Datei und Laufwerk beschreiben lassen. Versuch es dann noch einmal.
     missing:
       en: Don’t quit FerrisPass now. Put the file back or connect its disk, then save again.
-      de: Beende FerrisPass jetzt nicht. Leg die Datei zurück oder schließ ihr Laufwerk an, dann sichere erneut.
+      de: Beende FerrisPass jetzt nicht. Leg die Datei zurück oder schließ ihr Laufwerk an und versuch es dann noch einmal.
+    # Its folder is there, and FerrisPass can write to it. Next to the button
+    # below, which would leave a file that was only moved as a second one.
+    only_the_file:
+      en: Don’t quit FerrisPass now. If you moved the file, put it back, then save again. If it is gone, FerrisPass can create it again in the same place, with everything in this vault.
+      de: Beende FerrisPass jetzt nicht. Hast du die Datei verschoben, leg sie zurück und versuch es dann noch einmal. Gibt es sie nicht mehr, kann FerrisPass sie am selben Platz neu anlegen, mit allem, was in diesem Tresor ist.
     changed_elsewhere:
       en: FerrisPass doesn’t overwrite the file. Note what you changed and lock the vault. On the lock screen choose “Discard changes”, then unlock the vault again.
       de: FerrisPass überschreibt die Datei nicht. Notier dir, was du geändert hast, und sperr den Tresor. Wähl auf dem Sperrbildschirm „Änderungen verwerfen“ und entsperre den Tresor dann neu.
@@ -186,22 +191,22 @@ save:
       de: Leg Einträge, die du nicht brauchst, in den Papierkorb und lösche sie dort endgültig, zuerst die mit sehr langen Texten.
     file_too_large:
       en: Make it smaller in the app that changed it, then save again.
-      de: Verkleinere sie in dem Programm, das sie geändert hat, dann sichere erneut.
+      de: Verkleinere sie in dem Programm, das sie geändert hat, und versuch es dann noch einmal.
     file_too_much:
       en: Take something out again in the app that changed it, then save again.
-      de: Nimm in dem Programm, das sie geändert hat, wieder etwas heraus, dann sichere erneut.
+      de: Nimm in dem Programm, das sie geändert hat, wieder etwas heraus und versuch es dann noch einmal.
     file_too_deep:
       en: Move them further up in the app that changed the file, then save again.
-      de: Verschieb sie in dem Programm, das die Datei geändert hat, weiter nach oben, dann sichere erneut.
+      de: Verschieb sie in dem Programm, das die Datei geändert hat, weiter nach oben und versuch es dann noch einmal.
     file_too_costly:
       en: Lower the encryption settings in the app that changed them, then save again.
-      de: Setz die Verschlüsselungseinstellungen in dem Programm herab, das sie geändert hat, dann sichere erneut.
+      de: Setz die Verschlüsselungseinstellungen in dem Programm herab, das sie geändert hat, und versuch es dann noch einmal.
     second_name:
       en: Delete the other name in Finder, then save again.
-      de: Lösche den anderen Namen im Finder, dann sichere erneut.
+      de: Lösche den anderen Namen im Finder und versuch es dann noch einmal.
     old_format:
       en: Convert the file in KeePassXC, then save again.
-      de: Wandle die Datei in KeePassXC um, dann sichere erneut.
+      de: Wandle die Datei in KeePassXC um und versuch es dann noch einmal.
     # What was changed twice waits on that page, and nothing comes up by itself.
     decide:
       en: Decide under “Differences” what stays.
@@ -220,6 +225,10 @@ save:
   again:
     en: Save again
     de: Erneut sichern
+  # The file, in its old place.
+  create_again:
+    en: Create it again
+    de: Neu anlegen
   # Next to both_changed, instead of "Save again".
   choose:
     en: Choose…

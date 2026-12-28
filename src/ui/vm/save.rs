@@ -5,6 +5,10 @@
 //! - "FerrisPass keeps trying" stands only where trying can help. Elsewhere
 //!   stands what to do: a folder nobody may write to doesn't open by waiting.
 //! - "Save again" is offered only where the same save can ever work.
+//! - A file that is gone can be made again where its folder still is, but not by
+//!   itself and not as the first thing to press: it may only have been moved.
+//!   The sentence says both. Behind the lock there is no such button, and the
+//!   way to it is to unlock the vault.
 //! - Behind the lock nobody can look at an entry, delete one or choose between
 //!   two, so where that is needed the screen says to unlock the vault first.
 //! - That the changes are only in FerrisPass is said wherever they are.
@@ -38,6 +42,13 @@ impl NotSaved {
     /// All of it, for a place with room for it.
     pub fn in_full(&self) -> SharedString {
         let sentences = [Some(&self.said), self.still_here.as_ref(), Some(&self.next)];
+        let sentences: Vec<&str> = sentences.into_iter().flatten().map(|it| &**it).collect();
+        sentences.join(" ").into()
+    }
+
+    /// The same under a title that says already that it is not saved.
+    pub fn under_the_news(&self) -> SharedString {
+        let sentences = [Some(&self.why), self.still_here.as_ref(), Some(&self.next)];
         let sentences: Vec<&str> = sentences.into_iter().flatten().map(|it| &**it).collect();
         sentences.join(" ").into()
     }
@@ -186,18 +197,26 @@ pub struct Sheet {
     /// The error in its own words, where FerrisPass has no better name for it.
     pub exactly: Option<SharedString>,
     pub action: Option<SharedString>,
+    /// The button that makes the file again in its old place.
+    pub create_again: Option<SharedString>,
 }
 
 pub fn sheet(why: &NotWritten) -> Sheet {
     let text = not_saved(why.trouble, false);
+    let creates_it = why.the_file_can_be_made_again();
+    let next = match creates_it {
+        true => tr!("save.next.only_the_file"),
+        false => text.next,
+    };
     Sheet {
         title: text.in_short,
-        sentences: [Some(text.why), text.still_here, Some(text.next)]
+        sentences: [Some(text.why), text.still_here, Some(next)]
             .into_iter()
             .flatten()
             .collect(),
         exactly: (why.exactly()).map(|error| tr!("save.exactly", error = error)),
         action: action(why.trouble),
+        create_again: creates_it.then(|| tr!("save.create_again")),
     }
 }
 
@@ -239,6 +258,30 @@ pub(crate) mod tests {
             let quotes = sheet.exactly.is_some_and(|it| it.contains("os error 5"));
             assert_eq!(quotes, trouble == SaveTrouble::Other, "{trouble:?}");
         }
+    }
+
+    /// Only where a look at the folder has said so, and never as the button for
+    /// Return. The sentence says first what to do with a file that was moved,
+    /// and names no disk: that one is there.
+    #[test]
+    fn a_file_that_is_gone_can_be_made_again_where_its_folder_is() {
+        for trouble in ALL {
+            assert_eq!(sheet(&trouble.into()).create_again, None, "{trouble:?}");
+        }
+        let nowhere = sheet(&SaveTrouble::Missing.into());
+        let here = sheet(&NotWritten::only_the_file_is_missing());
+        assert_eq!(here.create_again, Some("Create it again".into()));
+        assert_eq!(here.action, nowhere.action);
+        let next = |sheet: &Sheet| sheet.sentences.last().cloned().expect("a sentence");
+        assert_eq!(next(&nowhere), tr!("save.next.missing"));
+        let next = next(&here);
+        assert!(!next.contains("disk"), "{next}");
+        let at = |words: &str| {
+            next.find(words)
+                .unwrap_or_else(|| panic!("{words}: {next}"))
+        };
+        assert!(at("quit") < at("moved") && at("save again") < at("create it again"));
+        assert_eq!(here.sentences[..2], nowhere.sentences[..2]);
     }
 
     #[test]
@@ -325,8 +368,8 @@ pub(crate) mod tests {
     fn every_failure_says_what_happened_and_where_the_changes_are() {
         assert_eq!(
             not_saved(SaveTrouble::NoRoom, false).in_full(),
-            "Not saved. The disk is full. Your changes are still in FerrisPass, but not in the \
-             file. Make some room, and FerrisPass saves by itself."
+            "Not saved. The disk is full. FerrisPass still has your changes. Free up some space, \
+             and FerrisPass will save automatically."
         );
         assert_eq!(
             not_saved(SaveTrouble::TooLarge, false).said,
@@ -334,9 +377,8 @@ pub(crate) mod tests {
         );
         assert_eq!(
             not_saved(SaveTrouble::FileTooLarge, false).in_full(),
-            "Not saved. The file is now larger than 250 MB. Your changes are still in \
-             FerrisPass, but not in the file. Make it smaller in the app that changed it, \
-             then save again."
+            "Not saved. The file is now larger than 250 MB. FerrisPass still has your changes. \
+             Make it smaller in the app that changed it, then save again."
         );
         assert_eq!(crate::keepass::limits::MAX_KDBX_BYTES, 250_000_000);
         let mut said: Vec<SharedString> =

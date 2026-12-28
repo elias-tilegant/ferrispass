@@ -34,8 +34,8 @@ after_leave:
       de: FerrisPass merkt sich nur den Tag.
     # The file on this Mac could not be written.
     not_kept:
-      en: The day could not be kept.
-      de: Der Tag ließ sich nicht merken.
+      en: The day could not be saved.
+      de: FerrisPass konnte sich den Tag nicht merken.
   # Under the name of the vault. The parts stand side by side, each only when
   # there are some.
   count:

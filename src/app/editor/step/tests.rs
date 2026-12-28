@@ -169,13 +169,13 @@ fn nothing_is_said_unless_a_password_was_replaced_by_a_roll() {
     rolled.take_back(&EntryField::Password.into());
     assert_eq!(rolled.after_roll(true), None);
 
-    // There is no other password anywhere yet.
+    // There is no other password anywhere yet, and nowhere to look for one.
     let mut new = new_editor(EditKind::Login);
     new.roll_password(rule());
     assert_eq!(new.after_roll(true), None);
     let mut had_none = editor(&EntryDraft {
         password: Zeroizing::default(),
-        ..mail
+        ..entry("Mail", "")
     });
     had_none.roll_password(rule());
     assert_eq!(had_none.after_roll(false), None);
@@ -219,6 +219,50 @@ fn the_same_password_again_replaces_nothing() {
         same.roll_password(short);
     }
     assert_eq!(same.after_roll(true), None);
+}
+
+/// Somebody who enters an account they have had for years rolls a password the
+/// website does not know. The entry may also have been there without one. After
+/// saving nothing is left open: it may just as well be a new account.
+#[test]
+fn a_first_password_asks_whether_there_is_an_account_already() {
+    for (language, question) in [
+        (
+            Language::English,
+            "Do you already have an account there? Then change the password on the website too.",
+        ),
+        (
+            Language::German,
+            "Hast du dort schon ein Konto? Dann ändere das Passwort auch auf der Website.",
+        ),
+    ] {
+        shown_in::with(language, || {
+            let asks = Some(AfterRoll::New(question.into()));
+            let new = new_editor(EditKind::Login);
+            let without_one = editor(&EntryDraft {
+                password: Zeroizing::default(),
+                ..entry("Mail", "")
+            });
+            for mut first in [new, without_one] {
+                first.set_text(EntryField::Url, "https://mail.example");
+                assert_eq!(first.after_roll(true), None, "nothing is rolled");
+                first.roll_password(rule());
+                assert_eq!(first.after_roll(true), asks);
+                assert_eq!(first.after_roll(false), asks, "nothing is lost either");
+                assert!(!first.replaces_password(), "no step after saving");
+                first.set_text(EntryField::Url, "ssh://mw-db02:22");
+                assert_eq!(first.after_roll(true), None, "that is no website");
+                first.set_text(EntryField::Url, "mail.example");
+                assert_eq!(first.after_roll(true), asks);
+                first.set_text(EntryField::Password, "typed");
+                assert_eq!(first.after_roll(true), None);
+            }
+            let mut had_one = editor(&entry("Mail", "https://mail.example"));
+            had_one.roll_password(rule());
+            assert!(had_one.after_roll(true).is_some());
+            assert_ne!(had_one.after_roll(true), asks);
+        });
+    }
 }
 
 #[test]

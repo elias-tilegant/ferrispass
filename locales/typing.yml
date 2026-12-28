@@ -20,10 +20,10 @@ typing:
     de: Zugangsdaten von „%{entry}“ eingetippt.
   no_window:
     en: No window is in front. Switch to the one you want to fill in and try again.
-    de: Vorn ist kein Fenster. Wechsle in das, das du ausfüllen möchtest, und versuch es noch einmal.
+    de: Gerade ist kein Fenster im Vordergrund. Wechsle in das richtige und versuch es noch einmal.
   own_window:
     en: FerrisPass itself is in front. Switch to the window you want to fill in and try again.
-    de: FerrisPass ist selbst vorn. Wechsle in das Fenster, das du ausfüllen möchtest, und versuch es noch einmal.
+    de: Im Vordergrund ist gerade FerrisPass selbst. Wechsle in das Fenster, das du ausfüllen möchtest, und versuch es noch einmal.
   quick_access_is_open:
     en: Nothing was typed, because Quick Access is open.
     de: Es wurde nichts getippt, weil der Schnellzugriff offen ist.
@@ -46,10 +46,10 @@ typing:
     de: macOS hat FerrisPass nicht zu Ende tippen lassen. Sieh nach, was im Fenster steht.
   stopped_by:
     en: FerrisPass stopped typing, because “%{app}” came to the front.
-    de: FerrisPass hat das Eintippen abgebrochen, weil „%{app}“ nach vorn kam.
+    de: FerrisPass hat das Eintippen abgebrochen, weil „%{app}“ in den Vordergrund kam.
   stopped:
     en: FerrisPass stopped typing, because another window came to the front.
-    de: FerrisPass hat das Eintippen abgebrochen, weil ein anderes Fenster nach vorn kam.
+    de: FerrisPass hat das Eintippen abgebrochen, weil ein anderes Fenster in den Vordergrund kam.
   # Goes into the sentences below as %{window}. In German it follows "zu" and
   # "bei".
   window:
@@ -59,7 +59,7 @@ typing:
     # The app has no name.
     unnamed:
       en: the app in front
-      de: dem vorderen Programm
+      de: dem Programm im Vordergrund
   several_fit:
     en: More than one entry fits %{window}. Select the right one in FerrisPass and press ⇧⌘T.
     de: Zu %{window} passt mehr als ein Eintrag. Wähl den richtigen in FerrisPass aus und drück ⇧⌘T.

@@ -90,6 +90,69 @@ fn a_lock_empties_the_lock_screen(cx: &mut TestAppContext) {
     app.begins_anew(cx, &file);
 }
 
+/// Another file comes while the first one still opens, or right after the answer
+/// for it was there. Nobody has typed a wrong password for that one.
+#[gpui::test]
+fn a_wrong_password_counts_for_its_own_file_alone(cx: &mut TestAppContext) {
+    use crate::ui::ds::components::ferris::drawings;
+    let app = start(cx);
+    fs::create_dir_all(home()).unwrap();
+    let file = home().join("Zuerst.kdbx");
+    create_vault(&file, "Zuerst", String::from(PASSWORD).into()).expect("a vault");
+    for answered in [false, true] {
+        app.opens(cx, &file);
+        app.type_text(cx, "not this one");
+        // Nothing goes on by itself after this.
+        let send = |_, window: &mut Window, cx: &mut App| {
+            app.view.update(cx, |view, cx| view.unlock(window, cx));
+        };
+        cx.update_window(app.window, send).expect("the window");
+        while answered && app.error(cx).is_none() {
+            assert!(cx.executor().tick(), "there is no answer");
+        }
+        let other = no_vault("Danach");
+        app.opens(cx, &other);
+        app.begins_anew(cx, &other);
+        assert!(drawings::asleep());
+    }
+}
+
+/// What the pointer has set off over one file does not go on over the next one,
+/// also if both are no vault.
+#[gpui::test]
+fn ferris_moves_for_one_file_alone(cx: &mut TestAppContext) {
+    use crate::ui::ds::components::{FerrisMoment, Snag};
+    let app = start(cx);
+    let [first, next] = ["Zuerst", "Danach"].map(no_vault);
+    app.opens(cx, &first);
+    app.sends(cx, PASSWORD);
+    assert_eq!(app.error(cx), Some(UnlockFailure::NotAVault));
+    let is_still = || {
+        FerrisMoment::beside("", Snag::Shut)
+            .on_the_ground()
+            .rests_there()
+    };
+    assert!(is_still());
+    let him = app.see(cx).debug_bounds("fp-ferris").expect("him").center();
+    app.see(cx)
+        .simulate_mouse_move(him, None, Modifiers::none());
+    cx.executor().advance_clock(Duration::from_millis(200));
+    cx.run_until_parked();
+    app.see(cx)
+        .update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+    assert!(!is_still(), "the pointer sets him off");
+    cx.update(|cx| {
+        incoming::open(next, cx);
+        app.state.update(cx, |state, cx| {
+            state.set_unlock_error(UnlockFailure::NotAVault, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(app.error(cx), Some(UnlockFailure::NotAVault));
+    assert!(is_still(), "he goes on over another file");
+}
+
 /// It is not called a wrong password. The field stays, because the page says
 /// to put a good copy back, and that one opens here.
 #[gpui::test]
@@ -111,6 +174,77 @@ fn a_damaged_file_says_so_and_a_good_copy_opens(cx: &mut TestAppContext) {
     app.sends(cx, PASSWORD);
     let is_open = |state: &AppState, _: &App| state.is_unlocked_path(&file);
     assert!(app.state.read_with(cx, is_open));
+}
+
+/// The Ferris on this page answers as the one of the main window does: he says
+/// no, keeps an eye open and sleeps on with the first key. The caret is in the
+/// field all the time.
+#[gpui::test]
+fn ferris_answers_the_password_here_too(cx: &mut TestAppContext) {
+    use crate::ui::ds::components::ferris::drawings;
+    let app = start(cx);
+    cx.update(|cx| cx.set_reduce_motion(false));
+    fs::create_dir_all(home()).unwrap();
+    let file = home().join("Sagt nein.kdbx");
+    create_vault(&file, "Sagt nein", String::from(PASSWORD).into()).expect("a vault");
+    app.opens(cx, &file);
+    assert!(drawings::asleep());
+    for _ in 0..2 {
+        app.sends(cx, "not this one");
+        assert!(matches!(
+            app.error(cx),
+            Some(UnlockFailure::WrongPassword { .. })
+        ));
+        assert!(app.password_has_the_caret(cx));
+        cx.executor().advance_clock(Duration::from_millis(80));
+        app.see(cx)
+            .update(|window, cx| window.simulate_next_frame(cx));
+        assert!(
+            drawings::eyes_open() && !drawings::has_said_no(),
+            "he moves"
+        );
+        cx.executor().advance_clock(Duration::from_millis(400));
+        app.see(cx)
+            .update(|window, cx| window.simulate_next_frame(cx));
+        assert!(drawings::has_said_no());
+        app.type_text(cx, "p");
+        assert!(drawings::asleep());
+        app.keys(cx, "backspace");
+    }
+
+    // One that is no vault, whoever tries.
+    app.opens(cx, &no_vault("Zugenagelt"));
+    assert!(drawings::asleep(), "nobody has tried yet");
+    app.sends(cx, "regen tuba");
+    assert!(!drawings::asleep());
+    assert!(app.see(cx).debug_bounds("fp-ferris").is_some());
+}
+
+/// The field says what to type into it. A typing mistake is one, and only
+/// after some of them the file may be the reason.
+#[gpui::test]
+fn the_third_wrong_password_may_be_a_damaged_file(cx: &mut TestAppContext) {
+    let app = start(cx);
+    let file = home().join("Drei Versuche.kdbx");
+    fs::create_dir_all(home()).unwrap();
+    create_vault(&file, "Drei Versuche", String::from(PASSWORD).into()).expect("a vault");
+    app.opens(cx, &file);
+    let says = app.view.read_with(cx, |view, cx| {
+        let field = view.lock.password.read(cx);
+        field.presentation().placeholder().to_string()
+    });
+    assert_eq!(says.trim(), &*tr!("glossary.password.master"));
+    for tries in 1..=3 {
+        app.sends(cx, "regen tuba");
+        assert_eq!(
+            app.error(cx),
+            Some(UnlockFailure::WrongPassword { key_file: false })
+        );
+        let mut window = app.see(cx);
+        assert!(window.debug_bounds("start-error").is_some(), "{tries}");
+        let hint = window.debug_bounds("start-damaged");
+        assert_eq!(hint.is_some(), tries == 3, "{tries}");
+    }
 }
 
 /// The password of one vault does not get to another one, and choosing the

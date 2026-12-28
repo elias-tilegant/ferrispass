@@ -20,6 +20,7 @@ use crate::app::start::join::tests as joins;
 use crate::i18n::Language;
 use crate::i18n::shown_in::with as speaking;
 use crate::sync::config::{SyncConfig, SyncProvider};
+use crate::sync::shared_vault::Stop;
 use crate::ui::ds;
 use crate::ui::ds::components::start::goes_on;
 
@@ -90,6 +91,22 @@ fn has_room(cx: &mut TestAppContext, what: &str) {
         // Three lines are enough to see that there is more. The way of the
         // file and the longer words above them take the rest.
         assert!(middle.size.height > px(70.), "{about}: {middle:?}");
+        // Ferris beside what went wrong is there as a whole and takes only room
+        // that the page does not need, or he is not there at all.
+        if let Some(him) = bounds("fp-start-beside").filter(|him| him.left() < px(width)) {
+            assert!(
+                him.top() > px(44. * width / 460.) - px(1.),
+                "{about}: {him:?}"
+            );
+            assert!(him.bottom() <= sheet.top() + px(1.), "{about}: {him:?}");
+            let page = bounds("fp-start-end").expect("the end");
+            assert!(page.bottom() <= middle.bottom() + px(1.), "{about}");
+        }
+        // Steps to follow are of more use than the picture over them.
+        if bounds("fp-start-scene").is_some() && bounds("fp-step-0").is_some() {
+            let end = bounds("fp-start-end").expect("the end");
+            assert!(end.bottom() <= middle.bottom() + px(1.), "{about}");
+        }
         let Some(foot) = bounds("fp-start-foot") else {
             assert!(middle.bottom() <= sheet.bottom(), "{about}");
             continue;
@@ -182,6 +199,7 @@ fn every_page_of_a_copy_has_room(cx: &mut TestAppContext) {
         "Plan ICloudDrive, key file false in a window of 531 by 530",
         "Plan ICloudDrive, key file true in a window of 531 by 530",
         "Plan ICloudDrive, key file false in a window of 460 by 530",
+        "Done ICloudDrive, key file true in a window of 460 by 530",
         "MayBeThere OneDrive, key file false in a window of 531 by 530",
         "MayBeThere OneDrive, key file true in a window of 531 by 530",
     ]);
@@ -231,6 +249,38 @@ fn every_page_for_choosing_a_file_has_room(cx: &mut TestAppContext) {
         }
     });
     all_tell_that_they_go_on_but(&[]);
+    app.end();
+}
+
+/// Ferris comes with his plug once nobody answers, and the page makes room for
+/// him. It does so once: it stays there while somebody tries it again and again.
+#[gpui::test]
+fn the_page_moves_once_while_nobody_answers(cx: &mut TestAppContext) {
+    let app = haus("room-offline", cx);
+    for (text, width, height) in WINDOWS {
+        cx.update(|cx| ds::apply_choice(ThemeChoice::Light, text, None, cx));
+        let mut looks = |fails: usize, is_waiting: bool| {
+            let mut join = Join::with_account(joins::account());
+            join.no_link();
+            for n in 0..fails {
+                join.failed(Stop::Offline);
+                if is_waiting || n + 1 < fails {
+                    join.try_again();
+                }
+            }
+            shows_a_choice(join, LONG, cx);
+            let mut cx = see(cx);
+            cx.simulate_resize(size(px(width), px(height)));
+            comes_to_rest(&mut cx);
+            let sheet = cx.debug_bounds("fp-start-sheet").expect("the sheet");
+            (sheet, cx.debug_bounds("fp-start-beside"))
+        };
+        let stopped = looks(1, false);
+        for (fails, is_waiting) in [(1, true), (2, false), (2, true)] {
+            let about = format!("{fails} times, waits: {is_waiting}, {width} by {height}");
+            assert_eq!(looks(fails, is_waiting), stopped, "{about}");
+        }
+    }
     app.end();
 }
 
@@ -314,15 +364,34 @@ fn every_page_of_signing_in_again_has_room(cx: &mut TestAppContext) {
     app.end();
 }
 
+/// Where the steps have room below it, the picture of the way is there, and it
+/// comes back with the room.
+#[gpui::test]
+fn the_picture_of_the_way_goes_before_a_step(cx: &mut TestAppContext) {
+    let app = haus("room-picture", cx);
+    ask_for(About::Elsewhere, app.vault(), cx);
+    with(cx, |view, _, cx| {
+        view.facts = Some(facts(view.at, false));
+        cx.notify();
+    });
+    let mut cx = see(cx);
+    for (height, is_there) in [(900., true), (530., false), (900., true)] {
+        cx.simulate_resize(size(px(460.), px(height)));
+        comes_to_rest(&mut cx);
+        let scene = cx.debug_bounds("fp-start-scene");
+        assert_eq!(scene.is_some(), is_there, "{height}");
+        let sheet = cx.debug_bounds("fp-start-sheet").expect("the sheet");
+        assert_eq!(sheet.top() < px(60.), !is_there, "{height}");
+        assert!(cx.debug_bounds("fp-step-3").is_some(), "{height}");
+    }
+    app.end();
+}
+
 #[gpui::test]
 fn the_steps_for_another_mac_have_room(cx: &mut TestAppContext) {
     let app = haus("room-elsewhere", cx);
     ask_for(About::Elsewhere, app.vault(), cx);
     in_both_languages(|| looks_at(&mut cx.clone(), "another Mac"));
-    all_tell_that_they_go_on_but(&[
-        "another Mac, key file false in a window of 531 by 530",
-        "another Mac, key file true in a window of 531 by 530",
-        "another Mac, key file false in a window of 460 by 530",
-    ]);
+    all_tell_that_they_go_on_but(&["another Mac, key file true in a window of 460 by 530"]);
     app.end();
 }

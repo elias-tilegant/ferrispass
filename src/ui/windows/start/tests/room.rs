@@ -80,6 +80,17 @@ fn has_room(app: &Start, cx: &mut TestAppContext, what: &str) {
         assert!(title.left() > sheet.left() && title.right() < sheet.right());
         // Enough to read by, and to see that there is more.
         assert!(middle.size.height > px(100.), "{about}: {middle:?}");
+        // Ferris beside what went wrong is there as a whole and takes only room
+        // that the page does not need, or he is not there at all.
+        if let Some(him) = bounds("fp-start-beside").filter(|him| him.left() < px(width)) {
+            assert!(
+                him.top() > px(44. * width / 460.) - px(1.),
+                "{about}: {him:?}"
+            );
+            assert!(him.bottom() <= sheet.top() + px(1.), "{about}: {him:?}");
+            let page = bounds("fp-start-end").expect("the end");
+            assert!(page.bottom() <= middle.bottom() + px(1.), "{about}");
+        }
         let Some(foot) = bounds("fp-start-foot") else {
             assert!(middle.bottom() <= sheet.bottom(), "{about}");
             continue;
@@ -162,7 +173,7 @@ fn a_new_vault_has_room(cx: &mut TestAppContext) {
         has_room(&app, cx, "the new vault");
         app.with(cx, |view, _, cx| view.act(cx, FirstStart::ready_done));
         has_room(&app, cx, "the shortcut");
-        all_tell_that_they_go_on_but(&["the sheet in a window of 531 by 530"]);
+        all_tell_that_they_go_on_but(&[]);
     });
 }
 
@@ -421,6 +432,48 @@ fn a_field_stays_in_view_beside_an_error(cx: &mut TestAppContext) {
         stays(&app, cx, "fp-capsule-field", &|cx| says(cx, None), &|cx| {
             says(cx, Some(UnlockFailure::WrongPassword { key_file: true }))
         });
+    });
+}
+
+/// Ferris comes with his plug once nobody answers, and the page makes room for
+/// him. It does so once: it stays there while somebody tries it again and again.
+#[gpui::test]
+fn the_page_moves_once_while_nobody_answers(cx: &mut TestAppContext) {
+    with(Language::English, || {
+        let app = start(cx);
+        app.keys(cx, "3");
+        let account = Account {
+            address: "nora@nordhafen.example".into(),
+            is_guest: false,
+            one_drive: None,
+        };
+        let join = |cx: &mut TestAppContext, what: &dyn Fn(&mut Join)| {
+            app.with(cx, |view, _, cx| {
+                view.join_act(cx, |join| {
+                    what(join);
+                    None
+                });
+            });
+            assert_eq!(app.page(cx), Page::Join(JoinPage::Looking));
+            let mut cx = app.see(cx);
+            cx.run_until_parked();
+            cx.executor().advance_clock(Duration::from_secs(1));
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            let sheet = cx.debug_bounds("fp-start-sheet").expect("the sheet");
+            (sheet, cx.debug_bounds("fp-start-beside"))
+        };
+        join(cx, &|join| {
+            join.no_link();
+            join.signed_in(account.clone());
+        });
+        let stopped = join(cx, &|join| join.failed(Stop::Offline));
+        let him = stopped.1.expect("he is there");
+        assert!(him.left() > px(0.) && him.bottom() <= stopped.0.top() + px(1.));
+        for _ in 0..2 {
+            assert_eq!(join(cx, &|join| drop(join.try_again())), stopped);
+            assert_eq!(join(cx, &|join| join.failed(Stop::Offline)), stopped);
+        }
     });
 }
 

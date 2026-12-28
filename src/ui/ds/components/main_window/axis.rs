@@ -135,6 +135,50 @@ pub(in crate::ui::ds::components) fn line(
     whole_line(line)
 }
 
+/// `head` with somebody before it, in the room the labels under it have. He
+/// stands on the line below the head and ends where the labels end. The words
+/// stay where they are without him, and where the labels stand over their
+/// values there is no room, and he is not there.
+pub(in crate::ui::ds::components) fn beside_the_labels(
+    head: Div,
+    shape: EntryShape,
+    figure: Option<AnyElement>,
+    cx: &App,
+) -> Div {
+    let Some(figure) = figure.filter(|_| !shape.stacked()) else {
+        return head.relative();
+    };
+    // What follows draws its line from the axis on. Under him it begins where
+    // the labels begin, or before him if he takes more room than they do.
+    let floor = div()
+        .debug_selector(|| "fp-figure-floor".into())
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .h(px(1.))
+        .bg(cx.ds().colors.entry_line.hsla);
+    let him = div()
+        .relative()
+        .flex()
+        .flex_none()
+        .justify_end()
+        .min_w_full()
+        .pl(u(dimension::SPACE_4))
+        .pr(u(shape.gap()))
+        .child(floor)
+        .child(figure);
+    let before = div()
+        .absolute()
+        .left_0()
+        .bottom(px(-1.))
+        .w(u(shape.label() + shape.gap()))
+        .flex()
+        .justify_end()
+        .child(him);
+    head.relative().child(before)
+}
+
 /// Two thirds for the main thing and the rest for a second one, as the first
 /// step and the main action have it. The two are 8 apart; a verb in the
 /// second starts its word another 8 in, which is where the third column of a

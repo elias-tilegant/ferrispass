@@ -58,8 +58,10 @@ impl Paint {
             Self::Eye => colors.brand_ferris_eye,
             Self::Glint => colors.brand_ferris_glint,
             Self::Key => colors.brand_ferris_key,
-            // The Zzz and the moth, which stand before the page itself.
-            Self::Quiet => colors.text_secondary,
+            // The Zzz, the moth and the stick of the broom stand before the page
+            // itself. Their lines are a point or two wide, so they need more
+            // contrast than a word in the same place.
+            Self::Quiet => colors.brand_ferris_quiet,
         }
         .hsla
     }
@@ -371,7 +373,7 @@ mod tests {
                 (Paint::Eye, colors.brand_ferris_eye),
                 (Paint::Glint, colors.brand_ferris_glint),
                 (Paint::Key, colors.brand_ferris_key),
-                (Paint::Quiet, colors.text_secondary),
+                (Paint::Quiet, colors.brand_ferris_quiet),
             ] {
                 let color = paint.color(Before::Page, colors);
                 assert_eq!(color, token.hsla, "{paint:?} in {mode:?}");

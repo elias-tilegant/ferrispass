@@ -101,7 +101,7 @@ impl AppShell {
                 return;
             }
             if self.focus_handle.is_focused(window) {
-                self.help_the_waiting_save(window, cx);
+                self.return_on_a_waiting_lock(window, cx);
             } else {
                 cx.propagate();
             }
@@ -393,6 +393,7 @@ impl AppShell {
             let failed = state.save_advice().is_some();
             if failed {
                 state.open_overlay(Overlay::NotSaved, cx);
+                state.look_for_the_old_place(cx);
             }
             failed
         });

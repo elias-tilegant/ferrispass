@@ -1416,6 +1416,57 @@ fn nothing_brings_up_a_toast() {
     assert!(found.is_empty(), "a toast comes up at {found:?}");
 }
 
+/// Where Ferris is drawn, or where it is decided that he is. Each place was
+/// chosen one by one, by the rule in `src/ui/ds/components/ferris.rs`: he may
+/// stand where nothing is lost, nobody is to blame and the way on is right
+/// beside him.
+const FERRIS_PLACES: &[&str] = &[
+    "src/ui/screens/unlock.rs",
+    "src/ui/shell/lock_screen.rs",
+    "src/ui/vm/connect.rs",
+    "src/ui/vm/connect/which.rs",
+    "src/ui/vm/join.rs",
+    "src/ui/vm/lock.rs",
+    "src/ui/vm/news.rs",
+    "src/ui/windows/about/sheet.rs",
+    "src/ui/windows/connect/page.rs",
+    "src/ui/windows/main/empty.rs",
+    "src/ui/windows/main/security.rs",
+    "src/ui/windows/news/sheet.rs",
+    "src/ui/windows/panel/locked.rs",
+    "src/ui/windows/start/done.rs",
+    "src/ui/windows/start/existing.rs",
+    "src/ui/windows/start/join.rs",
+    "src/ui/windows/start/make.rs",
+];
+
+/// Whoever adds him somewhere else reads that rule first. Among the files that
+/// are not on the list are all where somebody decides something for good, signs
+/// in to a system or reads that a save failed.
+#[test]
+fn ferris_stands_only_where_a_place_was_chosen_for_him() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found = Vec::new();
+    for (rel, path) in rust_sources(root) {
+        if !rel.starts_with("src/") || rel.starts_with("src/ui/ds/") || rel.contains("tests") {
+            continue;
+        }
+        let source = fs::read_to_string(&path).expect("a source file");
+        let p = parse(&source).unwrap_or_else(|err| panic!("cannot tokenize {rel}: {err}"));
+        let is_there = |token: &Token| {
+            let name = token.name();
+            name.is_some_and(|name| {
+                ["Ferris", "FerrisMoment", "Snag", "Ride", "WakeUp"].contains(&name)
+            })
+        };
+        if p.tokens.iter().any(is_there) {
+            found.push(rel);
+        }
+    }
+    found.sort();
+    assert_eq!(found, FERRIS_PLACES);
+}
+
 /// GPUI answers with an error to whoever asks for a window while FerrisPass is
 /// quitting. The release aborts on a panic, so an `expect` on the answer would be
 /// a crash report on the way out.

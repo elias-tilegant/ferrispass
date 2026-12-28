@@ -9,7 +9,8 @@
 //!   done; the panel's way into Touch ID refuses them as well.
 //! - Nothing is set up: no vault waits on the unlock screen and there is no
 //!   recent one.
-//! - The vault's file is missing.
+//! - The vault's file is missing. One that waits behind the lock with its
+//!   changes needs no file, and is never this case.
 //! - Touch ID unlocks from the panel, with the Mac password as the way in
 //!   when no sensor is in reach and the setting allows it.
 //! - Everything else needs the main window: no Touch ID enrolment for the
@@ -77,11 +78,15 @@ pub fn kind(state: &AppState, allow_device_passcode: bool) -> Kind {
     else {
         return Kind::NotSetUp;
     };
-    match path.try_exists() {
-        Ok(true) => {}
-        Ok(false) => return Kind::FileMissing(path),
-        // Unreadable rather than gone: the main window shows the real error.
-        Err(_) => return Kind::NeedsMainWindow,
+    // One that waits here with its changes opens from memory.
+    if !state.holds_unsaved_changes_of(&path) {
+        match path.try_exists() {
+            Ok(true) => {}
+            Ok(false) => return Kind::FileMissing(path),
+            // Unreadable rather than gone: the main window shows the real
+            // error.
+            Err(_) => return Kind::NeedsMainWindow,
+        }
     }
     if state.biometric_registry().get(&path).is_none() || !cost_question_settled(state) {
         return Kind::NeedsMainWindow;

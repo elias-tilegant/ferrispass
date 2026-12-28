@@ -104,7 +104,7 @@ pub use chip::{Chip, ChipTone};
 pub use copy_thread::{CopyThread, ThreadState};
 pub use custom_icon::CustomIcon;
 pub use ferris::{
-    BreathPhase, Ferris, FerrisMoment, FirstStar, Holds, LOCK_SCREEN_WIDTH, Ride, WakeUp,
+    BreathPhase, Ferris, FerrisMoment, FirstStar, Holds, LOCK_SCREEN_WIDTH, No, Ride, Snag, WakeUp,
 };
 pub use field_card::{FieldCard, without_password};
 pub use fitted_text::{FittedText, GivesWay};

@@ -148,6 +148,49 @@ fn the_air_goes_before_a_page_scrolls(cx: &mut TestAppContext) {
     }
 }
 
+/// What a picture is asked for is the height at which the page begins to scroll,
+/// and not a line more or less.
+#[gpui::test]
+fn a_picture_has_room_until_the_page_would_scroll(cx: &mut TestAppContext) {
+    let answers = Rc::new(Cell::new(None));
+    let asked = answers.clone();
+    let high = Rc::new(Cell::new(0.));
+    let last = high.clone();
+    let cx = probe::window(cx, move |window, cx| {
+        window.set_rem_size(px(TEXT_SIZE_STANDARD));
+        let page = || {
+            let part = div().flex_none().h(px(last.get()));
+            let page = StartPage::new("Title").lead("What it is about");
+            let page = page
+                .with_steps()
+                .steps(Steps::new().step("One").step("Two"));
+            page.below(20., part).action(go())
+        };
+        asked.set(Some(Stage::Way.has_room_over(page(), window, cx)));
+        let way = Route::new("The way", "This Mac", Leg::Open).place("There", false);
+        let frame = StartFrame::new(Stage::Way, page());
+        let frame = frame.scene(way.others(Leg::Open, "Other Macs"));
+        frame.into_any_element()
+    });
+    let mut seen = [0; 2];
+    for height in [WINDOW.1, 530.] {
+        cx.simulate_resize(size(px(WINDOW.0), px(height)));
+        for higher in 0..200 {
+            high.set(higher as f32);
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            let [end, middle] = ["fp-start-end", "fp-start-middle"]
+                .map(|part| cx.debug_bounds(part).expect(part).bottom());
+            let scrolls = end > middle + px(0.6);
+            assert_eq!(answers.get(), Some(!scrolls), "{higher} in {height}");
+            seen[usize::from(scrolls)] += 1;
+        }
+    }
+    assert!(seen.iter().all(|seen| *seen > 20), "{seen:?}");
+}
+
 /// The five words are the last to give way, and they do not get lower than one
 /// can read them in.
 #[gpui::test]
