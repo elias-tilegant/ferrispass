@@ -546,8 +546,10 @@ pub struct AppState {
     /// interval would let the next tick spawn a *second* request for the
     /// same vault - competing token refreshes, duplicate downloads, and
     /// racy status writes. We insert before spawning and remove on
-    /// completion; the auto-sync tick skips any path already present.
-    auto_sync_in_flight: HashSet<PathBuf>,
+    /// completion; the auto-sync tick skips any path already present. A lock
+    /// forgets them, so the answer of a request from before it can find the one
+    /// of the next unlock here, and leaves that alone.
+    auto_sync_in_flight: HashMap<PathBuf, SyncSession>,
     /// The vaults whose last upload was refused because the account may not change
     /// the file there. See [`may_only_read`].
     may_only_read: HashMap<PathBuf, SyncSession>,
@@ -812,7 +814,7 @@ impl Default for AppState {
             biometric_generation: 0,
             biometric_answered: None,
             biometric_failure: None,
-            auto_sync_in_flight: HashSet::new(),
+            auto_sync_in_flight: HashMap::new(),
             may_only_read: HashMap::new(),
             who_gets_to_it: HashMap::new(),
             gone_once: HashMap::new(),

@@ -3,13 +3,14 @@
 use super::*;
 
 impl AppShell {
-    /// Background auto-sync + token keep-alive. Runs only while a synced vault is in memory AND
-    /// `auto_sync_secs` is set; cancelled (= dropped) otherwise. The task
-    /// sleeps for the configured interval, then runs a pull/keep-alive
-    /// pass over every synced vault. The interval is re-read each loop so
-    /// a settings change takes effect on the next cycle, and a `None`
-    /// (= "Never") read exits the loop so toggling the feature off stops
-    /// the timer promptly.
+    /// Background auto-sync + token keep-alive. Runs only while a synced vault
+    /// is in memory AND `auto_sync_secs` is set; cancelled (= dropped)
+    /// otherwise. The task sleeps for the configured interval, then runs a
+    /// pull/keep-alive pass over every synced vault. The first look for a vault
+    /// does not wait for that: `AppState` takes it as soon as the vault can sync
+    /// after its unlock. The interval is re-read each loop so a settings change
+    /// takes effect on the next cycle, and a `None` (= "Never") read exits the
+    /// loop so toggling the feature off stops the timer promptly.
     pub(super) fn sync_auto_sync_task(&mut self, cx: &mut Context<Self>) {
         let has_binding = self.state.read(cx).has_any_sync_binding();
         let enabled = self.settings(cx).auto_sync_secs_clamped().is_some();

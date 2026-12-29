@@ -138,8 +138,8 @@ pub struct AppSettings {
     #[serde(default = "default_true")]
     pub biometric_allow_passcode_fallback: bool,
     /// How often FerrisPass checks the remote in the background and pulls
-    /// in changes from other devices, in seconds. `None` means "Never"
-    /// (auto-sync off).
+    /// in changes from other devices, in seconds. It also does so once after
+    /// an unlock. `None` means "Never" (auto-sync off), also after an unlock.
     ///
     /// This doubles as the OAuth *keep-alive*: every tick refreshes the
     /// access token when it's near expiry, and that refresh resets the

@@ -755,7 +755,7 @@ impl AppState {
     /// get it back.
     pub(super) fn looks_at_the_copy(&mut self, target: &Path, vault: VaultSessionId) {
         let is_alone = !self.syncs_in_flight.contains_key(target)
-            && !self.auto_sync_in_flight.contains(target);
+            && !self.auto_sync_in_flight.contains_key(target);
         if let Some(document) = self.document_mut_for_session(target, vault) {
             document.looks_at_the_copy(is_alone);
         }

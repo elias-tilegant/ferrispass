@@ -337,7 +337,7 @@ fn a_lock_ends_nothing(cx: &mut TestAppContext) {
     });
     app.unlock("also", cx);
     app.unlock("mine", cx);
-    assert_eq!(app.stages(cx), [SyncStage::Ready; 2], "as after any unlock");
+    assert_eq!(app.stages(cx), SYNCED, "as after any unlock");
 }
 
 #[gpui::test]

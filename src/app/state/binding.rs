@@ -70,6 +70,8 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |state, cx| match result {
+                // Another try was faster.
+                _ if state.has_sync_binding_for(&path) => {}
                 // Somebody has signed in again meanwhile. The settings that
                 // were read can be the ones from before.
                 _ if sign_ins != state.sign_ins
@@ -123,6 +125,12 @@ impl AppState {
         cx.notify();
         if outcome.bound {
             self.replay_push_awaiting_restore(path, cx);
+            // What the others have saved while the vault was locked. The interval
+            // begins with a pause, and most of the time the vault is locked again
+            // before that is over. A push from above counts as this look.
+            if SettingsStore::looks_by_itself(cx) {
+                self.auto_sync_for_path(path, cx);
+            }
         }
     }
 
@@ -155,10 +163,16 @@ impl AppState {
                 // Idle, not Synced: restoring refreshes the token and
                 // re-reads the local binding. It never contacts the server,
                 // so claiming a fresh sync timestamp here hid pending local
-                // edits behind a green pill.
+                // edits behind a green pill. And if that server wants to be
+                // left alone for a while, this does not end it.
+                let backoff = self.sync_backoff.get(path).copied();
+                let repaint = self.route_sync_status_for_session(path, session, SyncStatus::Idle);
+                if let Some(backoff) = backoff {
+                    self.sync_backoff.insert(path.to_path_buf(), backoff);
+                }
                 RestoreOutcome {
                     bound: true,
-                    repaint: self.route_sync_status_for_session(path, session, SyncStatus::Idle),
+                    repaint,
                 }
             }
             Err(ServiceError::Auth(AuthError::InvalidGrant(_))) => RestoreOutcome {

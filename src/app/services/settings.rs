@@ -84,6 +84,12 @@ impl SettingsStore {
         Some(cx.try_global::<SharedSettings>()?.0.read(cx).get())
     }
 
+    /// Whether FerrisPass looks into the cloud without being asked, which
+    /// somebody can turn off. Not before the settings were read.
+    pub fn looks_by_itself(cx: &App) -> bool {
+        Self::shared(cx).is_some_and(|settings| settings.auto_sync_secs_clamped().is_some())
+    }
+
     pub fn get(&self) -> &AppSettings {
         &self.value
     }
