@@ -318,21 +318,28 @@ fn a_try_that_works_counts_whatever_the_next_one_says(cx: &mut TestAppContext) {
 }
 
 /// The settings of the vault go while a try is under way, and not because somebody
-/// has disconnected it. What the try says about its sign-in is about nothing then.
+/// has disconnected it in this app. Whatever the try finds, they stay deleted.
 #[gpui::test]
-fn a_try_for_settings_that_are_gone_says_nothing(cx: &mut TestAppContext) {
-    at_home!("a_try_for_settings_that_are_gone_says_nothing");
-    let all = locked(cx);
-    let (reader, onedrive) = (&all.reader, &all.onedrive);
-    onedrive.go_offline(true);
-    reader.hurries.set(true);
-    reader.unlock(cx);
-    is_answered(onedrive, cx);
-    fs::remove_file(config::config_path_for(&reader.vault).unwrap()).unwrap();
-    reader.act(cx, AppState::retry_sync_restore);
-    cx.run_until_parked();
-    let open = |state: &AppState, _: &_| state.unlocked_vault(&reader.vault);
-    let open = reader.state.read_with(cx, open).expect("it is unlocked");
-    assert!(open.sync.is_none());
-    assert_eq!(waiting(cx), 0);
+fn a_try_does_not_bring_settings_back_that_are_gone(cx: &mut TestAppContext) {
+    at_home!("a_try_does_not_bring_settings_back_that_are_gone");
+    for (works, asks_again) in [(false, true), (false, false), (true, true), (true, false)] {
+        let case = format!("works: {works}, asks again: {asks_again}");
+        let all = locked(cx);
+        let (reader, onedrive) = (&all.reader, &all.onedrive);
+        onedrive.go_offline(!works);
+        reader.hurries.set(true);
+        reader.unlock(cx);
+        is_answered(onedrive, cx);
+        let settings = config::config_path_for(&reader.vault).unwrap();
+        fs::remove_file(&settings).unwrap();
+        if asks_again {
+            reader.act(cx, AppState::retry_sync_restore);
+        }
+        cx.run_until_parked();
+        let open = |state: &AppState, _: &_| state.unlocked_vault(&reader.vault);
+        let open = reader.state.read_with(cx, open).expect("it is unlocked");
+        assert!(open.sync.is_none(), "{case}");
+        assert!(!settings.exists(), "{case}");
+        assert_eq!(waiting(cx), 0, "{case}");
+    }
 }

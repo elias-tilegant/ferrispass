@@ -104,6 +104,10 @@ impl AppState {
                 if is_latest {
                     state.restores_under_way.remove(&path);
                 }
+                // Another FerrisPass, or somebody by hand, can have deleted the
+                // settings meanwhile. They are to stay deleted.
+                let is_gone =
+                    known_to_have_no_sync_config(crate::sync::config::config_path_for(&path));
                 match result {
                     // Another try was faster.
                     _ if state.has_sync_binding_for(&path) => {}
@@ -116,24 +120,24 @@ impl AppState {
                             state.try_restore_sync_binding(path, cx);
                         }
                     }
-                    Ok(Some(restored)) => {
+                    Ok(Some(restored)) if !is_gone => {
                         state.finish_sync_binding_restore(&path, session, Ok(restored), cx);
                     }
                     // One that began later is still under way and says how it
                     // ends.
                     _ if !is_latest => {}
-                    // The config was there when we looked and gone when we read
-                    // it: nothing to restore, and nothing to report either.
-                    Ok(None) => {
+                    Err(error) if !is_gone => {
+                        state.finish_sync_binding_restore(&path, session, Err(error), cx);
+                    }
+                    // The config was there when we looked and is gone by now:
+                    // nothing to restore, and nothing to report either.
+                    _ => {
                         state.apply_sync_status_for_session(
                             &path,
                             session,
                             SyncStatus::Disconnected,
                             cx,
                         );
-                    }
-                    Err(error) => {
-                        state.finish_sync_binding_restore(&path, session, Err(error), cx);
                     }
                 }
             });
