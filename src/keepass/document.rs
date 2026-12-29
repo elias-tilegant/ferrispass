@@ -11,7 +11,7 @@ use crate::keepass::save_trouble::SaveTrouble;
 use chrono::{DateTime, Utc};
 use keepass::{
     Database, DatabaseKey,
-    db::{EntryMut, GroupId, GroupRef, MAX_GROUP_DEPTH, Times, fields},
+    db::{EntryMut, GroupId, GroupMut, GroupRef, MAX_GROUP_DEPTH, Times, fields},
 };
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -35,6 +35,7 @@ mod entry_edit;
 mod files;
 mod folders;
 mod health;
+mod import;
 #[cfg(test)]
 mod in_a_file;
 mod live;
@@ -61,6 +62,7 @@ pub use health::{
     EntryPast, Guess, HeldEntry, KnownStrength, PasswordStamp, PasswordState, PasswordToEstimate,
     is_reference,
 };
+pub use import::NewEntry;
 use live::LiveDatabase;
 pub(crate) use master_key::{KeyNumber, NewKey, is_wrong_key, open_with_one_of};
 use open_steps::OpenSince;
@@ -736,27 +738,14 @@ impl VaultDocument {
         group_id_str: &str,
         draft: &EntryDraft,
     ) -> Result<String, MutationError> {
-        let draft = &draft.as_in_a_file(&EntryDraft::default());
-        entry_edit::check_names(&draft.custom_fields, &[])?;
+        let draft = draft.checked()?;
         let group_id =
             find_group_id(&self.database, group_id_str).ok_or(MutationError::GroupNotFound)?;
         let mut group = self
             .database
             .group_mut(group_id)
             .ok_or(MutationError::GroupNotFound)?;
-        let mut entry = group.add_entry();
-        apply_draft_to_entry(&mut entry, draft);
-        entry.tags = draft.tags.clone();
-        if draft.expires.is_some() {
-            entry_edit::set_expiry(&mut entry.times, draft.expires);
-        }
-        for file in &draft.files {
-            entry.add_attachment(file.name(), file.value());
-        }
-        if let Some(icon) = draft.standard_icon {
-            entry.set_icon_builtin(icon);
-        }
-        Ok(entry.id().to_string())
+        Ok(add_filled(&mut group, &draft).id().to_string())
     }
 
     /// Add or remove the favorite-marker tag on an entry. The convention
@@ -996,12 +985,20 @@ impl VaultDocument {
         parent_id_str: &str,
         name: &str,
     ) -> Result<String, MutationError> {
+        let parent_id = self.folder_outside_trash(parent_id_str)?;
+        let id = self.make_group(parent_id, name)?;
+        self.refresh_snapshot();
+        Ok(id.to_string())
+    }
+
+    /// The same for a caller that has something to do yet before the change is
+    /// complete.
+    fn make_group(&mut self, parent_id: GroupId, name: &str) -> Result<GroupId, MutationError> {
         let name = as_in_a_file(name);
         let name = name.trim();
         if name.is_empty() {
             return Err(MutationError::GroupNameEmpty);
         }
-        let parent_id = self.folder_outside_trash(parent_id_str)?;
         if depth_of(&self.database, parent_id) >= MAX_GROUP_DEPTH {
             return Err(MutationError::GroupTooDeep);
         }
@@ -1012,9 +1009,7 @@ impl VaultDocument {
         let mut new_group = parent.add_group();
         new_group.name = name.to_string();
         new_group.times.last_modification = Some(clock::now());
-        let id = new_group.id().to_string();
-        self.refresh_snapshot();
-        Ok(id)
+        Ok(new_group.id())
     }
 
     /// Rename an existing group. Empty names are rejected (would leave a
@@ -1372,6 +1367,13 @@ impl EntryDraft {
         draft.tags.retain(|tag| !tag.is_empty());
         draft
     }
+
+    /// What a new entry gets of it, or why there cannot be one.
+    fn checked(&self) -> Result<Self, MutationError> {
+        let draft = self.as_in_a_file(&Self::default());
+        entry_edit::check_names(&draft.custom_fields, &[])?;
+        Ok(draft)
+    }
 }
 
 super::packed::packed!(EntryDraft {
@@ -1448,6 +1450,23 @@ impl fmt::Debug for EntryDraft {
             )
             .finish()
     }
+}
+
+/// A new entry with all that is in `draft`, which was [`EntryDraft::checked`].
+fn add_filled<'a>(group: &'a mut GroupMut<'_>, draft: &EntryDraft) -> EntryMut<'a> {
+    let mut entry = group.add_entry();
+    apply_draft_to_entry(&mut entry, draft);
+    entry.tags = draft.tags.clone();
+    if draft.expires.is_some() {
+        entry_edit::set_expiry(&mut entry.times, draft.expires);
+    }
+    for file in &draft.files {
+        entry.add_attachment(file.name(), file.value());
+    }
+    if let Some(icon) = draft.standard_icon {
+        entry.set_icon_builtin(icon);
+    }
+    entry
 }
 
 /// Fill a new entry from `draft`, all but its tags, its expiry and its files.

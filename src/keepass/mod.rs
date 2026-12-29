@@ -20,10 +20,11 @@ pub use document::{
     BroughtBack, Costs, Deleted, Difference, EditDone, EditMerge, EditOutcome, Editing, EntryCopy,
     EntryDraft, EntryField, EntryFile, EntryPast, EntryTimes, EntryVersion, EntryVersions,
     FAVORITE_TAG, FieldQuestion, FieldValue, FieldWrite, FileTrouble, GivenUp, Guess, HeldEntry,
-    HistorySeen, KnownStrength, MutationError, OneTimeKey, OpenedEntry, OtpDisplay, PasswordStamp,
-    PasswordState, PasswordToEstimate, PublishedBytes, SaveAbortHandle, SaveError, SavePayload,
-    SaveReceipt, VaultCopy, VaultDocument, VersionPart, WholeVersion, check_one_time_key,
-    is_reference, is_star, merge_edit, one_time_code_at, period_of_one_time_code,
+    HistorySeen, KnownStrength, MutationError, NewEntry, OneTimeKey, OpenedEntry, OtpDisplay,
+    PasswordStamp, PasswordState, PasswordToEstimate, PublishedBytes, SaveAbortHandle, SaveError,
+    SavePayload, SaveReceipt, VaultCopy, VaultDocument, VersionPart, WholeVersion,
+    check_one_time_key, is_reference, is_star, merge_edit, one_time_code_at,
+    period_of_one_time_code,
 };
 pub(crate) use document::{
     ChangedFile, DecodedDatabase, KeyNumber, NewKey, Unmergeable, history_cap, is_the_same_place,
