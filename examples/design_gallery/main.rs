@@ -10,7 +10,7 @@
 //! vault and no clipboard. The text fields on its pages are the Kit's
 //! inputs and keep the Kit's copy, cut and paste.
 //! `docs/how-it-works/interface.md` says how to switch the mode, the text size
-//! and the language.
+//! and the language, and how to save the pages as pictures.
 
 mod about;
 mod gallery;
@@ -18,10 +18,13 @@ mod hud;
 mod main_window;
 mod news;
 mod pages;
+mod pictures;
 mod settings;
 mod start;
 #[cfg(test)]
 mod tests;
+
+use std::path::Path;
 
 use ferrispass::app::assets::AppAssets;
 use gpui::{
@@ -32,6 +35,15 @@ use gpui_component::Root;
 use gallery::Gallery;
 
 fn main() {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    match words.split_first() {
+        None => {}
+        Some((flag, [folder, words @ ..])) if flag == "--pictures" && !folder.is_empty() => {
+            return save_pictures(Path::new(folder), words);
+        }
+        Some(_) => stop("usage: design_gallery [--pictures <folder> [words]]"),
+    }
+
     let application = gpui_platform::application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .with_assets(AppAssets::new());
@@ -57,4 +69,20 @@ fn main() {
         })
         .detach();
     });
+}
+
+fn save_pictures(folder: &Path, words: &[String]) {
+    let pictures = pictures::chosen(words).unwrap_or_else(|error| stop(&error));
+    if let Err(error) = std::fs::create_dir_all(folder) {
+        stop(&format!("{}: {error}", folder.display()));
+    }
+    let text_system = gpui_platform::current_platform(true).text_system();
+    if let Err(error) = pictures::save(&pictures, folder, text_system) {
+        stop(&error);
+    }
+}
+
+fn stop(message: &str) -> ! {
+    eprintln!("{message}");
+    std::process::exit(2);
 }

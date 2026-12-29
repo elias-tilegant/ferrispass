@@ -14,7 +14,7 @@ cargo run --example make_test_vault -- /tmp/test.kdbx
 cargo run --bin ferrispass
 ```
 
-Two more examples help while you work. `cargo run --example design_gallery` shows every component in all its states, and [the page about the interface](docs/how-it-works/interface.md#the-design-gallery) has its keys. `cargo run --example dump_xml -- /tmp/test.kdbx` prints what is inside a vault, passwords included, and shows the master password while you type it.
+Two more examples help while you work. `cargo run --example design_gallery` shows every component in all its states, and [the page about the interface](docs/how-it-works/interface.md#the-design-gallery) has its keys and says how to save the pages as pictures. `cargo run --example dump_xml -- /tmp/test.kdbx` prints what is inside a vault, passwords included, and shows the master password while you type it.
 
 FerrisPass is only tested on macOS. The code has stand-ins for the macOS parts, but nothing checks that it builds or runs elsewhere.
 

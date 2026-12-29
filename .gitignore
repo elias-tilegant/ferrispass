@@ -5,6 +5,9 @@
 /dist/
 
 # Local dev-tool infrastructure (Claude Code skills, agent metadata)
-/.agents/
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/look-at-a-change/
 /.claude/
 /skills-lock.json

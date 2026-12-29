@@ -12,6 +12,7 @@
 ## Check as you go
 
 - Start with the tests next to your change: `cargo test --locked --lib -- <module>`. Before you call it done, run `scripts/check.sh`. It has the same steps as GitHub.
+- If the change can be seen, [look at it](.agents/skills/look-at-a-change/SKILL.md) in both languages, both text sizes, light and dark. No screen is needed for most of it.
 - `cargo test --locked --test architecture` knows the few places that may use `unsafe`, type, copy, lock or ask for Touch ID. If it fails, read the comment above the test. A new place on one of its lists is for a person to decide, so say why it is needed and do not add it just to make the test pass.
 - GPUI and its components change quickly. Look a method up in the source of the version in `Cargo.lock` before you use it.
 

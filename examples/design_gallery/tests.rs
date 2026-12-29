@@ -6,7 +6,8 @@
 //! the pages name every component module, that every page draws in every
 //! mode, at both text sizes and in both languages, that the keys switch
 //! them, that the Kit page holds every glyph the app draws again, that a
-//! copy or a cut leaves the sample secret in its masked field, and, by
+//! copy or a cut leaves the sample secret in its masked field, that the
+//! pictures are those the words ask for and the same in every run, and, by
 //! reading the gallery's source, that it builds no component of its own and
 //! reads nothing.
 
@@ -14,7 +15,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use ferrispass::app::settings::TextSize;
@@ -37,6 +38,7 @@ use crate::gallery::{self, Gallery, Ground, Look};
 use crate::main_window::editor::Moment;
 use crate::main_window::{self, Scene};
 use crate::pages::{self, Page, SECRET};
+use crate::pictures;
 
 /// This file, which the scans of the gallery's source leave out: it names
 /// what they look for.
@@ -941,6 +943,8 @@ fn reads_in(file: &str, source: &str) -> Vec<String> {
     let mut found = Vec::new();
     for (at, line) in code.lines().enumerate() {
         let squeezed: String = line.split_whitespace().collect();
+        // Makes the folder for the pictures.
+        let squeezed = squeezed.replace("std::fs::create_dir_all(folder)", "");
         let lower = squeezed.to_lowercase();
         for read in READS {
             if squeezed.contains(read) {
@@ -1059,4 +1063,160 @@ fn the_kit_page_holds_every_glyph_the_app_draws_again() {
             std::fs::read(root().join("assets").join(&*glyph.path)).expect("the app's drawing");
         assert_ne!(app, glyph.kit.as_ref(), "{} beside itself", glyph.path);
     }
+}
+
+fn pictures_of(words: &[&str]) -> Vec<String> {
+    let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+    let chosen = pictures::chosen(&words).expect("known words");
+    chosen.into_iter().map(|picture| picture.name).collect()
+}
+
+#[test]
+fn a_page_is_drawn_in_the_two_usual_looks() {
+    assert_eq!(
+        pictures_of(&["typing-display"]),
+        ["typing-display_light_13_en", "typing-display_dark_15_de"]
+    );
+    assert_eq!(pictures_of(&[]).len(), 2 * Page::ALL.len());
+}
+
+#[test]
+fn what_nobody_names_is_drawn_both_ways() {
+    assert_eq!(
+        pictures_of(&["typing-display", "dark-contrast"]),
+        [
+            "typing-display_dark-contrast_13_en",
+            "typing-display_dark-contrast_13_de",
+            "typing-display_dark-contrast_15_en",
+            "typing-display_dark-contrast_15_de",
+        ]
+    );
+    assert_eq!(
+        pictures_of(&["de", "typing-display", "15"]),
+        ["typing-display_light_15_de", "typing-display_dark_15_de"]
+    );
+}
+
+#[test]
+fn a_picture_has_the_look_its_name_says() {
+    let look = |mode, text_size, language| Look {
+        mode,
+        text_size,
+        language,
+        ground: Ground::Patina,
+    };
+    let (small, large) = (TextSize::Standard, TextSize::Large);
+    for (words, expected) in [
+        (
+            ["light", "13", "en"],
+            look(Mode::Light, small, Language::English),
+        ),
+        (
+            ["dark", "15", "de"],
+            look(Mode::Dark, large, Language::German),
+        ),
+        (
+            ["light-contrast", "15", "en"],
+            look(Mode::LightHc, large, Language::English),
+        ),
+        (
+            ["dark-contrast", "13", "de"],
+            look(Mode::DarkHc, small, Language::German),
+        ),
+    ] {
+        let words = ["about"].into_iter().chain(words).map(String::from);
+        let chosen = pictures::chosen(&words.collect::<Vec<_>>()).expect("known words");
+        let [picture] = &chosen[..] else {
+            panic!("one page in one look: {chosen:?}");
+        };
+        assert_eq!((picture.page, picture.look), (Page::About, expected));
+    }
+}
+
+#[test]
+fn a_word_picks_every_page_with_it_in_its_name() {
+    let found = pictures_of(&["glyphs", "light", "13", "en"]);
+    assert_eq!(found, ["glyphs_light_13_en", "kit-glyphs_light_13_en"]);
+}
+
+#[test]
+fn an_unknown_word_lists_the_pages() {
+    for unknown in ["setings", ""] {
+        let words = ["settings".to_string(), unknown.to_string()];
+        let error = pictures::chosen(&words).expect_err("no such page");
+        assert!(
+            error.starts_with(&format!("no page is called \"{unknown}\"")),
+            "{error}"
+        );
+        assert!(error.lines().any(|line| line == "settings"), "{error}");
+    }
+}
+
+/// Most Mac disks treat `A.png` and `a.png` as the same file.
+#[test]
+fn every_picture_has_a_file_of_its_own() {
+    let modes = ["light", "dark", "light-contrast", "dark-contrast"];
+    let names = pictures_of(&modes);
+    assert_eq!(names.len(), 16 * Page::ALL.len());
+    let files: BTreeSet<String> = names.iter().map(|name| name.to_lowercase()).collect();
+    assert_eq!(files.len(), names.len());
+}
+
+#[test]
+fn the_pictures_of_a_tall_page_overlap_and_end_where_it_ends() {
+    assert_eq!(pictures::tops(px(300.)), [px(0.)]);
+    assert_eq!(pictures::tops(px(1600.)), [px(0.)]);
+    assert_eq!(pictures::tops(px(1601.)), [px(0.), px(1.)]);
+    assert_eq!(pictures::tops(px(4000.)), [px(0.), px(1480.), px(2400.)]);
+}
+
+/// Saves the pictures and returns their bytes by file name. They have no text:
+/// the macOS text system starts on the main thread only, and a test has a
+/// thread of its own.
+fn saved(words: &[&str]) -> BTreeMap<String, Vec<u8>> {
+    let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+    let chosen = pictures::chosen(&words).expect("known words");
+    let folder = tempfile::tempdir().expect("a folder");
+    let no_text = Arc::new(gpui::NoopTextSystem::new());
+    pictures::save(&chosen, folder.path(), no_text).expect("the pictures");
+    std::fs::read_dir(folder.path())
+        .expect("the pictures")
+        .map(|file| {
+            let file = file.expect("a picture");
+            let bytes = std::fs::read(file.path()).expect("a picture");
+            (file.file_name().to_string_lossy().into_owned(), bytes)
+        })
+        .collect()
+}
+
+/// Two runs save the same bytes, so a difference between two folders comes
+/// from a change in the code.
+#[test]
+fn the_same_page_gives_the_same_picture() {
+    let _look = lock();
+    let first = saved(&["switch"]);
+    let names: Vec<&str> = first.keys().map(String::as_str).collect();
+    assert_eq!(names, ["switch_dark_15_de.png", "switch_light_13_en.png"]);
+    assert!(first == saved(&["switch"]), "the pictures differ");
+}
+
+/// The first picture of a tall page ends with what the second begins with. Only
+/// the last picture may share more than that, so the page needs three.
+#[test]
+fn a_tall_page_goes_on_in_the_next_picture() {
+    let _look = lock();
+    let pictures = saved(&["ferris", "dark", "15", "de"]);
+    assert!(pictures.len() > 2, "the page has become too short for this");
+    let rows = |part: usize| -> Vec<Vec<u8>> {
+        let bytes = &pictures[&format!("ferris_dark_15_de_{part}.png")];
+        let picture = tiny_skia::Pixmap::decode_png(bytes).expect("a picture");
+        let row = picture.width() as usize * 4;
+        picture.data().chunks(row).map(<[u8]>::to_vec).collect()
+    };
+    let (first, second) = (rows(1), rows(2));
+    let shared = (pictures::OVERLAP * pictures::SCALE) as usize;
+    let end = &first[first.len() - shared..];
+    let different: BTreeSet<&Vec<u8>> = end.iter().collect();
+    assert!(different.len() > 1, "the page is empty at the edge");
+    assert!(end == &second[..shared], "the pictures do not fit together");
 }
