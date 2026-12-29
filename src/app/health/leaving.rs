@@ -42,6 +42,15 @@ impl<'a> Past<'a> {
     fn states(&self) -> impl Iterator<Item = &PasswordState<'a>> {
         self.earlier.iter().chain([&self.now])
     }
+
+    /// When the entry was made, if that can be true: not after its first
+    /// version. KeePassXC writes the time at which it opened the file into an
+    /// entry that says nothing, and an import can leave such entries.
+    fn made_at(&self) -> Option<DateTime<Utc>> {
+        let first = self.states().filter_map(|state| state.since).min();
+        self.created_at
+            .filter(|created| first.is_none_or(|first| *created <= first))
+    }
 }
 
 /// The first moment after `day` in the calendar of `zone`. What changed
@@ -126,9 +135,9 @@ fn stand(past: &Past<'_>, seen: Seen, left_at: DateTime<Utc>) -> Standing {
                 (None, _) => false,
             }
     });
-    let came_later = past.created_at.is_some_and(|created| created >= left_at);
-    if replaced_another || came_later {
-        Standing::New(first_seen.or(past.created_at.filter(|_| came_later)))
+    let created_at = past.made_at().filter(|created| *created >= left_at);
+    if replaced_another || created_at.is_some() {
+        Standing::New(first_seen.or(created_at))
     } else {
         Standing::Unknown
     }
