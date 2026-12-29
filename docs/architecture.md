@@ -58,7 +58,7 @@ design/          tokens.json and the glossary
 locales/         all text, in English and German
 news/            what each version brings, for the app
 examples/        design gallery and two tools for vault files
-scripts/         release build and supply chain checks
+scripts/         the checks, release build and supply chain checks
 tests/           tests that need a file, a process or the whole source
 ```
 
