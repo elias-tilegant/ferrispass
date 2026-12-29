@@ -92,7 +92,7 @@ fn a_file_is_read_into_one_place() {
         place: None,
         was_interrupted: false,
     };
-    let contents = contents_of(slow).expect("it is read");
+    let contents = contents_of(slow, MAX_NEW_FILE_BYTES as usize).expect("it is read");
     assert_eq!(*contents, vec![b'x'; 100_000]);
 }
 

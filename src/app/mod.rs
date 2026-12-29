@@ -4,6 +4,7 @@ pub mod confirmed;
 pub mod connect;
 pub mod editor;
 pub mod health;
+pub mod import;
 pub mod kinds;
 mod recents;
 pub mod registry;

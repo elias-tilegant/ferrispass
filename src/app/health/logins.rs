@@ -47,7 +47,7 @@ const SHARED_ENDINGS: [&str; 10] = [
 ];
 
 #[derive(Clone, PartialEq, Eq, Hash)]
-enum Place {
+pub(in crate::app) enum Place {
     Sap {
         sid: Option<String>,
         client: Option<String>,
@@ -135,7 +135,7 @@ fn title_of(entry: &VaultEntry) -> String {
     original.map(str::to_string).unwrap_or(title)
 }
 
-fn place_of(address: &str) -> Option<Place> {
+pub(in crate::app) fn place_of(address: &str) -> Option<Place> {
     let address = address.trim();
     if address.is_empty() {
         return None;

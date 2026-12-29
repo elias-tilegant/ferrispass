@@ -56,6 +56,7 @@ pub use entry_edit::{
     Deleted, EditDone, EditMerge, EditOutcome, EntryField, FieldQuestion, FieldValue, FieldWrite,
     OpenedEntry, merge_edit,
 };
+pub(crate) use files::contents_of;
 pub use files::{EntryFile, FileTrouble};
 use health::Strengths;
 pub use health::{

@@ -116,7 +116,8 @@ impl EntryFile {
         if !about.is_file() {
             return Err(FileTrouble::NotAFile(name));
         }
-        let contents = fs::File::open(path).and_then(contents_of);
+        let contents = fs::File::open(path);
+        let contents = contents.and_then(|file| contents_of(file, MAX_NEW_FILE_BYTES as usize));
         Self::new(&name, contents.map_err(unreadable)?)
     }
 
@@ -178,9 +179,11 @@ fn a_name(name: &str) -> String {
 
 /// Reads into memory that has room for all of it from the start. A list that
 /// grows is copied, and nobody wipes the memory it had before.
-fn contents_of(mut file: impl io::Read) -> io::Result<Zeroizing<Vec<u8>>> {
-    // One byte more than fits is enough to know that it is too large.
-    let mut room = Zeroizing::new(vec![0; MAX_NEW_FILE_BYTES as usize + 1]);
+///
+/// Of a file with more than `most` bytes it is one byte more, which is enough
+/// to know that it is too large.
+pub(crate) fn contents_of(mut file: impl io::Read, most: usize) -> io::Result<Zeroizing<Vec<u8>>> {
+    let mut room = Zeroizing::new(vec![0; most + 1]);
     let mut size = 0;
     loop {
         match file.read(&mut room[size..]) {
