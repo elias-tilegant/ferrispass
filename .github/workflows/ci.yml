@@ -2,17 +2,16 @@ name: CI
 
 on:
   push:
-    # rebuild is a long-lived branch, and merges from master land there
-    # without a pull request, so its pushes are built like master's.
-    branches: [master, main, rebuild]
+    # Test builds are tagged on branches that never get a pull request.
+    branches: [master, main, 'test/**']
   pull_request:
 
 permissions:
   contents: read
 
 # A new push to a pull request ends the run for the commit it replaces, so the
-# old commit does not hold a macOS runner the new one waits for. Pushes to the
-# long-lived branches each get a group of their own and are never cancelled.
+# old commit does not hold a macOS runner the new one waits for. Each push to
+# one of the branches above gets a group of its own and is never cancelled.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true

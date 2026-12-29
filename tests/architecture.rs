@@ -3482,10 +3482,9 @@ fn files_under_a_test_only_module_are_found() {
 /// in the workflow or in that script: it ranks `0.10.0-pre.1` above
 /// `0.10.0`. No step or job may fail quietly.
 ///
-/// CI and CodeQL run for pushes to `master` and `rebuild`, so merges from
-/// `master` into the long-lived `rebuild` branch are built and scanned like
-/// everything else. CI also runs for pull requests into either. CodeQL does
-/// not have to: what a pull request brings is scanned once it is merged.
+/// CI and CodeQL run for pushes to `master`. CI also runs for pull requests
+/// into it. CodeQL does not have to: what a pull request brings is scanned
+/// once it is merged.
 #[test]
 fn release_pipeline_rules_hold() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -3520,13 +3519,10 @@ fn release_pipeline_rules_hold() {
             match branch_filter(&workflow, event) {
                 Ok(None) => {}
                 Ok(Some(branches)) => {
-                    for branch in ["master", "rebuild"] {
-                        if !branches.iter().any(|b| b == branch) {
-                            problems.push(format!(
-                                "{name}: `{event}` does not run for {branch}, only for \
-                                 {branches:?}"
-                            ));
-                        }
+                    if !branches.iter().any(|branch| branch == "master") {
+                        problems.push(format!(
+                            "{name}: `{event}` does not run for master, only for {branches:?}"
+                        ));
                     }
                 }
                 Err(err) => problems.push(format!("{name}: {err}")),
