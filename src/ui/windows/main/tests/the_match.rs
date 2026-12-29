@@ -31,7 +31,7 @@ fn opened(cx: &mut TestAppContext) -> App {
 
 impl App {
     /// Types into the search field and pauses, as somebody does.
-    fn search_for(&self, cx: &mut TestAppContext, words: &str) {
+    pub(super) fn search_for(&self, cx: &mut TestAppContext, words: &str) {
         self.type_quickly(cx, words);
         self.wait(cx, TYPING_RESTS);
     }
@@ -120,7 +120,7 @@ impl App {
         self.click(cx, point(field.right() - px(17.), field.center().y));
     }
 
-    fn searches_still(&self, cx: &mut TestAppContext) -> bool {
+    pub(super) fn searches_still(&self, cx: &mut TestAppContext) -> bool {
         self.view.read_with(cx, |view, cx| {
             let typed = !view.search.read(cx).value().is_empty();
             assert_eq!(typed, view.vm.is_searching(), "the field says it as well");
