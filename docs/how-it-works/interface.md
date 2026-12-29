@@ -101,6 +101,21 @@ The gallery shows every component in all its states, and whole windows with samp
 
 The gallery runs with "Reduce motion" and VoiceOver off, so check those two in the app. `cargo test` draws every page in all modes, and fails if a component module is on no page.
 
+### Pages as pictures
+
+```sh
+cargo run --example design_gallery -- --pictures /tmp/after settings dark
+```
+
+This draws the pages without opening a window and saves them in the folder. The words at the end choose the pages and how they are drawn:
+
+- `light`, `dark`, `light-contrast` and `dark-contrast` are the modes, `13` and `15` the text sizes, `en` and `de` the languages. Whatever you leave out is drawn both ways: `dark` alone gives four pictures of a page, in both text sizes and both languages. If you leave out the mode, you get `light` and `dark` but not the two with more contrast.
+- Any other word picks the pages that have it in their name. If no page does, you get a list of all of them.
+
+If you say nothing about mode, text size or language, there are two pictures of each page: English in light at 13 points, and German in dark at 15. A tall page is split into several pictures that overlap a little. Everything that moves in the app is shown at rest.
+
+The same code draws the same pictures on the same Mac. If you save them before and after a change, `diff -rq` on the two folders names every page that looks different. Use an empty folder each time, because pictures from an earlier run stay in it.
+
 ## What the tests read in the source
 
 Some tests search the source code. They fail on

@@ -204,6 +204,8 @@ proptest = "1"
 # library build then fails to resolve `gpui_kit`.
 gpui = { version = "=0.3.0", features = ["test-support"] }
 gpui-component = { version = "=1.1.0", features = ["test-support"] }
+# Draws without a window: the design gallery saves its pages as pictures.
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "test-support"] }
 # To make vault files that are damaged but have the right checksums. The keepass
 # dependency has the same version.
 chacha20 = "0.10"
@@ -223,6 +225,13 @@ harness = false
 [[example]]
 name = "design_gallery"
 test = true
+
+# The design gallery saves its pages as PNG files. Without optimization, that
+# takes about four times as long as drawing them.
+[profile.dev.package]
+png.opt-level = 3
+fdeflate.opt-level = 3
+simd-adler32.opt-level = 3
 
 [lints.rust]
 # `deny` (rather than `forbid`) so a single targeted module - currently
