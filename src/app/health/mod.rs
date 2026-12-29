@@ -15,7 +15,7 @@
 //! `app::state::health` calls all of it for the vaults that are open.
 
 pub mod leaving;
-mod logins;
+pub(in crate::app) mod logins;
 pub mod notes;
 
 #[cfg(test)]

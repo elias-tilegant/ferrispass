@@ -398,6 +398,7 @@ const JUNE: &str = "2026-06-01T08:00:00Z";
 const AUGUST: &str = "2026-08-01T08:00:00Z";
 const DAY: &str = "2026-12-01T00:00:00Z";
 const LATER: &str = "2026-12-05T08:00:00Z";
+const BETWEEN: &str = "2026-12-07T08:00:00Z";
 const LAST: &str = "2026-12-10T08:00:00Z";
 
 fn standings(pasts: &[Past<'_>]) -> Vec<Standing> {
@@ -481,6 +482,24 @@ fn how_an_entry_stands_after_somebody_left() {
             JUNE,
             vec![("", "a"), (LATER, "b")],
             Standing::Unknown,
+        ),
+        (
+            "KeePassXC has made up the time of creation",
+            LAST,
+            vec![(LATER, "a")],
+            Standing::Unknown,
+        ),
+        (
+            "the same with a new title since",
+            BETWEEN,
+            vec![(LATER, "a"), (LAST, "a")],
+            Standing::Unknown,
+        ),
+        (
+            "the same with another password since",
+            BETWEEN,
+            vec![(LATER, "a"), (LAST, "b")],
+            new(LAST),
         ),
         (
             "today's time is missing, a version is from after that day",

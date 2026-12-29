@@ -25,6 +25,7 @@ src/
     kinds/       what an entry is: login, SAP system, server, card, Wi-Fi
     search/      ranking of search results
     health/      what the Security page finds
+    import/      passwords from another program, out of the file it exports
     unlock/      unlocking with a password or Touch ID
     start/       making or opening the first vault, joining a shared one
     connect/     connecting a vault to a cloud
@@ -182,6 +183,7 @@ If you change one of these, ask somebody else to review it:
 | `src/keepass/merge.rs`, `src/keepass/merge/` | loses a change from one of two copies |
 | `src/keepass/repository.rs` | shows wrong data or leaks a password |
 | `src/app/services/lock.rs` | leaves a vault open |
+| `src/app/import/` | loses a password without a word, and the file it was in may be deleted afterwards |
 | `src/sync/auth.rs` | sends people to somebody else's sign-in |
 | `src/sync/tokens.rs` | writes a sign-in to the disk |
 | `src/sync/sign_in.rs` | syncs with the wrong account, or keeps a sign-in too long |
