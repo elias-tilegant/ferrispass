@@ -1,6 +1,7 @@
 //! The panel as the app opens it: the main window over a test vault, then the
 //! panel as a second window, driven by its keys and actions.
 
+mod a_sync;
 mod action_list;
 mod after_a_copy;
 pub(crate) mod apps;

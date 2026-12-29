@@ -4,6 +4,7 @@
 
 use gpui::Pixels;
 
+use super::a_sync::remove;
 use super::apps::{bounds, click, click_at_once, drawn, sales};
 use super::*;
 use crate::i18n::{Language, shown_in};
@@ -115,6 +116,26 @@ fn return_goes_on_in_the_other_vaults(cx: &mut TestAppContext) {
     type_into(cx, panel, "zzz");
     assert_eq!(app.query(cx), "routerzzz");
     assert!(app.titles(cx).is_empty());
+}
+
+/// A sync takes the entry away for which somebody is about to press Return, and
+/// nothing else is found. Then Return means the next vault, but not before somebody
+/// can have read that.
+#[gpui::test]
+fn return_for_an_entry_that_is_gone_goes_nowhere(cx: &mut TestAppContext) {
+    if !own_home("return_for_an_entry_that_is_gone_goes_nowhere") {
+        return;
+    }
+    let app = three(cx);
+    let panel = app.open_panel(cx);
+    type_into(cx, panel, "sales");
+    look(cx, panel);
+    app.sync_brings(cx, |database| remove(database, "Salesforce"));
+    assert!(app.titles(cx).is_empty() && panel_is_open(cx));
+    keys_at_once(cx, panel, "enter");
+    assert_eq!(shown(&app, cx), "Work");
+    keys(cx, panel, "enter");
+    assert_eq!(shown(&app, cx), "Club");
 }
 
 /// The arrows go through the rows and stop at both ends, as in the results.

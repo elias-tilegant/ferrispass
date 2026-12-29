@@ -79,7 +79,7 @@ fn list_is_open(app: &Harness, cx: &mut TestAppContext) -> bool {
     app.vm(cx).read_with(cx, |vm, _| vm.actions().is_some())
 }
 
-fn in_the_search(cx: &mut TestAppContext, panel: AnyWindowHandle) -> bool {
+pub(super) fn in_the_search(cx: &mut TestAppContext, panel: AnyWindowHandle) -> bool {
     let view = cx.update(|cx| view_for_test(cx)).expect("the view");
     panel
         .update(cx, |_, window, cx| {
