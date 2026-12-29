@@ -1,0 +1,19 @@
+{
+  "version": "1.0.1",
+  "headline": {
+    "en": "Changes from other devices arrive sooner",
+    "de": "Änderungen anderer Geräte kommen früher an"
+  },
+  "rows": [
+    {
+      "label": {
+        "en": "Syncing",
+        "de": "Abgleich"
+      },
+      "text": {
+        "en": "FerrisPass now gets changes from other devices right after you unlock a synced vault, unless you have set that to “never”. If OneDrive or SharePoint cannot be reached, it keeps trying by itself.",
+        "de": "Bei einem abgeglichenen Tresor holt FerrisPass Änderungen anderer Geräte jetzt gleich nach dem Entsperren, außer du hast dafür „nie“ gewählt. Ist OneDrive oder SharePoint nicht erreichbar, versucht es FerrisPass von selbst weiter."
+      }
+    }
+  ]
+}
