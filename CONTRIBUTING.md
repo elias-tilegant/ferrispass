@@ -21,12 +21,12 @@ FerrisPass is only tested on macOS. The code has stand-ins for the macOS parts, 
 ## Testing
 
 ```sh
-cargo fmt --all --check
-cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo test --locked
+scripts/check.sh
 ```
 
-CI runs these three on every pull request, builds without a network and checks for known vulnerabilities with `cargo audit`. The tests also need `python3`, which comes with Xcode, and `jq`, which comes with macOS.
+This runs the steps that GitHub runs on every pull request: formatting, clippy, all tests, a build without a network, the search for long dashes and a look for known vulnerabilities. The last one needs `cargo-audit` and is skipped without it. The first run builds everything and takes a while. `scripts/check.sh --quick` leaves out what has to be built, and `scripts/check.sh clippy test` runs only the steps you name.
+
+The script also needs `python3`, which comes with Xcode, and `jq`, which comes with macOS.
 
 Unit tests use their own folder and stand-ins for the clipboard, the keyboard and other programs. If your change can be seen on the screen, try it by hand as well.
 

@@ -20,23 +20,13 @@ git pull --rebase origin master
 git status
 ```
 
-These checks must all pass:
+Every step of this must say `ok`, `audit` as well, which is skipped if `cargo-audit` is not installed:
 
 ```sh
-cargo fmt --all --check
-cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo test --locked
-cargo audit
+scripts/check.sh
 ```
 
-These two look for em and en dashes in files and commit messages, and must print nothing:
-
-```sh
-git ls-files -z | xargs -0 grep -nIE $'\u2014|\u2013'
-git log --format='%B' origin/master..HEAD | grep -En $'\u2014|\u2013'
-```
-
-CI runs the checks and the search for dashes too. The two commands use `-E` and `$'...'` because the `grep` in macOS supports neither `-P` nor `\|`.
+CI runs the same steps.
 
 `cargo test` runs a debug build of the command line tool on a vault (`tests/vault_round_trip.rs`), and the same KeePass library writes and reads the file. So try the release build as well:
 
