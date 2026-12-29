@@ -73,7 +73,7 @@ fn made(vault: PathBuf) -> Result<Option<(SyncBinding, KeyNumber)>, NotCopied> {
 
 const CONNECTING: &str = "Connecting";
 const DISCONNECTED: &str = "Disconnected";
-const FAILED: &str = "Failed(NotSynced { why: Offline, exactly: None })";
+const FAILED: &str = "Failed(NotSynced { why: Offline, exactly: None, restores: None })";
 
 /// Whoever goes on to something else does not wait for the vault any more that
 /// is on its way here, and no page does. A first copy is not a part of that.

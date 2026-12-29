@@ -4,6 +4,25 @@
 
 use super::*;
 
+/// An open vault whose sign-in could not be used, for a reason that passes by
+/// itself. Two of them are equal while nothing was tried in between.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct UnrestoredSync {
+    path: PathBuf,
+    session: SyncSession,
+    /// So many tries in a row have failed since somebody asked for one.
+    pub(crate) tries: u32,
+}
+
+/// Who wants the sync of a vault back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Restore {
+    /// An unlock, a save or somebody. The vault says that it connects.
+    Asked,
+    /// `services::restore_retry`. The vault goes on saying why it does not sync.
+    ByItself,
+}
+
 impl AppState {
     /// Try to rebuild a `SyncBinding` for the unlocked vault at `path` from
     /// the on-disk sync config + the keychain refresh token. Runs in the
@@ -12,6 +31,10 @@ impl AppState {
     /// `SyncStatus::Reconnect` so the user is asked to sign in again - we
     /// don't auto-disconnect, since that would silently delete their config.
     pub(super) fn try_restore_sync_binding(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.restore_sync_binding(path, Restore::Asked, cx);
+    }
+
+    fn restore_sync_binding(&mut self, path: PathBuf, who: Restore, cx: &mut Context<Self>) {
         let Some(session) = self.sync_session_for(&path) else {
             return;
         };
@@ -32,8 +55,10 @@ impl AppState {
         // Bail on the common case, a local-only vault, without waiting for
         // anything.
         if known_to_have_no_sync_config(crate::sync::config::config_path_for(&path)) {
-            // No push can happen, so none is held.
+            // No push can happen, so none is held. And what a try finds that is
+            // still under way says nothing any more.
             self.pushes_awaiting_restore.remove(&path);
+            self.restores_under_way.remove(&path);
             // What failed was a first connection, or the config has gone
             // since, also while it was being read.
             let has_failed = self.sync_activity_for(&path) == Some(SyncActivity::Failed);
@@ -44,8 +69,13 @@ impl AppState {
             return;
         }
 
-        self.apply_sync_status_for_session(&path, session, SyncStatus::Restoring, cx);
+        if who == Restore::Asked {
+            self.apply_sync_status_for_session(&path, session, SyncStatus::Restoring, cx);
+        }
 
+        self.restores += 1;
+        let number = self.restores;
+        self.restores_under_way.insert(path.clone(), number);
         let read_path = path.clone();
         let sign_ins = self.sign_ins;
         let task = cx.background_spawn(async move {
@@ -69,31 +99,42 @@ impl AppState {
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |state, cx| match result {
-                // Another try was faster.
-                _ if state.has_sync_binding_for(&path) => {}
-                // Somebody has signed in again meanwhile. The settings that
-                // were read can be the ones from before.
-                _ if sign_ins != state.sign_ins
-                    && state.sync_session_is_current(&path, session) =>
-                {
-                    state.try_restore_sync_binding(path, cx);
+            let _ = this.update(cx, |state, cx| {
+                let is_latest = state.restores_under_way.get(&path) == Some(&number);
+                if is_latest {
+                    state.restores_under_way.remove(&path);
                 }
-                // The config was there when we looked and gone when we read
-                // it: nothing to restore, and nothing to report either.
-                Ok(None) => {
-                    state.apply_sync_status_for_session(
-                        &path,
-                        session,
-                        SyncStatus::Disconnected,
-                        cx,
-                    );
-                }
-                Ok(Some(restored)) => {
-                    state.finish_sync_binding_restore(&path, session, Ok(restored), cx);
-                }
-                Err(error) => {
-                    state.finish_sync_binding_restore(&path, session, Err(error), cx);
+                match result {
+                    // Another try was faster.
+                    _ if state.has_sync_binding_for(&path) => {}
+                    // Somebody has signed in again meanwhile. The settings that
+                    // were read can be the ones from before.
+                    _ if sign_ins != state.sign_ins
+                        && state.sync_session_is_current(&path, session) =>
+                    {
+                        if is_latest {
+                            state.try_restore_sync_binding(path, cx);
+                        }
+                    }
+                    Ok(Some(restored)) => {
+                        state.finish_sync_binding_restore(&path, session, Ok(restored), cx);
+                    }
+                    // One that began later is still under way and says how it
+                    // ends.
+                    _ if !is_latest => {}
+                    // The config was there when we looked and gone when we read
+                    // it: nothing to restore, and nothing to report either.
+                    Ok(None) => {
+                        state.apply_sync_status_for_session(
+                            &path,
+                            session,
+                            SyncStatus::Disconnected,
+                            cx,
+                        );
+                    }
+                    Err(error) => {
+                        state.finish_sync_binding_restore(&path, session, Err(error), cx);
+                    }
                 }
             });
         })
@@ -124,6 +165,8 @@ impl AppState {
         // show: the menu bar says whether it can be synced and what is wrong.
         cx.notify();
         if outcome.bound {
+            // One that began later has nothing to say any more.
+            self.restores_under_way.remove(path);
             self.replay_push_awaiting_restore(path, cx);
             // What the others have saved while the vault was locked. The interval
             // begins with a pause, and most of the time the vault is locked again
@@ -180,18 +223,58 @@ impl AppState {
                 repaint: self.route_sync_status_for_session(path, session, SyncStatus::Reconnect),
             },
             Err(error) => {
-                // Transient (network, etc.) - park in Failed. Nothing
-                // retries on its own from here: the next save or "Sync now"
-                // does.
+                // Without a network it goes on by itself, see
+                // `services::restore_retry`. Anything else, such as a keychain
+                // that says no, waits for the next save or "Sync now": it could
+                // ask somebody again and again.
+                let mut failed = NotSynced::from(&error);
+                failed.restores =
+                    (error.passes_by_itself()).then(|| self.failed_restores(path).unwrap_or(0) + 1);
                 RestoreOutcome {
                     bound: false,
                     repaint: self.route_sync_status_for_session(
                         path,
                         session,
-                        SyncStatus::Failed((&error).into()),
+                        SyncStatus::Failed(failed),
                     ),
                 }
             }
+        }
+    }
+
+    fn failed_restores(&self, target: &Path) -> Option<u32> {
+        match self.sync_status_for(target)? {
+            SyncStatus::Failed(failed) => failed.restores,
+            _ => None,
+        }
+    }
+
+    /// Every open vault whose sync waits for one more try, also one behind
+    /// another vault. Not while a try is under way.
+    pub(crate) fn unrestored_syncs(&self) -> Vec<UnrestoredSync> {
+        let in_front = match &self.vault {
+            VaultStatus::Open { path, .. } => Some(path),
+            _ => None,
+        };
+        (in_front.into_iter().chain(self.parked.keys()))
+            .filter_map(|path| {
+                if self.restores_under_way.contains_key(path) {
+                    return None;
+                }
+                Some(UnrestoredSync {
+                    path: path.clone(),
+                    session: self.sync_session_for(path)?,
+                    tries: self.failed_restores(path)?,
+                })
+            })
+            .collect()
+    }
+
+    /// One more try for `vault`, unless something happened to it since it was
+    /// looked at.
+    pub(crate) fn restore_sync_again(&mut self, vault: &UnrestoredSync, cx: &mut Context<Self>) {
+        if self.unrestored_syncs().contains(vault) {
+            self.restore_sync_binding(vault.path.clone(), Restore::ByItself, cx);
         }
     }
 

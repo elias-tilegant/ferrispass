@@ -54,7 +54,9 @@ impl From<&AuthError> for Stop {
                 Some(65004) => Self::Declined,
                 _ => Self::Other,
             },
-            AuthError::Parse(_) | AuthError::InvalidGrant(_) => Self::Other,
+            AuthError::Parse(_) | AuthError::Unavailable { .. } | AuthError::InvalidGrant(_) => {
+                Self::Other
+            }
         }
     }
 }

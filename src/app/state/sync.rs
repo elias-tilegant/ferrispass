@@ -74,11 +74,10 @@ impl AppState {
         let Some((config, token)) = self.snapshot_sync_inputs_for_session(target, session.vault)
         else {
             // No live binding. This usually means the unlock-time binding
-            // restore failed (network blip), so retry it and hold this push
-            // until it lands: `try_restore_sync_binding` is idempotent, and
-            // auto-sync is pull-only unless the status is `Failed`, so a
-            // dropped push here was never retried by anything. A parked vault
-            // gets the same: the restore finds its slot by session.
+            // restore has not landed yet or failed. So try it now, whatever
+            // pause `services::restore_retry` has, and hold this push until one
+            // lands. A parked vault gets the same: the restore finds its slot by
+            // session.
             self.queue_push_awaiting_restore(
                 target,
                 QueuedSyncRequest {
