@@ -15,6 +15,8 @@ If something fails before the rename, the vault file is unchanged. After a crash
 
 FerrisPass writes KDBX 4 only. It opens the older KDB and KDBX 3, but to change such a file you first have to convert it, for example in KeePassXC. It does not save a file that has a second name on the disk (a hard link), because that name would keep the old content.
 
+The vault inside the file is XML, which has no way to write most control characters. Text copied from another program can contain some that nobody sees. FerrisPass turns those that end a line or a page into line breaks and leaves out the others, because KeePassXC refuses to open a vault that contains one. This does not affect protected fields such as the password, which are stored in another way.
+
 ### When a save fails
 
 Your changes stay in the open vault. FerrisPass keeps trying, usually first after five seconds and then at longer intervals, up to five minutes. If the same save can never work, for example because the file now has another password, or if you have to choose between two versions first, it tries again only after your next change or when you ask.

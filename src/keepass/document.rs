@@ -1,6 +1,6 @@
 use crate::app::search::SearchTexts;
 use crate::custom_icon::CustomIcons;
-use crate::domain::{CustomField, VaultSnapshot};
+use crate::domain::{CustomField, VaultSnapshot, as_in_a_file};
 use crate::keepass::history::{self, archive};
 use crate::keepass::merge::ApplyError;
 use crate::keepass::merge::deleted::{self, Record};
@@ -15,6 +15,7 @@ use keepass::{
 };
 use sha2::{Digest as _, Sha256};
 use std::{
+    borrow::Cow,
     collections::HashMap,
     fmt, fs,
     io::{self, Read as _, Write as _},
@@ -34,6 +35,8 @@ mod entry_edit;
 mod files;
 mod folders;
 mod health;
+#[cfg(test)]
+mod in_a_file;
 mod live;
 mod master_key;
 mod open_steps;
@@ -733,6 +736,7 @@ impl VaultDocument {
         group_id_str: &str,
         draft: &EntryDraft,
     ) -> Result<String, MutationError> {
+        let draft = &draft.as_in_a_file(&EntryDraft::default());
         entry_edit::check_names(&draft.custom_fields, &[])?;
         let group_id =
             find_group_id(&self.database, group_id_str).ok_or(MutationError::GroupNotFound)?;
@@ -992,6 +996,7 @@ impl VaultDocument {
         parent_id_str: &str,
         name: &str,
     ) -> Result<String, MutationError> {
+        let name = as_in_a_file(name);
         let name = name.trim();
         if name.is_empty() {
             return Err(MutationError::GroupNameEmpty);
@@ -1021,6 +1026,7 @@ impl VaultDocument {
         group_id_str: &str,
         new_name: &str,
     ) -> Result<(), MutationError> {
+        let new_name = as_in_a_file(new_name);
         let new_name = new_name.trim();
         if new_name.is_empty() {
             return Err(MutationError::GroupNameEmpty);
@@ -1336,6 +1342,36 @@ pub struct EntryDraft {
     /// It is there to tell what the entry is, and only a new entry is given
     /// it: an edit leaves the icon as it is.
     pub standard_icon: Option<usize>,
+}
+
+impl EntryDraft {
+    /// The same with every value as the file will have it, see [`as_in_a_file`].
+    /// `before` is what the entry had. A field that is still the same stays:
+    /// another program can have protected it, and then the file holds every
+    /// character of it.
+    fn as_in_a_file(&self, before: &Self) -> Self {
+        let mut draft = self.clone();
+        let built_in = [
+            (&mut draft.title, &before.title),
+            (&mut draft.username, &before.username),
+            (&mut draft.url, &before.url),
+            (&mut draft.notes, &before.notes),
+        ];
+        let built_in = built_in.into_iter().filter(|(mine, before)| mine != before);
+        let built_in = built_in.map(|(mine, _)| mine);
+        let extras = draft.custom_fields.iter_mut();
+        let extras = extras.flat_map(|extra| {
+            let value = (!extra.protected).then_some(&mut extra.value);
+            [Some(&mut extra.key), value].into_iter().flatten()
+        });
+        for text in built_in.chain(&mut draft.tags).chain(extras) {
+            if let Cow::Owned(written) = as_in_a_file(text) {
+                *text = written;
+            }
+        }
+        draft.tags.retain(|tag| !tag.is_empty());
+        draft
+    }
 }
 
 super::packed::packed!(EntryDraft {

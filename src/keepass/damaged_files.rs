@@ -482,6 +482,7 @@ fn odd_text(rng: &mut StdRng) -> String {
         "otpauth://totp/a?secret=&amp;digits=0&amp;algorithm=SHA512",
         "otpauth://hotp/%FF%00?secret=A",
         "http://[::1",
+        "one\u{b}two\u{c}three\u{1}\u{1b}\u{fffe}\u{ffff}",
         "https://ex ample.com:99999/%",
         "SAP_HOST",
         "Title",
