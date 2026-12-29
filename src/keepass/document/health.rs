@@ -13,7 +13,7 @@ use keepass::db::{Entry, EntryId, EntryRef};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::{MutationError, VaultDocument, history_cap, next_change_time};
+use super::{MutationError, VaultDocument, history_cap, next_change_time, parse_otp_value};
 use crate::domain::{Strength, VaultEntry};
 use crate::keepass::history::archive;
 
@@ -86,6 +86,19 @@ impl HeldEntry<'_> {
     /// a reference to the password of another entry, which is counted there.
     pub fn password(&self) -> Option<&str> {
         own_password(&self.held)
+    }
+
+    /// Whether the entry makes the same one-time codes as `key`. The name in a
+    /// link and the way it is written make no difference.
+    pub fn makes_the_codes_of(&self, key: &str) -> bool {
+        let without_name = |key: &str| {
+            let mut key = parse_otp_value(key)?;
+            key.label.clear();
+            key.issuer = None;
+            Some(key)
+        };
+        let own = self.held.get_raw_otp_value().and_then(without_name);
+        own.is_some() && own == without_name(key)
     }
 
     /// `None` while its password was never estimated.

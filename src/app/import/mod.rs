@@ -10,11 +10,14 @@
 //! - [`exports`] knows which columns each program writes. A file with a column
 //!   it does not know is not read at all: what is in that column would be lost
 //!   without a word, and the file may be deleted afterwards.
+//! - [`compare`] says what of it the vault has already.
 
+mod compare;
 mod exports;
 mod file;
 mod table;
 
+pub use compare::{Part, Standing, compare};
 pub use exports::{Export, Layout, Unreadable};
 pub use file::{Deletion, ExportFile, open};
 pub use table::Damaged;
