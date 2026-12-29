@@ -1,6 +1,6 @@
 [package]
 name = "ferrispass"
-version = "0.9.6"
+version = "1.0.0"
 authors = ["Elias Tilegant <45147025+elias-tilegant@users.noreply.github.com>"]
 edition = "2024"
 publish = false
@@ -19,13 +19,14 @@ incremental = false
 
 # Build scripts and proc macros keep their symbols. They run on the build
 # machine and never end up in the app. With Apple's toolchain 27 and a
-# deployment target of 12.0 or later, dyld refuses the stripped proc-macro
-# dylibs ("mis-aligned LINKEDIT string pool") and the build stops with
-# E0463 for ztracing_macro. The shipped binaries are still stripped.
+# deployment target of 12.0 or later, dyld refuses a stripped proc-macro
+# dylib ("mis-aligned LINKEDIT string pool") and the build stops with E0463,
+# whichever macro crate comes first. The shipped binaries are still stripped.
 [profile.release.build-override]
 strip = "none"
 
 [dependencies]
+async-channel = "2"
 # Pinned to the elias-tilegant/keepass-rs fork. It carries three KDBX 4
 # write-path interop fixes (AES-KDF UUID, omit-None-Option XML fields, base64
 # timestamps) without which the upstream `save_kdbx4` path produces files
@@ -38,27 +39,34 @@ strip = "none"
 # Re-evaluate the pin if those land upstream; bump it deliberately and re-run
 # the interop round trip against KeePassXC first.
 keepass = { git = "https://github.com/elias-tilegant/keepass-rs", rev = "eff485a", features = ["save_kdbx4", "totp", "_merge"] }
-# GPUI ships as the crates.io snapshot family `gpui-pre` (0.3.8 = zed@279fe07).
-# gpui-component requires exactly this snapshot (=0.3.8); these pins must match it,
-# or resolution fails loudly instead of drifting. On every bump: diff the snapshot
-# against its Zed commit (scripts/verify-gpui-pre.sh), read the GPUI Kit release
-# notes, and keep CI on --locked.
-# Held by Cargo.lock alone, not by these pins: gpui-base and
-# gpui-component-macros at 0.7.1 (gpui-component asks only for ^0.7.1; set with
-# `cargo update -p <crate> --precise 0.7.1`), and the Zed exact pins gpui-pre
-# relaxed to `^` (objc2-*, cocoa, taffy). A bare `cargo update` lifts them all,
-# and gpui-base 0.7.2 also brings gpui-fast into the lock.
-gpui = { package = "gpui-pre", version = "=0.3.8" }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.8", features = ["font-kit"] }
-gpui-component = "=0.7.1"
-gpui-kit-assets = "=0.7.1"
-# Only to check custom icons and to take the first frame of one that moves,
-# before GPUI draws them. GPUI has the same version with these formats anyway.
-image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }
+# GPUI and GPUI Kit as their makers publish them. The Kit asks for exactly this
+# GPUI, and the crates of GPUI for exactly each other, so these pins have to
+# match or nothing resolves. gpui-component-macros is held by Cargo.lock alone,
+# and a bare `cargo update` would lift it. gpui-fast, another GPUI the Kit can
+# be built on, only stands in the lock. On every bump: run
+# scripts/verify-gpui.py, which compares each archive with the commit it comes
+# from, read the notes of both releases, and keep CI on --locked.
+gpui = "=0.3.0"
+gpui_platform = { version = "=0.3.0", features = ["font-kit"] }
+gpui-component = "=1.1.0"
+# The unstyled controls under gpui-component. The design system's button draws
+# its own look on `gpui_base::Button`, which gpui-component does not re-export.
+# Same version as the one gpui-component already pulls in.
+gpui-base = "=1.1.0"
+gpui-kit-assets = "=1.1.0"
+# Text keys (src/i18n/, locales/). GPUI Kit already uses rust-i18n for its own
+# texts and asks for ^4.2.0. The app compiles its catalogues with the same
+# crate, so one `set_locale` switches both, and `extend!` hands the Kit the
+# German it does not ship. Two versions in the lock would mean two current
+# locales: bump it only together with the Kit.
+rust-i18n = "4.2"
 rust-embed = "8"
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 zxcvbn = { version = "3", default-features = false }
+# Takes the marks off letters, so that "Muller" is found in "Müller". It is in
+# the lock already, because `url` brings it.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 thiserror = "2"
 rand = "0.9"
 # The only HTTP transport: sign-in, Graph metadata, vault and update-bundle
@@ -72,6 +80,11 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 bytes = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# Rasterize the menu bar templates with the same crates as GPUI.
+resvg = { version = "=0.46.0", default-features = false }
+usvg = { version = "=0.46.0", default-features = false }
+tiny-skia = { version = "=0.11.4", default-features = false, features = ["png-format"] }
 # `apple-native` enables the macOS Keychain backend (the only platform we
 # verify in this MVP). Linux/Windows users can build with their own feature
 # flags but those code paths aren't tested.
@@ -122,6 +135,7 @@ macos-accessibility-client = "0.0"
 
 # Local fuzzy search ranker for the entry list. Pure in-memory, no index on
 # disk - keeps with the rule that no plaintext vault metadata may be persisted.
+# It also tells where a text that is too long may be cut (`fitted_text.rs`).
 nucleo-matcher = "0.3"
 
 # Biometric unlock. `zeroize` is used only on the cleartext-password buffer
@@ -130,15 +144,22 @@ nucleo-matcher = "0.3"
 # is macOS-only; non-Apple targets fall back to the noop store in
 # `src/biometric/noop.rs`, so cargo check still passes on Linux/Windows.
 zeroize = { version = "1", features = ["derive"] }
+# Seals an entry somebody still edits while the vault is locked
+# (`src/keepass/draft_key.rs`). From the makers of the `chacha20` that keepass
+# brings, and in the version that uses the same one. The feature wipes the key.
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["zeroize"] }
+# Raw descriptor calls. Every Unix needs them for `ferrispass-cli run`
+# (src/platform/secret_fd.rs), not only macOS.
+libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-async-channel = "2"
 flate2 = "1"
-libc = "0.2"
 tar = "0.4"
 tempfile = "3"
+# The mark on a file that was saved out of a vault, without `unsafe`. `tar`
+# brings it along anyway.
+xattr = "1"
 security-framework = "3"
-security-framework-sys = "2"
 core-foundation = "0.10"
 # Biometric verification for Touch ID. The keychain item itself lives in
 # the legacy file-based macOS keychain (no entitlement required); the
@@ -155,15 +176,25 @@ core-foundation = "0.10"
 # the NSError deref in the reply block); that's why the workspace lint
 # is `unsafe_code = "deny"` rather than `forbid`.
 objc2-local-authentication = "0.3"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard", "NSPasteboardItem", "NSRunningApplication", "NSWorkspace", "libc"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSBitmapImageRep", "NSButton", "NSCell", "NSColor", "NSControl", "NSDockTile", "NSEvent", "NSFont", "NSFontDescriptor", "NSImage", "NSImageRep", "NSImageView", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSPanel", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSRunningApplication", "NSSavePanel", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSTextField", "NSView", "NSWindow", "NSPasteboard", "NSPasteboardItem", "NSWorkspace", "block2", "libc", "objc2-quartz-core"] }
 objc2-foundation = "0.3"
+# The layer a window draws in (`src/platform/last_picture.rs`). GPUI brings it.
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer"] }
+# The emergency sheet is set with CoreText on a page of CoreGraphics
+# (`src/platform/paper.rs`). GPUI already brings all three.
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFAttributedString", "CFCGTypes", "CFData", "CFDictionary", "CFString"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColor", "CGContext", "CGDataConsumer", "CGPDFContext", "CGPath"] }
+objc2-core-text = { version = "0.3", default-features = false, features = ["std", "CTFont", "CTFontDescriptor", "CTFontManager", "CTLine", "CTStringAttributes", "CTTypesetter", "objc2-core-graphics"] }
 objc2 = "0.6"
+# GPUI hands its native view over through this crate, and the print dialog
+# needs the window that view is in.
+raw-window-handle = "0.6"
 block2 = "0.6"
 
 [dev-dependencies]
 tempfile = "3"
 # Property tests (T0.4 in the redesign plan, approved 14.10.2026): a failing
-# case is shrunk to a small one before it is reported. gpui-pre's test-support
+# case is shrunk to a small one before it is reported. GPUI's test-support
 # pulls in the same version, so the lock gains no package.
 proptest = "1"
 # Headless UI tests (`#[gpui::test]`, `TestAppContext`). These are the features
@@ -171,11 +202,27 @@ proptest = "1"
 # gpui-pre-macros rewrites every generated `gpui::` path to `gpui_kit::` as soon
 # as the manifest names gpui-kit, dev-dependencies included, and the non-test
 # library build then fails to resolve `gpui_kit`.
-gpui = { package = "gpui-pre", version = "=0.3.8", features = ["test-support"] }
-gpui-component = { version = "=0.7.1", features = ["test-support"] }
+gpui = { version = "=0.3.0", features = ["test-support"] }
+gpui-component = { version = "=1.1.0", features = ["test-support"] }
 # To make vault files that are damaged but have the right checksums. The keepass
 # dependency has the same version.
 chacha20 = "0.10"
+# The text tests in src/i18n/ read design/glossary.toml and apply its rules.
+# Both crates are already in the tree (rust-i18n reads TOML, regex comes in
+# through several crates), so the lock gains no package.
+regex = "1"
+toml = "0.8"
+
+# Checks on the real macOS text system. macOS lets the platform be created on
+# the main thread only, and libtest runs every test on a thread of its own, so
+# this test brings its own `main`.
+[[test]]
+name = "text_system"
+harness = false
+
+[[example]]
+name = "design_gallery"
+test = true
 
 [lints.rust]
 # `deny` (rather than `forbid`) so a single targeted module - currently

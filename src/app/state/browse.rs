@@ -1,0 +1,246 @@
+//! Save and sync status, group expansion, and favicon downloads.
+
+use super::*;
+
+impl AppState {
+    pub fn save_status(&self) -> &SaveStatus {
+        &self.save_status
+    }
+
+    pub fn sync_status(&self) -> &SyncStatus {
+        &self.sync_status
+    }
+
+    /// What the active vault's sync is doing, for whoever only needs to
+    /// branch.
+    pub fn sync_activity(&self) -> SyncActivity {
+        SyncActivity::of(&self.sync_status)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sync_binding(&self) -> Option<&SyncBinding> {
+        self.sync.as_ref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn connect_flow(&self) -> Option<ConnectFlow> {
+        self.connect_flow
+    }
+
+    /// Flip the expanded/collapsed state of a sidebar group. Reads the
+    /// current flag from the snapshot, writes the inverse via the
+    /// document, and queues a *local-only* save so the change is
+    /// durable across restarts without firing a cloud-sync push for
+    /// every chevron click. The flag still rides out to the cloud
+    /// piggybacking on the next real mutation's save_async. No-ops
+    /// silently if the group has vanished mid-flight (rare race when
+    /// the user clicks while a sync overwrites the tree).
+    pub fn toggle_group_expanded(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        let VaultStatus::Open { path, .. } = &self.vault else {
+            return;
+        };
+        let sent = self.sent_but_for_folders(path);
+        let VaultStatus::Open { document, .. } = &mut self.vault else {
+            return;
+        };
+        let Some(group) = document.snapshot().find_group(group_id) else {
+            return;
+        };
+        let new_value = !group.is_expanded;
+        if document.set_group_expanded(group_id, new_value).is_ok() {
+            if let Some(sent) = sent
+                && let Some(vault) = self.active_vault_session_id
+            {
+                let moved = (document.generation(), sent);
+                self.only_folders_moved.insert(vault, moved);
+            }
+            cx.notify();
+            self.save_async_local_only(cx);
+        }
+    }
+
+    /// The revision that was sent last, if nothing has changed in the vault since
+    /// but which folders are open. A revision names what is in a file, so it does not
+    /// matter which place has it.
+    pub(super) fn sent_but_for_folders(&self, target: &Path) -> Option<String> {
+        let vault = self.vault_session_id_for(target)?;
+        let document = self.document_for_session(target, vault)?;
+        let config = match self.snapshot_sync_inputs(target) {
+            Some((config, _)) => config,
+            // The sign-in is still being restored.
+            None => crate::sync::config::load_unlocked(target).ok()??,
+        };
+        let now = (document.generation(), config.uploaded_local_revision?);
+        let is_sent = self.only_folders_moved.get(&vault) == Some(&now)
+            || (document.is_in_file() && document.is_the_file(&now.1));
+        is_sent.then_some(now.1)
+    }
+
+    /// The file of the vault counts as sent if it is what was sent last but for the
+    /// folders. Otherwise the next interval would send the whole file for that. Asked
+    /// after a save, and once the sync is there, which can be later.
+    pub(super) fn note_moved_folders(&mut self, target: &Path, vault: VaultSessionId) {
+        let Some(document) = self.document_for_session(target, vault) else {
+            return;
+        };
+        let now = document.generation();
+        let moved = self.only_folders_moved.get(&vault).cloned();
+        let moved = moved.filter(|(moved, _)| *moved == now);
+        let here = self.revision_of_the_vault(target, vault);
+        let Some(((_, sent), here)) = moved.zip(here) else {
+            return;
+        };
+        let Some(session) = self.sync_session_for(target) else {
+            return;
+        };
+        let mut updated = None;
+        self.with_sync_binding_mut_for_session(target, session, |binding| {
+            let now = &mut binding.config.uploaded_local_revision;
+            if now.as_ref() == Some(&sent) {
+                *now = Some(here);
+                updated = Some(binding.config.clone());
+            }
+        });
+        if let Some(config) = updated {
+            // Best effort: otherwise it goes up once.
+            let _ = crate::sync::config::save(&config);
+        }
+    }
+
+    /// The entries a download of icons is for. Those with a custom icon are
+    /// none: re-running shouldn't blow away user-curated icons, and one
+    /// FerrisPass does not draw (a JPEG, say) is still the user's. Deleted
+    /// entries are none either; fetching an icon for something in the Trash
+    /// would dirty the vault for nothing.
+    pub(super) fn entries_without_icon(
+        document: &VaultDocument,
+    ) -> impl Iterator<Item = &crate::domain::VaultEntry> {
+        let entries = document.snapshot().live_entries().into_iter();
+        entries
+            .filter(|entry| !entry.url.trim().is_empty())
+            .filter(|entry| !entry.favicon.has_custom_icon)
+    }
+
+    /// Walk the open vault, find every entry with a non-empty URL and no
+    /// existing custom icon, and pull a favicon for each from DuckDuckGo.
+    /// Successful fetches are written into the database as Custom Icons;
+    /// once the loop is done we trigger a single `save_async` so the
+    /// flushed bytes ride out via the normal save → sync path.
+    ///
+    /// Sequential by design: a typical vault has 30-200 entries with
+    /// URLs, and DDG's icon service is fast - running these in parallel
+    /// would mostly just shave a few seconds while burning more cache
+    /// quota. Keeping it serial also gives us a clean progress label
+    /// without coordinating shared mutable state across workers.
+    ///
+    /// Re-entrancy: if a run is already in flight, additional triggers
+    /// are dropped (the UI also disables its button).
+    pub fn start_favicon_download(&mut self, cx: &mut Context<Self>) {
+        if self.favicon_status.is_running() {
+            return;
+        }
+        let VaultStatus::Open { path, document, .. } = &self.vault else {
+            return;
+        };
+        // A run over a few hundred entries is minutes of sequential HTTP. Bind
+        // it to the vault that started it: without this the icons, and the
+        // save and cloud push that follow, landed on whichever vault the user
+        // had switched to meanwhile.
+        let vault_path = path.clone();
+        let Some(session_id) = self.active_vault_session_id else {
+            return;
+        };
+
+        // Snapshot the (id, url) pairs up front so the spawned task
+        // doesn't have to re-borrow the snapshot every iteration.
+        let targets: Vec<(String, String)> = Self::entries_without_icon(document)
+            .map(|entry| (entry.id.clone(), entry.url.clone()))
+            .collect();
+
+        self.favicon_session = Some(session_id);
+        let total = targets.len();
+        if total == 0 {
+            self.favicon_status = FaviconDownloadStatus::Finished {
+                succeeded: 0,
+                total: 0,
+                unanswered: 0,
+            };
+            cx.notify();
+            return;
+        }
+
+        self.favicon_status = FaviconDownloadStatus::Running {
+            done: 0,
+            total,
+            succeeded: 0,
+        };
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let mut succeeded = 0usize;
+            let mut unanswered = 0usize;
+            for (idx, (entry_id, url)) in targets.into_iter().enumerate() {
+                // Each fetch off the UI thread. The favicon path is a
+                // synchronous wrapper around the shared client, so calling it
+                // here would block the renderer for the whole round trip.
+                let url_for_task = url.clone();
+                let bytes_result = cx
+                    .background_spawn(async move { crate::favicon::fetch_favicon(&url_for_task) })
+                    .await;
+                if matches!(&bytes_result, Err(error) if !error.is_an_answer()) {
+                    unanswered += 1;
+                }
+
+                let still_ours = this
+                    .update(cx, |state, cx| {
+                        if !state.vault_session_is_current(&vault_path, session_id) {
+                            return false;
+                        }
+                        if let Ok(bytes) = bytes_result
+                            && let Some(document) =
+                                state.document_mut_for_session(&vault_path, session_id)
+                        {
+                            // The entry can have changed since the run began:
+                            // gone, with an icon of its own by now, or with
+                            // another address. Then this icon is not for it,
+                            // and it is skipped without a word.
+                            let set = document.set_fetched_icon(&entry_id, &url, bytes);
+                            if set.unwrap_or(false) {
+                                succeeded += 1;
+                                // Mark it dirty now rather than at the end of
+                                // the run: an auto-lock partway through used to
+                                // take the clean path and throw the icons away.
+                                state.mark_vault_session_unpersisted(session_id);
+                            }
+                        }
+                        state.favicon_status = FaviconDownloadStatus::Running {
+                            done: idx + 1,
+                            total,
+                            succeeded,
+                        };
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false);
+                if !still_ours {
+                    return;
+                }
+            }
+
+            let _ = this.update(cx, |state, cx| {
+                state.favicon_status = FaviconDownloadStatus::Finished {
+                    succeeded,
+                    total,
+                    unanswered,
+                };
+                cx.notify();
+                // Persist whichever icons we managed to land, against the
+                // session that fetched them.
+                if succeeded > 0 {
+                    state.request_save_for_session(vault_path.clone(), session_id, true, cx);
+                }
+            });
+        })
+        .detach();
+    }
+}

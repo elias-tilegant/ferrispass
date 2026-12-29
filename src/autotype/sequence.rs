@@ -138,12 +138,12 @@ pub struct RenderContext {
 pub fn redact_sequence_literals(template: &str) -> String {
     let Ok(tokens) = parse(template) else {
         // Unparseable, so there is no saying which part of it is a literal.
-        return format!("••• ({} chars)", template.chars().count());
+        return hidden(template);
     };
     tokens
         .iter()
         .map(|token| match token {
-            Token::Literal(text) => format!("•••({} chars)", text.chars().count()),
+            Token::Literal(text) => hidden(text),
             Token::Username => "{USERNAME}".to_string(),
             Token::Password => "{PASSWORD}".to_string(),
             Token::Tab => "{TAB}".to_string(),
@@ -151,6 +151,11 @@ pub fn redact_sequence_literals(template: &str) -> String {
             Token::Delay(ms) => format!("{{DELAY {ms}}}"),
         })
         .collect()
+}
+
+/// How the question about two versions shows a text that may be a secret.
+fn hidden(text: &str) -> String {
+    crate::keepass::merge::words::hidden(text.chars().count())
 }
 
 pub fn parse(template: &str) -> Result<Vec<Token>, ParseError> {

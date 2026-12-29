@@ -1,0 +1,598 @@
+_version: 2
+# A save that did not reach the vault's file: what stands in its way, and what
+# happens next. The windows put the sentences together, each one complete.
+save:
+  # Before the reason below.
+  not_saved:
+    en: Not saved. %{why}
+    de: Nicht gesichert. %{why}
+  why:
+    no_room:
+      en: The disk is full.
+      de: Auf dem Laufwerk ist kein Platz mehr.
+    in_use:
+      en: Another app is using the file right now.
+      de: Ein anderes Programm benutzt die Datei gerade.
+    not_written:
+      en: The file could not be written.
+      de: Die Datei ließ sich nicht schreiben.
+    not_allowed:
+      en: FerrisPass isn’t allowed to write there.
+      de: FerrisPass darf dort nicht schreiben.
+    missing:
+      en: The file or its folder is gone.
+      de: Die Datei oder ihr Ordner ist nicht mehr da.
+    changed_elsewhere:
+      en: The file was replaced, or changed in a way FerrisPass can’t combine with your changes.
+      de: Die Datei wurde ersetzt oder so geändert, dass FerrisPass sie nicht mit deinen Änderungen zusammenführen kann.
+    just_changed:
+      en: Another app has just changed the file.
+      de: Ein anderes Programm hat die Datei gerade geändert.
+    both_changed:
+      en: The same thing was changed here and in the file.
+      de: Dasselbe wurde hier und in der Datei geändert.
+    other_key:
+      en: The file’s password or key file was changed elsewhere.
+      de: Passwort oder Schlüsseldatei der Datei wurden woanders geändert.
+    no_vault:
+      en: The file is damaged or no longer a vault.
+      de: Die Datei ist beschädigt oder kein Tresor mehr.
+    cost_question:
+      en: Unlocking the file takes much longer now.
+      de: Das Entsperren der Datei dauert jetzt viel länger.
+    too_large:
+      en: The vault has grown larger than %{limit}.
+      de: Der Tresor ist größer als %{limit} geworden.
+    too_much:
+      en: The vault holds more than FerrisPass can load again.
+      de: Der Tresor enthält mehr, als FerrisPass wieder laden kann.
+    file_too_large:
+      en: The file is now larger than %{limit}.
+      de: Die Datei ist jetzt größer als %{limit}.
+    file_too_much:
+      en: The file now has more in it than FerrisPass can hold in memory.
+      de: Die Datei enthält jetzt mehr, als FerrisPass im Arbeitsspeicher halten kann.
+    file_too_deep:
+      en: The folders in the file are now nested deeper than FerrisPass can show.
+      de: Die Ordner in der Datei sind jetzt tiefer verschachtelt, als FerrisPass zeigen kann.
+    file_too_costly:
+      en: Unlocking the file now takes more than FerrisPass allows.
+      de: Die Datei zu entsperren ist jetzt zu aufwendig.
+    second_name:
+      en: The file has a second name (a hard link).
+      de: Die Datei hat einen zweiten Namen (einen Hardlink).
+    old_format:
+      en: The vault is in an older KeePass format.
+      de: Der Tresor hat ein älteres KeePass-Format.
+  # The same in the status bar and over the sheet it leads to: a few words, and
+  # nothing of them may be cut off in a window that is 900 points wide.
+  in_short:
+    en: "Not saved: %{why}"
+    de: "Nicht gesichert: %{why}"
+  short:
+    no_room:
+      en: disk full
+      de: kein Platz
+    in_use:
+      en: file in use
+      de: Datei in Benutzung
+    not_written:
+      en: write error
+      de: Schreibfehler
+    not_allowed:
+      en: no permission
+      de: keine Rechte
+    missing:
+      en: file is gone
+      de: Datei fehlt
+    changed_elsewhere:
+      en: different file
+      de: andere Datei
+    just_changed:
+      en: file just changed
+      de: Datei gerade geändert
+    both_changed:
+      en: two versions
+      de: zwei Fassungen
+    other_key:
+      en: different key
+      de: anderer Schlüssel
+    no_vault:
+      en: file damaged
+      de: Datei beschädigt
+    cost_question:
+      en: slower to unlock
+      de: Entsperren dauert länger
+    too_large:
+      en: vault too large
+      de: Tresor zu groß
+    too_much:
+      en: vault too full
+      de: Tresor zu voll
+    file_too_large:
+      en: file too large
+      de: Datei zu groß
+    file_too_much:
+      en: file too full
+      de: Datei zu voll
+    file_too_deep:
+      en: folders too deep
+      de: Ordner zu tief
+    file_too_costly:
+      en: too costly to unlock
+      de: Entsperren zu aufwendig
+    second_name:
+      en: file has two names
+      de: Datei hat zwei Namen
+    old_format:
+      en: older format
+      de: älteres Format
+    # Without "Not saved" before it.
+    unconfirmed:
+      en: Saved, but not confirmed
+      de: Gesichert, nicht bestätigt
+  # Next to it in the bar, and opens the sheet.
+  what_to_do:
+    en: What to do
+    de: Was tun?
+  # In the sheet, only where the reason above says no more than that the file
+  # could not be written. In the settings, after a sync that failed for a reason
+  # without a name. The error is in English, so it stands in quotation marks.
+  exactly:
+    en: "The exact error: “%{error}”"
+    de: "Die genaue Meldung: „%{error}“"
+  # Instead of "Not saved" when only macOS's word is missing that the file is
+  # safely on the disk.
+  unconfirmed:
+    en: The file is written, but macOS has not confirmed it yet.
+    de: Die Datei ist geschrieben, aber macOS hat das noch nicht bestätigt.
+  still_here:
+    en: FerrisPass still has your changes.
+    de: FerrisPass hat deine Änderungen noch.
+  # What happens next, or what to do where trying again cannot help alone.
+  # With changed_elsewhere, other_key, cost_question, too_large and too_much
+  # the same save never works, and there is no "Save again" below them. With
+  # both_changed the button says "Choose…".
+  next:
+    keeps_trying:
+      en: FerrisPass keeps trying while it is running.
+      de: FerrisPass versucht es weiter, solange es offen ist.
+    no_room:
+      en: Free up some space, and FerrisPass will save automatically.
+      de: Schaff etwas Platz, dann sichert FerrisPass von selbst.
+    not_allowed:
+      en: Allow FerrisPass to access this folder in System Settings under “Privacy & Security”, “Files & Folders”, or check in Finder whether the file and its disk can be written to. Then save again.
+      de: Erlaub FerrisPass den Zugriff auf diesen Ordner in den Systemeinstellungen unter „Datenschutz & Sicherheit“, „Dateien & Ordner“, oder prüf im Finder, ob sich Datei und Laufwerk beschreiben lassen. Versuch es dann noch einmal.
+    missing:
+      en: Don’t quit FerrisPass now. Put the file back or connect its disk, then save again.
+      de: Beende FerrisPass jetzt nicht. Leg die Datei zurück oder schließ ihr Laufwerk an und versuch es dann noch einmal.
+    # Its folder is there, and FerrisPass can write to it. Next to the button
+    # below, which would leave a file that was only moved as a second one.
+    only_the_file:
+      en: Don’t quit FerrisPass now. If you moved the file, put it back, then save again. If it is gone, FerrisPass can create it again in the same place, with everything in this vault.
+      de: Beende FerrisPass jetzt nicht. Hast du die Datei verschoben, leg sie zurück und versuch es dann noch einmal. Gibt es sie nicht mehr, kann FerrisPass sie am selben Platz neu anlegen, mit allem, was in diesem Tresor ist.
+    changed_elsewhere:
+      en: FerrisPass doesn’t overwrite the file. Save your changes in an encrypted copy first. Then lock the vault, choose “Discard changes” on the lock screen and unlock it again.
+      de: FerrisPass überschreibt die Datei nicht. Sichere deine Änderungen erst in einer verschlüsselten Kopie. Sperr dann den Tresor, wähl auf dem Sperrbildschirm „Änderungen verwerfen“ und entsperre ihn neu.
+    other_key:
+      en: FerrisPass doesn’t overwrite the file. Save your changes in an encrypted copy first. Then lock the vault, choose “Discard changes” on the lock screen and unlock it with the new password or key file.
+      de: FerrisPass überschreibt die Datei nicht. Sichere deine Änderungen erst in einer verschlüsselten Kopie. Sperr dann den Tresor, wähl auf dem Sperrbildschirm „Änderungen verwerfen“ und entsperre ihn mit dem neuen Passwort oder der neuen Schlüsseldatei.
+    # In place of the two above, once there is such a copy with all of the
+    # changes in it.
+    copied:
+      en: Now lock the vault, choose “Discard changes” on the lock screen and unlock it again. Then carry over from the copy what is missing in the vault.
+      de: Sperr jetzt den Tresor, wähl auf dem Sperrbildschirm „Änderungen verwerfen“ und entsperre ihn neu. Trag dann aus der Kopie nach, was im Tresor fehlt.
+    copied_other_key:
+      en: Now lock the vault, choose “Discard changes” on the lock screen and unlock it with the new password or key file. Then carry over from the copy what is missing in the vault.
+      de: Sperr jetzt den Tresor, wähl auf dem Sperrbildschirm „Änderungen verwerfen“ und entsperre ihn mit dem neuen Passwort oder der neuen Schlüsseldatei. Trag dann aus der Kopie nach, was im Tresor fehlt.
+    # In place of these two while an entry, open or not, has unsaved changes that
+    # no unlock brings back once the rest was discarded: the file has another
+    # password by now, or is another vault. Once the entry is saved the copy lacks
+    # something, and the way begins again with a copy.
+    save_the_entry_first:
+      en: First save what you typed, and then another encrypted copy. Only after that lock the vault and discard the changes there, or it is lost.
+      de: Sichere zuerst, was du getippt hast, und dann noch eine verschlüsselte Kopie. Sperr den Tresor und verwirf die Änderungen erst danach, sonst ist es verloren.
+    no_vault:
+      en: Don’t quit FerrisPass now. Put a good copy of the file back, from a backup or from your cloud provider. FerrisPass keeps looking for it.
+      de: Beende FerrisPass jetzt nicht. Leg eine gute Kopie der Datei zurück, aus einem Backup oder von deinem Cloud-Anbieter. FerrisPass schaut weiter danach.
+    cost_question:
+      en: Lock the vault and unlock it again. FerrisPass asks there whether that is fine.
+      de: Sperr den Tresor und entsperre ihn neu. FerrisPass fragt dort, ob das in Ordnung ist.
+    too_large:
+      en: First save the large files in your entries somewhere else. Then move these entries to the trash and delete them forever there.
+      de: Sichere die großen Dateien aus deinen Einträgen erst an einem anderen Ort. Leg diese Einträge dann in den Papierkorb und lösche sie dort endgültig.
+    too_much:
+      en: Move entries you don’t need to the trash and delete them forever there, those with very long texts first.
+      de: Leg Einträge, die du nicht brauchst, in den Papierkorb und lösche sie dort endgültig, zuerst die mit sehr langen Texten.
+    file_too_large:
+      en: Make it smaller in the app that changed it, then save again.
+      de: Verkleinere sie in dem Programm, das sie geändert hat, und versuch es dann noch einmal.
+    file_too_much:
+      en: Take something out again in the app that changed it, then save again.
+      de: Nimm in dem Programm, das sie geändert hat, wieder etwas heraus und versuch es dann noch einmal.
+    file_too_deep:
+      en: Move them further up in the app that changed the file, then save again.
+      de: Verschieb sie in dem Programm, das die Datei geändert hat, weiter nach oben und versuch es dann noch einmal.
+    file_too_costly:
+      en: Lower the encryption settings in the app that changed them, then save again.
+      de: Setz die Verschlüsselungseinstellungen in dem Programm herab, das sie geändert hat, und versuch es dann noch einmal.
+    second_name:
+      en: Delete the other name in Finder, then save again.
+      de: Lösche den anderen Namen im Finder und versuch es dann noch einmal.
+    old_format:
+      en: Convert the file in KeePassXC, then save again.
+      de: Wandle die Datei in KeePassXC um und versuch es dann noch einmal.
+    # What was changed twice waits on that page, and nothing comes up by itself.
+    decide:
+      en: Decide under “Differences” what stays.
+      de: Entscheide unter „Unterschiede“, was bleibt.
+    # Behind the lock, where nobody can copy the vault, delete an entry or
+    # choose between two.
+    unlock_to_decide:
+      en: Unlock the vault and decide under “Differences” what stays.
+      de: Entsperre den Tresor und entscheide unter „Unterschiede“, was bleibt.
+    unlock_to_allow:
+      en: Unlock the vault. FerrisPass asks there whether that is fine.
+      de: Entsperre den Tresor. FerrisPass fragt dort, ob das in Ordnung ist.
+    unlock_to_see:
+      en: Unlock the vault to see your changes, or discard them.
+      de: Entsperre den Tresor, um deine Änderungen zu sehen, oder verwirf sie.
+    unlock_to_copy:
+      en: Unlock the vault and save your changes in an encrypted copy, or discard them.
+      de: Entsperre den Tresor und sichere deine Änderungen in einer verschlüsselten Kopie, oder verwirf sie.
+    # After it, only where an entry that waits here does not come back with the
+    # vault. Counts the entries.
+    discarding_takes_the_entry:
+      one:
+        en: Discarding also loses your changes to the entry you were still editing.
+        de: Beim Verwerfen gehen auch deine Änderungen an dem Eintrag verloren, den du noch bearbeitet hast.
+      other:
+        en: Discarding also loses your changes to %{count} entries you were still editing.
+        de: Beim Verwerfen gehen auch deine Änderungen an %{count} Einträgen verloren, die du noch bearbeitet hast.
+    # After copy.have_it, for one vault or for several.
+    discard_copied:
+      one:
+        en: Discard the changes here, then unlock the vault again.
+        de: Verwirf hier die Änderungen und entsperre den Tresor dann neu.
+      other:
+        en: Discard the changes here, then unlock the vaults again.
+        de: Verwirf hier die Änderungen und entsperre die Tresore dann neu.
+    # The same where the file of the vault, or of one of them, has another
+    # password or key file by now.
+    discard_copied_other_key:
+      one:
+        en: Discard the changes here, then unlock the vault with the new password or key file.
+        de: Verwirf hier die Änderungen und entsperre den Tresor dann mit dem neuen Passwort oder der neuen Schlüsseldatei.
+      other:
+        en: Discard the changes here, then unlock the vaults again. Where the password or key file was changed, use the new one.
+        de: Verwirf hier die Änderungen und entsperre die Tresore dann neu. Wo Passwort oder Schlüsseldatei geändert wurden, brauchst du die neuen.
+    # In place of both while entries wait that do not come back with the vault,
+    # because its file has another password or is another vault. "From before" is
+    # true of both. Counts the entries.
+    unlock_to_save_the_entry:
+      one:
+        en: What is still unsaved in an entry waiting here is not in there, and discarding loses it. First unlock with the password or key file from before, save the entry, and then save another encrypted copy.
+        de: Ungesicherte Änderungen an einem Eintrag, der hier noch wartet, sind nicht darin und gehen beim Verwerfen verloren. Entsperre erst mit dem bisherigen Passwort oder der bisherigen Schlüsseldatei, sichere den Eintrag und dann noch eine verschlüsselte Kopie.
+      other:
+        en: What is still unsaved in %{count} entries waiting here is not in there, and discarding loses it. First unlock with the password or key file from before, save the entries, and then save another encrypted copy.
+        de: Ungesicherte Änderungen an %{count} Einträgen, die hier noch warten, sind nicht darin und gehen beim Verwerfen verloren. Entsperre erst mit dem bisherigen Passwort oder der bisherigen Schlüsseldatei, sichere die Einträge und dann noch eine verschlüsselte Kopie.
+    # The same where several vaults wait. The screen speaks of one of them, and
+    # the entries can be in another.
+    unlock_one_to_save_the_entry:
+      one:
+        en: Discarding loses unsaved changes to an entry in one of these vaults. They are not in the copies. First unlock that vault with the password or key file from before, save the entry, and then save another encrypted copy.
+        de: Beim Verwerfen gehen ungesicherte Änderungen an einem Eintrag in einem dieser Tresore verloren. Sie sind nicht in den Kopien. Entsperre diesen Tresor erst mit dem bisherigen Passwort oder der bisherigen Schlüsseldatei, sichere den Eintrag und dann noch eine verschlüsselte Kopie.
+      other:
+        en: Discarding loses unsaved changes to %{count} entries in these vaults. They are not in the copies. First unlock their vaults with the password or key file from before, save the entries, and then save another encrypted copy.
+        de: Beim Verwerfen gehen ungesicherte Änderungen an %{count} Einträgen in diesen Tresoren verloren. Sie sind nicht in den Kopien. Entsperre ihre Tresore erst mit dem bisherigen Passwort oder der bisherigen Schlüsseldatei, sichere die Einträge und dann noch eine verschlüsselte Kopie.
+  # The whole vault in a file of its own, where its changes do not get into the
+  # vault's file. The vault still counts as not saved after that.
+  copy:
+    button:
+      en: Save an encrypted copy…
+      de: Verschlüsselte Kopie sichern …
+    # Over the name in the panel of macOS. What opens it is one of the two
+    # sentences below.
+    message:
+      en: The copy is encrypted. %{opens}
+      de: Die Kopie ist verschlüsselt. %{opens}
+    # place is one of start.where.
+    saved:
+      en: The copy “%{file}” is %{place}.
+      de: Die Kopie „%{file}“ liegt %{place}.
+    opens_like_this:
+      en: You unlock it like this vault.
+      de: Du entsperrst sie wie diesen Tresor.
+    # Somebody has changed the password or the key file of the vault's file.
+    opens_as_before:
+      en: You still unlock it with the old password or key file.
+      de: Du entsperrst sie noch mit dem alten Passwort oder der alten Schlüsseldatei.
+    # Where the vault may still be saved.
+    if_needed:
+      en: You only need it if this vault can’t be saved any more.
+      de: Du brauchst sie nur, wenn sich dieser Tresor nicht mehr sichern lässt.
+    changed_since:
+      en: You have changed something since, and that is not in the copy.
+      de: Danach hast du noch etwas geändert, und das ist nicht in der Kopie.
+    # Somebody has typed into an entry and not pressed "Save" there. It is open,
+    # or it waits for its editor.
+    without_the_form:
+      en: What you typed into an entry and haven’t saved there doesn’t go into the copy.
+      de: Was du in einen Eintrag getippt und dort noch nicht gesichert hast, kommt nicht in die Kopie.
+    # The reason is one of those of save_file.yml.
+    not_saved:
+      en: The copy was not saved. %{why}
+      de: Die Kopie wurde nicht gesichert. %{why}
+    # Instead of still_here, where the sheet is not open. Behind the lock
+    # several vaults can wait, each with a copy.
+    have_it:
+      one:
+        en: Your changes are in an encrypted copy.
+        de: Deine Änderungen hast du in einer verschlüsselten Kopie.
+      other:
+        en: Your changes are in encrypted copies.
+        de: Deine Änderungen hast du in verschlüsselten Kopien.
+  again:
+    en: Save again
+    de: Erneut sichern
+  # The file, in its old place.
+  create_again:
+    en: Create it again
+    de: Neu anlegen
+  # Next to both_changed, instead of "Save again".
+  choose:
+    en: Choose…
+    de: Wählen …
+  # Behind the lock, instead of "Save again", where the person is needed.
+  unlock:
+    en: Unlock…
+    de: Entsperren …
+  # The question about two versions of the same thing.
+  two_versions:
+    later:
+      en: Later
+      de: Später
+    settings:
+      en: Vault settings
+      de: Einstellungen des Tresors
+    # Below what differs, where there is more than the page has room for.
+    fields_left_out:
+      one:
+        en: "%{count} more field is not shown"
+        de: "%{count} weiteres Feld wird nicht gezeigt"
+      other:
+        en: "%{count} more fields are not shown"
+        de: "%{count} weitere Felder werden nicht gezeigt"
+    # What a row in the columns is about. A command line tool prints the same
+    # rows with English names of its own, see src/keepass/merge/words.rs.
+    field:
+      title:
+        en: Title
+        de: Titel
+      username:
+        en: Username
+        de: Benutzername
+      password:
+        en: Password
+        de: Passwort
+      address:
+        en: Address
+        de: Adresse
+      notes:
+        en: Notes
+        de: Notizen
+      tags:
+        en: Tags
+        de: Schlagwörter
+      additional:
+        en: More fields
+        de: Weitere Felder
+      attachments:
+        en: Attachments
+        de: Anhänge
+      protected:
+        en: Protected fields
+        de: Geschützte Felder
+      expires:
+        en: Expires
+        de: Läuft ab
+      entry_settings:
+        en: Settings of the entry
+        de: Einstellungen des Eintrags
+      # The folder an entry or another folder is in.
+      location:
+        en: Located in
+        de: Liegt in
+      name:
+        en: Name
+        de: Name
+      icon:
+        en: Icon
+        de: Symbol
+      auto_type_sequence:
+        en: Typing sequence
+        de: Eintipp-Ablauf
+      # On, off, or as in the folder above.
+      auto_type:
+        en: Typing in
+        de: Eintippen
+      # Yes, no, or as in the folder above.
+      searchable:
+        en: Found by the search
+        de: Von der Suche gefunden
+      # What other KeePass programs keep in a vault for themselves.
+      plugin_data:
+        en: Plugin data
+        de: Plugin-Daten
+      plugin_data_of:
+        en: "Plugin data: %{key}"
+        de: "Plugin-Daten: %{key}"
+      vault_name:
+        en: Name of the vault
+        de: Name des Tresors
+      description:
+        en: Description
+        de: Beschreibung
+      default_username:
+        en: Default username
+        de: Standard-Benutzername
+      templates:
+        en: Folder for templates
+        de: Ordner für Vorlagen
+      # A number, or unlimited.
+      history_entries:
+        en: Earlier versions per entry
+        de: Frühere Versionen je Eintrag
+      # A size, or unlimited.
+      history_size:
+        en: Space for earlier versions
+        de: Platz für frühere Versionen
+      # A number of days.
+      history_days:
+        en: Keep earlier versions
+        de: Frühere Versionen aufheben
+      color:
+        en: Color
+        de: Farbe
+      # Both a number of days, or never.
+      key_reminder:
+        en: Remind to change the master password
+        de: An neues Master-Passwort erinnern
+      key_required:
+        en: Require a new master password
+        de: Neues Master-Passwort verlangen
+      icon_name:
+        en: Name of an icon
+        de: Name eines Symbols
+      # In the settings of an entry, one below the other.
+      text_color:
+        en: Text color
+        de: Textfarbe
+      background:
+        en: Background color
+        de: Hintergrundfarbe
+      address_override:
+        en: Address to open instead
+        de: Stattdessen geöffnete Adresse
+      password_check:
+        en: Check the password
+        de: Passwort prüfen
+    # What stands there where the vault has no text of its own to show.
+    value:
+      # Something else than an empty text, hence the brackets.
+      not_set:
+        en: (not set)
+        de: (nicht gesetzt)
+      # After a value that reads the same on both sides, such as two passwords
+      # of the same length.
+      your_version:
+        en: your version
+        de: deine Fassung
+      other_version:
+        en: the other version
+        de: die andere Fassung
+      # A password, or something that may be one.
+      characters:
+        one:
+          en: ••• (%{count} character)
+          de: ••• (%{count} Zeichen)
+        other:
+          en: ••• (%{count} characters)
+          de: ••• (%{count} Zeichen)
+      bytes:
+        one:
+          en: ••• (%{count} byte)
+          de: ••• (%{count} Byte)
+        other:
+          en: ••• (%{count} bytes)
+          de: ••• (%{count} Bytes)
+      attachments:
+        one:
+          en: "%{count} attachment"
+          de: "%{count} Anhang"
+        other:
+          en: "%{count} attachments"
+          de: "%{count} Anhänge"
+      # Attachments, tags, protected fields, plugin data.
+      nothing:
+        en: None
+        de: Keine
+      never:
+        en: Never
+        de: Nie
+      top_level:
+        en: Top level
+        de: Oberste Ebene
+      unnamed_folder:
+        en: Folder without a name
+        de: Ordner ohne Namen
+      no_folder:
+        en: no folder
+        de: kein Ordner
+      answer_yes:
+        en: "Yes"
+        de: "Ja"
+      answer_no:
+        en: "No"
+        de: "Nein"
+      turned_on:
+        en: "On"
+        de: "An"
+      turned_off:
+        en: "Off"
+        de: "Aus"
+      inherited:
+        en: As in the folder above
+        de: Wie im Ordner darüber
+      unlimited:
+        en: Unlimited
+        de: Unbegrenzt
+      days:
+        one:
+          en: "%{count} day"
+          de: "%{count} Tag"
+        other:
+          en: "%{count} days"
+          de: "%{count} Tage"
+      built_in_icon:
+        en: Built-in icon %{number}
+        de: Mitgeliefertes Symbol %{number}
+      own_image:
+        en: Own picture
+        de: Eigenes Bild
+      own_image_named:
+        en: Own picture “%{name}”
+        de: Eigenes Bild „%{name}“
+      default_icon:
+        en: Default icon
+        de: Standardsymbol
+  # A short notice after a save that went through by itself.
+  merged:
+    en: Another app had changed “%{vault}” as well. Both are saved now.
+    de: Ein anderes Programm hatte „%{vault}“ auch geändert. Jetzt ist beides gesichert.
+  # Below main.sync.waiting, in the settings: a sync stopped that found
+  # something new in the cloud while a question about two versions was open.
+  sync_waits:
+    en: If “Differences” is on the left in the main window, decide there first.
+    de: Steht im Hauptfenster links „Unterschiede“, entscheide erst dort.
+  # The first attempt to quit while changes are not saved. The second one goes
+  # through.
+  quit_loses:
+    en: The last changes to “%{vault}” are not in its file yet. If you quit FerrisPass now anyway, they are lost.
+    de: Die letzten Änderungen an „%{vault}“ stehen noch nicht in der Datei. Beendest du FerrisPass jetzt trotzdem, gehen sie verloren.
+  # The same for more than one, with their file names one after the other.
+  quit_loses_several:
+    en: "These vaults have changes that are not in their files yet: %{vaults}. If you quit FerrisPass now anyway, the changes are lost."
+    de: "Diese Tresore haben Änderungen, die noch nicht in ihren Dateien stehen: %{vaults}. Beendest du FerrisPass jetzt trotzdem, gehen die Änderungen verloren."
+  # The same for an entry that waits behind the lock, see `lock.draft_waits`.
+  quit_loses_a_draft:
+    one:
+      en: If you quit FerrisPass now, the unsaved changes to the entry that is still waiting here are lost.
+      de: Beendest du FerrisPass jetzt, gehen die ungesicherten Änderungen an dem Eintrag verloren, der hier noch wartet.
+    other:
+      en: If you quit FerrisPass now, the unsaved changes to the %{count} entries that are still waiting here are lost.
+      de: Beendest du FerrisPass jetzt, gehen die ungesicherten Änderungen an den %{count} Einträgen verloren, die hier noch warten.
+  # Quitting while a save runs. It is over in a moment.
+  still_saving:
+    en: FerrisPass is still saving your changes. Try again in a moment.
+    de: FerrisPass sichert deine Änderungen noch. Versuch es gleich noch einmal.

@@ -1,215 +1,81 @@
 # FerrisPass
 
-[![CI](https://github.com/elias-tilegant/ferrispass/actions/workflows/ci.yml/badge.svg)](https://github.com/elias-tilegant/ferrispass/actions/workflows/ci.yml)
+A password manager for the Mac. Your passwords are in one encrypted file, the vault, and you decide where it is kept.
 
-A native macOS, KeePass-compatible client built in Rust on top of [GPUI](https://github.com/zed-industries/zed).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/readme/main-dark.webp">
+  <img src="docs/img/readme/main-light.webp" alt="The main window: folders on the left, the entries in the middle, the entry of a city library on the right. Ferris the crab sits on top of the window.">
+</picture>
 
-Reads and writes KDBX 4 files, interoperable with KeePassXC and KeePass2. Cipher and key derivation come from the file itself, so a vault keeps the settings the client that wrote it chose.
+The vault is an ordinary KeePass file (`.kdbx`). KeePassXC opens it on Windows and Linux, and there are apps for iPhone and Android that open it too. FerrisPass needs no account and has no server. It is free, and it speaks English and German.
 
-For headless and agent-oriented workflows, see the [FerrisPass CLI](docs/cli.md).
+## Install
 
-## Features
+Download the `.dmg` from the [latest release](https://github.com/elias-tilegant/ferrispass/releases/latest), open it and drag FerrisPass into Applications. You need a Mac with Apple silicon and macOS 26 or later. The app is signed, and Apple has scanned it for malware (notarized), so macOS opens it without a warning.
 
-- **Vault**: open, browse, search, add, edit, delete (with recycle bin + restore), permanent delete
-- **Passwords**: zxcvbn strength meter, dedicated password generator (length slider, character classes, wordlist mode)
-- **TOTP**: read otpauth URLs, live 1 Hz countdown, click-to-copy code
-- **Favorites**: starred entries via the `Favorite` tag (round-trips through KeePassXC)
-- **QOL**: click-on-field to copy, password reveal toggle, click-on-URL to open in browser, copy-toast notifications
-- **Auto-lock**: idle-timeout configurable in Settings (default 4 min, "Never" supported)
-- **Clipboard auto-clear**: configurable wipe after copy (default 10 s, "Never" supported); also wipes on lock
-- **Auto-Type**: a global hotkey (default ⌃⌥⌘V) types `{USERNAME}{TAB}{PASSWORD}{ENTER}` into the window in front. FerrisPass picks the entry whose Auto-Type window association (set in KeePassXC or KeePass) matches the title of that window, or whose URL has exactly the app's name as its host. In a browser it picks none, not even by an association, because a page chooses its own title: check the address, select the entry and press ⌘⇧T, which types the selected entry into any app - see [SECURITY.md](./SECURITY.md#auto-type-and-window-titles). Off by default - enable in Settings → Auto-Type. Requires the macOS Accessibility permission, which also covers reading the title; FerrisPass never asks for Screen Recording.
-- **Resume**: most-recently-opened vault auto-loads at startup; Recents list on the welcome screen
-- **Cloud sync**: SharePoint via Microsoft Graph (device-code OAuth, ETag-based conflict detection, merge on conflict) and iCloud Drive - see [Getting Started: SharePoint Sync](./docs/getting-started-sharepoint.md) and [Getting Started: iCloud Drive](./docs/getting-started-icloud.md)
-- **Appearance**: light, dark, or follow macOS (⌘⇧D cycles); the window remembers where you left it
-- **CLI**: headless vault access for scripts and local AI agents, with JSON output, explicit secret reads, dry-run writes, Touch ID and two-step sync for SharePoint and iCloud Drive
+When you first open FerrisPass, you make a new vault or open one you already have. If your passwords are in another manager or in the browser, export them there, import the export in [KeePassXC](https://keepassxc.org/) and open the file it saves. Delete the export afterwards: it holds all your passwords unencrypted.
 
-## Feature matrix
+## What it is like to use
 
-FerrisPass is still young, so this matrix is intentionally honest about what is already there and what is not.
+Press ⌃⌥⌘P (Control, Option, Command and P) in any app and type a few letters. Copy the user name, the password or a one-time code, and carry on. The clipboard is cleared after ten seconds.
 
-| Capability | FerrisPass | [KeePassXC](https://keepassxc.org/) | [KeePassium](https://keepassium.com/) | [Strongbox](https://strongboxsafe.com/) |
-|---|---|---|---|---|
-| Platform focus | macOS, Apple Silicon | Windows, macOS, Linux | iPhone, iPad, Mac | iPhone, iPad, Mac, Apple Watch |
-| License / source model | GPL-3.0-or-later, open source | GPLv3, open source | GPLv3, open source | Open source, commercial Pro tier |
-| KDBX read/write | Yes, KDBX 4 | Yes | Yes, KDB/KDBX | Yes, plus Password Safe |
-| Password generator | Yes | Yes | Yes | Yes |
-| TOTP / one-time codes | Yes | Yes | Yes | Yes |
-| Favorites / tags | Yes, via `Favorite` tag | Yes | Yes | Yes |
-| Search and basic entry editing | Yes | Yes | Yes | Yes |
-| Browser or OS AutoFill | Not yet | Browser extension | iOS/macOS AutoFill | iOS/macOS AutoFill and browser extensions |
-| Auto-Type | Yes, global hotkey | Yes | Not a primary feature | Not a primary feature |
-| Cloud sync | SharePoint, iCloud Drive | File-based / bring your own sync | Broad Files app and direct cloud support | Broad cloud, WebDAV, SFTP support |
-| Conflict handling / merge | Two-file merge for SharePoint and iCloud | KeeShare / database tools | Merge support | Advanced sync and merge |
-| Passkeys | Not yet | Yes | Yes | Yes |
-| Hardware keys | Not yet | YubiKey / OnlyKey challenge-response | YubiKey | YubiKey |
-| Password auditing | Not yet | Yes | Premium leak audit | Yes |
-| SSH agent | Not yet | Yes | No | macOS Pro |
-| In-app updates | Yes, signed GitHub Releases | Platform/package dependent | App Store | App Store |
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/readme/quick-access-dark.webp">
+  <img src="docs/img/readme/quick-access-light.webp" width="720" alt="Quick Access: a search for lib has found the entry of the city library">
+</picture>
 
-## Structure
+- **Logins, cards, Wi-Fi, notes and servers** each have the fields they need, and you can add your own. There are folders, tags, favorites and attached files.
+- **Touch ID** unlocks a vault once you have turned it on for that vault.
+- **Two Macs or several people** can use one vault through iCloud Drive, OneDrive or SharePoint. If the same password was changed in two places, FerrisPass shows you both and asks which one counts.
+- **Mistakes** can be undone: ⌘Z brings back what you deleted, there is a trash, and every entry keeps its earlier versions.
+- **The Security page** lists passwords that are expired, reused or easy to guess, and what to change when somebody leaves a shared vault.
+- **An emergency sheet** to print has room for the master password. Nobody can reset it if you forget it.
+- **For scripts** there is a [command line tool](docs/cli.md).
 
-```text
-src/
-  app/        application bootstrap, AppState, recents, settings, time helpers
-  cli.rs      headless command tree, JSON contract and sync planning
-  cli_install.rs  macOS CLI registration and removal
-  domain/     UI-safe vault snapshot types, decrypted for display
-  keepass/    keepass-rs adapter, document, password generator, two-file merge
-  sync/       SharePoint device-code auth and Graph API, iCloud Drive adapter,
-              sync service, keychain tokens
-  ui/         GPUI views, screens, widgets, palette, theme
-examples/
-  dump_xml.rs interop diagnostic - prints the decoded KDBX inner XML
-```
+You can use FerrisPass from the [keyboard](docs/shortcuts.md) and with VoiceOver.
 
-## Installation
+## What it does not do
 
-Download `FerrisPass-X.Y.Z-arm64.dmg` from the [Releases](https://github.com/elias-tilegant/ferrispass/releases) page, open it, drag `FerrisPass.app` into `Applications`.
+- Fill in passwords in your browser automatically. You copy them, or FerrisPass types them into the field you click.
+- Use passkeys, or hardware keys such as a YubiKey.
+- Import from other password managers.
+- Run on Windows, Linux or a phone.
+- Save files in the old KDBX 3 format. It opens them read-only, and KeePassXC can convert them.
 
-The app is signed with a Developer ID and Apple-notarized, so first launch opens cleanly with no Gatekeeper override.
+There is also no SSH agent and no check against lists of stolen passwords.
 
-Requires Apple Silicon (M1 or newer) and macOS 26 or later. Intel Macs are not supported.
+If you need any of this, [KeePassXC](https://keepassxc.org/), [KeePassium](https://keepassium.com/) and [Strongbox](https://strongboxsafe.com/) work with the same kind of file.
 
-## Command-line interface
+## Is it safe?
 
-FerrisPass ships `ferrispass-cli` inside the signed app bundle. Register it
-from **Settings → General → Command-line interface**. macOS creates
-`/usr/local/bin/ferrispass-cli` as a link to the bundled binary, so app updates
-also update the CLI. The same settings card can remove the registration.
+The vault is encrypted on your Mac, and the cloud only ever gets the encrypted file. FerrisPass sends no statistics and no crash reports. It asks GitHub for updates each time it starts, which you can turn off. If you have it fetch website icons, DuckDuckGo learns which websites are in your vault. If you use FerrisPass to sign in to SAP GUI, it writes the SAP password to a file that only your macOS account can read, and deletes that file after 30 seconds.
 
-```sh
-ferrispass-cli --vault ~/Documents/team.kdbx vault info
-ferrispass-cli --vault ~/Documents/team.kdbx entry search github
-```
+No security company has audited it. [SECURITY.md](SECURITY.md) says what FerrisPass protects, what it cannot protect against, and how to report a vulnerability in private.
 
-The CLI prompts for the master password without echoing it. Enrolled vaults can
-use Touch ID. In clamshell mode, explicitly allow the macOS account-password
-fallback:
+## Guides
 
-```sh
-ferrispass-cli --touch-id --allow-device-passcode \
-  --vault ~/Documents/team.kdbx vault info
-```
+- [A vault in iCloud Drive](docs/getting-started-icloud.md)
+- [A vault in SharePoint or OneDrive](docs/getting-started-sharepoint.md), including one that somebody has sent you a link to
+- [Keyboard shortcuts](docs/shortcuts.md)
+- [Command line](docs/cli.md)
+- [What is new](https://github.com/elias-tilegant/ferrispass/releases)
 
-Use `--format json` for scripts and agents. Secret fields are redacted unless a
-specific entry, field and `--reveal` are requested. Mutations are dry runs until
-`--commit` is supplied. See the [CLI guide](./docs/cli.md) for the complete
-command overview, safe password input and the two-step sync flow.
+If something does not work, [open an issue](https://github.com/elias-tilegant/ferrispass/issues/new).
 
-## Auto-updates
+## How it is made
 
-FerrisPass checks GitHub Releases once per launch, when the setting is on. When a newer build is published, a banner appears on the Welcome screen with an **Install** button - click it and the app downloads the new bundle, verifies its Ed25519 signature against an embedded public key, atomic-replaces itself, and prompts you to restart.
+FerrisPass is written in Rust with [GPUI](https://github.com/zed-industries/gpui), the framework behind the Zed editor.
 
-Independent of Apple's Developer ID + notarization (which signs the DMG), every update payload and its complete manifest carry separate [minisign](https://jedisct1.github.io/minisign/) signatures. The signed manifest binds the version, URL, payload size, and payload signature; all checks must pass before an update is applied.
+It is my own project. I used to run KeePass 2 in a Windows virtual machine, because of its OneDriveSync plugin. Then more and more of us at work had a Mac, and that stopped being a real option. So I built a KeePass app for the Mac that syncs with OneDrive itself.
 
-To disable: Settings → General → Updates → toggle to **Off**. The "Check now" button still works manually any time. The preference persists in `~/Library/Application Support/ferrispass/settings.json`.
+I also used to write my code by hand. Today AI writes most of it, and that lets one person build much more. I am the architect: I decide what gets built, how the parts fit together and when something is good enough, and I am responsible for the result.
 
-The auto-updater lives in `src/update/`; the public key it verifies against is `bundle/minisign-pub.txt`, embedded into every build at compile time via `include_str!`.
+Rust helps, because its compiler rejects whole classes of mistakes before anything runs. It does not catch wrong logic. So a second AI model reviews every change, and more than 6,000 automated tests have to pass. AI wrote most of those as well. Then I try the app on my Mac. GitHub builds each release from the public code.
 
-## Development
-
-For local development:
-
-```sh
-cargo check
-cargo test
-cargo clippy --all-targets -- -D warnings
-cargo run
-```
-
-Tested on macOS only. Linux builds, but SharePoint sync expects the Apple Keychain and iCloud Drive is macOS-only by nature.
-
-CPU-specific codegen speeds up Argon2 and AES noticeably, but it must not be
-committed: a binary built with it crashes on any Mac older than the build
-machine. Opt in locally by adding this to `~/.cargo/config.toml`:
-
-```toml
-[build]
-rustflags = "-C target-cpu=native"
-```
-
-## Building a release DMG
-
-`scripts/build-mac.sh` produces a notarized, stapled, arm64 `.dmg` ready for distribution. Pipeline: `cargo build --release --target aarch64-apple-darwin` → `.app` bundle → `codesign --options runtime` → `create-dmg` → `notarytool submit --wait` → `stapler staple`.
-
-```sh
-scripts/build-mac.sh                  # full release build
-scripts/build-mac.sh --skip-notarize  # local iteration, no Apple roundtrip
-```
-
-Requirements (one-time setup):
-- Xcode Command Line Tools (`xcode-select --install`)
-- `Developer ID Application` certificate in Keychain (Xcode → Settings → Accounts → Manage Certificates)
-- Notarization credentials stored as Keychain profile named `ferrispass-notarize`:
-  ```sh
-  xcrun notarytool store-credentials "ferrispass-notarize" \
-      --apple-id <your-apple-id> --team-id <your-team-id> \
-      --password <app-specific-password>
-  ```
-- `bundle/icon.png` - a 1024×1024 master PNG of the app icon
-- Optional: `brew install create-dmg` (prettier DMG window; falls back to plain `hdiutil` if absent)
-
-Forks must edit the `TEAM_ID`, `SIGNING_IDENTITY`, and `BUNDLE_ID` constants at the top of `scripts/build-mac.sh` to match their own Apple Developer account, plus generate their own minisign keypair (`scripts/setup-minisign.sh`) and update the `UPDATE_ENDPOINT` constant in `src/update/mod.rs` to point at their fork's release URL. The embedded public key is unique per fork - users of one fork won't accept update bundles signed by another.
-
-### Automated releases (GitHub Actions)
-
-`.github/workflows/release.yml` runs the full pipeline on every `v*` tag push and attaches the resulting DMG to a GitHub Release. Required repo secrets:
-
-| Secret | Source |
-|---|---|
-| `APPLE_CERT_BASE64` | `base64 < cert.p12 \| pbcopy` (export Developer ID cert from Keychain Access first) |
-| `APPLE_CERT_PASSWORD` | password set when exporting the .p12 |
-| `APPLE_ID` | Apple ID email used for notarization |
-| `APPLE_TEAM_ID` | 10-char Team ID |
-| `APPLE_NOTARIZE_PASSWORD` | app-specific password from [appleid.apple.com](https://appleid.apple.com) |
-| `MINISIGN_PRIVATE_KEY` | full content of `~/.ferrispass/minisign.key` - paste **both lines** including the `untrusted comment:` header. Generated by `scripts/setup-minisign.sh`. |
-| `MINISIGN_PASSWORD` | passphrase you typed when running `scripts/setup-minisign.sh`. Used by the release pipeline to sign update bundles for the in-app auto-updater. |
-
-See [`docs/release-process.md`](./docs/release-process.md) for the full release workflow, common failure modes, and minisign-key backup strategy.
-
-If you'd rather keep signing material off GitHub, leave the secrets unset and run `scripts/build-mac.sh` locally instead. The release workflow only fires on tag pushes, so until you set the secrets it won't run successfully - that's the intended fail-safe.
-
-## Keyboard shortcuts
-
-| Action | Shortcut |
-|---|---|
-| Open vault | ⌘O |
-| Lock vault | ⌘L |
-| Save vault | ⌘S |
-| New entry | ⌘N |
-| Edit selected entry | ⌘E |
-| Delete to trash | ⌘⌫ |
-| Search | ⌘F |
-| Settings | ⌘, |
-| Settings → Sync tab | ⌘⇧, |
-| Toggle theme | ⌘⇧D |
-| Copy password | ⌘C |
-| Copy username | ⌘⇧U |
-| Copy URL | ⌘⇧L |
-| Auto-Type selected entry (3 s countdown) | ⌘⇧T |
-| Auto-Type matching entry into focused window | ⌃⌥⌘V (configurable, off by default) |
-| Minimize window | ⌘M |
-| Lock and close the window, leaving the app running | ⌘W |
-| Quit | ⌘Q |
-
-Closing the window locks the vault and leaves FerrisPass in the Dock; clicking
-the Dock icon brings it back at the unlock screen.
-
-## Security notes
-
-- The master password is consumed once at unlock and reduced to its SHA-256, which is the only form KDBX uses. That composite key, which zeroizes itself on drop, is what re-encrypts on save; the plaintext password is not retained. Enabling Touch ID for a vault is the exception: that writes the password to your login keychain, and [SECURITY.md](./SECURITY.md) describes the boundary.
-- KDBX writer is pinned to a [forked keepass-rs](https://github.com/elias-tilegant/keepass-rs) carrying KDBX 4 interop fixes the upstream lacks, without which written files don't reopen in KeePassXC, plus the attachment-aware and custom-icon-aware merge this app relies on. `Cargo.toml` holds the exact revision; naming it here as well only produces a second copy to go stale.
-- SharePoint refresh tokens live in the macOS Keychain (`ferrispass-sync` service); access tokens are in-memory and ~1 h TTL.
-- Recents file (`~/Library/Application Support/ferrispass/recent.json`) holds **paths only** - no passwords, no tokens.
-
-## Author
-
-Created and maintained by [Elias Tilegant](https://github.com/elias-tilegant).
+If you want to look inside or change something, start with [CONTRIBUTING.md](CONTRIBUTING.md) and the [architecture](docs/architecture.md).
 
 ## License
 
-FerrisPass is licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`). See [LICENSE](./LICENSE) for the full text.
+[GPL-3.0-or-later](LICENSE). If you pass on a changed version, you have to publish your changes under the same license.
 
-The GPL is required because FerrisPass links GPUI, which transitively depends on `ztracing` / `zlog` (both GPL-3.0-or-later). It also matches the convention of the broader KeePass-compatible ecosystem (KeePass2, KeePassXC, Bitwarden are all GPL).
-
-This means: anyone distributing a modified FerrisPass binary must publish their source modifications under the same terms - a deliberate guarantee for a security-critical app.
+[Elias Tilegant](https://github.com/elias-tilegant)

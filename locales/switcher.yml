@@ -1,0 +1,15 @@
+_version: 2
+# The vault switcher (Command+O), a card over the window with every vault
+# FerrisPass knows. The two ways to another one are commands, under
+# action.open_vault_file and action.add_sharepoint.
+switcher:
+  # For VoiceOver.
+  name:
+    en: Switch vault
+    de: Tresor wechseln
+  search:
+    en: Search vaults
+    de: Tresor suchen
+  nothing:
+    en: No vault with that name.
+    de: Kein Tresor heißt so.

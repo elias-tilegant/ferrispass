@@ -124,6 +124,12 @@ pub struct SessionLockMonitor {
 
 impl SessionLockMonitor {
     pub fn new() -> Self {
+        Self::listening_to(NSWorkspace::sharedWorkspace().notificationCenter())
+    }
+
+    /// The monitor with `workspace_center` as the one that says when the Mac
+    /// sleeps and wakes.
+    fn listening_to(workspace_center: Retained<NSNotificationCenter>) -> Self {
         // The channel is only a wakeup; the latch carries the "genuine
         // lock happened" bit and survives even a full queue (eight queued
         // PostWake duplicates must never swallow a real Lock).
@@ -133,7 +139,6 @@ impl SessionLockMonitor {
             lock_latch: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
 
-        let workspace_center = NSWorkspace::sharedWorkspace().notificationCenter();
         // SAFETY: these are immutable AppKit notification-name constants.
         // Post-event notifications are deliberate fail-safes: FerrisPass may
         // be suspended while the matching sleep/resign event is delivered.
@@ -295,8 +300,19 @@ mod tests {
     }
 
     #[test]
+    fn the_monitor_listens_to_the_center_of_the_workspace() {
+        assert_eq!(
+            SessionLockMonitor::new().workspace_center,
+            NSWorkspace::sharedWorkspace().notificationCenter()
+        );
+    }
+
+    /// With a center of its own. What is posted to the workspace's reaches
+    /// every monitor in the process, and with it the windows of the tests
+    /// that run at the same time, which then lock.
+    #[test]
     fn monitor_types_pre_events_as_lock_and_post_events_as_wake() {
-        let monitor = SessionLockMonitor::new();
+        let monitor = SessionLockMonitor::listening_to(NSNotificationCenter::new());
         // SAFETY: these are immutable AppKit notification-name constants.
         let names = unsafe {
             [

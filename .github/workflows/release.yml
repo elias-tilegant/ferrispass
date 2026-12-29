@@ -35,13 +35,25 @@ env:
 jobs:
   build:
     name: Build & notarize DMG
-    runs-on: macos-latest
+    # actool compiles the app icon, and an icon compiled by a newer Xcode
+    # may not show on macOS 26, the oldest the app supports. The build
+    # therefore runs on the macOS 26 image with a fixed Xcode 26. Not
+    # macos-latest: it moves on to newer images, and each image carries
+    # one major version of Xcode.
+    runs-on: macos-26
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.RELEASE_TAG }}
+
+      # A version that is on the macos-26 image; scripts/build-mac.sh stops
+      # if the selected actool is older than 26.
+      - name: Select Xcode 26
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          xcodebuild -version
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -73,8 +85,8 @@ jobs:
 
       - name: Verify icon present
         run: |
-          if [ ! -f bundle/icon.png ]; then
-            echo "✗ bundle/icon.png missing - commit the icon before tagging a release" >&2
+          if [ ! -d bundle/icon/AppIcon.icon ]; then
+            echo "✗ bundle/icon/AppIcon.icon missing - commit the icon before tagging a release" >&2
             exit 1
           fi
 
@@ -154,18 +166,15 @@ jobs:
       # it means for the people using the app. When the tagged commit has one
       # for this tag, it goes above the list. The result is the one file that
       # becomes both the release page and the notes in update.json, so the
-      # size check in the sign job covers the note too.
+      # size check in the sign job covers the note too. A note can also ask to
+      # stand alone, see the script.
       - name: Prepend the hand-written release note
         run: |
           set -euo pipefail
-          NOTE="docs/release-notes/${RELEASE_TAG}.md"
-          if [ -f "${NOTE}" ]; then
-            { cat "${NOTE}"; printf '\n'; cat RELEASE_NOTES.md; } > RELEASE_NOTES.md.tmp
-            mv RELEASE_NOTES.md.tmp RELEASE_NOTES.md
-            echo "Prepended ${NOTE}"
-          else
-            echo "No ${NOTE}; the notes are the generated list only"
-          fi
+          scripts/release-notes.sh "docs/release-notes/${RELEASE_TAG}.md" \
+            RELEASE_NOTES.md > RELEASE_NOTES.md.tmp
+          mv RELEASE_NOTES.md.tmp RELEASE_NOTES.md
+          wc -l -c RELEASE_NOTES.md
 
       - name: Upload release notes
         uses: actions/upload-artifact@v4

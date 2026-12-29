@@ -5,7 +5,7 @@ on:
     # rebuild is a long-lived branch that ends in one large merge into
     # master; scanning it on the way finds problems while they are small.
     # Pull requests are not scanned: the Rust scan holds a macOS runner for
-    # 15 to 20 minutes, and the checks in ci.yml need those runners. What a
+    # an hour or more, and the checks in ci.yml need those runners. What a
     # pull request brings is scanned as soon as it is merged. A branch of this
     # repository can be scanned earlier by starting this workflow by hand.
     branches: [master, main, rebuild]
@@ -19,16 +19,20 @@ permissions:
   contents: read
   security-events: write
 
-# Only the newest state of a branch is worth scanning.
+# A scan that has started runs to its end, or a day with many merges gets no
+# result at all. Of the states that come meanwhile only the newest waits.
 concurrency:
   group: codeql-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    # Working out the types takes most of it and grows with the code. On
+    # 28 December 2026 one scan took 50 minutes, and a later one was cut off
+    # after an hour. A scan that is cut off reports nothing.
+    timeout-minutes: 150
 
     strategy:
       fail-fast: false
@@ -37,8 +41,8 @@ jobs:
           # `none` is the only mode the Rust extractor accepts; it refuses
           # `manual` outright ("Rust does not support the manual build mode").
           # So extraction is buildless, and the macOS runner stays, because
-          # the baseline it calculates is per platform and this app's keychain,
-          # clipboard and auto-type surface only exists there.
+          # this app's keychain, clipboard and auto-type code is only built
+          # there.
           - language: rust
             build-mode: none
             runner: macos-latest
@@ -55,6 +59,12 @@ jobs:
       - name: Set up Rust
         if: matrix.language == 'rust'
         uses: dtolnay/rust-toolchain@stable
+
+      # The scan loads the project with cargo and may run build scripts, and one
+      # of them asks for crates that our Cargo.lock does not name.
+      - name: Fetch the crates
+        if: matrix.language == 'rust'
+        run: scripts/fetch-crates.sh
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4

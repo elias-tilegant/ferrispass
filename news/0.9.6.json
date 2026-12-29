@@ -1,0 +1,55 @@
+{
+  "version": "0.9.6",
+  "date": "2026-12-24",
+  "headline": {
+    "de": "Löschen entfernt nichts anderes mehr",
+    "en": "Deleting one thing no longer removes another"
+  },
+  "sentence": {
+    "de": "Drei Fehler sind behoben, bei denen etwas verloren gehen konnte.",
+    "en": "Three errors are fixed that could make you lose something."
+  },
+  "to_do": [
+    {
+      "de": "Nutzt du den Tresor auf mehreren Macs, aktualisiere FerrisPass auf allen.",
+      "en": "If you use the vault on several Macs, update FerrisPass on all of them."
+    },
+    {
+      "de": "Versionen vor 0.9.6 können darin noch Dateien verlieren.",
+      "en": "Versions before 0.9.6 can still lose files in it."
+    }
+  ],
+  "rows": [
+    {
+      "label": {
+        "de": "Dateien",
+        "en": "Files"
+      },
+      "text": {
+        "de": "Angehängte Dateien bleiben bei ihrem Eintrag, auch wenn ein anderer endgültig gelöscht wird.",
+        "en": "Attached files stay with their entry when another one is deleted for good."
+      }
+    },
+    {
+      "label": {
+        "de": "Ordner",
+        "en": "Folders"
+      },
+      "text": {
+        "de": "Löschst du einen Ordner auf einem anderen Mac, bleibt er hier, solange noch etwas darin ist.",
+        "en": "If you delete a folder on another Mac, it stays here as long as something is still in it."
+      }
+    },
+    {
+      "label": {
+        "de": "Passwort",
+        "en": "Password"
+      },
+      "text": {
+        "de": "Ersetzt du ein Passwort, bleibt das alte beim Eintrag aufgehoben.",
+        "en": "When you replace a password, the old one is kept with the entry."
+      },
+      "only_for": ["earlier_versions"]
+    }
+  ]
+}

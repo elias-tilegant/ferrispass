@@ -2,10 +2,28 @@ use std::fmt;
 use std::io::{self, ErrorKind};
 use std::sync::{PoisonError, RwLock};
 
+use keepass::config::KdfConfig;
 use keepass::db::DatabaseOpenError;
+use keepass::error::LimitError;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const MAX_KDBX_BYTES: u64 = 250_000_000;
+
+/// A key file can be any file, a film as well, and all of it is read. The ones
+/// that KeePass programs make have less than a kilobyte.
+pub(crate) const MAX_KEY_FILE_BYTES: u64 = MAX_KDBX_BYTES;
+
+/// A file that is added to an entry can have this much. All of a vault is read
+/// and written at once, on every device it is synced to, and it keeps the file
+/// in the earlier versions of the entry as well. What a vault already has can
+/// be larger.
+pub(crate) const MAX_NEW_FILE_BYTES: u64 = 10_000_000;
+
+/// The files of an entry can have this much together, each counted once for
+/// each name it has there, when the entry is edited or copied. No vault that
+/// was filled with files one by one comes near it. A small vault can have one
+/// file of a hundred megabytes under a hundred thousand names.
+pub(crate) const MAX_FILES_OF_AN_ENTRY: u64 = 1_000_000_000;
 
 const VERSION_HEADER_LEN: usize = 12;
 const KDB_HEADER_LEN: usize = 124;
@@ -37,7 +55,7 @@ const KDF_ARGON2ID: [u8; 16] = [
 // clear limit message (not a bogus wrong-password error). The memory cap
 // cannot be confirmed away: once Argon2 has allocated, a "yes" is too late.
 const MAX_AES_ROUNDS: u64 = 1_000_000_000;
-const MAX_ARGON2_MEMORY: u64 = 1024 * 1024 * 1024;
+pub(crate) const MAX_ARGON2_MEMORY: u64 = 1024 * 1024 * 1024;
 const MAX_ARGON2_PARALLELISM: u32 = 64;
 // Argon2 time is bounded by memory x iterations, in two tiers. Up to
 // `MAX_ARGON2_WORK` (about 5 s on an Apple Silicon Mac) a vault opens without
@@ -75,6 +93,47 @@ pub enum Argon2Variant {
 }
 
 impl KdfCost {
+    /// What a vault with these key settings takes. `None` for the older AES
+    /// settings.
+    pub fn of(settings: &KdfConfig) -> Option<Self> {
+        let (variant, iterations, memory, parallelism) = match *settings {
+            KdfConfig::Aes { .. } => return None,
+            KdfConfig::Argon2 {
+                iterations,
+                memory,
+                parallelism,
+                ..
+            } => (Argon2Variant::Argon2d, iterations, memory, parallelism),
+            KdfConfig::Argon2id {
+                iterations,
+                memory,
+                parallelism,
+                ..
+            } => (Argon2Variant::Argon2id, iterations, memory, parallelism),
+        };
+        Some(Self {
+            variant,
+            memory,
+            iterations,
+            parallelism,
+        })
+    }
+
+    fn work(&self) -> u64 {
+        argon2_work(self.memory, self.iterations, Some(self.parallelism))
+    }
+
+    /// Whether a vault with this cost opens only after somebody allowed it.
+    pub(crate) fn has_to_be_allowed(&self) -> bool {
+        self.work() > MAX_ARGON2_WORK
+    }
+
+    /// Whether it takes longer than `other`, which may be the older AES
+    /// settings.
+    pub(crate) fn is_above(&self, other: Option<&Self>) -> bool {
+        other.is_none_or(|other| self.work() > other.work())
+    }
+
     pub fn memory_mib(&self) -> u64 {
         self.memory / (1024 * 1024)
     }
@@ -86,9 +145,7 @@ impl KdfCost {
     /// this as "about", never as a promise.
     pub fn estimated_seconds(&self) -> u64 {
         const WORK_PER_SECOND: u64 = 6 * 1024 * 1024 * 1024;
-        argon2_work(self.memory, self.iterations, Some(self.parallelism))
-            .div_ceil(WORK_PER_SECOND)
-            .max(1)
+        self.work().div_ceil(WORK_PER_SECOND).max(1)
     }
 }
 
@@ -125,6 +182,79 @@ pub fn confirmation_required(error: &DatabaseOpenError) -> Option<KdfCost> {
         .map(|required| required.0)
 }
 
+/// A limit no answer of the user lifts, carried inside the `io::Error` like
+/// [`KdfConfirmationRequired`]. The library has the last two of its own, for
+/// what comes out of the file. The CLI prints the text; the lock screen says it
+/// in its own words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LimitExceeded {
+    /// The file is larger than [`MAX_KDBX_BYTES`].
+    FileSize,
+    /// Unlocking needs more memory than [`MAX_ARGON2_MEMORY`].
+    Memory,
+    /// Unlocking takes longer than any vault should: memory times passes.
+    Work,
+    /// The same, by the number of passes alone.
+    Iterations,
+    /// More lanes than a vault has a use for.
+    Lanes,
+    /// Unlocking takes longer than any vault should, for the older AES
+    /// settings.
+    AesRounds,
+    /// More comes out of the file than there is room for in memory.
+    Contents,
+    /// Groups stand in each other deeper than a vault can have them.
+    Depth,
+}
+
+impl fmt::Display for LimitExceeded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::FileSize => write!(
+                f,
+                "KeePass database exceeds the {MAX_KDBX_BYTES}-byte size limit"
+            ),
+            Self::Memory => write!(
+                f,
+                "Argon2 memory requirement exceeds the {MAX_ARGON2_MEMORY}-byte limit"
+            ),
+            Self::Work => f.write_str("Argon2 memory/iteration cost exceeds the safety limit"),
+            Self::Iterations => write!(
+                f,
+                "Argon2 iteration count exceeds the {MAX_ARGON2_ITERATIONS}-iteration limit"
+            ),
+            Self::Lanes => write!(
+                f,
+                "Argon2 parallelism exceeds the {MAX_ARGON2_PARALLELISM}-lane limit"
+            ),
+            Self::AesRounds => write!(
+                f,
+                "AES-KDF round count exceeds the {MAX_AES_ROUNDS}-round limit"
+            ),
+            Self::Contents => LimitError::TooLarge.fmt(f),
+            Self::Depth => LimitError::TooDeep.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for LimitExceeded {}
+
+impl From<LimitExceeded> for io::Error {
+    fn from(limit: LimitExceeded) -> Self {
+        io::Error::new(ErrorKind::InvalidData, limit)
+    }
+}
+
+/// The limit `error` is about, if it is about one.
+pub fn limit_exceeded(error: &DatabaseOpenError) -> Option<LimitExceeded> {
+    match error {
+        DatabaseOpenError::Io(error) => error.get_ref()?.downcast_ref::<LimitExceeded>().copied(),
+        DatabaseOpenError::Limit(LimitError::TooLarge) => Some(LimitExceeded::Contents),
+        DatabaseOpenError::Limit(LimitError::TooDeep) => Some(LimitExceeded::Depth),
+        _ => None,
+    }
+}
+
 // Process-wide because the check runs deep inside every open and merge path
 // (GUI, sync, CLI) and none of them should need a settings handle for it.
 // Seeded from settings.json at startup and kept in step by the settings
@@ -158,9 +288,7 @@ fn is_confirmed(cost: &KdfCost) -> bool {
 
 pub(crate) fn validate_kdbx_size(size: u64) -> io::Result<()> {
     if size > MAX_KDBX_BYTES {
-        return Err(invalid_data(format!(
-            "KeePass database exceeds the {MAX_KDBX_BYTES}-byte size limit"
-        )));
+        return Err(LimitExceeded::FileSize.into());
     }
     Ok(())
 }
@@ -359,32 +487,24 @@ fn validate_kdf(fields: KdfFields<'_>) -> io::Result<()> {
     if let Some(memory) = fields.memory
         && memory > MAX_ARGON2_MEMORY
     {
-        return Err(invalid_data(format!(
-            "Argon2 memory requirement exceeds the {MAX_ARGON2_MEMORY}-byte limit"
-        )));
+        return Err(LimitExceeded::Memory.into());
     }
     if let Some(iterations) = fields.iterations
         && iterations > MAX_ARGON2_ITERATIONS
     {
-        return Err(invalid_data(format!(
-            "Argon2 iteration count exceeds the {MAX_ARGON2_ITERATIONS}-iteration limit"
-        )));
+        return Err(LimitExceeded::Iterations.into());
     }
     if let Some(parallelism) = fields.parallelism
         && parallelism > MAX_ARGON2_PARALLELISM
     {
-        return Err(invalid_data(format!(
-            "Argon2 parallelism exceeds the {MAX_ARGON2_PARALLELISM}-lane limit"
-        )));
+        return Err(LimitExceeded::Lanes.into());
     }
     let (Some(memory), Some(iterations)) = (fields.memory, fields.iterations) else {
         return Ok(());
     };
     let work = argon2_work(memory, iterations, fields.parallelism);
     if work > MAX_CONFIRMED_ARGON2_WORK {
-        return Err(invalid_data(
-            "Argon2 memory/iteration cost exceeds the safety limit",
-        ));
+        return Err(LimitExceeded::Work.into());
     }
     if work > MAX_ARGON2_WORK {
         let cost = KdfCost {
@@ -427,9 +547,7 @@ fn argon2_work(memory: u64, iterations: u64, parallelism: Option<u32>) -> u64 {
 
 fn validate_aes_rounds(rounds: u64) -> io::Result<()> {
     if rounds > MAX_AES_ROUNDS {
-        return Err(invalid_data(format!(
-            "AES-KDF round count exceeds the {MAX_AES_ROUNDS}-round limit"
-        )));
+        return Err(LimitExceeded::AesRounds.into());
     }
     Ok(())
 }

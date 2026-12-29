@@ -1,13 +1,6 @@
-pub mod about;
-pub mod add_entry;
-pub mod add_group;
-pub mod add_vault;
-pub mod conflict;
-pub mod connect;
-pub mod settings;
-pub mod sync_settings;
+//! What the window shows beside the vault.
+
+pub mod lock_waits;
+pub mod not_saved;
 pub mod unlock;
-pub mod vault;
 pub mod vault_switcher;
-pub mod welcome;
-pub mod whats_new;

@@ -1,0 +1,336 @@
+_version: 2
+# Quick Access, the panel that opens over any app. Drafts for the first
+# version of the panel: it searches the open vault, copies instead of typing
+# and sends a locked user to the main window when Touch ID is not set up.
+# Keycaps (⏎, ⌘1) that stand on their own are drawn by the panel; the ones
+# inside a sentence are part of the text.
+quick:
+  search:
+    placeholder:
+      en: Search…
+      de: Suchen …
+    # In its place while more than one vault is unlocked: only this one is
+    # searched.
+    in_vault:
+      en: Search in “%{vault}”…
+      de: In „%{vault}“ suchen …
+  footer:
+    # The bar at the bottom of the panel, one line of text. It starts with what
+    # Return does for the selected entry. Signing in names the user.
+    # The target is sap_system, or the entry's title when two listed systems
+    # share SID and client and only the titles tell the customers apart.
+    sap_login:
+      en: Sign in to %{target} as %{user}
+      de: In %{target} als %{user} anmelden
+    sap_system:
+      en: "%{sid}, client %{client}"
+      de: "%{sid}, Mandant %{client}"
+    open_website:
+      en: Open website
+      de: Website öffnen
+    copy_password:
+      en: Copy password
+      de: Passwort kopieren
+    copy_card_number:
+      en: Copy card number
+      de: Kartennummer kopieren
+    # A key or a click came too early. The next one works. For a copy, in the
+    # place of the confirmation: the clipboard is as it was.
+    nothing_copied:
+      again:
+        en: Nothing copied. Press again.
+        de: Nichts kopiert. Erneut drücken.
+    # The same for ⏎ on anything else.
+    press_again:
+      en: Too early. Press ⏎ again.
+      de: Zu früh. Drück noch einmal ⏎.
+    # In the last five seconds of a one-time code. The preview counts down.
+    waiting_for_code:
+      en: The new code will be copied. Esc cancels.
+      de: Der neue Code wird kopiert. Esc bricht ab.
+    # Copies keep the panel open; the bar confirms them.
+    copied:
+      password:
+        en: Password copied
+        de: Passwort kopiert
+      user:
+        en: User name copied
+        de: Benutzer kopiert
+      one_time_code:
+        en: One-time code copied
+        de: Einmalcode kopiert
+      address:
+        en: Address copied
+        de: Adresse kopiert
+      # The name of a Wi-Fi network, and the three numbers of a card.
+      network:
+        en: Network copied
+        de: Netzwerk kopiert
+      card_number:
+        en: Card number copied
+        de: Kartennummer kopiert
+      pin:
+        en: PIN copied
+        de: PIN kopiert
+      security_code:
+        en: Security code copied
+        de: Prüfnummer kopiert
+      # ⌘C with text selected in the search field, not the user name.
+      text:
+        en: Selected text copied
+        de: Markierter Text kopiert
+    # Follows what was copied, as in "Password copied · 10 s left".
+    clears_in:
+      en: "%{seconds} s left"
+      de: noch %{seconds} s
+    # Here, and at the field in the main window.
+    cleared:
+      en: Clipboard cleared
+      de: Zwischenablage geleert
+    # The two buttons at the end of the bar.
+    clear_now:
+      en: Clear now
+      de: Jetzt leeren
+    actions:
+      en: Actions
+      de: Aktionen
+    # What was typed while locked had expired or looked like a password.
+    typed_dropped:
+      en: What you typed was discarded.
+      de: Deine Eingabe wurde verworfen.
+    # When other vaults are parked, the panel only searches the open one.
+    other_vaults:
+      en: Other vaults aren’t searched
+      de: Andere Tresore werden nicht durchsucht
+  # In the place of what ⏎ does, before anything happens to a production
+  # system: the same key once more is the answer. What it is about follows in
+  # the same line, quieter, as in "NHP 100 as N.WEISS".
+  question:
+    sign_in:
+      en: "Production: press %{keys} again to sign in"
+      de: "Produktion: noch einmal %{keys} zum Anmelden"
+    copy:
+      en: "Production: to copy, press %{keys} again"
+      de: "Produktion: zum Kopieren noch einmal %{keys}"
+    open:
+      en: "Production: to open, press %{keys} again"
+      de: "Produktion: zum Öffnen noch einmal %{keys}"
+    # The click was on a card or on a row of the action list.
+    click:
+      en: "Production: click again to confirm"
+      de: "Produktion: zum Bestätigen noch einmal klicken"
+    # The target is the system with its client, "NHP 100", or a title that
+    # begins with it.
+    about:
+      en: "%{target} as %{user}"
+      de: "%{target} als %{user}"
+  results:
+    same_matches:
+      one:
+        en: "%{count} identical match"
+        de: "%{count} gleicher Treffer"
+      other:
+        en: "%{count} identical matches"
+        de: "%{count} gleiche Treffer"
+  # The preview of the selected entry. Each label stands over its value,
+  # followed by the key that copies it: "Password · ⇧⌘C".
+  preview:
+    # A copy waits for the next code.
+    code_next_in:
+      en: New code in %{seconds} s
+      de: Neuer Code in %{seconds} s
+    password:
+      en: Password
+      de: Passwort
+    user_name:
+      en: User name
+      de: Benutzer
+    address:
+      en: Address
+      de: Adresse
+    # In the place of the values, for an entry that has none of them.
+    nothing:
+      en: There is nothing to copy in this entry.
+      de: In diesem Eintrag gibt es nichts zu kopieren.
+    # The same place, for a card or a Wi-Fi network. "Actions" is the button's
+    # word, see quick.footer.actions.
+    by_actions:
+      en: Everything you can copy is under Actions.
+      de: Alles zum Kopieren steht unter Aktionen.
+    # The same place, for a note. The panel never shows its text.
+    note:
+      en: Open FerrisPass to read this note.
+      de: Die Notiz liest du in FerrisPass.
+  # The page in the place of the results: a title, a sentence and buttons.
+  empty:
+    text:
+      en: There is no entry in “%{vault}” yet
+      de: In „%{vault}“ ist noch kein Eintrag
+    hint:
+      en: Entries you save show up here.
+      de: Einträge, die du sicherst, erscheinen hier.
+  no_match:
+    text:
+      en: Nothing found in “%{vault}”
+      de: In „%{vault}“ nichts gefunden
+    hint:
+      en: Esc clears the search.
+      de: Esc leert die Suche.
+    # A row for each other vault that is unlocked. It shows that vault, with
+    # the same search. The bar says the same next to ⏎.
+    search_in:
+      en: Search in “%{vault}”
+      de: In „%{vault}“ suchen
+    # The name of these rows for VoiceOver.
+    other_vaults:
+      en: Other vaults
+      de: Andere Tresore
+    # In place of the hint, when there are more of them than rows.
+    more_vaults:
+      one:
+        en: You can switch to one more vault in the main window.
+        de: Zu einem weiteren Tresor wechselst du im Hauptfenster.
+      other:
+        en: You can switch to %{count} more vaults in the main window.
+        de: Zu %{count} weiteren Tresoren wechselst du im Hauptfenster.
+    # In place of the hint and the rows, while the main window has an entry in
+    # which something is not saved. Another vault would take it away.
+    entry_waits:
+      en: An entry in the main window isn’t saved yet. Save it first, then you can search your other vaults here.
+      de: Im Hauptfenster ist ein Eintrag noch nicht gesichert. Sichere ihn zuerst, dann kannst du hier auch in anderen Tresoren suchen.
+  # There can be one vault or several, and nothing here counts them.
+  locked:
+    # As on the lock screen.
+    title:
+      en: FerrisPass is locked
+      de: FerrisPass ist gesperrt
+    # In its place while another vault is unlocked behind the panel, which names
+    # neither of them.
+    title_of_one:
+      en: The vault in the main window is locked
+      de: Der Tresor im Hauptfenster ist gesperrt
+    typed_ahead:
+      en: You can already type your search.
+      de: Du kannst deine Suche schon eintippen.
+    search_waits:
+      en: Your search starts after unlocking.
+      de: Deine Suche startet nach dem Entsperren.
+    failed:
+      en: Unlocking didn’t work. Try again, or open FerrisPass.
+      de: Entsperren hat nicht geklappt. Versuch es noch einmal oder öffne FerrisPass.
+    expired:
+      en: After 30 seconds, what you typed was discarded. You can type it again.
+      de: Nach 30 Sekunden wurde deine Eingabe verworfen. Du kannst sie noch einmal eintippen.
+    unlock_touch_id:
+      en: Unlock with Touch ID
+      de: Mit Touch ID entsperren
+    # In the place of the title, while an unlock is under way.
+    unlocking:
+      en: Unlocking your vault…
+      de: Dein Tresor wird entsperrt …
+    # While macOS asks for Touch ID or the Mac password.
+    confirm:
+      en: Confirm it in the macOS dialog.
+      de: Bestätige es im Dialog von macOS.
+    # What macOS puts into its own sentence in the Touch ID dialog, "FerrisPass
+    # is trying to unlock your vault." It has no capital and no full stop, and
+    # it names no vault. The panel only ever unlocks one.
+    touch_id_reason:
+      en: unlock your vault
+      de: deinen Tresor entsperren
+    # The special cases while locked.
+    needs_main_window:
+      en: You can unlock it in the main window.
+      de: Entsperren kannst du im Hauptfenster.
+    # The same below `title_of_one`, which has named the main window.
+    unlock_there:
+      en: You can unlock it there.
+      de: Dort kannst du ihn entsperren.
+    open_app:
+      en: Open FerrisPass
+      de: FerrisPass öffnen
+    unlock_mac_password:
+      en: Unlock with Mac password
+      de: Mit Mac-Passwort entsperren
+    # In the place of the title.
+    not_set_up:
+      en: FerrisPass isn’t set up yet
+      de: FerrisPass ist noch nicht eingerichtet
+    set_up_first:
+      en: Create or add your first vault in the main window.
+      de: Im Hauptfenster legst du einen Tresor an oder fügst einen hinzu.
+    set_up:
+      en: Set up
+      de: Einrichten
+    # In the place of the title: no password helps there. The panel names no
+    # vault while everything is locked. The main window says which file it is.
+    file_missing_title:
+      en: Your vault file is missing
+      de: Die Datei deines Tresors fehlt
+    file_missing:
+      en: It is no longer where it was. FerrisPass shows you which one it is.
+      de: Sie liegt nicht mehr dort, wo sie war. Welche es ist, siehst du in FerrisPass.
+  # What failed stands in carmine at the start of the bar, until the next key.
+  error:
+    website_failed:
+      en: This entry has no website that can be opened.
+      de: Dieser Eintrag hat keine Website zum Öffnen.
+    copy_failed:
+      password:
+        en: The password couldn’t be copied.
+        de: Das Passwort ließ sich nicht kopieren.
+      user:
+        en: The user name couldn’t be copied.
+        de: Der Benutzer ließ sich nicht kopieren.
+      one_time_code:
+        en: The one-time code couldn’t be copied.
+        de: Der Einmalcode ließ sich nicht kopieren.
+      address:
+        en: The address couldn’t be copied.
+        de: Die Adresse ließ sich nicht kopieren.
+      network:
+        en: The network couldn’t be copied.
+        de: Das Netzwerk ließ sich nicht kopieren.
+      card_number:
+        en: The card number couldn’t be copied.
+        de: Die Kartennummer ließ sich nicht kopieren.
+      pin:
+        en: The PIN couldn’t be copied.
+        de: Die PIN ließ sich nicht kopieren.
+      security_code:
+        en: The security code couldn’t be copied.
+        de: Die Prüfnummer ließ sich nicht kopieren.
+    # The key for a copy was pressed, and the entry has no such value.
+    nothing_to_copy:
+      password:
+        en: No password is saved in this entry.
+        de: Dieser Eintrag hat kein Passwort.
+      user:
+        en: No user name is saved in this entry.
+        de: Dieser Eintrag hat keinen Benutzer.
+      one_time_code:
+        en: No one-time code is set up in this entry.
+        de: Dieser Eintrag hat keinen Einmalcode.
+      address:
+        en: No address is saved in this entry.
+        de: Dieser Eintrag hat keine Adresse.
+      network:
+        en: No network is saved in this entry.
+        de: Dieser Eintrag hat kein Netzwerk.
+      card_number:
+        en: No card number is saved in this entry.
+        de: Dieser Eintrag hat keine Kartennummer.
+      pin:
+        en: No PIN is saved in this entry.
+        de: Dieser Eintrag hat keine PIN.
+      security_code:
+        en: No security code is saved in this entry.
+        de: Dieser Eintrag hat keine Prüfnummer.
+    sign_in_failed:
+      en: SAP GUI didn’t start.
+      de: SAP GUI ließ sich nicht starten.
+  # The name of the search field for VoiceOver.
+  header:
+    searching_vault:
+      en: Search in %{vault}
+      de: Suche in %{vault}

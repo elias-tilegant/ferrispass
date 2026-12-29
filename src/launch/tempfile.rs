@@ -6,10 +6,10 @@
 //! `O_CREAT | O_EXCL` via `OpenOptions::create_new`).
 //!
 //! Cleanup has three layers, by intent:
-//! 1. AppShell holds the `TempLaunchFile` in `pending_launches` and
-//!    drops it after the cleanup TTL → file unlinked.
-//! 2. On lock or quit, the AppShell calls `sweeper::purge_all()` →
-//!    whole subdir removed.
+//! 1. `app::services::launches` holds the `TempLaunchFile` and drops
+//!    it after the cleanup TTL → file unlinked.
+//! 2. On lock or quit, `services::lock::wipe` drops them all and calls
+//!    `sweeper::purge_all()` → whole subdir removed.
 //! 3. `sweeper::sweep_stale()` removes anything older than 60 s from
 //!    a run that crashed. It runs at startup, again 120 s later (a
 //!    crash + quick relaunch leaves the orphan younger than 60 s, so
@@ -62,8 +62,7 @@ pub struct TempLaunchFile {
 impl TempLaunchFile {
     /// Create a fresh launch file under our managed launch tempdir.
     /// `extension` is appended (no dot), e.g. `"sapc"`. Returns `Err`
-    /// on any I/O failure - the caller surfaces this as a toast and
-    /// aborts the launch.
+    /// on any I/O failure. The caller says so and does not launch.
     pub fn create(extension: &str, contents: &[u8]) -> io::Result<Self> {
         let dir = launch_dir()?;
         Self::create_in(&dir, extension, contents)
@@ -122,8 +121,8 @@ impl Drop for TempLaunchFile {
 
 /// Resolve (and lazily create) the per-user launch tempdir. All launch
 /// payloads land here, and `sweeper::purge_all()` wipes the whole
-/// thing on lock/quit. Idempotent - safe to call from `AppShell::new`
-/// before we know if we'll ever launch anything.
+/// thing on lock/quit. Idempotent - safe to call at the start, before we
+/// know if we'll ever launch anything.
 pub fn launch_dir() -> io::Result<PathBuf> {
     let mut path = launch_base_dir();
     path.push(format!("ferrispass-launch-{}", instance_tag()));
@@ -231,6 +230,21 @@ fn is_cloud_storage_path(path: &Path) -> bool {
         })
 }
 
+/// The tag in the launch directory's name. In the app it is the user's tag.
+/// A unit test process adds its own id, so the tests that lock or quit clear
+/// a directory of their own and never the one a running FerrisPass stages
+/// its payloads in.
+fn instance_tag() -> String {
+    #[cfg(not(test))]
+    {
+        user_tag()
+    }
+    #[cfg(test)]
+    {
+        format!("{}-test-{}", user_tag(), std::process::id())
+    }
+}
+
 /// Stable per-user tag mixed into the tempdir name, so two accounts on a
 /// shared machine get their own subdir instead of racing for one path that
 /// `0700` then locks the loser out of.
@@ -240,7 +254,7 @@ fn is_cloud_storage_path(path: &Path) -> bool {
 /// also environment-driven and passes through `sanitize`, so `user.name` and
 /// `username` collapsed to the same tag and one of those accounts lost the
 /// launch feature entirely.
-fn instance_tag() -> String {
+fn user_tag() -> String {
     #[cfg(unix)]
     {
         process_uid().to_string()
@@ -313,7 +327,72 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_instance_tag_is_the_uid() {
-        assert_eq!(instance_tag(), process_uid().to_string());
+        assert_eq!(user_tag(), process_uid().to_string());
+    }
+
+    /// Locking and quitting remove the whole launch directory. A test doing
+    /// that in the directory the app uses deletes the payloads a running
+    /// FerrisPass staged there.
+    #[test]
+    fn tests_use_a_launch_dir_of_their_own() {
+        let dir = (0..100)
+            .find_map(|_| match launch_dir() {
+                Ok(dir) => Some(dir),
+                // Another test in this process locked or quit just then.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) => panic!("the test launch directory fails the checks: {error}"),
+            })
+            .expect("the test launch directory was removed on every try");
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        assert_ne!(
+            name,
+            format!("ferrispass-launch-{}", user_tag()),
+            "the tests share the launch directory of the app"
+        );
+        assert_eq!(
+            name,
+            format!(
+                "ferrispass-launch-{}-test-{}",
+                user_tag(),
+                std::process::id()
+            ),
+            "not the launch directory of this test process"
+        );
+        #[cfg(unix)]
+        assert_eq!(
+            mode_after_loosening_the_launch_dir(),
+            0o700,
+            "launch_dir() did not tighten a loosened test launch directory"
+        );
+    }
+
+    /// Loosens this process's launch directory to 0755, calls `launch_dir()`
+    /// again and returns the mode it left. Shell tests in the same process
+    /// lock and quit, which removes the directory at any moment, so a pass in
+    /// which the directory was replaced starts over.
+    #[cfg(unix)]
+    fn mode_after_loosening_the_launch_dir() -> u32 {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let current = || match launch_dir() {
+            Ok(dir) => std::fs::symlink_metadata(&dir).ok().map(|meta| (dir, meta)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => panic!("the test launch directory fails the checks: {error}"),
+        };
+        for _ in 0..100 {
+            let Some((dir, before)) = current() else {
+                continue;
+            };
+            if std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).is_err() {
+                continue;
+            }
+            let Some((_, after)) = current() else {
+                continue;
+            };
+            if after.ino() == before.ino() {
+                return after.permissions().mode() & 0o777;
+            }
+        }
+        panic!("the test launch directory was replaced on every pass");
     }
 
     #[cfg(unix)]

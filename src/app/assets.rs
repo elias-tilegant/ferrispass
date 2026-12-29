@@ -8,6 +8,7 @@ use rust_embed::RustEmbed;
 #[derive(RustEmbed)]
 #[folder = "assets"]
 #[include = "icons/**/*.svg"]
+#[include = "brand/ferris/*.svg"]
 #[include = "fonts/**/*.ttf"]
 pub struct ProjectAssets;
 
@@ -57,12 +58,32 @@ impl AssetSource for AppAssets {
     }
 }
 
+/// The font the app bundles: Atkinson Hyperlegible Mono, for secrets. It comes
+/// as a static file per weight, because GPUI gets only one weight out of a
+/// variable font.
+const FONTS: [&str; 2] = [
+    "fonts/AtkinsonHyperlegibleMono-Regular.ttf",
+    "fonts/AtkinsonHyperlegibleMono-Medium.ttf",
+];
+
 pub fn font_bytes() -> Vec<Cow<'static, [u8]>> {
-    [
-        "fonts/JetBrainsMono-Regular.ttf",
-        "fonts/JetBrainsMono-Medium.ttf",
-    ]
-    .into_iter()
-    .filter_map(|path| ProjectAssets::get(path).map(|file| file.data))
-    .collect()
+    FONTS
+        .into_iter()
+        .filter_map(|path| ProjectAssets::get(path).map(|file| file.data))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A font missing from the embed would not fail the build, only drop out
+    /// of `font_bytes`.
+    #[test]
+    fn every_bundled_font_is_embedded() {
+        for path in FONTS {
+            assert!(ProjectAssets::get(path).is_some(), "{path} is not embedded");
+        }
+        assert_eq!(font_bytes().len(), FONTS.len());
+    }
 }

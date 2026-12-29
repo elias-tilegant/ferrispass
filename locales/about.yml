@@ -1,0 +1,104 @@
+_version: 2
+# The small window "About FerrisPass": which version this is, where to report
+# something, and the licenses.
+about:
+  # What the window is called, for the menu "Window" and for VoiceOver.
+  title:
+    en: About FerrisPass
+    de: Über FerrisPass
+
+  version:
+    en: Version %{version}
+    de: Version %{version}
+  # What a press on it does, for VoiceOver and the tooltip.
+  version_copies:
+    en: Copies the version for a report
+    de: Kopiert die Version für eine Meldung
+  copy:
+    en: Copy
+    de: Kopieren
+  # It stands there for two seconds.
+  copied:
+    en: Copied
+    de: Kopiert
+  # Two lines that are about as long as each other.
+  what:
+    en: "Your passwords in an encrypted\nfile that belongs to you."
+    de: "Deine Passwörter in einer\nverschlüsselten Datei, die dir gehört."
+  whose:
+    en: © 2026 FerrisPass, free software under the GPL 3
+    de: © 2026 FerrisPass, freie Software unter der GPL 3
+
+  # The rows of the first page.
+  whats_new:
+    en: What’s new
+    de: Was ist neu
+  source:
+    en: Source code
+    de: Quelltext
+  # What VoiceOver reads for a row that leads to a website.
+  leaves:
+    en: Opens the browser
+    de: Öffnet den Browser
+
+  report:
+    title:
+      en: Report a problem
+      de: Problem melden
+    lead:
+      en: FerrisPass sends no report by itself. We only know what you write.
+      de: FerrisPass schickt keine Meldung von selbst. Wir wissen nur, was du schreibst.
+    # Under "FerrisPass 1.0, macOS 27.2".
+    helps:
+      en: Helps in every report.
+      de: Hilft in jeder Meldung.
+    # The first line of both ways, which lead to GitHub.
+    account:
+      en: You need an account there.
+      de: Du brauchst dort ein Konto.
+    problem:
+      en: Something does not work
+      de: Etwas klappt nicht
+    # Everybody can read what is written there.
+    problem_says:
+      en: Everyone can read your report. Do not put anything from your vault into it.
+      de: Deine Meldung können alle lesen. Schreib nichts aus deinem Tresor hinein.
+    hole:
+      en: A security problem
+      de: Eine Sicherheitslücke
+    hole_says:
+      en: Confidential. Only the people who work on FerrisPass can read it.
+      de: Vertraulich. Lesen kann das nur, wer an FerrisPass arbeitet.
+
+  licenses:
+    title:
+      en: Licenses
+      de: Lizenzen
+    lead:
+      en: You may use and change FerrisPass, and share it under the same terms.
+      de: FerrisPass darfst du benutzen, ändern und unter denselben Bedingungen weitergeben.
+    gpl:
+      en: GPL 3 or later
+      de: GPL 3 oder neuer
+    font:
+      en: Font, SIL Open Font License
+      de: Schrift, SIL Open Font License
+    icons:
+      en: Icons, ISC
+      de: Symbole, ISC
+    others:
+      en: Software by others
+      de: Software von anderen
+    others_say:
+      en: Each with its name and license
+      de: Alles mit Namen und Lizenz
+    # Between the names of two licenses, where the library says OR, AND, WITH.
+    or:
+      en: or
+      de: oder
+    and:
+      en: and
+      de: und
+    with:
+      en: with
+      de: mit

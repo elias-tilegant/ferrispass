@@ -1,0 +1,20 @@
+{
+  "version": "0.9.4",
+  "date": "2026-11-13",
+  "headline": {
+    "de": "Einträge duplizieren",
+    "en": "Duplicate entries"
+  },
+  "rows": [
+    {
+      "label": {
+        "de": "Duplizieren",
+        "en": "Duplicating"
+      },
+      "text": {
+        "de": "Ein Eintrag lässt sich duplizieren, mit allem, was darin steht, und mit seinen Dateien.",
+        "en": "You can duplicate an entry with everything in it, its files included."
+      }
+    }
+  ]
+}

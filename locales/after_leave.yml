@@ -1,0 +1,137 @@
+_version: 2
+# The page "When someone leaves", for a vault other people read as well. %{place}
+# is where its file is: SharePoint or OneDrive.
+after_leave:
+  # The last row of the list on the page "Security".
+  row:
+    en: When someone leaves
+    de: Wenn jemand geht
+  # The same, once for each vault, when several are shared.
+  row_of:
+    en: "When someone leaves: %{vault}"
+    de: "Wenn jemand geht: %{vault}"
+  title:
+    en: When someone leaves
+    de: Wenn jemand geht
+  why:
+    en: Anyone who had access knows the passwords from back then.
+    de: Wer Zugriff hatte, kennt die Passwörter von damals.
+  back:
+    en: Back
+    de: Zurück
+  day:
+    title:
+      en: Last day
+      de: Letzter Tag
+    choose:
+      en: Choose the day
+      de: Tag wählen
+    remove:
+      en: Remove the day
+      de: Tag entfernen
+    kept:
+      en: FerrisPass remembers only the day.
+      de: FerrisPass merkt sich nur den Tag.
+    # The file on this Mac could not be written.
+    not_kept:
+      en: The day could not be saved.
+      de: FerrisPass konnte sich den Tag nicht merken.
+  # Under the name of the vault. The parts stand side by side, each only when
+  # there are some.
+  count:
+    old:
+      en: "%{number} old"
+      de: "%{number} alt"
+    unknown:
+      en: "%{number} unknown"
+      de: "%{number} unbekannt"
+    new:
+      en: "%{number} new"
+      de: "%{number} neu"
+    all_new:
+      en: All new
+      de: Alle neu
+    # No entry has a password of its own.
+    none:
+      en: No passwords to change
+      de: Keine Passwörter zu ändern
+    no_day:
+      en: No day chosen yet
+      de: Noch kein Tag gewählt
+  group:
+    all:
+      en: Entries with a password
+      de: Einträge mit Passwort
+    old:
+      en: Still the old password
+      de: Noch das alte Passwort
+    unknown:
+      en: Can’t tell if changed
+      de: Nicht bekannt, ob geändert
+    new:
+      en: Changed since %{day}
+      de: Geändert seit dem %{day}
+  step:
+    access:
+      title:
+        en: Remove access
+        de: Zugriff entziehen
+      why:
+        en: In %{place}, stop sharing the file with this person.
+        de: Gib die Datei in %{place} nicht mehr für diese Person frei.
+      open:
+        en: Open in %{place}
+        de: In %{place} öffnen
+    team_password:
+      title:
+        en: Change the vault’s master password
+        de: Master-Passwort des Tresors ändern
+      why:
+        en: Afterwards everyone who stays needs the new one.
+        de: Danach brauchen alle, die bleiben, das neue.
+      change:
+        en: Change…
+        de: Ändern …
+      done:
+        en: Changed on %{day}.
+        de: Geändert am %{day}.
+    entries:
+      title:
+        en: Change the passwords of the entries
+        de: Passwörter der Einträge ändern
+      choose_first:
+        en: Choose the last day. The list then shows what is still the same.
+        de: Wähl den letzten Tag. Dann steht links, was seitdem noch gleich ist.
+      progress:
+        one:
+          en: "%{count} of %{all} has been changed since then. The list shows what is left."
+          de: "%{count} von %{all} wurde seitdem geändert. Links steht, was noch fehlt."
+        other:
+          en: "%{count} of %{all} have been changed since then. The list shows what is left."
+          de: "%{count} von %{all} wurden seitdem geändert. Links steht, was noch fehlt."
+      none:
+        en: No entry in this vault has a password of its own.
+        de: Kein Eintrag in diesem Tresor hat ein eigenes Passwort.
+      # In a vault that keeps no earlier versions. "group" is the heading that
+      # the entries with a change stand under.
+      no_versions:
+        en: "FerrisPass can’t tell which passwords were changed, because this vault keeps no earlier versions. Entries with any change since then are under “%{group}”."
+        de: "Welche Passwörter geändert wurden, kann FerrisPass nicht sehen, denn dieser Tresor behält keine früheren Versionen. Einträge, an denen seitdem etwas geändert wurde, stehen unter „%{group}“."
+      # What VoiceOver reads for the bar.
+      bar:
+        en: "%{new} of %{all}"
+        de: "%{new} von %{all}"
+      done:
+        one:
+          en: The one password has been changed since %{day}.
+          de: Das eine Passwort wurde seit dem %{day} geändert.
+        other:
+          en: All %{count} passwords have been changed since %{day}.
+          de: Alle %{count} Passwörter wurden seit dem %{day} geändert.
+    versions:
+      title:
+        en: Version history in %{place}
+        de: Versionsverlauf in %{place}
+      why:
+        en: The older files there still open with the old master password, and so does every copy someone already has.
+        de: Die älteren Dateien dort lassen sich weiter mit dem alten Master-Passwort öffnen, genau wie jede Kopie, die schon jemand hat.

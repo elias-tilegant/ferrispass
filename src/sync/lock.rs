@@ -54,7 +54,23 @@ pub enum Unavailable {
 /// caller here is a write, and not writing is recoverable, while writing over
 /// somebody else's decision is not.
 pub fn held<T>(wait: Duration, f: impl FnOnce() -> T) -> Result<T, Unavailable> {
+    // The tests of a process share one folder, and with it this lock.
+    let wait = if cfg!(test) { BATCH } else { wait };
+    #[cfg(test)]
+    HOLDS.set(HOLDS.get() + 1);
     with_file(&path().map_err(Unavailable::Broken)?, wait, f)
+}
+
+#[cfg(test)]
+thread_local! {
+    static HOLDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often this test has taken the lock so far. What has to be one operation
+/// takes it once.
+#[cfg(test)]
+pub(crate) fn holds() -> usize {
+    HOLDS.get()
 }
 
 /// How many times a background operation asks again before treating the lock
@@ -107,7 +123,7 @@ fn acquire(path: &std::path::Path, wait: Duration) -> Result<File, Unavailable> 
     }
 }
 
-fn path() -> io::Result<std::path::PathBuf> {
+pub(super) fn path() -> io::Result<std::path::PathBuf> {
     let dir = config::app_support_dir()
         .map_err(io::Error::other)?
         .join("sync");

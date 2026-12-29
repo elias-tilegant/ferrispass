@@ -24,6 +24,8 @@ fn cli() -> &'static str {
 /// Write a vault with the shapes that have broken before: a nested group, an
 /// entry in the recycle bin, a custom icon, a history version, and a custom
 /// field.
+// With one earlier version there is no order to get wrong.
+#[allow(clippy::disallowed_methods)]
 fn write_vault(path: &std::path::Path) {
     let mut db = Database::new();
     let live_id = {

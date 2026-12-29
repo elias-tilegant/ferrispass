@@ -11,20 +11,37 @@
 //! leaves some of the processor to others.
 
 use std::collections::HashMap;
-use std::io::Cursor;
+use std::path::Path;
+use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use image::ImageDecoder as _;
+use chrono::{DateTime, Local, NaiveDate};
 use keepass::db::{CustomDataItem, Entry, GroupRef};
+use keepass::error::{DatabaseSaveError, LimitError};
 use keepass::{Database, DatabaseKey};
 use rand::{Rng as _, RngCore as _, SeedableRng as _, rngs::StdRng, seq::IndexedRandom as _};
+use uuid::Uuid;
 
-use super::merge::{Resolutions, Side, apply_picks, diff};
-use super::repository::{favicon_image_from_bytes, parse_database_bytes, snapshot_from_database};
-use super::{EntryDraft, KeePassRepository, VaultDocument};
+use super::merge::{
+    Answers, ApplyError, Known, Open, Resolutions, Side, Thing, apply_picks, compare,
+};
+use super::repository::{parse_database_bytes, snapshot_from_database};
+use super::{
+    BroughtBack, DecodedDatabase, EditOutcome, EntryDraft, KeePassRepository, SaveAbortHandle,
+    VaultDocument,
+};
+use crate::app::editor::{EditKind, FormField};
+use crate::app::start::flow::Contents;
+use crate::app::{AppState, services::copy_clock::CopyShown};
 use crate::autotype::{matcher, sequence, window::ForegroundInfo};
-use seal::{Dictionary, Fields, Kdbx3, Kdbx4, PASSWORD};
+use crate::domain::{CustomField, FaviconImage};
+use crate::ui::ds::components::ThreadState;
+use crate::ui::vm::after_leave::{Abilities, after_leave};
+use crate::ui::vm::panel::PanelVm;
+use crate::ui::vm::security::{Around, Item, SecurityPage};
+pub(crate) use seal::PASSWORD;
+use seal::{Dictionary, Fields, Kdbx3, Kdbx4};
 
 mod seal;
 
@@ -34,7 +51,7 @@ fn key() -> DatabaseKey {
 
 /// Run `case` once for every seed, each on a thread of its own. The thread has
 /// the seed for its name, which is what a stack that overflows says last.
-fn for_every_seed(cases: u64, case: fn(&mut StdRng)) {
+pub(crate) fn for_every_seed(cases: u64, case: fn(&mut StdRng)) {
     // The threads the app opens a vault on have half a megabyte. Without
     // optimizations the same calls take about four times as much.
     const STACK_SIZE: usize = 2 * 1024 * 1024;
@@ -210,6 +227,19 @@ fn vault() -> Element {
         "<KeePassFile><Meta>{meta}</Meta><Root>{}{deleted}</Root></KeePassFile>",
         group(0x10, "Root", &children.concat())
     ))
+}
+
+/// A vault in which a color is `text` instead, which is no color.
+pub(crate) fn file_with_an_unreadable_color(text: &str) -> Vec<u8> {
+    let mut vault = vault();
+    vault.first("BackgroundColor").children[0].text = text.into();
+    vault.seal(false, false)
+}
+
+/// This XML as a file.
+pub(crate) fn file_with_xml(xml: String) -> Vec<u8> {
+    let file = Kdbx4::new(xml.into_bytes());
+    file.seal(&file.header(), &file.payload())
 }
 
 const TIME: &str = "gMzi4A4AAAA=";
@@ -543,9 +573,71 @@ fn change_key_derivation(parameters: &mut Dictionary, rng: &mut StdRng) {
     }
 }
 
+/// A time of [`vault`], or one no calendar has.
+fn any_time(rng: &mut StdRng) -> i64 {
+    let odd = [i64::MIN, -1, 0, 1, 253_402_300_799, i64::MAX];
+    match rng.random_range(0..6) {
+        0 => *odd.choose(rng).expect("a time"),
+        // In the days its versions were made.
+        _ => 1_764_403_200 + 86_400 * rng.random_range(0..7) + rng.random_range(0..2),
+    }
+}
+
+/// What this app writes down about answers and deletions, as somebody else
+/// makes it up.
+fn invent_markers(vault: &mut Element, rng: &mut StdRng) {
+    let names = [
+        "took",
+        "against",
+        "folder-took",
+        "folder-against",
+        "kept",
+        "gone",
+        "version",
+        "moved",
+        "knew",
+        "places",
+        "answers",
+        "trash",
+        "with-folder",
+        "?",
+    ];
+    for _ in 0..rng.random_range(1..4) {
+        let mut places = Vec::new();
+        for place in 0..vault.count() {
+            if vault.at(place).is_some_and(|it| it.name == "CustomData") {
+                places.push(place);
+            }
+        }
+        let place = *places.choose(rng).expect("plugin data");
+        let many = *[1, 3, 300].choose(rng).expect("a number");
+        let words = *[1, 4, 2_000 / many].choose(rng).expect("a number");
+        for _ in 0..many {
+            let about = Uuid::from_u128(rng.random_range(0..0x25));
+            let kind = match rng.random_range(0..3) {
+                0 => "Answer".to_string(),
+                1 => "Stayed".to_string(),
+                _ => format!("Deleted.{about}"),
+            };
+            let mut text = String::new();
+            for _ in 0..words {
+                let name = names.choose(rng).expect("a name");
+                text += &format!("{name} {} ", any_time(rng));
+            }
+            let key = format!("FerrisPass.{kind}.{}", any_time(rng));
+            let item = format!("<Item><Key>{key}</Key><Value>{text}</Value></Item>");
+            let data = vault.at(place).expect("the plugin data");
+            data.children.push(Element::read(&item));
+        }
+    }
+}
+
 /// A file with a few changes anywhere in it.
 fn any_file(rng: &mut StdRng) -> Vec<u8> {
     let mut tree = vault();
+    if sometimes(rng) {
+        invent_markers(&mut tree, rng);
+    }
     for _ in 0..rng.random_range(0..4) {
         tree.change(rng);
     }
@@ -590,6 +682,15 @@ fn any_file(rng: &mut StdRng) -> Vec<u8> {
     sealed
 }
 
+/// The first of some files that opens.
+pub(crate) fn any_open_vault(rng: &mut StdRng) -> VaultDocument {
+    loop {
+        if let Ok(document) = KeePassRepository::open_bytes(&any_file(rng), PASSWORD, None) {
+            return document;
+        }
+    }
+}
+
 /// What the app does with a vault, short of showing it.
 fn use_vault(document: &mut VaultDocument, rng: &mut StdRng) {
     let snapshot = document.snapshot_rc();
@@ -608,14 +709,18 @@ fn use_vault(document: &mut VaultDocument, rng: &mut StdRng) {
     matcher::held_back_in_browser(&snapshot, &foreground);
     for entry in snapshot.entries_recursive().into_iter().take(50) {
         let _ = document.totp_for_entry(&entry.id);
-        let _ = document.strength_for_entry(&entry.id);
         let _ = document.password_for_entry(&entry.id);
         let _ = crate::launch::primary_launcher_for(entry);
         for field in &entry.custom_fields {
             let _ = sequence::parse(&field.value);
         }
         if let Some(icon) = &entry.favicon.image {
-            draw(icon.0.bytes());
+            draw(icon);
+        }
+        let versions = document.versions(&entry.id, 100);
+        for version in versions.expect("an entry of the vault").list {
+            let whole = document.version(&entry.id, version.number);
+            whole.expect("a version of the list");
         }
     }
 
@@ -631,14 +736,26 @@ fn use_vault(document: &mut VaultDocument, rng: &mut StdRng) {
         .collect();
     let group = groups.choose(rng).expect("the first group");
     if let Some(entry) = entries.choose(rng) {
-        let _ = match rng.random_range(0..7) {
+        let _ = match rng.random_range(0..8) {
             0 => document.toggle_starred(entry).map(drop),
-            5 => document.duplicate_entry(entry, " copy").map(drop),
+            7 => {
+                bring_a_version_back(document, entry, rng);
+                Ok(())
+            }
+            5 => {
+                let copy = document.save_a_copy(entry, " copy").map(drop);
+                // Until the file has it, only a merge that knows of it may come.
+                document.note_in_file(document.generation());
+                copy
+            }
             1 => document.move_entry(entry, group),
             2 => document.delete_entry(entry),
             3 => document.delete_entry_permanent(entry),
             4 => document.restore_entry(entry),
-            _ => document.update_entry(entry, &EntryDraft::default()),
+            _ => {
+                edit_an_entry(document, entry, rng);
+                Ok(())
+            }
         };
     }
     let other = groups.choose(rng).expect("the first group");
@@ -648,6 +765,174 @@ fn use_vault(document: &mut VaultDocument, rng: &mut StdRng) {
         2 => document.restore_group(group),
         _ => document.create_group(group, "New").map(drop),
     };
+}
+
+/// Bring one of the earlier versions of an entry back, if it has any.
+fn bring_a_version_back(document: &mut VaultDocument, entry: &str, rng: &mut StdRng) {
+    let versions = document.versions(entry, 0).expect("an entry of the vault");
+    if versions.count == 0 {
+        return;
+    }
+    let number = rng.random_range(0..versions.count);
+    let came = document.bring_back(entry, number, versions.seen, rng.random());
+    let came = came.expect("an entry of the vault");
+    assert_ne!(came, BroughtBack::Changed, "nothing has changed it");
+}
+
+/// Save an edit of an entry that was changed elsewhere since the editor opened.
+fn edit_an_entry(document: &mut VaultDocument, entry: &str, rng: &mut StdRng) {
+    let mut opened = document.open_entry(entry).expect("an entry of the vault");
+    let _ = opened.is_too_much_to_edit();
+    let mine = changed(opened.fields(), rng);
+    let _ = document.change_entry(entry, |theirs| *theirs = changed(theirs, rng));
+    if let Ok(EditOutcome::Ask(questions)) = document.save_edit(&opened, &mine, None, None) {
+        for question in &questions {
+            opened.answered(question, rng.random());
+        }
+        let outcome = document.save_edit(&opened, &mine, None, None);
+        let outcome = outcome.expect("only the answers were missing");
+        assert!(matches!(outcome, EditOutcome::Done(_)), "asked twice");
+    }
+}
+
+const IN_AN_ADDRESS: &str = "geheim-in-an-address";
+
+/// An address nobody may see the whole of, with something in front of it that
+/// shows nothing.
+fn address_with_a_password(rng: &mut StdRng) -> String {
+    let mut pick = |from: &[&str]| from.choose(rng).expect("one of them").to_string();
+    let space = pick(&["", " ", "\t", "\u{a0}", " \t\u{a0} "]);
+    let scheme = pick(&["", "//", "https://", "smb://", "vnc://", "smb://a:b@CORP\\"]);
+    let slash = pick(&["", "", "/x"]);
+    let far = [1, 1, 1, 3_330, 10_000].choose(rng).expect("one of them");
+    let long = [1, 1, 1, 900].choose(rng).expect("one of them");
+    let password = IN_AN_ADDRESS.repeat(*long);
+    format!(
+        "{}{scheme}ida:{password}{slash}@mail.example/a",
+        space.repeat(*far)
+    )
+}
+
+fn changed(draft: &EntryDraft, rng: &mut StdRng) -> EntryDraft {
+    let mut draft = draft.clone();
+    for _ in 0..rng.random_range(0..4) {
+        let text = odd_text(rng);
+        match rng.random_range(0..9) {
+            0 => draft.title = text,
+            1 => draft.username = text,
+            2 => draft.password = text.into(),
+            3 if rng.random() => draft.url = address_with_a_password(rng),
+            3 => draft.url = text,
+            4 => draft.notes = text,
+            5 => draft.otp = text.into(),
+            // A comma or a semicolon ends a tag in the file.
+            6 => draft.tags = vec![text.replace([',', ';'], " "), "Work".into()],
+            7 => drop(draft.custom_fields.pop()),
+            _ => draft.custom_fields.push(CustomField {
+                key: odd_text(rng),
+                value: text,
+                protected: rng.random(),
+            }),
+        }
+    }
+    draft
+}
+
+/// What the windows make of a vault: quick access, the page "Security" and the
+/// one about somebody who leaves.
+fn show(database: &Database) {
+    let path = Path::new("/nowhere/changed-at-random.kdbx");
+    let mut state = AppState::default();
+    let vault = state.open_in_front_for_test(path, database.clone());
+    static IS_SHARED: Once = Once::new();
+    IS_SHARED.call_once(|| {
+        AppState::share_for_test(path);
+        let day = NaiveDate::from_ymd_opt(2026, 1, 1);
+        state
+            .keep_last_day(vault, day)
+            .expect("it stays on this Mac");
+    });
+
+    let mut panel = PanelVm::default();
+    for query in ["", "mail", "a", "exmaple com", "ä", "abc 100"] {
+        panel.set_query(query, &state);
+        for hit in panel.results() {
+            for text in [&hit.title, &hit.user, &hit.address] {
+                assert!(text.len() < 1_100, "a line of {} bytes", text.len());
+                assert!(!text.contains(&IN_AN_ADDRESS[..6]), "a password: {text}");
+            }
+        }
+        for _ in 0..panel.results().len().min(20) {
+            panel.preview();
+            panel.main_action();
+            panel.bar(CopyShown {
+                held: false,
+                thread: ThreadState::Idle,
+            });
+            panel.move_selection(1);
+        }
+    }
+
+    let around = Around {
+        now: Local::now(),
+        sap_gui: true,
+        typing: true,
+    };
+    let mut page = SecurityPage::default();
+    page.refresh(&state, &around);
+    state.estimate_for_test(usize::MAX);
+    page.show_hidden();
+    page.refresh(&state, &around);
+    let vm = page.vm().expect("a vault is open").clone();
+    for item in vm.items.iter().take(20) {
+        let Item::Entry(row) = item else { continue };
+        assert!(
+            row.title.len() < 1_100,
+            "a line of {} bytes",
+            row.title.len()
+        );
+        page.select(Some(row.key.clone()));
+        page.refresh(&state, &around);
+    }
+    let left = after_leave(&state, vault, Abilities::default(), around.now);
+    assert!(left.is_some(), "a page for a shared vault");
+
+    let snapshot = state.open_vault().expect("open").snapshot().clone();
+    let contents = Contents::of(&snapshot);
+    assert!(contents.sap_systems + contents.remote <= contents.entries);
+    for entry in snapshot.entries_recursive().into_iter().take(20) {
+        show_in_the_editor(&state, &entry.id);
+    }
+}
+
+/// What the editor asks about an entry before anybody has typed a letter.
+fn show_in_the_editor(state: &AppState, entry: &str) {
+    let Some(mut editor) = state.open_editor(entry) else {
+        return;
+    };
+    assert!(editor.changes().is_empty(), "nobody changed anything");
+    for kind in EditKind::ALL {
+        editor.set_kind(kind);
+        for slot in editor.lines().iter().flatten() {
+            editor.text(slot.field.clone());
+            editor.proposed(&slot.field);
+            if let FormField::Entry(field) = &slot.field {
+                editor.wrong(field);
+                editor.remark(field);
+            }
+        }
+        editor.additions();
+        editor.changes();
+        editor.sign_in_line();
+        editor.unready();
+        editor.valid_until();
+    }
+    for query in ["", "a"] {
+        let folders = state.folders_for_editor(&editor, query);
+        for folder in folders.expect("the vault is open").folders {
+            assert!(folder.inside.len() < 1_100, "a line of many bytes");
+        }
+    }
 }
 
 /// All that can be read in a vault, sorted: the library does not keep the order
@@ -704,7 +989,10 @@ fn assert_same(one: &Database, other: &Database) {
 /// Save a vault if it can be saved. Then it opens again and has lost nothing.
 fn save(database: &Database) {
     let mut file = Vec::new();
-    if database.save(&mut file, key()).is_ok() {
+    let saved = database.save(&mut file, key());
+    let too_deep = matches!(saved, Err(DatabaseSaveError::Limit(LimitError::TooDeep)));
+    assert!(!too_deep, "it opened, so nothing in it was too deep");
+    if saved.is_ok() {
         let read = parse_database_bytes(&file, key()).expect("what was saved opens");
         assert_eq!(read.num_entries(), database.num_entries());
         assert_eq!(read.num_groups(), database.num_groups());
@@ -715,43 +1003,96 @@ fn save(database: &Database) {
 fn open_use_merge_and_save(rng: &mut StdRng) {
     let mut original = String::new();
     vault().write(&mut original);
-    let original = {
-        let file = Kdbx4::new(original.into_bytes());
-        file.seal(&file.header(), &file.payload())
-    };
-    let original = parse_database_bytes(&original, key()).expect("the unchanged vault opens");
+    let original = file_with_xml(original);
+    let mut original =
+        KeePassRepository::open_bytes(&original, PASSWORD, None).expect("the unchanged vault");
 
-    let Ok(mut document) = KeePassRepository::open_bytes(&any_file(rng), PASSWORD, None) else {
+    let file = any_file(rng);
+    let Ok(mut document) = KeePassRepository::open_bytes(&file, PASSWORD, None) else {
         return;
     };
     save(document.database());
-    for [ours, theirs] in [
-        [&original, document.database()],
-        [document.database(), &original],
-    ] {
-        let report = diff(ours, theirs);
-        let mut picks = Resolutions::default();
-        let mut side = || {
-            if rng.random() {
-                Side::Local
-            } else {
-                Side::Remote
-            }
-        };
-        for conflict in &report.conflicts {
-            picks.entries.insert(conflict.id.clone(), side());
-        }
-        for conflict in &report.group_conflicts {
-            picks.groups.insert(conflict.id.clone(), side());
-        }
-        picks.metadata = Some(side());
-        if let Ok(merged) = apply_picks(ours, theirs, &picks, &report) {
-            snapshot_from_database(&merged);
-            save(&merged);
-        }
-    }
+    merge(document.database(), original.database(), rng);
     use_vault(&mut document, rng);
+    show(document.database());
     save(document.database());
+
+    // The same file, written by another program over the one of an open vault.
+    use_vault(&mut original, rng);
+    let abort = SaveAbortHandle::new();
+    let icons = original.known_icons();
+    let Ok(changed) = VaultDocument::open_changed_file(&file, key(), icons, &abort) else {
+        return;
+    };
+    if let Some(mut merged) = merge(original.database(), changed.database(), rng) {
+        merged.config = changed.database().config.clone();
+        save(&merged);
+        let icons = original.known_icons_with(&changed);
+        let merged = DecodedDatabase::with_abort(merged, icons, &abort);
+        original.replace_database(merged.expect("nobody stops it"));
+        use_vault(&mut original, rng);
+        show(original.database());
+        save(original.database());
+    }
+}
+
+/// Merge two vaults, with any answers to the questions.
+fn merge(ours: &Database, theirs: &Database, rng: &mut StdRng) -> Option<Database> {
+    let mut known = Known::default();
+    if rng.random() {
+        let together = DateTime::from_timestamp(any_time(rng), 0);
+        let open = Open {
+            content: rng.random(),
+            place: rng.random(),
+            deletion: rng.random(),
+        };
+        let about = Uuid::from_u128(rng.random_range(0..0x25));
+        let open = [Thing::Entry(about), Thing::Folder(about)].map(|thing| (thing, open));
+        known = Known::new(together.map(|time| time.naive_utc()), open);
+    }
+    let is_one_answered = rng.random();
+    let mut side = || {
+        if rng.random() {
+            Side::Local
+        } else {
+            Side::Remote
+        }
+    };
+    if is_one_answered {
+        // Some answers wait, and by now each side holds what the other one had.
+        let before = compare(theirs, ours, &known);
+        let mut answers = Answers::default();
+        for question in before.questions() {
+            answers.give(question.thing.clone(), side());
+            if side() == Side::Local {
+                answers.take_back(&question.thing);
+            }
+        }
+        known.keep(&before, &answers);
+    }
+    let report = compare(ours, theirs, &known);
+    let mut picks = Resolutions::default();
+    let mut rows = Vec::new();
+    for conflict in &report.conflicts {
+        picks.entries.insert(conflict.id.clone(), side());
+        rows.extend(&conflict.fields);
+    }
+    for conflict in &report.group_conflicts {
+        picks.groups.insert(conflict.id.clone(), side());
+        rows.extend(&conflict.fields);
+    }
+    picks.metadata = Some(side());
+    rows.extend(report.metadata_conflict.iter().flat_map(|it| &it.fields));
+    for row in rows {
+        assert!(!row.label.shown().is_empty(), "a question without a name");
+    }
+    let merged = apply_picks(ours, theirs, &picks, &report);
+    let is_open = matches!(merged, Err(ApplyError::Unanswered { .. }));
+    assert!(!is_open, "something is asked for that nobody was asked");
+    let merged = merged.ok()?;
+    snapshot_from_database(&merged);
+    save(&merged);
+    Some(merged)
 }
 
 /// Protected values are encrypted one after the other over the whole document,
@@ -848,33 +1189,9 @@ fn a_kdbx3_file_without_its_password_is_an_error() {
 }
 
 /// An icon in every format the app shows.
-fn icons() -> Vec<Vec<u8>> {
-    let picture = image::RgbaImage::from_fn(16, 16, |x, y| {
-        image::Rgba([x as u8 * 16, y as u8 * 16, 128, 255])
-    });
-    let picture = image::DynamicImage::from(picture);
-    let mut icons: Vec<Vec<u8>> = [
-        image::ImageFormat::Png,
-        image::ImageFormat::Gif,
-        image::ImageFormat::Bmp,
-        image::ImageFormat::Ico,
-        image::ImageFormat::WebP,
-    ]
-    .iter()
-    .map(|format| {
-        let mut icon = Cursor::new(Vec::new());
-        picture.write_to(&mut icon, *format).expect("an icon");
-        icon.into_inner()
-    })
-    .collect();
-    let mut jpeg = Cursor::new(Vec::new());
-    let opaque = picture.to_rgb8();
-    opaque
-        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
-        .expect("an icon");
-    icons.push(jpeg.into_inner());
-    icons.push(png_with_a_palette());
-    icons
+fn icons() -> [Vec<u8>; 3] {
+    use crate::custom_icon::tests::{plain_ico, png};
+    [png(16, 16), plain_ico(16), png_with_a_palette()]
 }
 
 /// The parts of a PNG, each with its name.
@@ -919,20 +1236,13 @@ fn png_with_a_palette() -> Vec<u8> {
     ])
 }
 
-/// Decode an icon the way GPUI does it before it draws one.
-fn draw(bytes: &[u8]) {
-    let format = image::guess_format(bytes).expect("a format the app has recognized");
-    assert!(format != image::ImageFormat::Gif, "GPUI may never stop");
-    let reader = image::ImageReader::with_format(Cursor::new(bytes), format);
-    if let Ok(mut decoder) = reader.into_decoder() {
-        let Ok(orientation) = decoder.orientation() else {
-            return;
-        };
-        if let Ok(mut picture) = image::DynamicImage::from_decoder(decoder) {
-            picture.apply_orientation(orientation);
-            drop(picture.into_rgba8());
-        }
-    }
+/// Decode an icon like GPUI before it draws one. What the app makes of an icon
+/// is always a small PNG, whatever the vault has.
+fn draw(icon: &FaviconImage) {
+    assert_eq!(icon.image().format(), gpui::ImageFormat::Png);
+    let drawn = tiny_skia::Pixmap::decode_png(icon.image().bytes()).expect("a picture");
+    assert_eq!((drawn.width(), drawn.height()), icon.pixels());
+    assert!(drawn.width().max(drawn.height()) <= 64);
 }
 
 fn show_a_damaged_icon(rng: &mut StdRng) {
@@ -971,9 +1281,8 @@ fn show_a_damaged_icon(rng: &mut StdRng) {
             }
         }
     }
-    // Larger ones are fine too, but slow without optimizations.
-    if let Some(image) = favicon_image_from_bytes(&icon, &mut (1024 * 1024)) {
-        draw(image.0.bytes());
+    if let Some(icon) = crate::custom_icon::decode(&icon) {
+        draw(&icon);
     }
 }
 

@@ -1,9 +1,11 @@
-mod app_shell;
+pub mod ds;
 pub mod errors;
-pub mod icons;
-pub mod palette;
+pub(crate) mod key_file;
 pub mod screens;
-pub mod theme;
-pub mod widgets;
+pub mod secret_input;
+mod shell;
+pub mod shown;
+pub mod vm;
+pub mod windows;
 
-pub use app_shell::AppShell;
+pub use shell::AppShell;

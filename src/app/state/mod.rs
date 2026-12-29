@@ -1,0 +1,1149 @@
+//! All mutable application state, held in one `AppState` entity. The types
+//! are defined here; the methods are split by concern into the submodules.
+
+use crate::app::confirmed::Confirmed;
+use crate::app::recents::{self, RecentEntry};
+use crate::app::start::flow::Contents;
+use crate::app::start::made_here::MadeHere;
+use crate::app::unlock::failure::UnlockFailure;
+use crate::autotype::CancellationToken;
+use crate::biometric::{
+    BiometricEnrollment, BiometricError, BiometricRegistry, BiometricStore, EnrollmentId,
+    NoopBiometricStore,
+};
+use crate::domain::{VaultEntry, VaultSnapshot};
+use crate::keepass::limits::KdfCost;
+use crate::keepass::merge::{ConflictReport, Side};
+use crate::keepass::{
+    DecodedDatabase, Deleted, EditDone, EditOutcome, EntryDraft, KeyNumber, MutationError,
+    OtpDisplay, PublishedBytes, SavePayload, VaultDocument,
+};
+use crate::sync::auth::{AccessToken, AuthError};
+use crate::sync::config::{LastExchange, SyncConfig};
+use crate::sync::graph::DriveItemHit;
+use crate::sync::service::ServiceError;
+use crate::update::{LastLook, UpdateStatus};
+use chrono::{DateTime, Local};
+use gpui::{AppContext as _, Context};
+use keepass::{DatabaseKey, db::Database};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+};
+use std::task::{Poll, Waker};
+use std::time::{Duration, SystemTime};
+use zeroize::Zeroizing;
+
+use crate::app::services::settings::SettingsStore;
+
+mod beside;
+mod binding;
+mod browse;
+mod changed_file;
+mod connect;
+mod copies;
+pub mod differences;
+mod drafts;
+pub(crate) use beside::Fetching;
+use connect::CopyOnItsWay;
+/// A vault and a file that is there already, for the tests of its window.
+#[cfg(test)]
+pub(crate) use connect::there::tests as file_there;
+pub(crate) use connect::{Copied, Fetched, FileAt, FileThere, FirstSync, Look, Made, SameVault};
+pub use connect::{CopyNumber, NoLook, PutTogether, Version};
+mod editor;
+mod failed_saves;
+mod health;
+mod held;
+mod launch_file;
+mod lock;
+mod master_password;
+mod may_only_read;
+mod merge_save;
+mod mutate;
+mod news;
+mod not_synced;
+mod notices;
+mod only_mine;
+mod open;
+pub mod read;
+mod removal;
+mod routing;
+mod save;
+mod select;
+mod session;
+mod start;
+pub(crate) use start::Held;
+mod sync;
+mod sync_all;
+mod sync_question;
+mod touch_id;
+mod updates;
+mod vault_page;
+mod versions;
+
+pub(crate) use copies::CopyOf;
+pub use copies::SavedCopy;
+pub(crate) use drafts::NeedsAKey;
+pub use editor::{EditorDiscard, EditorSave, EditorState, PreviousCopy};
+pub use failed_saves::NotWritten;
+pub(crate) use failed_saves::UnsavedVault;
+pub use health::{
+    EntryInVault, FileState, HealthStamp, HideError, OpenVaultId, VaultHealth, VaultPasswords,
+    VaultToCheck,
+};
+pub use master_password::{PasswordChange, PasswordRefused, TouchIdAfterwards};
+pub use not_synced::NotSynced;
+pub use notices::{About, InTheWay, Notice};
+pub(crate) use notices::{about_the_copy, where_it_is};
+pub use removal::{AnotherConnects, RemovalRefused, SignInAfterwards, StoredForVault};
+pub use sync_all::{SyncNeeds, SyncOverview, SyncTrouble};
+pub use sync_question::SyncQuestion;
+pub use touch_id::TouchIdRefused;
+pub use vault_page::{SyncFailure, SyncStage, UnlockedVault, VaultIcons, VaultSync};
+
+/// Process-wide ids prevent an async callback from ever confusing a newly
+/// opened copy of the same path with the vault session that started the work.
+/// Zero is reserved so the first real session is easy to spot in diagnostics.
+static NEXT_VAULT_SESSION_ID: AtomicU64 = AtomicU64::new(1);
+
+/// App-global Quit/Restart actions cannot borrow the window-owned `AppState`.
+/// Keep only the minimum cross-cutting signal here.
+#[derive(Default)]
+struct SaveSignals {
+    /// How many unlocked sessions still have local changes whose latest save
+    /// has not succeeded.
+    unpersisted: AtomicUsize,
+    /// The vaults whose last save failed, by file name, with no writer running
+    /// but one that repeats such a save. It may never work, so the quit veto
+    /// has to offer a way past it instead of blocking forever with a message
+    /// about a save that only has to finish.
+    stalled: Mutex<Vec<(VaultSessionId, String)>>,
+    /// Somebody wanted to quit and was told that this loses changes. If they
+    /// ask again, they may. It ends when everything is saved and with every
+    /// change that the warning was not about.
+    warned_before_quitting: AtomicBool,
+}
+
+impl SaveSignals {
+    /// The changes of `vaults` are saved or given up.
+    fn saved(&self, vaults: usize) {
+        if self.unpersisted.fetch_sub(vaults, Ordering::AcqRel) == vaults {
+            self.warned_before_quitting.store(false, Ordering::Release);
+        }
+    }
+}
+
+fn forget_the_warning_before_quitting() {
+    let warned = &save_signals().warned_before_quitting;
+    warned.store(false, Ordering::Release);
+}
+
+#[cfg(not(test))]
+fn save_signals() -> &'static SaveSignals {
+    static SIGNALS: SaveSignals = SaveSignals {
+        unpersisted: AtomicUsize::new(0),
+        stalled: Mutex::new(Vec::new()),
+        warned_before_quitting: AtomicBool::new(false),
+    };
+    &SIGNALS
+}
+
+/// One for each test. They run side by side in one process, and an unsaved
+/// vault of one test must not hold back Quit in another.
+#[cfg(test)]
+fn save_signals() -> &'static SaveSignals {
+    thread_local! {
+        static SIGNALS: &'static SaveSignals = Box::leak(Box::default());
+    }
+    SIGNALS.with(|signals| *signals)
+}
+
+#[derive(Clone, Debug, Default)]
+struct ConnectOperationGate {
+    inner: Arc<ConnectOperationGateInner>,
+}
+
+#[derive(Debug, Default)]
+struct ConnectOperationGateInner {
+    generation: AtomicU64,
+    /// Held for as long as something is written, and a whole vault can be sent
+    /// meanwhile. So only the background waits for it.
+    commit: Mutex<()>,
+    /// Has a lock of its own, which nobody holds for longer than a moment.
+    cleanups: Mutex<Cleanups>,
+}
+
+#[derive(Debug, Default)]
+struct Cleanups {
+    pending: usize,
+    waiting: Vec<Waker>,
+}
+
+impl ConnectOperationGate {
+    /// Invalidate every older operation without ever blocking the UI thread.
+    fn advance(&self) -> u64 {
+        self.inner
+            .generation
+            .fetch_add(1, Ordering::AcqRel)
+            .wrapping_add(1)
+    }
+
+    fn is_current(&self, generation: u64) -> bool {
+        self.inner.generation.load(Ordering::Acquire) == generation
+    }
+
+    /// Serialize the irreversible publication phase with cancellation.
+    /// Network preparation stays outside this lock.
+    async fn commit_if_current<T>(&self, generation: u64, commit: impl FnOnce() -> T) -> Option<T> {
+        self.commit_if(|| self.is_current(generation), commit).await
+    }
+
+    /// The same for something that knows by itself whether it `is_wanted`. What
+    /// nobody wants any more waits for no cleanup.
+    async fn commit_if<T>(
+        &self,
+        is_wanted: impl Fn() -> bool,
+        commit: impl FnOnce() -> T,
+    ) -> Option<T> {
+        loop {
+            std::future::poll_fn(|cx| self.cleaned_up(&is_wanted, cx)).await;
+            let _commit = unpoisoned(&self.inner.commit);
+            if !is_wanted() {
+                return None;
+            }
+            // One can have been reserved while this waited for the lock.
+            if unpoisoned(&self.inner.cleanups).pending == 0 {
+                return Some(commit());
+            }
+        }
+    }
+
+    fn cleaned_up(&self, is_wanted: impl Fn() -> bool, cx: &std::task::Context<'_>) -> Poll<()> {
+        let mut cleanups = unpoisoned(&self.inner.cleanups);
+        if cleanups.pending == 0 || !is_wanted() {
+            return Poll::Ready(());
+        }
+        cleanups.waiting.push(cx.waker().clone());
+        Poll::Pending
+    }
+
+    /// Reserve cleanup before returning to the event loop. Newer publication
+    /// waits until the matching cleanup has finished. Older ones go on, unless
+    /// somebody ends them with [`Self::advance`].
+    fn reserve_cleanup(&self) -> ReservedCleanup {
+        unpoisoned(&self.inner.cleanups).pending += 1;
+        ReservedCleanup(self.clone())
+    }
+}
+
+fn unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The place of a cleanup that newer publications wait for. It is given back
+/// when this goes, so a task that is dropped before it ran holds up nobody. That
+/// can be on the main thread, and it waits for nothing there.
+#[must_use]
+#[derive(Debug)]
+struct ReservedCleanup(ConnectOperationGate);
+
+impl ReservedCleanup {
+    fn run<T>(self, operation: impl FnOnce() -> T) -> T {
+        let _commit = unpoisoned(&self.0.inner.commit);
+        operation()
+        // The lock goes first and the place after it. No publication comes in
+        // between, since the place still counts.
+    }
+}
+
+impl Drop for ReservedCleanup {
+    fn drop(&mut self) {
+        let mut cleanups = unpoisoned(&self.0.inner.cleanups);
+        cleanups.pending -= 1;
+        // All of them, also while others are pending: something can be given up
+        // by now and has to hear of it.
+        let waiting = std::mem::take(&mut cleanups.waiting);
+        drop(cleanups);
+        waiting.into_iter().for_each(Waker::wake);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(in crate::app) struct VaultSessionId(u64);
+
+impl VaultSessionId {
+    fn next() -> Self {
+        Self(NEXT_VAULT_SESSION_ID.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// Which vault a sync answer belongs to, and which sync relationship.
+///
+/// The vault's own session id does not move when the user disconnects one
+/// provider and connects another: the vault stays open throughout. An answer
+/// still in flight from the provider they left was then accepted as an answer
+/// from the one they moved to, and a conflict resolved against the wrong
+/// remote has no history anywhere to recover from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SyncSession {
+    vault: VaultSessionId,
+    binding: u64,
+}
+
+impl From<SyncSession> for VaultSessionId {
+    fn from(session: SyncSession) -> Self {
+        session.vault
+    }
+}
+
+/// Why the app doesn't quit yet.
+pub(crate) enum QuitWaits {
+    /// A save is running and only has to end.
+    ForASave,
+    /// The changes to these vaults would be lost. Said once, until something
+    /// about them changes: whoever asks again has read it.
+    WithAWarning(Vec<String>),
+}
+
+/// Used by app-global lifecycle actions, which deliberately refuse to
+/// terminate while doing so could discard a queued or failed vault save.
+pub(crate) fn quit_waits_for() -> Option<QuitWaits> {
+    let signals = save_signals();
+    if signals.unpersisted.load(Ordering::Acquire) == 0 {
+        return None;
+    }
+    let stalled = stalled_save_vaults();
+    if stalled.is_empty() {
+        return Some(QuitWaits::ForASave);
+    }
+    // Told once and asked again: let them out.
+    let warned = &signals.warned_before_quitting;
+    (!warned.swap(true, Ordering::AcqRel)).then_some(QuitWaits::WithAWarning(stalled))
+}
+
+/// The vaults in [`SaveSignals::stalled`].
+pub(crate) fn stalled_save_vaults() -> Vec<String> {
+    let stalled = save_signals().stalled.lock();
+    let stalled = stalled.map(|stalled| stalled.iter().map(|(_, name)| name.clone()).collect());
+    stalled.unwrap_or_default()
+}
+
+#[derive(Debug)]
+pub struct AppState {
+    vault: VaultStatus,
+    /// The entry the main window was asked to show and has not shown yet. It
+    /// goes with the vault, so that nothing carries over to another one.
+    show_request: Option<String>,
+    /// Whether the editor of the main window has something to lose
+    /// (`removal.rs`).
+    unsaved_form: Option<removal::UnsavedForm>,
+    /// The entries somebody edited when their vault was locked, sealed.
+    drafts: drafts::Drafts,
+    /// The page about a version that the main window is asked for.
+    asked_news: Option<crate::news::About>,
+    /// The production systems somebody has said yes to since their vault was
+    /// unlocked, in either window. It goes with the lock.
+    confirmed: Confirmed,
+    /// Identity of the currently-active `VaultStatus::Open`. Kept outside the
+    /// public enum so this internal race guard does not widen its public API.
+    active_vault_session_id: Option<VaultSessionId>,
+    /// Authorization shared by Auto-Type plans for the current active vault
+    /// context. State transitions rotate it synchronously, before decrypted
+    /// ownership changes, so GPUI's deferred observers are not a security
+    /// boundary.
+    auto_type_cancellation: CancellationToken,
+    overlay: Overlay,
+    notices: notices::Notices,
+    /// Background-save lifecycle of the open vault. Drives the status indicator
+    /// and gates retry / explicit-save UX.
+    save_status: SaveStatus,
+    /// Cloud-sync binding for the currently-open vault. `Some` while a synced
+    /// vault is open; `None` while in Welcome / unlocked-but-not-synced state.
+    /// Holds the in-memory access token alongside the persisted SyncConfig.
+    sync: Option<SyncBinding>,
+    /// Which sync relationship each vault's binding belongs to, by path.
+    /// Bumped when the user ends one, so an answer still in flight from the
+    /// provider they just left cannot be applied to the one they moved to.
+    /// Per vault, because ending one vault's relationship says nothing about
+    /// another's: a shared counter stranded a parked vault's push as
+    /// `Syncing` forever, and automatic sync then skipped it as busy.
+    sync_binding_generations: HashMap<PathBuf, u64>,
+    /// How often somebody has signed in again. See `was_refused_before`.
+    sign_ins: u64,
+    /// How the sync of the vault in front stands.
+    sync_status: SyncStatus,
+    /// When each vault was last in step with its cloud copy, by path. Kept
+    /// apart from the status, which forgets the time as soon as the next sync
+    /// starts or fails. Nothing in it comes from inside a vault, so a lock
+    /// leaves it.
+    last_synced: HashMap<PathBuf, DateTime<Local>>,
+    /// The vault that is on its way to this Mac, if one is.
+    connect_flow: Option<ConnectFlow>,
+    /// Tells the vault that is on its way now from the ones before, and puts what
+    /// is written for a sync and what is deleted in order without blocking the UI
+    /// thread.
+    connect_operations: ConnectOperationGate,
+    /// The first copies that are on their way. See [`CopyOnItsWay`].
+    copies: Vec<CopyOnItsWay>,
+    /// How many entries came from the file that a vault was tied to last.
+    brought: Option<(CopyNumber, usize)>,
+    /// The vaults whose sync settings are being deleted.
+    being_disconnected: Vec<PathBuf>,
+    /// SharePoint binding created by the Connect flow for a vault that has
+    /// been downloaded locally but not unlocked yet. Installed only after
+    /// the matching vault unlock succeeds so the previously-active vault's
+    /// binding is never overwritten while adding a second cloud vault.
+    pending_sync: Option<PendingSync>,
+    /// In-memory mirror of the on-disk recents list. Loaded once at
+    /// construction (`with_resume`), prepended on every successful unlock,
+    /// persisted async. Most-recent first.
+    recents: Vec<RecentEntry>,
+    /// The vaults that are being removed. They leave `recents` once the
+    /// settings of their sync are gone.
+    being_removed: Vec<PathBuf>,
+    /// The vaults that were made on this Mac.
+    made_here: MadeHere,
+    /// What is held, and when that was last changed. See `set_held`.
+    held_elsewhere: Vec<(Held, std::time::SystemTime)>,
+    /// Favicon-download progress. Driven by `start_favicon_download`;
+    /// the UI reads it to render a live "X/Y downloaded" label and
+    /// disable the trigger button while a run is in flight.
+    favicon_status: FaviconDownloadStatus,
+    /// The vault that is about.
+    favicon_session: Option<VaultSessionId>,
+    /// Auto-update flow state. Idle by default; transitions through
+    /// Checking → Available → Downloading → ReadyToRestart on the happy path.
+    /// The sidebar, the page about the version and the settings show it.
+    update_status: UpdateStatus,
+    /// The last look for updates that got an answer.
+    last_update_look: Option<LastLook>,
+    /// The line about the version that runs, see `news`.
+    greeting: crate::news::Greeting,
+    /// Already-unlocked vaults that aren't the active one. Lets the user
+    /// switch back without re-entering the master password. Populated by
+    /// `park_active` whenever the active vault is bumped off-screen (⌘O
+    /// to another open vault, or starting a cold unlock while one is
+    /// open). Cleared in full by `lock_vault` so the global auto-lock
+    /// timer sweeps every session at once.
+    parked: HashMap<PathBuf, ParkedSession>,
+    /// Order in which paths landed in `parked`, oldest first. We pop the
+    /// tail to find "the vault the user was just looking at" - that's the
+    /// right target for Esc-on-unlock and for picking a fallback when
+    /// the active vault is closed.
+    parked_order: Vec<PathBuf>,
+    /// Sessions whose newest in-memory state is not yet known to be on disk.
+    /// Membership survives a failed save and is cleared only by a successful
+    /// save for the exact same session id.
+    unpersisted_vault_sessions: HashSet<VaultSessionId>,
+    /// What went wrong for those of them whose last save failed.
+    failed_saves: HashMap<VaultSessionId, failed_saves::FailedSave>,
+    /// Where the last encrypted copy of a vault went that is not saved.
+    saved_copies: HashMap<VaultSessionId, copies::NotedCopy>,
+    /// Sessions with a failed save that was to be followed by a push to the
+    /// cloud. The last save of the vault brings it along.
+    owed_pushes: HashSet<VaultSessionId>,
+    /// The vaults that were merged with their file, until the window has said
+    /// so.
+    merged_files: Vec<PathBuf>,
+    /// New master passwords on their way into the file.
+    key_changes: HashMap<VaultSessionId, master_password::KeyChange>,
+    /// How the last change of a master password went, by path. Nothing in it
+    /// comes from inside a vault, so a lock leaves it.
+    password_changes: HashMap<PathBuf, PasswordChange>,
+    /// A lock requested while a save was unsafe to abandon. Completion of the
+    /// final successful local save consumes this flag and performs the lock.
+    lock_requested_after_save: bool,
+    /// Decrypted documents retained solely so an already-requested local save
+    /// can finish after access has been revoked. These sessions are deliberately
+    /// excluded from every browser, copy, sync, launch, and Auto-Type lookup.
+    deferred_lock_sessions: HashMap<VaultSessionId, DeferredSaveSession>,
+    /// Two-step confirmation flag for "Discard changes and lock" on the
+    /// deferred-lock screen. Reset whenever that screen is entered or left.
+    discard_deferred_armed: bool,
+    /// When the deferred lock started waiting for its saves. After a grace
+    /// period the discard escape opens even while a save is nominally still
+    /// in flight - blocking file I/O on a dead network volume never
+    /// completes, and only the flock acquisition itself has a deadline.
+    deferred_lock_since: Option<std::time::Instant>,
+    /// When the newest unlock was started: the password was sent, or the
+    /// Touch ID prompt went up. By [`wall_clock`], which goes on while the Mac
+    /// sleeps.
+    unlock_started_at: Option<std::time::SystemTime>,
+    /// The same for the vault that has been open the longest, whose start
+    /// `unlocked_within` counts from.
+    unlocked_since: Option<std::time::SystemTime>,
+    /// Per-platform biometric backend. Production uses
+    /// `crate::biometric::default_store()` (Touch ID on macOS, noop
+    /// elsewhere); tests inject `InMemoryBiometricStore`. Held as
+    /// `Arc<dyn _>` so the same handle can be cloned into background
+    /// tasks that call `retrieve` (which blocks for as long as the
+    /// OS biometric prompt stays open).
+    biometric: Arc<dyn BiometricStore>,
+    /// Persistent record of which vaults have a Touch ID enrolment.
+    /// Loaded once in `with_resume`; written through `enroll_biometric`
+    /// / `forget_biometric`. Contents are deliberately metadata-only:
+    /// vault path, UUID, keyfile path. Passwords live in the OS
+    /// keychain under the UUID - never in this struct.
+    biometric_registry: BiometricRegistry,
+    /// Set by the Unlock screen's "Enable Touch ID" checkbox before
+    /// the user submits the password. Consumed by `finish_open_attempt`
+    /// on success and reset on every transition into `AwaitingPassword`.
+    pending_biometric_enrollment: bool,
+    /// What the unlock screen's header pre-check found for a path: `Some`
+    /// once the check has run, holding the Argon2 cost the user still has
+    /// to confirm (if any). Keyed by path so a result that lands after the
+    /// user moved on to another vault is never shown against the wrong one.
+    kdf_check: Option<(PathBuf, Option<KdfCost>)>,
+    /// Bumped by every pre-check start and every direct write, so a
+    /// pre-check that lands late (A -> B -> A, or after a failed open already
+    /// recorded the real answer) is dropped instead of overwriting it.
+    kdf_check_generation: u64,
+    /// Bumped on every transition into `Opening`, so a password open that
+    /// comes back after the user left and re-entered the same vault is
+    /// recognised as stale rather than taken for the current attempt.
+    open_attempt: u64,
+    /// Remote merges whose decrypt is running in the background, by vault,
+    /// with the token of the newest one. The continuation only runs while its
+    /// token is still here: a newer merge replaces it, and a healthy sync or
+    /// a disconnect removes it, so an old remote can never land on top.
+    remote_merges_in_flight: HashMap<PathBuf, u64>,
+    remote_merge_token: u64,
+    /// In-flight / last-failure state for the Touch ID button on the
+    /// Unlock screen. Lives on the state rather than on AppShell so
+    /// re-renders driven by `cx.observe(&state, …)` show the spinner
+    /// and the error consistently.
+    biometric_attempt: BiometricAttempt,
+    /// The vault that waited on the lock screen when somebody said something
+    /// about its key file, and what: which one it is, or that there is none. See
+    /// [`AppState::say_key_file`].
+    said_key_file: Option<(PathBuf, Option<PathBuf>)>,
+    /// Quick Access and the menu bar can bring the unlock screen forward.
+    /// That is not consent to start Touch ID, even after a focus change.
+    biometric_confirmation_required: bool,
+    /// Monotonic id stamped onto every `begin_biometric_unlock`. The
+    /// async retrieve carries its generation back; we only honour a
+    /// resolution whose generation still matches the current attempt.
+    /// Guards the race where the user cancels an attempt and starts a
+    /// new one for the *same* vault path - path equality alone can't
+    /// tell the two attempts apart, so a stale prompt resolving late
+    /// could otherwise drive the newer screen.
+    biometric_generation: u64,
+    /// The attempt macOS has answered with the saved password, by its
+    /// generation, while its vault opens. The unlock screen waits for a
+    /// finger before that and for the vault after it.
+    biometric_answered: Option<u64>,
+    /// What went wrong with the attempt behind `BiometricAttempt::Error`,
+    /// for the unlock screen's own words.
+    biometric_failure: Option<BiometricError>,
+    /// Vault paths with a background auto-sync request currently in
+    /// flight. Without this a Graph call that stalls past the timer
+    /// interval would let the next tick spawn a *second* request for the
+    /// same vault - competing token refreshes, duplicate downloads, and
+    /// racy status writes. We insert before spawning and remove on
+    /// completion; the auto-sync tick skips any path already present.
+    auto_sync_in_flight: HashSet<PathBuf>,
+    /// The vaults whose last upload was refused because the account may not change
+    /// the file there. See [`may_only_read`].
+    may_only_read: HashMap<PathBuf, SyncSession>,
+    /// What was asked about the others who get to the file of a vault. See
+    /// [`only_mine`].
+    who_gets_to_it: HashMap<PathBuf, (SyncSession, only_mine::Access)>,
+    /// The vaults whose file was not there at the last look.
+    gone_once: HashMap<PathBuf, SyncSession>,
+    /// Of a vault in which folders were opened or closed: up to which state the file
+    /// that was sent as this revision has all of it but that.
+    only_folders_moved: HashMap<VaultSessionId, (u64, String)>,
+    /// Disk-save serialization per vault path. A key being present means a
+    /// background `save_to` is running for that path; the value records
+    /// whether another save was requested in the meantime. Only one writer
+    /// may run per path: concurrent saves would race on temp files and -
+    /// worse - an *older* payload could rename over a newer one, silently
+    /// reverting the freshest state on disk. The completion callback runs
+    /// one coalesced trailing save when the flag is set, so a burst of
+    /// edits collapses into "current save + one save of the latest state".
+    saves_in_flight: HashMap<PathBuf, QueuedSave>,
+    /// Push serialization per vault path, mirroring `saves_in_flight`.
+    /// Every successful save chains a sync, so a burst of edits would
+    /// otherwise launch concurrent uploads all carrying the same
+    /// `last_etag` - the first rotates the server etag and the rest
+    /// collect spurious 412s, dragging the user through conflict cycles
+    /// against their own writes. While a push is in flight, further
+    /// requests only mark the queue flag; the completion callback runs
+    /// one follow-up push that reads the then-latest bytes.
+    syncs_in_flight: HashMap<PathBuf, QueuedSync>,
+    /// Pushes that arrived while their vault had no live binding, held until
+    /// the restore each one triggered installs one. Without this the save was
+    /// written locally, the push was dropped, and auto-sync (pull-only unless
+    /// the status is `Failed`) never uploaded it: the edit lived on one
+    /// machine while the UI said everything was in sync. Keyed per vault
+    /// because a single slot let a second vault's queued push evict the
+    /// first, and let an unrelated restore consume the survivor.
+    pushes_awaiting_restore: HashMap<PathBuf, QueuedSyncRequest>,
+    /// Per-vault backoff after the provider asked us to slow down. The
+    /// failure-recovery branch of the auto-sync tick re-uploads the whole
+    /// vault, so without this a throttled client hammered Graph on every
+    /// tick and kept extending the throttle window it was reacting to.
+    sync_backoff: HashMap<PathBuf, SyncBackoff>,
+    /// What the page "Security" remembers while vaults are open.
+    health: health::Health,
+    /// What two copies of a vault differ in and somebody has to decide.
+    decisions: differences::Decisions,
+    /// Lets a test look into `lock_vault_now` at the moment the active
+    /// document is dropped, to see what had already been revoked by then.
+    #[cfg(test)]
+    wipe_witness: Option<characterization_tests::WipeWitness>,
+}
+
+/// When a throttled vault may be pushed again, and how many throttles it has
+/// collected in a row.
+#[derive(Clone, Copy, Debug)]
+struct SyncBackoff {
+    until: SystemTime,
+    attempts: u32,
+}
+
+/// Floor for a self-chosen backoff, and the point where doubling stops.
+/// A provider-supplied `Retry-After` overrides the floor in both directions:
+/// it knows better than we do.
+const SYNC_BACKOFF_MIN: Duration = Duration::from_secs(60);
+const SYNC_BACKOFF_MAX: Duration = Duration::from_secs(15 * 60);
+
+/// Bookkeeping value for `AppState::saves_in_flight` - see the field docs.
+#[derive(Clone, Debug)]
+struct QueuedSave {
+    /// Session whose immutable payload is currently being written.
+    owner: VaultSessionId,
+    /// Latest session that requested another save for this path while the
+    /// owner was in flight. Usually equal to `owner`, but may differ when the
+    /// same file is closed/reopened before an old callback lands.
+    pending_session: Option<VaultSessionId>,
+    /// At least one of the coalesced requests wanted the cloud-sync push
+    /// that normally chains off a successful save.
+    sync_after: bool,
+    /// The session of which somebody has asked, meanwhile, to have its file
+    /// made again. It goes with this slot, so no later save can take it up.
+    /// See `AppState::make_the_file_again`.
+    makes_the_file_again: Option<VaultSessionId>,
+    /// Shared with the background save task. "Discard changes and lock"
+    /// races the worker through this atomic state machine: the worker
+    /// claims publication immediately before the rename, the discard
+    /// claims abortion - exactly one side wins, so a discarded save can
+    /// never publish later and a published save can never be reported as
+    /// discarded.
+    abort: crate::keepass::SaveAbortHandle,
+}
+
+impl QueuedSave {
+    fn new(owner: VaultSessionId) -> Self {
+        Self {
+            owner,
+            pending_session: None,
+            sync_after: false,
+            makes_the_file_again: None,
+            abort: crate::keepass::SaveAbortHandle::new(),
+        }
+    }
+}
+
+/// What `AppState::apply_sync_binding_restore` decided, so its caller can run
+/// the two effects that need a gpui context.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct RestoreOutcome {
+    /// A binding landed in this vault's slot, so a push that was waiting for
+    /// one may now go out.
+    bound: bool,
+    /// The active vault's status changed.
+    repaint: bool,
+}
+
+/// Bookkeeping value for `AppState::syncs_in_flight` - see the field docs.
+#[derive(Clone, Debug)]
+struct QueuedSync {
+    /// Exact unlocked session, and sync relationship, whose request currently
+    /// owns the network task.
+    owner: SyncSession,
+    /// Latest request that arrived while `owner` was in flight.
+    pending: Option<QueuedSyncRequest>,
+}
+
+#[derive(Clone, Debug)]
+struct QueuedSyncRequest {
+    session: SyncSession,
+    bytes: Option<PublishedBytes>,
+}
+
+/// How long a deferred lock may wait on nominally in-flight saves before
+/// the "Discard changes and lock" escape opens anyway. Real saves finish in
+/// seconds (KDF + fsync); anything past this is blocked file I/O that only
+/// a process restart can interrupt.
+const DEFERRED_LOCK_STUCK_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Vault bytes for a push: either already published by the save that
+/// triggered it, or read from disk inside the background task - the read
+/// takes the same locks a save holds across KDF + fsync and must never
+/// run on the UI thread.
+enum BytesSource {
+    Published(PublishedBytes),
+    Read(Box<dyn FnOnce() -> Result<PublishedBytes, crate::keepass::SaveError> + Send>),
+}
+
+impl QueuedSync {
+    fn new(owner: SyncSession) -> Self {
+        Self {
+            owner,
+            pending: None,
+        }
+    }
+
+    /// The latest one counts, with nothing of one from before: a reopened
+    /// vault at the same path is a different owner.
+    fn queue(&mut self, request: QueuedSyncRequest) {
+        self.pending = Some(request);
+    }
+}
+
+/// Lifecycle of a single Touch ID unlock attempt. Drives the Unlock
+/// screen's Touch ID button - `Idle` shows the button armed, `InFlight`
+/// shows it disabled with a "Waiting for Touch ID…" hint, `Error`
+/// renders the message and keeps the password input available so the
+/// user can fall back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum BiometricAttempt {
+    #[default]
+    Idle,
+    InFlight {
+        path: PathBuf,
+        /// Generation that produced this attempt - see
+        /// `AppState::biometric_generation`.
+        generation: u64,
+    },
+    Error {
+        path: PathBuf,
+        message: String,
+    },
+}
+
+/// Handle returned by `AppState::begin_biometric_unlock` for the
+/// `AppShell` to drive the OS call off-thread. Keeps every field the
+/// background task needs (so it doesn't have to re-borrow `AppState`
+/// across an await point) and a strong clone of the store handle.
+#[derive(Clone, Debug)]
+pub struct BiometricLaunch {
+    pub id: EnrollmentId,
+    pub path: PathBuf,
+    pub keyfile: Option<PathBuf>,
+    pub store: Arc<dyn BiometricStore>,
+    /// Generation stamped at launch; carried back through
+    /// `BiometricUnlockOutcome` so the resolution can be matched to
+    /// the attempt that started it (and ignored if superseded).
+    pub generation: u64,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        // Default uses the noop store so unit tests of unrelated
+        // methods (vault switching, sync, recents) don't need to
+        // construct a real Keychain client. `app::run` overrides
+        // this in `with_resume` via `default_store()`.
+        Self {
+            vault: VaultStatus::default(),
+            show_request: None,
+            unsaved_form: None,
+            drafts: drafts::Drafts::default(),
+            asked_news: None,
+            confirmed: Confirmed::default(),
+            active_vault_session_id: None,
+            auto_type_cancellation: CancellationToken::new(),
+            overlay: Overlay::default(),
+            notices: notices::Notices::default(),
+            save_status: SaveStatus::default(),
+            sync: None,
+            sync_binding_generations: HashMap::new(),
+            sign_ins: 0,
+            sync_status: SyncStatus::default(),
+            last_synced: HashMap::new(),
+            connect_flow: None,
+            connect_operations: ConnectOperationGate::default(),
+            copies: Vec::new(),
+            brought: None,
+            being_disconnected: Vec::new(),
+            pending_sync: None,
+            recents: Vec::new(),
+            favicon_status: FaviconDownloadStatus::default(),
+            favicon_session: None,
+            update_status: UpdateStatus::default(),
+            last_update_look: None,
+            greeting: crate::news::Greeting::none(),
+            made_here: MadeHere::default(),
+            being_removed: Vec::new(),
+            held_elsewhere: Vec::new(),
+            parked: HashMap::new(),
+            parked_order: Vec::new(),
+            unpersisted_vault_sessions: HashSet::new(),
+            failed_saves: HashMap::new(),
+            saved_copies: HashMap::new(),
+            owed_pushes: HashSet::new(),
+            merged_files: Vec::new(),
+            key_changes: HashMap::new(),
+            password_changes: HashMap::new(),
+            lock_requested_after_save: false,
+            deferred_lock_sessions: HashMap::new(),
+            discard_deferred_armed: false,
+            deferred_lock_since: None,
+            unlock_started_at: None,
+            unlocked_since: None,
+            biometric: Arc::new(NoopBiometricStore),
+            biometric_registry: BiometricRegistry::new(),
+            pending_biometric_enrollment: false,
+            kdf_check: None,
+            kdf_check_generation: 0,
+            open_attempt: 0,
+            remote_merges_in_flight: HashMap::new(),
+            remote_merge_token: 0,
+            biometric_attempt: BiometricAttempt::default(),
+            said_key_file: None,
+            biometric_confirmation_required: false,
+            biometric_generation: 0,
+            biometric_answered: None,
+            biometric_failure: None,
+            auto_sync_in_flight: HashSet::new(),
+            may_only_read: HashMap::new(),
+            who_gets_to_it: HashMap::new(),
+            gone_once: HashMap::new(),
+            only_folders_moved: HashMap::new(),
+            saves_in_flight: HashMap::new(),
+            syncs_in_flight: HashMap::new(),
+            pushes_awaiting_restore: HashMap::new(),
+            sync_backoff: HashMap::new(),
+            health: health::Health::default(),
+            decisions: differences::Decisions::default(),
+            #[cfg(test)]
+            wipe_witness: None,
+        }
+    }
+}
+
+impl Drop for AppState {
+    fn drop(&mut self) {
+        // Unit tests and application teardown can drop an AppState without a
+        // final save callback. Remove only this instance's contribution to the
+        // process-wide lifecycle guard.
+        let remaining = self.unpersisted_vault_sessions.len();
+        if remaining != 0 {
+            save_signals().saved(remaining);
+        }
+    }
+}
+
+/// A vault that the user has unlocked at some point during this session
+/// but isn't currently looking at. Holds the full decrypted document plus
+/// what would otherwise be lost on switch (what was used, save lifecycle,
+/// sync binding). On switch-back
+/// it's drained into `VaultStatus::Open` byte-for-byte - no second KDF.
+#[derive(Debug)]
+pub struct ParkedSession {
+    session_id: VaultSessionId,
+    pub document: Box<VaultDocument>,
+    pub last_used: HashMap<String, DateTime<Local>>,
+    pub save_status: SaveStatus,
+    pub sync: Option<SyncBinding>,
+    pub sync_status: SyncStatus,
+}
+
+/// Minimal save-only state kept after a lock request. UI-derived caches and
+/// sync credentials are dropped when the session enters this quarantine.
+#[derive(Debug)]
+struct DeferredSaveSession {
+    path: PathBuf,
+    document: Box<VaultDocument>,
+    save_status: SaveStatus,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum SaveStatus {
+    /// No save has happened since the vault was opened (the on-disk file is
+    /// authoritative and equal to the in-memory state).
+    #[default]
+    Idle,
+    /// A background save is in flight.
+    Saving,
+    /// The most recent save succeeded.
+    Saved,
+    /// The most recent save failed. The sheet "Not saved" says why.
+    Failed(NotWritten),
+}
+
+/// What a background tick needs to know about a vault's sync state, without
+/// copying the state itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncActivity {
+    /// An operation is running.
+    Busy,
+    /// The last operation failed or stopped before its end, and the tick owns
+    /// the next try.
+    Failed,
+    /// Only the user can say how it goes on, see [`SyncQuestion`].
+    Waiting,
+    /// Connected and settled.
+    Resting,
+    /// Local-only, or the sign-in expired.
+    Inactive,
+}
+
+impl SyncActivity {
+    pub(crate) fn of(status: &SyncStatus) -> Self {
+        match status {
+            SyncStatus::Syncing | SyncStatus::Connecting | SyncStatus::Restoring => {
+                SyncActivity::Busy
+            }
+            SyncStatus::Failed(_) | SyncStatus::Waiting => SyncActivity::Failed,
+            SyncStatus::Question { .. } => SyncActivity::Waiting,
+            SyncStatus::Synced { .. } | SyncStatus::Idle => SyncActivity::Resting,
+            SyncStatus::Disconnected | SyncStatus::Reconnect => SyncActivity::Inactive,
+        }
+    }
+}
+
+/// Live sync binding for an open synced vault. Owns the access token in
+/// memory; the refresh token lives in the keychain (loaded on demand by
+/// `sync::sign_in`).
+#[derive(Debug)]
+pub struct SyncBinding {
+    pub config: SyncConfig,
+    pub access_token: AccessToken,
+}
+
+#[derive(Debug)]
+struct PendingSync {
+    local_path: PathBuf,
+    binding: SyncBinding,
+}
+
+/// How the sync of a vault stands. What a person reads about it is made of
+/// this in `ui::vm`, so there are no words in it.
+#[derive(Clone, Debug, Default)]
+pub enum SyncStatus {
+    /// No sync configured for this vault, or no vault open.
+    #[default]
+    Disconnected,
+    /// Synced, idle. Equivalent to "everything's good".
+    Idle,
+    /// The first copy of the vault is being made.
+    Connecting,
+    /// Restoring an existing sync binding from `sync/<hash>.json` + the
+    /// keychain refresh token.
+    Restoring,
+    /// Push or pull in flight.
+    Syncing,
+    /// Last operation succeeded at the given time. `chrono::Local` for the
+    /// "Synced 2 minutes ago" UI string. `auto_merged` is the number of
+    /// remote-only entries that got pulled in during a merge nobody had to
+    /// decide anything about. Zero for normal saves and after an answer.
+    Synced {
+        at: chrono::DateTime<chrono::Local>,
+        auto_merged: usize,
+    },
+    /// The sync rests until somebody has answered. `revision` is the copy in
+    /// the cloud that the question is about. Never answered by a background
+    /// sync: a raised cost is what a tampered copy would look like.
+    Question {
+        about: SyncQuestion,
+        revision: String,
+    },
+    /// Last operation failed. Caller (UI) decides whether to retry.
+    Failed(NotSynced),
+    /// Nothing failed: the sync goes on with the next save of the vault. It
+    /// found something new in the cloud while the person is asked about the
+    /// vault's file, or something that was saved here can't be sent because
+    /// another program has written the file since. The next check in the
+    /// background tries it too.
+    Waiting,
+    /// The sign-in has expired or was revoked. The sync goes on once somebody
+    /// has signed in again.
+    Reconnect,
+}
+
+/// Lifecycle of the explicit "Download favicons" action. Surfaced in the
+/// Settings → General panel; `Idle` is the resting state, `Running`
+/// drives the live progress label, `Finished` hangs around for one
+/// session so the user can see the result before moving on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum FaviconDownloadStatus {
+    #[default]
+    Idle,
+    Running {
+        done: usize,
+        total: usize,
+        succeeded: usize,
+    },
+    Finished {
+        succeeded: usize,
+        total: usize,
+        /// For how many no answer came, so that nobody knows about them.
+        unanswered: usize,
+    },
+}
+
+impl FaviconDownloadStatus {
+    pub fn is_running(&self) -> bool {
+        matches!(self, FaviconDownloadStatus::Running { .. })
+    }
+}
+
+/// A vault that is on its way to this Mac.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConnectFlow {
+    /// One that somebody shares in SharePoint.
+    Downloading,
+    /// A file in iCloud Drive that somebody has chosen.
+    FromICloudDrive,
+    /// It could not come. Whoever waits for it says so.
+    Failed,
+}
+
+#[derive(Debug, Default)]
+pub enum VaultStatus {
+    #[default]
+    Empty,
+    AwaitingPassword {
+        path: PathBuf,
+        keyfile: Option<PathBuf>,
+        /// Why the last attempt did not open it.
+        error: Option<UnlockFailure>,
+    },
+    Opening {
+        path: PathBuf,
+    },
+    Open {
+        path: PathBuf,
+        document: Box<VaultDocument>,
+        /// In-memory access log: entry-id → wall-clock time of the last
+        /// password/username copy. Drives the "Recently used" library
+        /// filter. Intentionally session-scoped - closing the vault drops
+        /// the map so a read-only browse never touches disk.
+        last_used: HashMap<String, DateTime<Local>>,
+    },
+    /// User access is already revoked, but one or more decrypted documents are
+    /// retained privately until their latest local state is durable.
+    LockedPendingSave,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LibrarySelection {
+    Group(String),
+    AllItems,
+    Favorites,
+    RecentlyUsed,
+    Trash,
+    Tag(Arc<str>),
+    /// Entries with a TOTP secret configured. Decoupled from the tag
+    /// system on purpose - used to be a synthetic "2FA" tag, but that
+    /// lied to users (and disagreed with KeePassXC). Driven by the real
+    /// `has_otp` bit on each entry.
+    TotpEnabled,
+}
+
+impl LibrarySelection {
+    pub fn group_id(&self) -> Option<&str> {
+        match self {
+            LibrarySelection::Group(id) => Some(id.as_str()),
+            _ => None,
+        }
+    }
+
+    pub fn tag(&self) -> Option<&str> {
+        match self {
+            LibrarySelection::Tag(name) => Some(name),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Overlay {
+    #[default]
+    None,
+    /// The pages of the first start wait for a file from iCloud Drive. They
+    /// have a window of their own and say so there.
+    Connect,
+    /// What to do about the vault in front, whose last save failed. It goes
+    /// once the vault is saved.
+    NotSaved,
+    /// The list of the vaults FerrisPass knows, and the ways to one it does
+    /// not know. Reachable from the lock screen as well.
+    VaultSwitcher,
+    /// The page about a version, while no vault shows that it could be in.
+    News(crate::news::About),
+}
+
+impl Overlay {
+    pub fn is_active(&self) -> bool {
+        !matches!(self, Overlay::None)
+    }
+
+    /// Whether it lies over the vault or the lock screen in the main window.
+    /// Connecting does not: another window shows it, and it can wait for
+    /// minutes there.
+    pub fn lies_over_the_window(&self) -> bool {
+        self.is_active() && *self != Overlay::Connect
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnlockPrompt {
+    pub path: PathBuf,
+    pub file_name: String,
+    pub display_path: String,
+    pub keyfile: Option<PathBuf>,
+    pub error: Option<UnlockFailure>,
+    /// Argon2 settings above the default budget that unlocking this vault
+    /// will accept. The screen says so before the user commits.
+    pub kdf_confirmation: Option<KdfCost>,
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .map_or_else(|| path.display().to_string(), ToString::to_string)
+}
+
+/// Whether there is known to be no sync config for this vault, asked
+/// cheaply enough for the UI thread.
+///
+/// Only a plain "no file" counts. A path that will not resolve and a
+/// directory that will not answer are questions for the locked read on the
+/// task, which has a Failed state with a Retry to put them in; calling
+/// either of them "no config" would present a bound vault as local-only and
+/// say nothing about why.
+fn known_to_have_no_sync_config(
+    config_path: Result<PathBuf, crate::sync::config::ConfigError>,
+) -> bool {
+    config_path.is_ok_and(|config| matches!(config.try_exists(), Ok(false)))
+}
+
+#[cfg(test)]
+mod sync_config_probe_tests;
+
+#[cfg(test)]
+mod park_tests;
+
+#[cfg(test)]
+mod biometric_tests;
+
+#[cfg(test)]
+mod selection_tests;
+
+#[cfg(test)]
+mod merge_icon_tests;
+
+#[cfg(test)]
+mod read_tests;
+
+#[cfg(test)]
+mod characterization_tests;

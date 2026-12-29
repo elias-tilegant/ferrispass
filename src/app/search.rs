@@ -1,13 +1,22 @@
 //! Local fuzzy entry search.
 //!
-//! Matches an entry's title, URL host, full URL, username, tags, and the
-//! names of its ancestor groups (its `group_path`) - so searching a folder
-//! name like "acme" surfaces every entry filed under that group and its
-//! subgroups. Metadata-only: never reads `password`, `notes`, or
-//! `custom_fields` - those are either secret or noisy enough that searching
-//! them would surface results the user didn't expect. The opposite of a
+//! Matches an entry's title, URL host, full URL, username, tags, the name of
+//! a Wi-Fi network, and the names of its ancestor groups (its `group_path`) -
+//! so searching a folder name like "acme" surfaces every entry filed under
+//! that group and its subgroups. Metadata-only: never reads `password`,
+//! `notes`, or any other of the `custom_fields` - those are either secret or
+//! noisy enough that searching them would surface results the user didn't
+//! expect. The number, the PIN and the security code of a card are among
+//! them, whether or not the entry protects them. The opposite of a
 //! server-side index: in-memory, per-keystroke, no plaintext metadata ever
 //! touches disk.
+//!
+//! This module decides whether an entry matches and how well its text
+//! matches. The order the app lists results in is decided by [`rank`], which
+//! puts exact identifiers, favorites and recently used entries ahead of the
+//! text score. `rank` looks at custom fields too: the SID and client of an SAP
+//! system count as an identifier, never as text. Neither these nor the name of
+//! a network are looked at when they are protected.
 //!
 //! Match classes by needle length, ordered by priority:
 //!
@@ -42,11 +51,17 @@
 //! match, the entry drops out. False matches feel worse than empty results
 //! when the user can just edit the query.
 
-use std::{rc::Rc, sync::Arc};
+pub(crate) mod panel;
+pub(crate) mod rank;
+
+use std::rc::Rc;
+use std::sync::{Arc, OnceLock};
 
 use nucleo_matcher::{Config, Matcher, Utf32Str};
 
-use crate::domain::{VaultEntry, VaultGroup, VaultSnapshot};
+use crate::app::kinds::KEY_SSID;
+use crate::domain::{self, ByName, VaultEntry, VaultGroup, VaultSnapshot};
+pub(crate) use crate::domain::{start_of, start_of_tags, whole};
 
 const SCORE_EXACT: u32 = 1000;
 const SCORE_PREFIX: u32 = 700;
@@ -76,6 +91,7 @@ enum Field {
     UrlHost,
     UrlFull,
     Username,
+    Network,
     Tag,
     Group,
 }
@@ -84,7 +100,8 @@ impl Field {
     fn weight(self) -> f32 {
         match self {
             Field::Title => 1.00,
-            Field::UrlHost => 0.85,
+            // What the entry is for, in the same way.
+            Field::UrlHost | Field::Network => 0.85,
             Field::UrlFull => 0.65,
             Field::Username => 0.55,
             // Folder/group names: a deliberate categorisation signal -
@@ -105,34 +122,28 @@ impl Field {
     }
 }
 
+/// The text order alone: every live entry that matches `query`, best match
+/// first. The app lists results through [`rank::rank`], which keeps this
+/// order for everything that is not an identifier, a favorite or recently
+/// used.
+#[cfg(test)]
 pub(crate) fn ranked_entries<'a>(snapshot: &'a VaultSnapshot, query: &str) -> Vec<&'a VaultEntry> {
-    let tokens: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-    if tokens.is_empty() {
+    let Some(mut text) = TextQuery::new(query) else {
         return Vec::new();
-    }
+    };
 
-    let mut matcher = Matcher::new(Config::DEFAULT);
     // Deleted entries never surface here. Finding one, copying its password
     // and never learning it was deleted months ago is the failure this
     // prevents; the Trash view is the one place that shows them.
-    let entries = snapshot.live_entries();
-    let mut scored: Vec<(u32, String, &VaultEntry)> = Vec::new();
-    let mut groups = GroupScores::default();
-    for entry in entries {
-        let haystacks = build_haystacks(entry);
-        let in_groups = groups.of(&entry.group_path, &tokens, &mut matcher);
-        if let Some(score) = score_entry(&tokens, &haystacks, in_groups, &mut matcher) {
-            scored.push((score, haystacks.title, entry));
-        }
-    }
+    let mut scored: Vec<(u32, &VaultEntry)> = snapshot
+        .live_entries()
+        .into_iter()
+        .filter_map(|entry| text.score(entry).map(|score| (score, entry)))
+        .collect();
 
-    scored.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then_with(|| a.1.cmp(&b.1))
-            .then_with(|| a.2.id.cmp(&b.2.id))
-    });
+    scored.sort_by_cached_key(|&(score, entry)| (std::cmp::Reverse(score), by_title(entry)));
 
-    scored.into_iter().map(|(_, _, e)| e).collect()
+    scored.into_iter().map(|(_, e)| e).collect()
 }
 
 /// How well each word matches the names of the groups an entry is in. Each
@@ -153,7 +164,7 @@ impl<'a> GroupScores<'a> {
     fn of(
         &mut self,
         path: &'a [Arc<str>],
-        tokens: &[String],
+        tokens: &[Token],
         matcher: &mut Matcher,
     ) -> Option<&[u32]> {
         let known = self.path.iter().zip(path);
@@ -164,7 +175,7 @@ impl<'a> GroupScores<'a> {
             let text = searched(name);
             let above = self.path.last().map(|(_, scores)| scores);
             let scores = tokens.iter().enumerate().map(|(at, token)| {
-                let score = weighted(token, &text, Field::Group, matcher, token.chars().count());
+                let score = weighted(token, &text, Field::Group, matcher);
                 score.max(above.map_or(0, |above| above[at]))
             });
             let scores = scores.collect();
@@ -174,33 +185,118 @@ impl<'a> GroupScores<'a> {
     }
 }
 
-/// What the search looks at of a text: the first thousands of letters. More
-/// than that is no name, and going through a hundred million, which a small
-/// file can hold, would stop the window with every key.
 fn searched(text: &str) -> String {
-    text[..text.floor_char_boundary(10_000)].to_lowercase()
+    start_of(text).to_lowercase()
+}
+
+/// A word of a query, lowercased. Every text of the vault is compared with it,
+/// so its letters are taken apart once.
+struct Token {
+    text: String,
+    letters: Vec<char>,
+}
+
+impl Token {
+    fn new(word: &str) -> Self {
+        let text = word.to_lowercase();
+        let letters = text.chars().collect();
+        Self { text, letters }
+    }
+}
+
+/// The words of a query with the matcher that scores entries against them.
+struct TextQuery<'a> {
+    tokens: Vec<Token>,
+    matcher: Matcher,
+    groups: GroupScores<'a>,
+}
+
+impl<'a> TextQuery<'a> {
+    /// `None` for a query without any words, which matches nothing.
+    fn new(query: &str) -> Option<Self> {
+        let tokens: Vec<Token> = query.split_whitespace().map(Token::new).collect();
+        if tokens.is_empty() {
+            return None;
+        }
+        Some(Self {
+            tokens,
+            matcher: Matcher::new(Config::DEFAULT),
+            groups: GroupScores::default(),
+        })
+    }
+
+    /// How well `entry` matches, or `None` when any word misses it. Quickest
+    /// for one entry of a group after the other.
+    #[cfg(test)]
+    fn score(&mut self, entry: &'a VaultEntry) -> Option<u32> {
+        self.score_in(entry, &build_haystacks(entry))
+    }
+
+    /// The same with the texts of the entry, from [`build_haystacks`].
+    fn score_in(&mut self, entry: &'a VaultEntry, texts: &Haystacks) -> Option<u32> {
+        let in_groups = self
+            .groups
+            .of(&entry.group_path, &self.tokens, &mut self.matcher);
+        score_entry(&self.tokens, texts, in_groups, &mut self.matcher)
+    }
+}
+
+/// The texts of every live entry as a search compares them. To make them takes
+/// longer than to look through them, so the document keeps them beside its
+/// snapshot, and they go when that does. An address can carry a password, so
+/// they stay there and no window holds them.
+pub struct SearchTexts {
+    entries: Vec<Haystacks>,
+    /// The SAP system each entry names, see [`rank`]. Worked out with the
+    /// first query that can name one, which most cannot.
+    systems: OnceLock<Vec<Option<String>>>,
+}
+
+impl SearchTexts {
+    pub fn of(snapshot: &VaultSnapshot) -> Self {
+        let entries = snapshot.live_entries();
+        Self {
+            entries: entries.into_iter().map(build_haystacks).collect(),
+            systems: OnceLock::new(),
+        }
+    }
+}
+
+/// What entries that match equally well are sorted by: the title, then the id,
+/// so the order never depends on where the entries sit in the vault. For
+/// `sort_by_cached_key`, which asks once for each entry.
+fn by_title(entry: &VaultEntry) -> (ByName, &str) {
+    (ByName::of(&entry.title), &entry.id)
 }
 
 struct Haystacks {
     title: String,
+    /// The place of the title among others that match equally well.
+    by_name: ByName,
     url_host: Option<String>,
     url_full: String,
     username: String,
+    /// The name of a Wi-Fi network. Empty when it is protected, or typing it
+    /// would tell which entry has it.
+    network: String,
     tags: Vec<String>,
 }
 
 fn build_haystacks(entry: &VaultEntry) -> Haystacks {
     let url = searched(&entry.url);
+    let title = searched(&entry.title);
     Haystacks {
-        title: searched(&entry.title),
+        by_name: ByName::of_lowercase(&title),
+        title,
         url_host: extract_host(&url),
         url_full: url,
         username: searched(&entry.username),
-        tags: entry
-            .tags
-            .iter()
-            .map(|t| searched(t))
-            .collect::<Vec<String>>(),
+        network: domain::field(&entry.custom_fields, KEY_SSID)
+            .filter(|field| !field.protected)
+            .and_then(|field| domain::said(&field.value))
+            .map(str::to_lowercase)
+            .unwrap_or_default(),
+        tags: start_of_tags(&entry.tags).map(str::to_lowercase).collect(),
     }
 }
 
@@ -226,7 +322,7 @@ fn extract_host(url: &str) -> Option<String> {
 /// Every token must score above 0; otherwise the entry drops. `in_groups` is
 /// what each of them has scored in the names of the groups.
 fn score_entry(
-    tokens: &[String],
+    tokens: &[Token],
     h: &Haystacks,
     in_groups: Option<&[u32]>,
     matcher: &mut Matcher,
@@ -243,58 +339,42 @@ fn score_entry(
     if total == 0 { None } else { Some(total) }
 }
 
-fn best_token_score(token: &str, h: &Haystacks, matcher: &mut Matcher) -> u32 {
-    let needle_len = token.chars().count();
+fn best_token_score(token: &Token, h: &Haystacks, matcher: &mut Matcher) -> u32 {
     let mut best: u32 = 0;
 
-    best = best.max(weighted(token, &h.title, Field::Title, matcher, needle_len));
+    best = best.max(weighted(token, &h.title, Field::Title, matcher));
     if let Some(host) = h.url_host.as_deref() {
-        best = best.max(weighted(token, host, Field::UrlHost, matcher, needle_len));
+        best = best.max(weighted(token, host, Field::UrlHost, matcher));
     }
-    best = best.max(weighted(
-        token,
-        &h.url_full,
-        Field::UrlFull,
-        matcher,
-        needle_len,
-    ));
-    best = best.max(weighted(
-        token,
-        &h.username,
-        Field::Username,
-        matcher,
-        needle_len,
-    ));
+    best = best.max(weighted(token, &h.url_full, Field::UrlFull, matcher));
+    best = best.max(weighted(token, &h.username, Field::Username, matcher));
+    best = best.max(weighted(token, &h.network, Field::Network, matcher));
     for tag in &h.tags {
-        best = best.max(weighted(token, tag, Field::Tag, matcher, needle_len));
+        best = best.max(weighted(token, tag, Field::Tag, matcher));
     }
     best
 }
 
-fn weighted(
-    token: &str,
-    haystack: &str,
-    field: Field,
-    matcher: &mut Matcher,
-    needle_len: usize,
-) -> u32 {
+fn weighted(token: &Token, haystack: &str, field: Field, matcher: &mut Matcher) -> u32 {
     if haystack.is_empty() {
         return 0;
     }
-    let raw = if haystack == token {
+    let Token { text, letters } = token;
+    let needle_len = letters.len();
+    let raw = if haystack == text {
         SCORE_EXACT
-    } else if haystack.starts_with(token) {
+    } else if haystack.starts_with(text) {
         SCORE_PREFIX
     } else if needle_len <= SHORT_TOKEN_LEN {
         return 0;
-    } else if haystack.contains(token) {
+    } else if haystack.contains(text) {
         SCORE_SUBSTRING
     } else if needle_len < APPROX_MIN_NEEDLE || !field.allow_approximate() {
         return 0;
-    } else if let Some(score) = typo_score(token, haystack, needle_len) {
+    } else if let Some(score) = typo_score(letters, haystack) {
         score
     } else {
-        fuzzy_score(token, haystack, matcher, needle_len)
+        fuzzy_score(text, haystack, matcher, needle_len)
     };
     if raw == 0 {
         return 0;
@@ -322,8 +402,8 @@ fn split_terms(s: &str) -> impl Iterator<Item = &str> {
 /// Per-term Damerau-free Levenshtein with a budget. Returns `None` if no
 /// term of the haystack is within the edit budget; otherwise the score
 /// for the closest term.
-fn typo_score(token: &str, haystack: &str, needle_len: usize) -> Option<u32> {
-    let budget = edit_budget(needle_len);
+fn typo_score(token: &[char], haystack: &str) -> Option<u32> {
+    let budget = edit_budget(token.len());
     let mut best: Option<usize> = None;
     for term in split_terms(haystack) {
         if let Some(d) = levenshtein_within(token, term, budget) {
@@ -347,14 +427,13 @@ fn typo_score(token: &str, haystack: &str, needle_len: usize) -> Option<u32> {
 /// Returns `Some(distance)` iff `distance <= max`, else `None`. Used only
 /// for short strings (needles 4..16 chars, terms typically the same), so
 /// the O(n*m) table stays tiny.
-fn levenshtein_within(a: &str, b: &str, max: usize) -> Option<usize> {
-    let av: Vec<char> = a.chars().collect();
-    let bv: Vec<char> = b.chars().collect();
+fn levenshtein_within(av: &[char], b: &str, max: usize) -> Option<usize> {
     let n = av.len();
-    let m = bv.len();
+    let m = b.chars().count();
     if n.abs_diff(m) > max {
         return None;
     }
+    let bv: Vec<char> = b.chars().collect();
     if n == 0 {
         return if m <= max { Some(m) } else { None };
     }
@@ -779,6 +858,50 @@ mod tests {
         assert!(ranked_entries(&s, "secretphrase").is_empty());
     }
 
+    /// The name of a network finds it. The numbers of a card find nothing,
+    /// however the entry keeps them, and neither does a name that is protected:
+    /// what turns up would say what is in it.
+    #[test]
+    fn a_network_is_found_by_its_name_and_a_card_by_none_of_its_numbers() {
+        let field = |key: &str, value: &str, protected| CustomField {
+            key: key.into(),
+            value: value.into(),
+            protected,
+        };
+        let mut cabin = entry("a", "Cabin");
+        cabin.custom_fields = vec![field("SSID", "Seven Gulls", false)];
+        let mut hidden = entry("b", "Attic");
+        hidden.custom_fields = vec![field("SSID", "Seven Terns", true)];
+        let mut by_title = entry("c", "Gulls");
+        by_title.custom_fields = vec![field("Type", "WPA3", false)];
+        let s = snapshot(vec![cabin, hidden, by_title]);
+        for query in ["seven", "seven gulls", "sevn"] {
+            assert_eq!(ids(&ranked_entries(&s, query)), ["a"], "{query}");
+        }
+        assert_eq!(
+            ids(&ranked_entries(&s, "gulls")),
+            ["c", "a"],
+            "its title first"
+        );
+        for query in ["terns", "wpa3", "ssid"] {
+            assert!(ranked_entries(&s, query).is_empty(), "{query}");
+        }
+
+        for protected in [true, false] {
+            let mut card = entry("d", "Everyday");
+            card.custom_fields = vec![
+                field("Number", "400012345678", protected),
+                field("CVV", "987", protected),
+                field("PIN", "4711", protected),
+                field("Holder", "Tern", protected),
+            ];
+            let s = snapshot(vec![card]);
+            for query in ["400012345678", "4000", "987", "4711", "tern"] {
+                assert!(ranked_entries(&s, query).is_empty(), "{query}");
+            }
+        }
+    }
+
     #[test]
     fn password_field_is_not_in_snapshot() {
         // VaultEntry exposes only `has_password` / `password_length`. This
@@ -852,6 +975,46 @@ mod tests {
         let start = std::time::Instant::now();
         assert!(ranked_entries(&snapshot, "github").is_empty());
         assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    }
+
+    /// An entry can have a hundred thousand tags, and each of them is compared
+    /// with each word of a query.
+    #[test]
+    fn many_tags_count_as_one_long_text() {
+        let tags = |count: usize| {
+            let filler = (0..count).map(|number| format!("tag{number:06}"));
+            let mut entry = entry("a", "Login");
+            entry.tags = filler.chain(["github".into()]).collect();
+            entry
+        };
+        assert_eq!(
+            ids(&ranked_entries(&snapshot(vec![tags(900)]), "github")),
+            ["a"]
+        );
+        assert!(ranked_entries(&snapshot(vec![tags(1_000)]), "github").is_empty());
+    }
+
+    /// The start of a tag is a tag nobody has given the entry.
+    #[test]
+    fn a_tag_counts_whole_or_not_at_all() {
+        let long = |letters: usize| "a".repeat(letters);
+        for (tags, looked_at) in [
+            (vec![long(9_994), "production".into()], vec![9_994]),
+            (
+                vec![long(9_994), "produ".into(), "b".into()],
+                vec![9_994, 5],
+            ),
+            (
+                vec![long(9_994), "production".into(), "b".into()],
+                vec![9_994, 1],
+            ),
+            (vec![long(10_000), "b".into()], vec![10_000]),
+            (vec![long(10_001), "b".into()], vec![1]),
+            (vec![String::new(), "b".into(), String::new()], vec![1]),
+        ] {
+            let found: Vec<usize> = start_of_tags(&tags).map(str::len).collect();
+            assert_eq!(found, looked_at);
+        }
     }
 
     #[test]

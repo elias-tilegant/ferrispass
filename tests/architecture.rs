@@ -1,7 +1,6 @@
-//! Architecture rules checked by reading the source (redesign plan, part 20,
-//! section 2.10; test T0.3).
+//! Architecture rules checked by reading the source.
 //!
-//! Rule 4: new `unsafe` goes only into `src/platform/`, one opt-in per file,
+//! New `unsafe` goes only into `src/platform/`, one opt-in per file,
 //! with the reason in the module header. `Cargo.toml` sets the lint
 //! `unsafe_code = "deny"`, so the compiler already rejects `unsafe` wherever it
 //! is not allowed. What it accepts without a second look is a new
@@ -52,7 +51,17 @@ const LEGACY_EXCEPTIONS: &[(&str, &str)] = &[
 /// Audited platform modules (V8). Each is a file under `src/platform/` that
 /// opts in once with `#![allow(unsafe_code)]` below a `//!` header that says
 /// why it needs `unsafe`.
-const PLATFORM_MODULES: &[&str] = &["src/platform/front_window.rs"];
+const PLATFORM_MODULES: &[&str] = &[
+    "src/platform/front_window.rs",
+    "src/platform/keyboard.rs",
+    "src/platform/login_item.rs",
+    "src/platform/paper.rs",
+    "src/platform/save_panel.rs",
+    "src/platform/secret_fd.rs",
+    "src/platform/secure_input.rs",
+    "src/platform/status_item.rs",
+    "src/platform/system_idle.rs",
+];
 
 /// Top-level directories that are never scanned: build output and Git's own
 /// data. Everything else under the manifest directory is.
@@ -1340,6 +1349,2117 @@ fn lint_levels_are_read_from_the_lints_table() {
     assert!(level("[lints]\nrust.unsafe_code = \"allow\"\n").is_err());
     assert!(level("[lints.rust]\nunsafe_code = \"loud\"\n").is_err());
     assert!(level("[lints.rust]\n").is_err());
+}
+
+// ---------------------------------------------- clipboard content reads --
+
+/// `NSPasteboard` and `NSPasteboardItem` methods that return what is on the
+/// clipboard. Reading another app's contents is what shows the "paste from
+/// other apps" prompt. The clipboard code writes, clears and asks for types,
+/// and names these only in its tests. A name matches with any suffix, so
+/// `readObjectsForClasses_options` counts.
+const PASTEBOARD_CONTENT_READERS: &[&str] = &[
+    "stringForType",
+    "dataForType",
+    "propertyListForType",
+    "pasteboardItems",
+    "readObjectsForClasses",
+];
+
+/// The clipboard service, the pasteboard surface it works through, and both
+/// backends.
+const CLIPBOARD_SOURCES: &[&str] = &[
+    "src/app/services/clipboard.rs",
+    "src/clipboard.rs",
+    "src/clipboard_macos.rs",
+    "src/clipboard_portable.rs",
+];
+
+#[test]
+fn clipboard_code_never_reads_pasteboard_content() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found = Vec::new();
+    for rel in CLIPBOARD_SOURCES {
+        let source = fs::read_to_string(root.join(rel))
+            .unwrap_or_else(|err| panic!("cannot read {rel}: {err}"));
+        let reads = content_reads_outside_tests(&source)
+            .unwrap_or_else(|err| panic!("cannot tokenize {rel}: {err}"));
+        for (line, name) in reads {
+            found.push(format!("{rel}:{line}: {name}"));
+        }
+    }
+    assert!(
+        found.is_empty(),
+        "the clipboard code reads pasteboard contents outside its tests:\n{}",
+        found.join("\n")
+    );
+}
+
+/// A window says in place what became of a press, or keeps it on the slip. What
+/// comes up in a corner and goes by itself is easily missed.
+#[test]
+fn nothing_brings_up_a_toast() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found = Vec::new();
+    for (rel, path) in rust_sources(root) {
+        if !rel.starts_with("src/") {
+            continue;
+        }
+        let source = fs::read_to_string(&path).expect("a source file");
+        let p = parse(&source).unwrap_or_else(|err| panic!("cannot tokenize {rel}: {err}"));
+        let lines = p
+            .tokens
+            .iter()
+            .filter_map(|token| (token.name() == Some("push_notification")).then_some(token.line));
+        found.extend(lines.map(|line| format!("{rel}:{line}")));
+    }
+    assert!(found.is_empty(), "a toast comes up at {found:?}");
+}
+
+/// "Room 10" stands behind "Room 9" in every list, or in none. Whoever sorts by
+/// a name asks `ByName` in `src/domain/by_name.rs`, and compares neither the
+/// names themselves nor what they are in lowercase.
+///
+/// The merge does once, where nobody sees it: it puts the files of an entry in
+/// the same order on both sides and then compares what is in them.
+#[test]
+fn lists_ask_one_place_for_the_order_of_names() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found = Vec::new();
+    for (rel, path) in rust_sources(root) {
+        let is_ours = rel.starts_with("src/") && !rel.contains("tests");
+        if !is_ours || rel.starts_with("src/ui/ds/") {
+            continue;
+        }
+        let source = fs::read_to_string(&path).expect("a source file");
+        let lines = own_orders_of_names(&source)
+            .unwrap_or_else(|err| panic!("cannot tokenize {rel}: {err}"));
+        found.extend(lines.into_iter().map(|line| format!("{rel}:{line}")));
+    }
+    let is_the_merge = |at: &String| at.starts_with("src/keepass/merge.rs:");
+    let (compared, found): (Vec<_>, Vec<_>) = found.into_iter().partition(is_the_merge);
+    assert!(found.is_empty(), "names sorted by themselves: {found:?}");
+    assert_eq!(compared.len(), 1, "{compared:?}");
+}
+
+/// The lines of the calls that sort by `to_lowercase`, `.name.cmp(` or
+/// `.title.cmp(`, except inside items switched off by `#[cfg(test)]`.
+fn own_orders_of_names(source: &str) -> Result<Vec<usize>, String> {
+    let p = parse(source)?;
+    let test_items = cfg_test_items(&p);
+    let t = &p.tokens;
+    let is_own = |i: usize| {
+        let compares = || {
+            let ends = [".", "cmp", "("].iter().zip(&t[i + 1..]);
+            let mut ends = ends.map(|(want, token)| match token.tok {
+                Tok::Punct(c) => want.starts_with(c),
+                _ => token.name() == Some(want),
+            });
+            ends.all(|fits| fits)
+        };
+        match t[i].name() {
+            Some("to_lowercase") => true,
+            Some("name" | "title") => compares(),
+            _ => false,
+        }
+    };
+    let sorts = (1..t.len()).filter(|&open| {
+        let is_sort = t[open - 1].name().is_some_and(|name| {
+            name.starts_with("sort") || name.starts_with("select_nth") || name == "then_with"
+        });
+        t[open].is_punct('(') && is_sort
+    });
+    Ok(sorts
+        .filter(|open| !test_items.iter().any(|item| item.contains(open)))
+        .filter(|&open| (open..p.partner[open].expect("balanced")).any(is_own))
+        .map(|open| t[open].line)
+        .collect())
+}
+
+#[test]
+fn an_order_of_its_own_is_found() {
+    let source = r##"
+        fn a() { rows.sort_by_key(|row| row.name.to_lowercase()); }
+        fn b() { rows.sort_by(|a, b| a.title.cmp(&b.title)); }
+        fn c() { rows.sort_by_cached_key(|row| ByName::of(&row.name)); }
+        fn d() { rows.sort_by(|a, b| a.at.cmp(&b.at)); let key = name.to_lowercase(); }
+        #[cfg(test)]
+        mod tests { fn e() { rows.sort_by_key(|row| row.name.to_lowercase()); } }
+    "##;
+    assert_eq!(own_orders_of_names(source).expect("scan"), [2, 3]);
+}
+
+/// Where Ferris is drawn, or where it is decided that he is. Each place was
+/// chosen one by one, by the rule in `src/ui/ds/components/ferris.rs`: he may
+/// stand where nothing is lost, nobody is to blame and the way on is right
+/// beside him.
+const FERRIS_PLACES: &[&str] = &[
+    "src/platform/dock_picture/drawing.rs",
+    "src/ui/screens/unlock.rs",
+    "src/ui/shell/lock_screen.rs",
+    "src/ui/vm/connect.rs",
+    "src/ui/vm/connect/which.rs",
+    "src/ui/vm/join.rs",
+    "src/ui/vm/lock.rs",
+    "src/ui/vm/news.rs",
+    "src/ui/windows/about/sheet.rs",
+    "src/ui/windows/connect/page.rs",
+    "src/ui/windows/main/empty.rs",
+    "src/ui/windows/main/security.rs",
+    "src/ui/windows/news/sheet.rs",
+    "src/ui/windows/panel/locked.rs",
+    "src/ui/windows/start/done.rs",
+    "src/ui/windows/start/existing.rs",
+    "src/ui/windows/start/join.rs",
+    "src/ui/windows/start/make.rs",
+];
+
+/// Whoever adds him somewhere else reads that rule first. Among the files that
+/// are not on the list are all where somebody decides something for good, signs
+/// in to a system or reads that a save failed.
+#[test]
+fn ferris_stands_only_where_a_place_was_chosen_for_him() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found = Vec::new();
+    for (rel, path) in rust_sources(root) {
+        if !rel.starts_with("src/") || rel.starts_with("src/ui/ds/") || rel.contains("tests") {
+            continue;
+        }
+        let source = fs::read_to_string(&path).expect("a source file");
+        let p = parse(&source).unwrap_or_else(|err| panic!("cannot tokenize {rel}: {err}"));
+        let is_there = |token: &Token| {
+            let name = token.name();
+            name.is_some_and(|name| {
+                ["Ferris", "FerrisMoment", "Snag", "Ride", "WakeUp"].contains(&name)
+            })
+        };
+        if p.tokens.iter().any(is_there) {
+            found.push(rel);
+        }
+    }
+    found.sort();
+    assert_eq!(found, FERRIS_PLACES);
+}
+
+/// GPUI answers with an error to whoever asks for a window while FerrisPass is
+/// quitting. The release aborts on a panic, so an `expect` on the answer would be
+/// a crash report on the way out.
+#[test]
+fn whoever_opens_a_window_takes_the_error() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let (mut openers, mut found) = (0, Vec::new());
+    for (rel, path) in rust_sources(root) {
+        if !rel.starts_with("src/") || rel.contains("tests") {
+            continue;
+        }
+        let source = fs::read_to_string(&path).expect("a source file");
+        let p = parse(&source).unwrap_or_else(|err| panic!("cannot tokenize {rel}: {err}"));
+        if !(p.tokens.iter()).any(|token| token.name() == Some("open_window")) {
+            continue;
+        }
+        openers += 1;
+        found.extend(
+            expected_answers(&p)
+                .into_iter()
+                .map(|line| format!("{rel}:{line}")),
+        );
+    }
+    assert!(openers > 0, "nothing opens a window");
+    assert!(found.is_empty(), "no window is a panic at {found:?}");
+    for (code, count) in [
+        ("async fn a() { opened.await.expect(\"one\"); }", 1),
+        ("async fn a() { (opened.await).unwrap(); }", 1),
+        (
+            "async fn a() { opened.await.ok(); first.expect(\"one\"); }",
+            0,
+        ),
+    ] {
+        let p = parse(code).expect("code");
+        assert_eq!(expected_answers(&p).len(), count, "{code}");
+    }
+}
+
+/// The lines outside of tests where an answer that was waited for has to be
+/// there: `x.await.expect(..)`, `(x.await).unwrap()`.
+fn expected_answers(p: &Parsed) -> Vec<usize> {
+    let test_items = cfg_test_items(p);
+    let mut lines = Vec::new();
+    for (i, token) in p.tokens.iter().enumerate() {
+        if !token.is_keyword("await") || test_items.iter().any(|item| item.contains(&i)) {
+            continue;
+        }
+        let mut after = p.tokens[i + 1..]
+            .iter()
+            .skip_while(|next| next.is_punct(')'));
+        let is_called = after.next().is_some_and(|next| next.is_punct('.'));
+        let name = after.next().and_then(Token::name);
+        if is_called && matches!(name, Some("expect" | "unwrap")) {
+            lines.push(token.line);
+        }
+    }
+    lines
+}
+
+/// Every name from [`PASTEBOARD_CONTENT_READERS`] in code, with its line,
+/// except inside items switched off by `#[cfg(test)]`.
+fn content_reads_outside_tests(source: &str) -> Result<Vec<(usize, String)>, String> {
+    let p = parse(source)?;
+    let test_items = cfg_test_items(&p);
+    Ok(p.tokens
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !test_items.iter().any(|item| item.contains(i)))
+        .filter_map(|(_, token)| {
+            let name = token.name()?;
+            PASTEBOARD_CONTENT_READERS
+                .iter()
+                .any(|reader| name.starts_with(reader))
+                .then(|| (token.line, name.to_string()))
+        })
+        .collect())
+}
+
+/// Token ranges of what an outer `#[cfg(test)]` switches off. Only that exact
+/// attribute counts; `cfg(any(test, ..))` and the like are scanned, which errs
+/// on the side of a finding.
+fn cfg_test_items(p: &Parsed) -> Vec<std::ops::RangeInclusive<usize>> {
+    let t = &p.tokens;
+    attributes(p)
+        .into_iter()
+        .filter(|attr| {
+            let inside = &t[attr.open + 1..attr.close];
+            !attr.inner
+                && inside.len() == 4
+                && inside[0].is_keyword("cfg")
+                && inside[1].is_punct('(')
+                && inside[2].is_keyword("test")
+                && inside[3].is_punct(')')
+        })
+        .map(|attr| attr.hash..=item_end(p, attr.close + 1))
+        .collect()
+}
+
+/// The last token of the item, statement, field or arm that starts at
+/// `start`: the `}` closing its first brace block, or the `;` or `,` that ends
+/// it. Parentheses and brackets on the way are skipped whole, and a closing
+/// delimiter means the enclosing block ended first.
+fn item_end(p: &Parsed, start: usize) -> usize {
+    let t = &p.tokens;
+    let mut i = start;
+    while i < t.len() {
+        match t[i].tok {
+            Tok::Punct('{') => return p.partner[i].expect("balanced brace"),
+            Tok::Punct(';' | ',') => return i,
+            Tok::Punct('(' | '[') => i = p.partner[i].expect("balanced delimiter"),
+            Tok::Punct('}' | ')' | ']') => return i.saturating_sub(1),
+            _ => {}
+        }
+        i += 1;
+    }
+    t.len().saturating_sub(1)
+}
+
+#[test]
+fn content_reads_are_found_outside_tests_only() {
+    let source = r##"
+        // p.stringForType(&t) in a comment
+        fn real(p: &NSPasteboard) { let _ = p.stringForType(&t); }
+        const NOTE: &str = "dataForType( in a string";
+        #[cfg(test)]
+        mod tests { fn helper(p: &NSPasteboard) { p.dataForType(&t); } }
+        #[cfg(test)]
+        #[allow(dead_code)]
+        fn another(p: &NSPasteboard) -> Vec<[u8; 2]> { p.pasteboardItems(); vec![] }
+        struct S { #[cfg(test)] field: u8, other: Kind }
+        fn after(p: &NSPasteboard) { p.readObjectsForClasses_options(&a, None); }
+        #[cfg(not(test))]
+        fn live(p: &NSPasteboard) { p.propertyListForType(&t); }
+    "##;
+    assert_eq!(
+        content_reads_outside_tests(source).expect("scan"),
+        vec![
+            (3, "stringForType".to_string()),
+            (11, "readObjectsForClasses_options".to_string()),
+            (13, "propertyListForType".to_string()),
+        ]
+    );
+}
+
+// ------------------------------------------------- test runs and the Mac --
+
+/// Names that lead to the keyboard, the clipboard and the other programs of
+/// the Mac, and the one file that has each. Real key events go to the program
+/// in front: a unit test that got as far as enigo once typed a user name, a
+/// password and Return into it. The clipboard is the user's as well.
+const KEPT_FROM_TESTS: &[(&str, &str)] = &[
+    ("enigo", "src/autotype/typer.rs"),
+    ("Enigo", "src/autotype/typer.rs"),
+    ("macos_accessibility_client", "src/autotype/permissions.rs"),
+    ("carbon", "src/platform/secure_input.rs"),
+    ("generalPasteboard", "src/clipboard_macos.rs"),
+];
+
+/// Beginnings of the system calls that send a key or a click. enigo makes
+/// them; nothing here does.
+const EVENT_SENDERS: &[&str] = &[
+    "CGEventPost",
+    "CGEventTapPost",
+    "CGEventCreateKeyboardEvent",
+    "CGEventCreateMouseEvent",
+    "CGEventKeyboardSetUnicodeString",
+    "CGPostKeyboardEvent",
+    "CGPostMouseEvent",
+    "AXUIElementPostKeyboardEvent",
+];
+
+/// Modules and types that integration tests and examples stay away from: they
+/// get the library without the stand-ins.
+const NOT_WITHOUT_STAND_INS: &[&str] = &["autotype", "SystemPasteboard", "write_secret_text"];
+
+/// Files that start another program in a unit test build as well. `run`
+/// starts the one the user names on the command line.
+const STARTS_PROGRAMS: &[&str] = &["src/cli.rs"];
+
+/// Unit tests press no key and start no app on the developer's Mac. What does
+/// is switched off in a test build, where it is written, so no test has to
+/// know about it. The same goes for the clipboard.
+#[test]
+fn a_test_run_stays_off_the_keyboard_and_the_clipboard() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sources: Vec<(String, String)> = rust_sources(root)
+        .into_iter()
+        .map(|(rel, path)| {
+            let source =
+                fs::read_to_string(&path).unwrap_or_else(|err| panic!("cannot read {rel}: {err}"));
+            (rel, source)
+        })
+        .collect();
+    let test_only = test_only_files(&sources).unwrap_or_else(|err| panic!("{err}"));
+
+    let mut problems = Vec::new();
+    let mut keyboards = Vec::new();
+    for (rel, source) in &sources {
+        let in_tests = test_only.contains(rel);
+        let found = reaches(source).unwrap_or_else(|err| panic!("cannot tokenize {rel}: {err}"));
+        for Reach { line, what, build } in found {
+            let allowed = match &what {
+                Way::Keyboard => {
+                    keyboards.push(format!("{rel}:{line}"));
+                    build == Build::NeverInTests
+                }
+                Way::Name(name) => {
+                    let place = (name.as_str(), rel.as_str());
+                    KEPT_FROM_TESTS.contains(&place) && build == Build::NeverInTests
+                }
+                Way::Sender(_) => false,
+                Way::Module(_) => rel.starts_with("src/"),
+                Way::Program => {
+                    let unit_tests_only = in_tests || build == Build::OnlyInTests;
+                    !rel.starts_with("src/")
+                        || unit_tests_only
+                        || build == Build::NeverInTests
+                        || STARTS_PROGRAMS.contains(&rel.as_str())
+                }
+            };
+            if !allowed {
+                problems.push(format!("{rel}:{line}: {what:?} in a build for tests"));
+            }
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "a test run could reach the keyboard, the clipboard or another program of this Mac. Put it behind \
+         `#[cfg(not(test))]`, with a stand-in for the tests:\n{}",
+        problems.join("\n")
+    );
+    assert_eq!(keyboards.len(), 1, "one place types: {keyboards:?}");
+}
+
+/// Which builds an item is in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Build {
+    OnlyInTests,
+    NeverInTests,
+    Any,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Way {
+    /// `Enigo::new`, the connection to the keyboard.
+    Keyboard,
+    /// A name from [`KEPT_FROM_TESTS`].
+    Name(String),
+    /// A call from [`EVENT_SENDERS`].
+    Sender(String),
+    /// A name from [`NOT_WITHOUT_STAND_INS`]. An entry of the keepass crate
+    /// has a field `autotype`, which is something else.
+    Module(String),
+    /// `Command::new`.
+    Program,
+}
+
+struct Reach {
+    line: usize,
+    what: Way,
+    build: Build,
+}
+
+/// Everything in code that could reach the keyboard, the clipboard or another
+/// program.
+fn reaches(source: &str) -> Result<Vec<Reach>, String> {
+    let p = parse(source)?;
+    let only = cfg_test_items(&p);
+    let never = not_test_items(&p);
+    let t = &p.tokens;
+    let makes_new = |i: usize| {
+        t.get(i + 1).is_some_and(|t| t.is_punct(':'))
+            && t.get(i + 2).is_some_and(|t| t.is_punct(':'))
+            && t.get(i + 3).is_some_and(|t| t.name() == Some("new"))
+    };
+    let mut found = Vec::new();
+    for (i, token) in t.iter().enumerate() {
+        let Some(name) = token.name() else { continue };
+        let what = if name == "Enigo" && makes_new(i) {
+            Way::Keyboard
+        } else if KEPT_FROM_TESTS.iter().any(|(kept, _)| *kept == name) {
+            Way::Name(name.to_string())
+        } else if EVENT_SENDERS.iter().any(|sends| name.starts_with(sends)) {
+            Way::Sender(name.to_string())
+        } else if NOT_WITHOUT_STAND_INS.contains(&name) && !(i > 0 && t[i - 1].is_punct('.')) {
+            Way::Module(name.to_string())
+        } else if name == "Command" && makes_new(i) {
+            Way::Program
+        } else {
+            continue;
+        };
+        let build = if never.iter().any(|item| item.contains(&i)) {
+            Build::NeverInTests
+        } else if only.iter().any(|item| item.contains(&i)) {
+            Build::OnlyInTests
+        } else {
+            Build::Any
+        };
+        found.push(Reach {
+            line: token.line,
+            what,
+            build,
+        });
+    }
+    Ok(found)
+}
+
+/// Token ranges of what an outer `#[cfg(not(test))]`, or a `#[cfg(all(..))]`
+/// with `not(test)` as one of its parts, keeps out of a test build. An `any`
+/// does not, and is no such item.
+fn not_test_items(p: &Parsed) -> Vec<std::ops::RangeInclusive<usize>> {
+    let t = &p.tokens;
+    let word = |token: &Token, word: &str| token.is_keyword(word);
+    attributes(p)
+        .into_iter()
+        .filter(|attr| {
+            let inside = &t[attr.open + 1..attr.close];
+            if attr.inner || inside.len() < 6 || !word(&inside[0], "cfg") {
+                return false;
+            }
+            let not_test = |part: &[Token]| {
+                part.len() == 4
+                    && word(&part[0], "not")
+                    && part[1].is_punct('(')
+                    && word(&part[2], "test")
+                    && part[3].is_punct(')')
+            };
+            let condition = &inside[2..inside.len() - 1];
+            let all = word(&condition[0], "all")
+                && condition.iter().all(|token| !word(token, "any"))
+                && condition[2..condition.len() - 1]
+                    .split(|token| token.is_punct(','))
+                    .any(not_test);
+            not_test(condition) || all
+        })
+        .map(|attr| attr.hash..=item_end(p, attr.close + 1))
+        .collect()
+}
+
+#[test]
+fn ways_out_of_a_test_are_found_with_their_build() {
+    let source = r##"
+        // Enigo::new in a comment
+        const NOTE: &str = "Enigo::new(&settings)";
+        #[cfg(not(test))]
+        mod keyboard { use enigo::Enigo; fn new() { Enigo::new(&s); } }
+        #[cfg(all(target_os = "macos", not(test)))]
+        fn open() { Command::new("/usr/bin/open"); }
+        #[cfg(any(target_os = "macos", not(test)))]
+        fn wrong() { Command::new("open"); }
+        #[cfg(all(target_os = "macos", not(any(test, doc))))]
+        fn unread() { enigo::Enigo::new(&s); }
+        #[cfg(test)]
+        mod tests { fn child() { Command::new("/bin/sh"); } }
+        fn real() { CGEventPostToPid(1, event); crate::autotype::execute(plan); }
+        fn field() { entry.autotype.is_some(); }
+        fn copy() { NSPasteboard::generalPasteboard(); }
+    "##;
+    let found: Vec<_> = reaches(source)
+        .expect("scan")
+        .into_iter()
+        .map(|reach| (reach.line, reach.what, reach.build))
+        .collect();
+    let name = |name: &str| Way::Name(name.to_string());
+    assert_eq!(
+        found,
+        vec![
+            (5, name("enigo"), Build::NeverInTests),
+            (5, name("Enigo"), Build::NeverInTests),
+            (5, Way::Keyboard, Build::NeverInTests),
+            (7, Way::Program, Build::NeverInTests),
+            (9, Way::Program, Build::Any),
+            (11, name("enigo"), Build::Any),
+            (11, Way::Keyboard, Build::Any),
+            (13, Way::Program, Build::OnlyInTests),
+            (14, Way::Sender("CGEventPostToPid".to_string()), Build::Any),
+            (14, Way::Module("autotype".to_string()), Build::Any),
+            (16, name("generalPasteboard"), Build::Any),
+        ]
+    );
+}
+
+// ------------------------------------------------------------- idle clock --
+
+/// Files that may call `activity::touch` or `activity::touch_at`, with the source each call names.
+/// The idle clock behind the auto-lock counts only input the user gives
+/// FerrisPass (see `src/app/services/activity.rs`), so every new caller is a
+/// line here and stands out in review.
+const ACTIVITY_CALL_SITES: &[(&str, &str)] = &[
+    // Keys, clicks and the pointer in the main window and in every other one
+    // that follows its input.
+    ("src/ui/windows/input.rs", "WindowInput"),
+    // A press of the shortcut for quick access or for Auto-Type, when the one
+    // loop for the global shortcuts hands it on.
+    ("src/app/services/hotkeys.rs", "Hotkey"),
+    // The click that opens quick access or the status menu.
+    ("src/app/services/menubar/mod.rs", "StatusItem"),
+    // Keys and clicks in the quick access panel.
+    ("src/ui/windows/panel/view.rs", "Panel"),
+    // What VoiceOver or Voice Control does with an element, in any window.
+    ("src/ui/ds/aid.rs", "Aid"),
+    // The test of the clock as the app builds it. Its second thread stands in
+    // for the one that will listen for the global shortcuts; it is not input.
+    ("tests/idle_clock.rs", "Hotkey"),
+];
+
+/// Every call of `activity::reset`, one line per call, with the function it
+/// is in. A reset sets the clock just as input does, so one in background
+/// work could keep the vault from ever locking. A second call in a listed
+/// function needs a second line.
+const RESET_CALL_SITES: &[(&str, &str)] = &[
+    // The idle check counts from the moment it starts, so a vault opened
+    // after a long pause is not locked on its first check.
+    ("src/app/services/lock.rs", "sync_idle_check"),
+    // The test of the clock as the app builds it sets a time to read back...
+    (
+        "tests/idle_clock.rs",
+        "the_app_has_one_idle_clock_for_every_thread",
+    ),
+    // ...and sets it again from a second thread, which the first has to see.
+    (
+        "tests/idle_clock.rs",
+        "the_app_has_one_idle_clock_for_every_thread",
+    ),
+];
+
+/// The one place that listens to VoiceOver, Voice Control and the other
+/// accessibility aids. GPUI makes no click and no key press of what they do, so
+/// a listener added anywhere else would leave the idle clock alone, and the
+/// vault would lock on somebody who is working in it.
+const AID_LISTENER: &str = "src/ui/ds/aid.rs";
+
+/// The lines that name GPUI's `on_a11y_action`, of an element or of a window,
+/// outside items switched off by `#[cfg(test)]`.
+fn aid_listeners(source: &str) -> Result<Vec<usize>, String> {
+    let p = parse(source)?;
+    let test_items = cfg_test_items(&p);
+    let named = |i: &usize| p.tokens[*i].name() == Some("on_a11y_action");
+    Ok((0..p.tokens.len())
+        .filter(named)
+        .filter(|i| !test_items.iter().any(|item| item.contains(i)))
+        .map(|i| p.tokens[i].line)
+        .collect())
+}
+
+#[test]
+fn only_one_place_listens_to_accessibility_aids() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut here = 0;
+    let mut elsewhere = Vec::new();
+    for (rel, path) in rust_sources(root) {
+        let source = fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("cannot read {}: {err}", path.display()));
+        let lines = aid_listeners(&source).unwrap_or_else(|err| panic!("cannot read {rel}: {err}"));
+        if rel == AID_LISTENER {
+            here += lines.len();
+        } else {
+            elsewhere.extend(lines.into_iter().map(|line| format!("{rel}:{line}")));
+        }
+    }
+    assert!(
+        elsewhere.is_empty(),
+        "{elsewhere:#?}\nuse on_aid_action from {AID_LISTENER}: it counts what an \
+         accessibility aid does as input, and the vault stays open"
+    );
+    assert_eq!(here, 1, "{AID_LISTENER}");
+}
+
+#[test]
+fn a_listener_for_accessibility_aids_is_found_outside_tests_only() {
+    let source = r##"
+        // row.on_a11y_action(Action::Click, f) in a comment
+        fn row(it: Div) -> Div { it.on_a11y_action(Action::Click, |_, _, _| {}) }
+        const NOTE: &str = "on_a11y_action";
+        fn bare(it: Div) -> Div { StatefulInteractiveElement::on_a11y_action(it, a, f) }
+        fn ours(it: Div) -> Div { it.on_aid_action(Action::Click, |_, _| {}) }
+        #[cfg(test)]
+        mod tests { fn row(it: Div) -> Div { it.on_a11y_action(a, f) } }
+    "##;
+    assert_eq!(aid_listeners(source).expect("scan"), vec![3, 5]);
+}
+
+// ------------------------------------------------- the locked quick access panel --
+
+/// Every call that can raise the Touch ID prompt or lead to it, one line per
+/// call, with the function it is in and the name it calls:
+/// `begin_biometric_unlock` starts an attempt in the app, `retrieve` shows the
+/// prompt and reads the stored password, `unlock_from_lock_screen` and
+/// `unlock_from_panel` are the two ways into the shared flow, and `confirm`
+/// turns something that happened in the quick access panel into the token the
+/// panel's way in takes. A token only says that `confirm` was asked with
+/// Return or the unlock button, so the function that asks has to be the one
+/// that handles that key or click; a timer or an activation handler on this
+/// list would stand out in review, as would any other new caller.
+const TOUCH_ID_CALL_SITES: &[(&str, &str, &str)] = &[
+    // The one flow for the lock screen and the quick access panel: the
+    // attempt, then the prompt in the background.
+    (
+        "src/app/unlock/touch_id.rs",
+        "run",
+        "begin_biometric_unlock",
+    ),
+    ("src/app/unlock/touch_id.rs", "run", "retrieve"),
+    // The unlock screen: the Touch ID button and its automatic prompt.
+    (
+        "src/ui/shell/unlock.rs",
+        "start_biometric_unlock",
+        "unlock_from_lock_screen",
+    ),
+    // The command line, with --touch-id, or at a terminal for an enrolled
+    // vault.
+    ("src/cli.rs", "unlock_password", "retrieve"),
+    // The locked quick access panel: Return, and a click on its unlock
+    // button. Each asks for a token in its own handler...
+    ("src/ui/windows/panel/locked.rs", "on_return", "confirm"),
+    (
+        "src/ui/windows/panel/locked.rs",
+        "on_unlock_click",
+        "confirm",
+    ),
+    // ...and hands it to the panel's way into the flow.
+    (
+        "src/ui/windows/panel/locked.rs",
+        "start_unlock",
+        "unlock_from_panel",
+    ),
+];
+
+/// The names whose calls [`TOUCH_ID_CALL_SITES`] lists.
+const TOUCH_ID_ENTRIES: &[&str] = &[
+    "begin_biometric_unlock",
+    "retrieve",
+    "unlock_from_lock_screen",
+    "unlock_from_panel",
+    "confirm",
+];
+
+#[test]
+fn touch_id_starts_only_where_listed() {
+    let problems = unlisted_calls(
+        TOUCH_ID_ENTRIES,
+        TOUCH_ID_CALL_SITES,
+        "TOUCH_ID_CALL_SITES",
+        "Each call can raise the Touch ID prompt",
+    );
+    assert!(
+        problems.is_empty(),
+        "Touch ID can start outside the listed places:\n{}",
+        problems.join("\n")
+    );
+}
+
+// ------------------------------------------------------------- the one lock --
+
+/// Every call that locks the vaults or takes away what a lock takes away, one
+/// line per call, with the function it is in and the name it calls:
+/// `lock_all` locks, `lock_vault` closes the vaults in the state,
+/// `clear_owned` clears our copy on the clipboard, `purge_all` deletes the
+/// folder of the launch files, and `delete_all` those and the tasks that hold
+/// them.
+///
+/// A lock is `lock_all` in `src/app/services/lock.rs`, and it ends in `wipe`
+/// there. A second place that locks would leave something out sooner or
+/// later, so a new line for one of the other names needs a reason that is not
+/// a lock. The lines for `lock_all` are what locks FerrisPass. A line whose
+/// call is gone fails too: the test platform cannot hide the app, so nothing
+/// else notices a window that closes over an open vault.
+const LOCK_CALL_SITES: &[(&str, &str, &str)] = &[
+    // Nobody used the app or the Mac, and a report from macOS.
+    ("src/app/services/lock.rs", "lock_if_overdue", "lock_all"),
+    ("src/app/services/lock.rs", "session_changed", "lock_all"),
+    // Closing the main window: Cmd+W, the menu item and the red button.
+    ("src/app/actions.rs", "request_window_close", "lock_all"),
+    // Closing the window of the first start in the same ways, when it is the
+    // only one.
+    ("src/ui/windows/start/window.rs", "closed", "lock_all"),
+    // The main window: Cmd+L, the lock button, and Escape on the unlock
+    // screen with no vault to go back to.
+    (
+        "src/ui/shell/handlers.rs",
+        "on_action_lock_vault",
+        "lock_all",
+    ),
+    ("src/ui/shell/secrets.rs", "click_lock_vault", "lock_all"),
+    ("src/ui/shell/lock.rs", "cancel_unlock", "lock_all"),
+    // Lock everything in the menu bar item, in the menu of the Dock and in the
+    // one of the app. The quick access panel's key and
+    // its row in the action list call the panel's function of the same name,
+    // and that one calls the menu bar item's.
+    ("src/app/services/menubar/mod.rs", "run", "lock_all"),
+    ("src/ui/windows/panel/view.rs", "on_lock_all", "lock_all"),
+    ("src/ui/windows/panel/view.rs", "perform", "lock_all"),
+    ("src/ui/windows/panel/view.rs", "lock_all", "lock_all"),
+    // Cmd+L in the settings, in the first start and in "About FerrisPass",
+    // which call the menu bar item's too.
+    ("src/ui/windows/settings/mod.rs", "on_lock", "lock_all"),
+    ("src/ui/windows/about.rs", "on_lock", "lock_all"),
+    ("src/ui/windows/start/mod.rs", "on_lock", "lock_all"),
+    ("src/ui/windows/connect/mod.rs", "on_lock", "lock_all"),
+    // The one place for each part of it.
+    ("src/app/services/lock.rs", "lock_all", "lock_vault"),
+    ("src/app/services/lock.rs", "wipe", "clear_owned"),
+    ("src/app/services/lock.rs", "wipe", "delete_all"),
+    ("src/app/services/lock.rs", "wipe", "stop_all"),
+    // Quitting waits a moment for it.
+    ("src/app/services/lock.rs", "new", "stop_all"),
+    ("src/app/services/launches.rs", "delete_all", "purge_all"),
+    // Clear clipboard now, in the menu bar item and in the quick access panel: the
+    // user wants the copy gone and the vault open.
+    ("src/app/services/menubar/mod.rs", "handle", "clear_owned"),
+    ("src/app/services/copy_clock.rs", "clear_now", "clear_owned"),
+    // The clipboard service itself: a copy that failed, one whose time is up,
+    // the call without the service in hand, and the second chance at quitting.
+    (
+        "src/app/services/clipboard.rs",
+        "write_secret",
+        "clear_owned",
+    ),
+    (
+        "src/app/services/clipboard.rs",
+        "clear_after_timer",
+        "clear_owned",
+    ),
+    (
+        "src/app/services/clipboard.rs",
+        "clear_owned",
+        "clear_owned",
+    ),
+    (
+        "src/app/services/clipboard.rs",
+        "install_quit_hook",
+        "clear_owned",
+    ),
+];
+
+/// The names whose calls [`LOCK_CALL_SITES`] lists.
+const LOCK_ENTRIES: &[&str] = &[
+    "lock_all",
+    "lock_vault",
+    "clear_owned",
+    "purge_all",
+    "delete_all",
+    "stop_all",
+];
+
+#[test]
+fn a_lock_and_its_wipe_have_one_place() {
+    let problems = unlisted_calls(
+        LOCK_ENTRIES,
+        LOCK_CALL_SITES,
+        "LOCK_CALL_SITES",
+        "A lock goes through `lock_all` in src/app/services/lock.rs, which does all of it",
+    );
+    assert!(
+        problems.is_empty(),
+        "something locks or wipes outside the lock service:\n{}",
+        problems.join("\n")
+    );
+}
+
+/// Compares the calls of `names` outside tests with `sites`, the list called
+/// `list`: one problem for each call without a line of its own and for each
+/// line without a call. `reason` says why the calls are listed.
+fn unlisted_calls(
+    names: &[&str],
+    sites: &[(&str, &str, &str)],
+    list: &str,
+    reason: &str,
+) -> Vec<String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sources: Vec<(String, String)> = rust_sources(root)
+        .into_iter()
+        .map(|(rel, path)| {
+            let source = fs::read_to_string(&path)
+                .unwrap_or_else(|err| panic!("cannot read {}: {err}", path.display()));
+            (rel, source)
+        })
+        .collect();
+    let test_only = test_only_files(&sources).unwrap_or_else(|err| panic!("cannot tokenize {err}"));
+    let mut unused: Vec<(&str, &str, &str)> = sites.to_vec();
+    let mut problems = Vec::new();
+    for (rel, source) in &sources {
+        if test_only.contains(rel) {
+            continue;
+        }
+        let calls =
+            named_calls(source, names).unwrap_or_else(|err| panic!("cannot tokenize {rel}: {err}"));
+        for (line, call) in calls {
+            match call {
+                Ok((function, name)) => match unused
+                    .iter()
+                    .position(|&(f, func, called)| f == rel && func == function && called == name)
+                {
+                    Some(at) => {
+                        unused.remove(at);
+                    }
+                    None => problems.push(format!(
+                        "{rel}:{line}: calls `{name}` in `fn {function}`, and {list} has no \
+                         line left for it. {reason}; if this one belongs there, add a line \
+                         with its reason."
+                    )),
+                },
+                Err(problem) => problems.push(format!("{rel}:{line}: {problem}")),
+            }
+        }
+    }
+    for (file, function, name) in unused {
+        problems.push(format!(
+            "{file}: listed as calling `{name}` in `fn {function}`, but no such call is left. \
+             Remove the line."
+        ));
+    }
+    problems
+}
+
+/// Each use of one of `names` in code, outside items
+/// switched off by `#[cfg(test)]`: `Ok` with the function a call is in and
+/// the name it calls, or a problem. A definition (`fn retrieve`) is not a
+/// call. The name used any other way, imported or passed as a value, is a
+/// problem, because a call could hide behind it.
+fn named_calls(source: &str, names: &[&str]) -> Result<Vec<FoundEntryCall>, String> {
+    let p = parse(source)?;
+    let t = &p.tokens;
+    let test_items = cfg_test_items(&p);
+    let mut found = Vec::new();
+    for i in 0..t.len() {
+        let Some(name) = t[i].name().filter(|name| names.contains(name)) else {
+            continue;
+        };
+        if test_items.iter().any(|item| item.contains(&i)) {
+            continue;
+        }
+        if i > 0 && t[i - 1].is_keyword("fn") {
+            continue;
+        }
+        let line = t[i].line;
+        if !t.get(i + 1).is_some_and(|tok| tok.is_punct('(')) {
+            found.push((
+                line,
+                Err(format!(
+                    "`{name}` is named without being called, so a call could go unseen; \
+                     call it directly"
+                )),
+            ));
+            continue;
+        }
+        let call = enclosing_fn(&p, i)
+            .map(|function| (function, name.to_string()))
+            .ok_or_else(|| format!("calls `{name}` outside a function"));
+        found.push((line, call));
+    }
+    Ok(found)
+}
+
+/// A line, and the function and name of the call found there, or what is
+/// wrong with it.
+type FoundEntryCall = (usize, Result<(String, String), String>);
+
+#[test]
+fn touch_id_calls_are_found_with_their_function() {
+    let source = r##"
+        // store.retrieve(&id) in a comment
+        fn unlock(store: &dyn BiometricStore) { let _ = store.retrieve(&id, "p", options); }
+        trait BiometricStore { fn retrieve(&self, id: &EnrollmentId) -> String; }
+        fn start(state: &mut AppState) { spawn(async move { state.begin_biometric_unlock(cx); }); }
+        fn full(store: &Store) { BiometricStore::retrieve(store, &id, "p", options); }
+        const NOTE: &str = "retrieve(";
+        fn later(store: &Store) { let f = BiometricStore::retrieve; }
+        use crate::app::AppState::begin_biometric_unlock;
+        fn on_timer(cx: &mut App) { let token = touch_id::confirm(PanelTrigger::ReturnKey); }
+        fn on_open(state: Entity<AppState>, cx: &mut App) { touch_id::unlock_from_lock_screen(state, true, done, cx); }
+        pub fn confirm(trigger: PanelTrigger) -> Option<Confirmed> { None }
+        use crate::app::unlock::touch_id::unlock_from_panel;
+        #[cfg(test)]
+        mod tests { fn helper(store: &Store) { store.retrieve(&id, "p", o); } }
+    "##;
+    let found = named_calls(source, TOUCH_ID_ENTRIES).expect("scan");
+    let calls: Vec<(usize, String, String)> = found
+        .iter()
+        .filter_map(|(line, call)| {
+            call.as_ref()
+                .ok()
+                .map(|(function, name)| (*line, function.clone(), name.clone()))
+        })
+        .collect();
+    let problems: Vec<usize> = found
+        .iter()
+        .filter(|(_, call)| call.is_err())
+        .map(|(line, _)| *line)
+        .collect();
+    let call =
+        |line: usize, function: &str, name: &str| (line, function.to_string(), name.to_string());
+    assert_eq!(
+        calls,
+        vec![
+            call(3, "unlock", "retrieve"),
+            call(5, "start", "begin_biometric_unlock"),
+            call(6, "full", "retrieve"),
+            call(10, "on_timer", "confirm"),
+            call(11, "on_open", "unlock_from_lock_screen"),
+        ]
+    );
+    assert_eq!(problems, vec![8, 9, 13]);
+}
+
+/// The file that holds what is typed into the quick access panel while it is
+/// locked.
+const TYPED_AHEAD_SOURCE: &str = "src/app/unlock/typed_ahead.rs";
+
+/// Names through which typed text could leave the buffer: the file system,
+/// the log, the print macros, formatting other than the hand-written `Debug`
+/// that shows only a count, and derives (a derived `Debug` prints every
+/// field).
+const TEXT_OUTLETS: &[&str] = &[
+    "fs",
+    "File",
+    "OpenOptions",
+    "log",
+    "tracing",
+    "print",
+    "println",
+    "eprint",
+    "eprintln",
+    "dbg",
+    "Display",
+    "Serialize",
+    "derive",
+    "write_str",
+    "write_fmt",
+    "debug_struct",
+    "debug_tuple",
+];
+
+/// The functions in the typed-ahead file that may touch the field `text`.
+/// Each keeps the text in the buffer, counts it, wipes it, or hands it to
+/// the caller as a `Zeroizing<String>`. Anything new that reads the text is
+/// a line here and stands out in review.
+const TYPED_TEXT_USERS: &[&str] = &[
+    "begin",
+    "push",
+    "backspace",
+    "len",
+    "is_empty",
+    "wipe_if_password_like",
+    "wipe",
+    "take_query",
+];
+
+/// Every method called on the field `text`, with the function it is called
+/// in. Only `zeroize` overwrites the typed bytes. A method that shortens the
+/// string (`clear`, `truncate`, `drain`) leaves them in its allocation until
+/// the buffer drops, and one that regrows or shrinks it (`reserve`,
+/// `push_str`, `shrink_to_fit`) frees the old allocation without
+/// overwriting it. No safe test can read those bytes, so this list holds the
+/// code to its shape instead: `wipe` overwrites, and no method beyond these
+/// is called on the text. `String::push` is one of them, and it too would
+/// regrow a string that is out of room. That `push` copies the text before
+/// it gets there is held by the assertion in front of that call and the
+/// tests in `typed_ahead.rs` that type up to the last free byte, not by
+/// this list.
+const TYPED_TEXT_CALLS: &[(&str, &str)] = &[
+    // Copies the text into a bigger buffer when `c` doesn't fit in the room
+    // left, and asserts in debug builds that `String::push` then has room.
+    ("push", "len"),
+    ("push", "capacity"),
+    ("push", "push"),
+    // The removed bytes stay in the spare capacity, which `wipe` and the drop
+    // overwrite with the rest.
+    ("backspace", "pop"),
+    ("len", "chars"),
+    ("is_empty", "is_empty"),
+    // Overwrites the whole allocation, spare capacity included.
+    ("wipe", "zeroize"),
+];
+
+#[test]
+fn typed_ahead_never_logs_or_writes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = fs::read_to_string(root.join(TYPED_AHEAD_SOURCE))
+        .unwrap_or_else(|err| panic!("cannot read {TYPED_AHEAD_SOURCE}: {err}"));
+    let scan = typed_text_scan(&source)
+        .unwrap_or_else(|err| panic!("cannot tokenize {TYPED_AHEAD_SOURCE}: {err}"));
+    let leaks: Vec<String> = scan
+        .leaks
+        .iter()
+        .map(|(line, what)| format!("{TYPED_AHEAD_SOURCE}:{line}: {what}"))
+        .collect();
+    assert!(
+        leaks.is_empty(),
+        "what is typed into the locked panel could get out of its buffer:\n{}",
+        leaks.join("\n")
+    );
+    // The scan has to see the field it guards, or it proves nothing.
+    for known in ["push", "wipe", "take_query"] {
+        assert!(
+            scan.users.iter().any(|name| name == known),
+            "the scan no longer sees `fn {known}` touch the text; found {:?}",
+            scan.users
+        );
+    }
+}
+
+#[test]
+fn typed_ahead_wipes_by_overwriting() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = fs::read_to_string(root.join(TYPED_AHEAD_SOURCE))
+        .unwrap_or_else(|err| panic!("cannot read {TYPED_AHEAD_SOURCE}: {err}"));
+    let scan = typed_text_scan(&source)
+        .unwrap_or_else(|err| panic!("cannot tokenize {TYPED_AHEAD_SOURCE}: {err}"));
+    let mut unused: Vec<(&str, &str)> = TYPED_TEXT_CALLS.to_vec();
+    let mut problems = Vec::new();
+    for (line, function, what) in &scan.calls {
+        if what == "&mut" {
+            problems.push(format!(
+                "{TYPED_AHEAD_SOURCE}:{line}: `fn {function}` borrows the text mutably, so \
+                 whatever it is handed to could shorten or regrow it out of sight"
+            ));
+        } else if TYPED_TEXT_CALLS.contains(&(function.as_str(), what.as_str())) {
+            unused.retain(|&(f, m)| (f, m) != (function.as_str(), what.as_str()));
+        } else {
+            problems.push(format!(
+                "{TYPED_AHEAD_SOURCE}:{line}: `fn {function}` calls `{what}` on the text, and \
+                 TYPED_TEXT_CALLS does not list it. Only `zeroize` overwrites what was typed."
+            ));
+        }
+    }
+    for (function, method) in unused {
+        problems.push(if (function, method) == ("wipe", "zeroize") {
+            format!(
+                "{TYPED_AHEAD_SOURCE}: `fn wipe` no longer calls `zeroize` on the text; it has \
+                 to overwrite what was typed, not only let go of it"
+            )
+        } else {
+            format!(
+                "{TYPED_AHEAD_SOURCE}: listed as calling `{method}` on the text in \
+                 `fn {function}`, but no such call is left. Remove the line."
+            )
+        });
+    }
+    assert!(
+        problems.is_empty(),
+        "what was typed into the locked panel could stay in memory after a wipe:\n{}",
+        problems.join("\n")
+    );
+}
+
+/// What the scan of the typed-ahead file found.
+struct TextScan {
+    /// Each place, by line, where the text could get out.
+    leaks: Vec<(usize, String)>,
+    /// The functions that touch the field `text`.
+    users: Vec<String>,
+    /// Each method called on the field, by line, with the function it is
+    /// called in, and `&mut` for a mutable borrow of it.
+    calls: Vec<(usize, String, String)>,
+}
+
+/// Reads the typed-ahead file outside items switched off by `#[cfg(test)]`.
+/// A name from [`TEXT_OUTLETS`] anywhere is a leak, and so is the field
+/// `text` inside a macro call (`format!`, `panic!`, `write!` and the like),
+/// in a function not on [`TYPED_TEXT_USERS`], or outside a function other
+/// than in the declaration of `struct TypedAhead`. In the functions on that
+/// list it notes what is done to the field ([`text_call`]).
+fn typed_text_scan(source: &str) -> Result<TextScan, String> {
+    let p = parse(source)?;
+    let t = &p.tokens;
+    let test_items = cfg_test_items(&p);
+    let mut scan = TextScan {
+        leaks: Vec::new(),
+        users: Vec::new(),
+        calls: Vec::new(),
+    };
+    for (i, token) in t.iter().enumerate() {
+        if test_items.iter().any(|item| item.contains(&i)) {
+            continue;
+        }
+        let Some(name) = token.name() else {
+            continue;
+        };
+        let line = token.line;
+        if TEXT_OUTLETS.contains(&name) {
+            scan.leaks.push((line, format!("`{name}`")));
+            continue;
+        }
+        if name != "text" {
+            continue;
+        }
+        if p.in_macro_call[i] {
+            scan.leaks
+                .push((line, "the text in a macro call".to_string()));
+            continue;
+        }
+        match enclosing_fn(&p, i) {
+            Some(function) if TYPED_TEXT_USERS.contains(&function.as_str()) => {
+                if let Some(what) = text_call(t, i) {
+                    scan.calls.push((line, function.clone(), what));
+                }
+                if !scan.users.contains(&function) {
+                    scan.users.push(function);
+                }
+            }
+            Some(function) => scan.leaks.push((
+                line,
+                format!("the text in `fn {function}`, which is not on TYPED_TEXT_USERS"),
+            )),
+            None if p.enclosing_brace[i].is_some_and(|open| {
+                anchor(&t[header_start(&p, open)..open]) == "struct TypedAhead"
+            }) => {}
+            None => scan
+                .leaks
+                .push((line, "the text outside a function".to_string())),
+        }
+    }
+    Ok(scan)
+}
+
+#[test]
+fn typed_text_leaks_are_found() {
+    let source = r##"
+        use std::fs;
+        struct TypedAhead { text: Zeroizing<String>, started: SystemTime }
+        impl TypedAhead {
+            fn push(&mut self, c: char) { self.text.push(c); }
+            fn note(&self) { log::info!("{}", self.len()); }
+            fn shout(&self) { eprintln!("{}", self.text.as_str()); }
+            fn leak(&self) -> String { self.text.to_string() }
+            // self.text in a comment, and "text" in a string
+            fn save(&self) { std::fs::write("/tmp/x", "y").ok(); }
+        }
+        impl fmt::Display for TypedAhead {}
+        #[derive(Debug)]
+        struct Other;
+        static COPY: &str = text;
+        #[cfg(test)]
+        mod tests { fn helper(b: &TypedAhead) { println!("{}", b.text.as_str()); } }
+    "##;
+    let scan = typed_text_scan(source).expect("scan");
+    let lines: Vec<usize> = scan.leaks.iter().map(|(line, _)| *line).collect();
+    assert_eq!(
+        lines,
+        vec![2, 6, 7, 7, 8, 10, 12, 13, 15],
+        "{:?}",
+        scan.leaks
+    );
+    assert_eq!(scan.users, vec!["push".to_string()]);
+}
+
+/// What the code does to the field `text` at token `i`, where the scan has
+/// to know it: the name of a method called on it directly
+/// (`self.text.zeroize()`), or `&mut` for a mutable borrow
+/// (`&mut self.text`), through which code elsewhere could change it.
+fn text_call(t: &[Token], i: usize) -> Option<String> {
+    if t.get(i + 1).is_some_and(|tok| tok.is_punct('.'))
+        && t.get(i + 3).is_some_and(|tok| tok.is_punct('('))
+        && let Some(method) = t.get(i + 2).and_then(Token::name)
+    {
+        return Some(method.to_string());
+    }
+    let mut j = i;
+    if j >= 2 && t[j - 1].is_punct('.') && t[j - 2].is_keyword("self") {
+        j -= 2;
+    }
+    (j >= 2 && t[j - 1].is_keyword("mut") && t[j - 2].is_punct('&')).then(|| "&mut".to_string())
+}
+
+#[test]
+fn typed_text_calls_are_found() {
+    let source = r##"
+        impl TypedAhead {
+            fn push(&mut self, c: char) { if self.text.len() < self.text.capacity() { self.text.push(c); } }
+            fn wipe(&mut self) { self.text.clear(); self.guard = None; }
+            fn backspace(&mut self) { String::truncate(&mut self.text, 0); }
+            fn take_query(self) -> Zeroizing<String> { let Self { text, .. } = self; text }
+            fn len(&self) -> usize { self.text.chars().count() }
+            fn is_empty(&self) -> bool { is_blank(&self.text) }
+        }
+        #[cfg(test)]
+        mod tests { fn wipe(buffer: &mut TypedAhead) { buffer.text.zeroize(); } }
+    "##;
+    let scan = typed_text_scan(source).expect("scan");
+    let calls: Vec<(usize, &str, &str)> = scan
+        .calls
+        .iter()
+        .map(|(line, function, what)| (*line, function.as_str(), what.as_str()))
+        .collect();
+    assert_eq!(
+        calls,
+        vec![
+            (3, "push", "len"),
+            (3, "push", "capacity"),
+            (3, "push", "push"),
+            (4, "wipe", "clear"),
+            (5, "backspace", "&mut"),
+            (7, "len", "chars"),
+        ]
+    );
+}
+
+/// The Touch ID flow the lock screen and the quick access panel share.
+const TOUCH_ID_FLOW: &str = "src/app/unlock/touch_id.rs";
+
+#[test]
+fn the_raw_flow_has_no_public_entry() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = fs::read_to_string(root.join(TOUCH_ID_FLOW))
+        .unwrap_or_else(|err| panic!("cannot read {TOUCH_ID_FLOW}: {err}"));
+    let problems = raw_flow_entries(&source)
+        .unwrap_or_else(|err| panic!("cannot tokenize {TOUCH_ID_FLOW}: {err}"));
+    let problems: Vec<String> = problems
+        .iter()
+        .map(|(line, what)| format!("{TOUCH_ID_FLOW}:{line}: {what}"))
+        .collect();
+    assert!(
+        problems.is_empty(),
+        "the quick access panel could start Touch ID without a confirmation:\n{}",
+        problems.join("\n")
+    );
+}
+
+/// What in the Touch ID flow would let code start the prompt for the panel
+/// without a token, outside items switched off by `#[cfg(test)]`:
+///
+/// - `fn run` missing, or written with a visibility;
+/// - `struct Confirmed` missing, or with anything but one private `()`;
+/// - `Clone`, `Copy` or `Default` derived for it, a trait implemented for it
+///   by hand, or methods added to it;
+/// - a `Confirmed` built anywhere but in `fn confirm` (taking one apart with
+///   `let Confirmed(..) =` is fine);
+/// - a function with a visibility, other than `confirm`, that takes an
+///   `UnlockOrigin` or a `PanelTrigger`;
+/// - `run` called anywhere but in `unlock_from_lock_screen` and
+///   `unlock_from_panel`, or named without being called;
+/// - the name `Panel` anywhere but in `unlock_from_panel`, in the
+///   declaration of `UnlockOrigin`, and on the right of a comparison
+///   (`origin == UnlockOrigin::Panel`). A panel origin made anywhere else
+///   could reach `run` through a function that takes no token.
+fn raw_flow_entries(source: &str) -> Result<Vec<(usize, String)>, String> {
+    let p = parse(source)?;
+    let t = &p.tokens;
+    let test_items = cfg_test_items(&p);
+    let mut problems = Vec::new();
+    let mut saw_run = false;
+    let mut saw_token = false;
+    for i in 0..t.len() {
+        if test_items.iter().any(|item| item.contains(&i)) {
+            continue;
+        }
+        let line = t[i].line;
+        if t[i].is_keyword("fn") {
+            let Some(name) = t.get(i + 1).and_then(Token::name) else {
+                continue;
+            };
+            let visibility = visibility_before(&p, i);
+            if name == "run" {
+                saw_run = true;
+                if !visibility.is_empty() {
+                    problems.push((
+                        line,
+                        format!("`fn run` is `{visibility}`; the raw flow has to stay private"),
+                    ));
+                }
+            }
+            if visibility.is_empty() || name == "confirm" {
+                continue;
+            }
+            let Some(open) = (i + 2..t.len()).find(|&j| t[j].is_punct('(')) else {
+                continue;
+            };
+            let close = p.partner[open].expect("balanced parenthesis");
+            for parameter in &t[open + 1..close] {
+                if let Some(kind @ ("UnlockOrigin" | "PanelTrigger")) = parameter.name() {
+                    problems.push((
+                        line,
+                        format!(
+                            "`{visibility} fn {name}` takes a `{kind}` as a plain value; only \
+                             `confirm` may, and only a `Confirmed` opens the panel's way in"
+                        ),
+                    ));
+                }
+            }
+        } else if t[i].name() == Some("Confirmed") {
+            let before = i.checked_sub(1).map(|j| &t[j]);
+            let after = t.get(i + 1);
+            if before.is_some_and(|tok| tok.is_keyword("struct")) {
+                saw_token = true;
+                let body: Vec<&Tok> = t[i + 1..].iter().take(5).map(|tok| &tok.tok).collect();
+                let private_unit = [
+                    Tok::Punct('('),
+                    Tok::Punct('('),
+                    Tok::Punct(')'),
+                    Tok::Punct(')'),
+                    Tok::Punct(';'),
+                ];
+                if body.len() != private_unit.len()
+                    || body.iter().zip(&private_unit).any(|(a, b)| *a != b)
+                {
+                    problems.push((
+                        line,
+                        "`struct Confirmed` has to be `Confirmed(())`, one private field"
+                            .to_string(),
+                    ));
+                }
+                for derived in derives_before(&p, i - 1) {
+                    if matches!(derived.as_str(), "Clone" | "Copy" | "Default") {
+                        problems.push((
+                            line,
+                            format!("`Confirmed` derives `{derived}`; a token is used up once"),
+                        ));
+                    }
+                }
+            } else if before.is_some_and(|tok| tok.is_keyword("for")) {
+                problems.push((
+                    line,
+                    "implements a trait for `Confirmed` by hand".to_string(),
+                ));
+            } else if before.is_some_and(|tok| tok.is_keyword("impl")) {
+                problems.push((
+                    line,
+                    "adds methods to `Confirmed`, which could hand out tokens".to_string(),
+                ));
+            } else if after.is_some_and(|tok| tok.is_punct('(') || tok.is_punct('{')) {
+                let taken_apart = before.is_some_and(|tok| tok.is_keyword("let"));
+                let function = enclosing_fn(&p, i);
+                if !taken_apart && function.as_deref() != Some("confirm") {
+                    problems.push((
+                        line,
+                        format!(
+                            "builds a `Confirmed` in {}; only `fn confirm` may",
+                            function.map_or("no function".to_string(), |f| format!("`fn {f}`"))
+                        ),
+                    ));
+                }
+            }
+        } else if t[i].name() == Some("run") {
+            // The definition is checked above; `.run(` is a method of
+            // something else.
+            if i > 0 && (t[i - 1].is_keyword("fn") || t[i - 1].is_punct('.')) {
+                continue;
+            }
+            let function = enclosing_fn(&p, i);
+            if !t.get(i + 1).is_some_and(|tok| tok.is_punct('(')) {
+                problems.push((
+                    line,
+                    "`run` is named without being called, so a call could go unseen".to_string(),
+                ));
+            } else if !matches!(
+                function.as_deref(),
+                Some("unlock_from_lock_screen" | "unlock_from_panel")
+            ) {
+                problems.push((
+                    line,
+                    format!(
+                        "calls `run` in {}; only `unlock_from_lock_screen` and \
+                         `unlock_from_panel` may, so the panel's way in keeps its token",
+                        function.map_or("no function".to_string(), |f| format!("`fn {f}`"))
+                    ),
+                ));
+            }
+        } else if t[i].name() == Some("Panel") {
+            let function = enclosing_fn(&p, i);
+            let declared = function.is_none()
+                && p.enclosing_brace[i].is_some_and(|open| {
+                    anchor(&t[header_start(&p, open)..open]) == "enum UnlockOrigin"
+                });
+            let compared = i >= 5
+                && t[i - 1].is_punct(':')
+                && t[i - 2].is_punct(':')
+                && t[i - 3].name() == Some("UnlockOrigin")
+                && t[i - 4].is_punct('=')
+                && (t[i - 5].is_punct('=') || t[i - 5].is_punct('!'));
+            if !declared && !compared && function.as_deref() != Some("unlock_from_panel") {
+                problems.push((
+                    line,
+                    format!(
+                        "names the `Panel` origin in {}; only `fn unlock_from_panel` may make \
+                         one, behind its token",
+                        function.map_or("no function".to_string(), |f| format!("`fn {f}`"))
+                    ),
+                ));
+            }
+        }
+    }
+    if !saw_run {
+        problems.push((0, "there is no `fn run` to check".to_string()));
+    }
+    if !saw_token {
+        problems.push((0, "there is no `struct Confirmed` to check".to_string()));
+    }
+    Ok(problems)
+}
+
+/// The visibility written before the item keyword at token `i` (`pub`,
+/// `pub(crate)`, `pub(super)` and so on), or an empty string for none.
+/// Qualifiers such as `const` or `async` in between are skipped.
+fn visibility_before(p: &Parsed, i: usize) -> String {
+    let t = &p.tokens;
+    let mut j = i;
+    while j > 0
+        && (matches!(
+            t[j - 1].name(),
+            Some("const" | "async" | "unsafe" | "safe" | "extern")
+        ) || matches!(t[j - 1].tok, Tok::Str(_)))
+    {
+        j -= 1;
+    }
+    if j > 0 && t[j - 1].is_punct(')') {
+        let open = p.partner[j - 1].expect("balanced parenthesis");
+        if open > 0 && t[open - 1].is_keyword("pub") {
+            let scope: Vec<&str> = t[open + 1..j - 1].iter().filter_map(Token::name).collect();
+            return format!("pub({})", scope.join(" "));
+        }
+    }
+    if j > 0 && t[j - 1].is_keyword("pub") {
+        return "pub".to_string();
+    }
+    String::new()
+}
+
+/// The names in the `derive` attributes above the item whose keyword is at
+/// token `i`.
+fn derives_before(p: &Parsed, i: usize) -> Vec<String> {
+    let t = &p.tokens;
+    let mut j = i;
+    if j > 0 && t[j - 1].is_punct(')') {
+        j = p.partner[j - 1].expect("balanced parenthesis");
+    }
+    if j > 0 && t[j - 1].is_keyword("pub") {
+        j -= 1;
+    }
+    let mut names = Vec::new();
+    while j > 0 && t[j - 1].is_punct(']') {
+        let open = p.partner[j - 1].expect("balanced bracket");
+        let inside = &t[open + 1..j - 1];
+        if inside.first().is_some_and(|tok| tok.is_keyword("derive")) {
+            names.extend(
+                inside
+                    .iter()
+                    .skip(1)
+                    .filter_map(Token::name)
+                    .map(str::to_string),
+            );
+        }
+        j = open.saturating_sub(1);
+    }
+    names
+}
+
+#[test]
+fn raw_flow_entries_are_found() {
+    let fine = r##"
+        #[derive(Clone, Copy)]
+        pub enum UnlockOrigin { LockScreen, Panel }
+        #[derive(Debug)]
+        #[must_use]
+        pub struct Confirmed(());
+        pub fn confirm(trigger: PanelTrigger) -> Option<Confirmed> { Some(Confirmed(())) }
+        pub fn unlock_from_lock_screen(cx: &mut App) -> Option<u64> {
+            run(UnlockOrigin::LockScreen, cx)
+        }
+        pub fn unlock_from_panel(token: Confirmed, cx: &mut App) -> Option<u64> {
+            let Confirmed(()) = token;
+            run(UnlockOrigin::Panel, cx)
+        }
+        fn run(origin: UnlockOrigin, cx: &mut App) -> Option<u64> {
+            if origin == UnlockOrigin::Panel { return None; }
+            cx.background_executor().run(async {});
+            None
+        }
+        #[cfg(test)]
+        mod tests {
+            pub fn sneak() -> Confirmed { Confirmed(()) }
+            fn stale(cx: &mut App) { run(UnlockOrigin::Panel, cx); }
+        }
+    "##;
+    assert_eq!(raw_flow_entries(fine).expect("scan"), Vec::new());
+
+    let broken = r##"
+        #[derive(Debug, Clone)]
+        pub struct Confirmed(pub ());
+        impl Default for Confirmed { fn default() -> Self { Self(()) } }
+        impl Confirmed { pub fn again(&self) -> Self { Confirmed(()) } }
+        pub fn unlock_from_panel(trigger: PanelTrigger) -> Option<u64> { None }
+        pub(crate) fn run(origin: UnlockOrigin) -> Option<u64> {
+            let token = Confirmed(());
+            None
+        }
+    "##;
+    let lines: Vec<usize> = raw_flow_entries(broken)
+        .expect("scan")
+        .into_iter()
+        .map(|(line, _)| line)
+        .collect();
+    assert_eq!(lines, vec![3, 3, 4, 5, 5, 6, 7, 7, 8]);
+
+    // Ways past the token that take no origin as a parameter: a new entry
+    // that calls the flow, the flow passed as a value, a panel origin made
+    // in a helper, renamed by a `use`, or matched rather than compared.
+    let around = r##"
+        pub enum UnlockOrigin { LockScreen, Panel }
+        pub struct Confirmed(());
+        fn run(origin: UnlockOrigin, cx: &mut App) -> Option<u64> { None }
+        pub fn unlock_from_panel_at_once(cx: &mut App) -> Option<u64> {
+            run(UnlockOrigin::Panel, cx)
+        }
+        pub fn unlock_later(cx: &mut App) { let flow = run; }
+        fn origin_for_timer() -> UnlockOrigin { UnlockOrigin::Panel }
+        use self::UnlockOrigin::Panel as FromPanel;
+        fn on_timer(origin: UnlockOrigin) { if matches!(origin, UnlockOrigin::Panel) {} }
+    "##;
+    let lines: Vec<usize> = raw_flow_entries(around)
+        .expect("scan")
+        .into_iter()
+        .map(|(line, _)| line)
+        .collect();
+    assert_eq!(lines, vec![6, 6, 8, 9, 10, 11]);
+
+    assert_eq!(
+        raw_flow_entries("fn other() {}").expect("scan"),
+        vec![
+            (0, "there is no `fn run` to check".to_string()),
+            (0, "there is no `struct Confirmed` to check".to_string()),
+        ]
+    );
+}
+
+/// The shell file with the lock screen's Touch ID.
+const LOCK_SCREEN_SOURCE: &str = "src/ui/shell/unlock.rs";
+
+/// The functions there that raise the automatic prompt or run an attempt on
+/// their own. None of them may be visible beyond the shell: the lock screen's
+/// automatic prompt has no way in from anywhere else.
+const LOCK_SCREEN_PROMPTS: &[&str] = &[
+    "schedule_automatic_biometric_unlock",
+    "start_automatic_biometric_unlock",
+    "start_biometric_unlock",
+    "note_automatic_biometric_interruption",
+];
+
+#[test]
+fn the_automatic_prompt_has_no_public_entry() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = fs::read_to_string(root.join(LOCK_SCREEN_SOURCE))
+        .unwrap_or_else(|err| panic!("cannot read {LOCK_SCREEN_SOURCE}: {err}"));
+    let found = function_visibility(&source)
+        .unwrap_or_else(|err| panic!("cannot tokenize {LOCK_SCREEN_SOURCE}: {err}"));
+    let mut problems = Vec::new();
+    for name in LOCK_SCREEN_PROMPTS {
+        match found.iter().find(|(function, _)| function == name) {
+            None => problems.push(format!("there is no `fn {name}` to check")),
+            Some((_, visibility)) if !matches!(visibility.as_str(), "" | "pub(super)") => problems
+                .push(format!(
+                    "`fn {name}` is `{visibility}`; the automatic prompt stays inside the shell"
+                )),
+            Some(_) => {}
+        }
+    }
+    assert!(
+        problems.is_empty(),
+        "{LOCK_SCREEN_SOURCE}:\n{}",
+        problems.join("\n")
+    );
+}
+
+/// Every function in code outside `#[cfg(test)]` items, with the visibility
+/// written before it.
+fn function_visibility(source: &str) -> Result<Vec<(String, String)>, String> {
+    let p = parse(source)?;
+    let t = &p.tokens;
+    let test_items = cfg_test_items(&p);
+    Ok((0..t.len())
+        .filter(|&i| t[i].is_keyword("fn") && !test_items.iter().any(|item| item.contains(&i)))
+        .filter_map(|i| {
+            let name = t.get(i + 1)?.name()?;
+            Some((name.to_string(), visibility_before(&p, i)))
+        })
+        .collect())
+}
+
+#[test]
+fn function_visibility_is_read_as_written() {
+    let source = r##"
+        impl Shell {
+            fn private(&self) {}
+            pub(super) fn shell_only(&mut self) {}
+            pub(crate) async fn crate_wide(&self) {}
+            pub fn everyone(&self) {}
+            pub const fn constant() -> u8 { 0 }
+        }
+        #[cfg(test)]
+        mod tests { pub fn helper() {} }
+    "##;
+    let pair = |name: &str, visibility: &str| (name.to_string(), visibility.to_string());
+    assert_eq!(
+        function_visibility(source).expect("scan"),
+        vec![
+            pair("private", ""),
+            pair("shell_only", "pub(super)"),
+            pair("crate_wide", "pub(crate)"),
+            pair("everyone", "pub"),
+            pair("constant", "pub"),
+        ]
+    );
+}
+
+#[test]
+fn activity_is_touched_only_where_listed() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sources: Vec<(String, String)> = rust_sources(root)
+        .into_iter()
+        .map(|(rel, path)| {
+            let source = fs::read_to_string(&path)
+                .unwrap_or_else(|err| panic!("cannot read {}: {err}", path.display()));
+            (rel, source)
+        })
+        .collect();
+    let test_only = test_only_files(&sources).unwrap_or_else(|err| panic!("cannot tokenize {err}"));
+    let mut touches = Vec::new();
+    let mut resets = Vec::new();
+    let mut problems = Vec::new();
+    for (rel, source) in &sources {
+        if test_only.contains(rel) {
+            continue;
+        }
+        let calls =
+            activity_calls(source).unwrap_or_else(|err| panic!("cannot tokenize {rel}: {err}"));
+        for (line, call) in calls {
+            match call {
+                Ok(ClockCall::Touch(named)) => touches.push((rel.as_str(), named, line)),
+                Ok(ClockCall::Reset(function)) => resets.push((rel.as_str(), function, line)),
+                Err(problem) => problems.push(format!("{rel}:{line}: {problem}")),
+            }
+        }
+    }
+
+    for (file, source, line) in &touches {
+        if !ACTIVITY_CALL_SITES.contains(&(*file, source.as_str())) {
+            problems.push(format!(
+                "{file}:{line}: touches the idle clock as `{source}`, which is not on the \
+                 list. Only input the user gives FerrisPass holds off the auto-lock; if this \
+                 is such input, add the file and source to ACTIVITY_CALL_SITES."
+            ));
+        }
+    }
+    for (file, source) in ACTIVITY_CALL_SITES {
+        if !touches.iter().any(|(f, s, _)| f == file && s == source) {
+            problems.push(format!(
+                "{file}: listed as touching the idle clock as `{source}`, but no such call \
+                 is left. Remove the entry."
+            ));
+        }
+    }
+
+    // Each line on the list allows one call.
+    let mut unused: Vec<(&str, &str)> = RESET_CALL_SITES.to_vec();
+    for (file, function, line) in &resets {
+        match unused
+            .iter()
+            .position(|&(f, func)| f == *file && func == function.as_str())
+        {
+            Some(at) => {
+                unused.remove(at);
+            }
+            None => problems.push(format!(
+                "{file}:{line}: resets the idle clock in `fn {function}`, and \
+                 RESET_CALL_SITES has no line left for it. A reset holds off the auto-lock \
+                 just as input does; only the auto-lock task sets the baseline, when it starts."
+            )),
+        }
+    }
+    for (file, function) in unused {
+        problems.push(format!(
+            "{file}: listed as resetting the idle clock in `fn {function}`, but no such call \
+             is left. Remove the line."
+        ));
+    }
+    assert!(
+        problems.is_empty(),
+        "the idle clock is set outside the lists of call sites:\n{}",
+        problems.join("\n")
+    );
+}
+
+/// Files the crate builds only for its own tests: the file of each
+/// `#[cfg(test)] mod name;` at the top level of a source file, and every
+/// module below it. They count as test code, as an inline `#[cfg(test)] mod`
+/// does. A declaration this does not place, one with `#[path]` or inside an
+/// inline module, leaves its file to the scan, which errs on the side of a
+/// finding.
+fn test_only_files(sources: &[(String, String)]) -> Result<Vec<String>, String> {
+    let mut modules = Vec::new();
+    for (rel, source) in sources {
+        let p = parse(source).map_err(|err| format!("{rel}: {err}"))?;
+        let t = &p.tokens;
+        let (dir, file) = rel.rsplit_once('/').unwrap_or(("", rel));
+        let stem = file.strip_suffix(".rs").unwrap_or(file);
+        let base = if matches!(stem, "mod" | "lib" | "main") {
+            dir.to_string()
+        } else {
+            format!("{dir}/{stem}")
+        };
+        for item in cfg_test_items(&p) {
+            let (start, end) = (*item.start(), *item.end());
+            let declares_a_file = p.enclosing_brace[start].is_none()
+                && end >= 2
+                && t[end].is_punct(';')
+                && t[end - 2].is_keyword("mod")
+                && !t[start..end].iter().any(|tok| tok.is_keyword("path"));
+            if !declares_a_file {
+                continue;
+            }
+            if let Some(name) = t[end - 1].name() {
+                modules.push(format!("{base}/{name}"));
+            }
+        }
+    }
+    Ok(sources
+        .iter()
+        .map(|(rel, _)| rel)
+        .filter(|rel| {
+            modules.iter().any(|module| {
+                rel.strip_prefix(module.as_str())
+                    .is_some_and(|rest| rest == ".rs" || rest.starts_with('/'))
+            })
+        })
+        .cloned()
+        .collect())
+}
+
+/// What a call into the activity module does to the idle clock.
+#[derive(Debug, PartialEq)]
+enum ClockCall {
+    /// `activity::touch` or `activity::touch_at`, with the source it names.
+    Touch(String),
+    /// `activity::reset`, with the function it is in.
+    Reset(String),
+}
+
+/// A line, and the call found there or what is wrong with it.
+type FoundCall = (usize, Result<ClockCall, String>);
+
+/// Each `activity::touch`, `activity::touch_at` and `activity::reset` in code, with its line,
+/// outside items switched off by `#[cfg(test)]`: `Ok` with the source a touch
+/// names or the function a reset is in, or a problem. Ways a call could go
+/// by another name are problems too: a setter imported or used as a
+/// value, a glob import from the module, the module renamed with `as`.
+fn activity_calls(source: &str) -> Result<Vec<FoundCall>, String> {
+    let p = parse(source)?;
+    let t = &p.tokens;
+    let test_items = cfg_test_items(&p);
+    let path_sep = |i: usize| {
+        t.get(i).is_some_and(|tok| tok.is_punct(':'))
+            && t.get(i + 1).is_some_and(|tok| tok.is_punct(':'))
+    };
+    let setter = |tok: &Token| matches!(tok.name(), Some("touch" | "touch_at" | "reset"));
+    let mut found = Vec::new();
+    for i in 0..t.len() {
+        if t[i].name() != Some("activity") || test_items.iter().any(|item| item.contains(&i)) {
+            continue;
+        }
+        let line = t[i].line;
+        if t.get(i + 1).is_some_and(|tok| tok.is_keyword("as")) {
+            found.push((
+                line,
+                Err("renames the activity module, so its calls go unseen".to_string()),
+            ));
+            continue;
+        }
+        if !path_sep(i + 1) {
+            continue;
+        }
+        let Some(next) = t.get(i + 3) else {
+            continue;
+        };
+        if let Some(name) = next.name().filter(|_| setter(next)) {
+            if !t.get(i + 4).is_some_and(|tok| tok.is_punct('(')) {
+                let arguments = if name == "touch_at" {
+                    "ActivitySource::.., at"
+                } else if name == "touch" {
+                    "ActivitySource::.."
+                } else {
+                    ".."
+                };
+                found.push((
+                    line,
+                    Err(format!(
+                        "`activity::{name}` is imported or passed around; call it as \
+                         `activity::{name}({arguments})`"
+                    )),
+                ));
+                continue;
+            }
+            let call = if matches!(name, "touch" | "touch_at") {
+                let close = p.partner[i + 4].expect("balanced parenthesis");
+                let args = &t[i + 5..close];
+                let source = if name == "touch_at" {
+                    args.split(|tok| tok.is_punct(','))
+                        .next()
+                        .unwrap_or_default()
+                } else {
+                    args
+                };
+                named_source(source).map(ClockCall::Touch)
+            } else {
+                enclosing_fn(&p, i)
+                    .map(ClockCall::Reset)
+                    .ok_or_else(|| "calls `activity::reset` outside a function".to_string())
+            };
+            found.push((line, call));
+        } else if next.is_punct('*') {
+            found.push((
+                line,
+                Err("glob import from the activity module".to_string()),
+            ));
+        } else if next.is_punct('{') {
+            let close = p.partner[i + 3].expect("balanced brace");
+            let group = &t[i + 4..close];
+            if group
+                .iter()
+                .any(|tok| setter(tok) || tok.is_punct('*') || tok.is_keyword("as"))
+            {
+                found.push((
+                    line,
+                    Err(
+                        "imports an idle clock setter from the activity module, or renames \
+                         something from it"
+                            .to_string(),
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The name of the innermost `fn` whose body holds token `i`. Closures and
+/// blocks in between don't count, so a call in a task a function spawns
+/// belongs to that function.
+fn enclosing_fn(p: &Parsed, i: usize) -> Option<String> {
+    let mut brace = p.enclosing_brace[i];
+    while let Some(open) = brace {
+        let header = anchor(&p.tokens[header_start(p, open)..open]);
+        if let Some(name) = header.strip_prefix("fn ") {
+            return Some(name.to_string());
+        }
+        brace = p.enclosing_brace[open];
+    }
+    None
+}
+
+/// The source a call of `activity::touch` names. The argument has to be
+/// `ActivitySource::<name>`, with or without a path in front, so the call
+/// site says which source it is.
+fn named_source(argument: &[Token]) -> Result<String, String> {
+    let unnamed = || {
+        Err("calls `activity::touch` without naming the source; pass \
+             `ActivitySource::<name>` directly"
+            .to_string())
+    };
+    let Some(split) = argument.len().checked_sub(4) else {
+        return unnamed();
+    };
+    let (path, tail) = argument.split_at(split);
+    let path_is_plain = path.len() % 3 == 0
+        && path.chunks(3).all(|segment| {
+            segment[0].name().is_some() && segment[1].is_punct(':') && segment[2].is_punct(':')
+        });
+    match tail {
+        [ty, colon, colon2, variant]
+            if path_is_plain
+                && ty.name() == Some("ActivitySource")
+                && colon.is_punct(':')
+                && colon2.is_punct(':') =>
+        {
+            match variant.name() {
+                Some(name) => Ok(name.to_string()),
+                None => unnamed(),
+            }
+        }
+        _ => unnamed(),
+    }
+}
+
+#[test]
+fn queued_activity_is_checked_like_immediate_input() {
+    let calls = activity_calls(
+        r#"
+        fn input() { activity::touch_at(ActivitySource::StatusItem, at); }
+        fn forwarded(source: ActivitySource) { activity::touch_at(source, at); }
+        use crate::app::services::activity::touch_at;
+        use crate::app::services::activity::{touch_at as poke};
+    "#,
+    )
+    .unwrap();
+    assert_eq!(calls[0].1, Ok(ClockCall::Touch("StatusItem".into())));
+    assert_eq!(calls.len(), 4);
+    assert!(calls[1..].iter().all(|(_, call)| call.is_err()));
+}
+
+#[test]
+fn activity_touches_are_found_with_their_source() {
+    let source = r##"
+        use crate::app::services::activity::{self, ActivitySource};
+        // activity::touch(ActivitySource::Timer) in a comment
+        fn input() { activity::touch(ActivitySource::WindowInput); }
+        const NOTE: &str = "activity::touch(ActivitySource::Timer)";
+        fn full() { crate::app::services::activity::touch(crate::app::services::activity::ActivitySource::Panel); }
+        fn forwarded(source: ActivitySource) { activity::touch(source); }
+        #[cfg(test)]
+        mod tests { fn helper() { activity::touch(ActivitySource::Hotkey); } }
+        fn reads() { let _ = activity::idle_for(now); let _ = activity::lock_is_due(idle, None); }
+        use crate::app::services::activity::touch;
+        use crate::app::services::activity::{touch as poke};
+        use crate::app::services::activity::*;
+        use crate::app::services::activity as clock;
+        fn pointer() { let f = activity::touch; }
+    "##;
+    let found = activity_calls(source).expect("scan");
+    let named: Vec<(usize, String)> = found
+        .iter()
+        .filter_map(|(line, call)| match call {
+            Ok(ClockCall::Touch(source)) => Some((*line, source.clone())),
+            _ => None,
+        })
+        .collect();
+    let problems: Vec<usize> = found
+        .iter()
+        .filter(|(_, call)| call.is_err())
+        .map(|(line, _)| *line)
+        .collect();
+    assert_eq!(
+        named,
+        vec![(4, "WindowInput".to_string()), (6, "Panel".to_string())]
+    );
+    assert_eq!(problems, vec![7, 11, 12, 13, 14, 15]);
+    assert_eq!(found.len(), named.len() + problems.len(), "{found:?}");
+}
+
+#[test]
+fn activity_resets_are_found_with_their_function() {
+    let source = r##"
+        use crate::app::services::activity::{self, ActivitySource};
+        // activity::reset(now) in a comment
+        fn start() { activity::reset(SystemTime::now()); }
+        const NOTE: &str = "activity::reset(now)";
+        impl Shell { fn task(&mut self) { spawn(async move |_| { loop { activity::reset(now); } }); } }
+        fn outer() { let f = || { fn inner() { crate::app::services::activity::reset(now); } }; }
+        #[cfg(test)]
+        mod tests { fn helper() { activity::reset(now); } }
+        const _: () = { activity::reset(now); };
+        use crate::app::services::activity::reset;
+        use crate::app::services::activity::{self, reset};
+        fn pointer() { let f = activity::reset; }
+    "##;
+    assert_eq!(
+        activity_calls(source).expect("scan"),
+        vec![
+            (4, Ok(ClockCall::Reset("start".to_string()))),
+            (6, Ok(ClockCall::Reset("task".to_string()))),
+            (7, Ok(ClockCall::Reset("inner".to_string()))),
+            (
+                10,
+                Err("calls `activity::reset` outside a function".to_string())
+            ),
+            (
+                11,
+                Err(
+                    "`activity::reset` is imported or passed around; call it as \
+                     `activity::reset(..)`"
+                        .to_string()
+                )
+            ),
+            (
+                12,
+                Err(
+                    "imports an idle clock setter from the activity module, or renames \
+                     something from it"
+                        .to_string()
+                )
+            ),
+            (
+                13,
+                Err(
+                    "`activity::reset` is imported or passed around; call it as \
+                     `activity::reset(..)`"
+                        .to_string()
+                )
+            ),
+        ]
+    );
+}
+
+#[test]
+fn files_under_a_test_only_module_are_found() {
+    let file = |rel: &str, source: &str| (rel.to_string(), source.to_string());
+    let sources = [
+        file(
+            "src/shell/mod.rs",
+            "#[cfg(test)]\n#[allow(dead_code)]\nmod clock_tests;\nmod render;\n\
+             #[cfg(test)]\n#[path = \"moved_here.rs\"]\nmod moved;\n\
+             mod inline { #[cfg(test)] mod nested; }\n#[cfg(not(test))]\nmod live;",
+        ),
+        file("src/shell/clock_tests.rs", "mod helpers;"),
+        file("src/shell/clock_tests/helpers.rs", ""),
+        file("src/shell/clock_tests_more.rs", ""),
+        file("src/shell/render.rs", "#[cfg(test)] mod render_tests;"),
+        file("src/shell/render/render_tests/mod.rs", ""),
+        file("src/shell/moved.rs", ""),
+        file("src/shell/moved_here.rs", ""),
+        file("src/shell/nested.rs", ""),
+        file("src/shell/live.rs", ""),
+    ];
+    assert_eq!(
+        test_only_files(&sources).expect("scan"),
+        vec![
+            "src/shell/clock_tests.rs",
+            "src/shell/clock_tests/helpers.rs",
+            "src/shell/render/render_tests/mod.rs",
+        ]
+    );
 }
 
 // -------------------------------------------------------- release pipeline --

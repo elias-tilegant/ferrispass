@@ -1,0 +1,94 @@
+_version: 2
+# The names FerrisPass gives to the kinds of entries and vaults and to a few
+# other things that appear on many screens. design/glossary.toml lists the
+# words to use and to avoid; these keys are the words themselves, so a list,
+# a label and an accessible name all say the same.
+glossary:
+  type:
+    sap_system:
+      en: SAP system
+      de: SAP-System
+    remote_access:
+      en: Remote access
+      de: Fernzugang
+    # An entry with a website. One without is not called anything.
+    web_login:
+      en: Login
+      de: Login
+    server:
+      en: Server
+      de: Server
+    secure_note:
+      en: Note
+      de: Notiz
+    wifi:
+      en: Wi-Fi
+      de: WLAN
+    # Any card with a number, a bank card as well as one of a library.
+    card:
+      en: Card
+      de: Karte
+  vault:
+    personal:
+      en: Personal vault
+      de: Persönlicher Tresor
+    team:
+      en: Team vault
+      de: Team-Tresor
+    # Not "other": a key ending in .one or .other is a plural form.
+    other_vault:
+      en: Other vault
+      de: Sonstiger Tresor
+  password:
+    master:
+      en: Master password
+      de: Master-Passwort
+  favorite:
+    en: Favorite
+    de: Favorit
+  pinned_for_everyone:
+    en: Pinned for everyone
+    de: Für alle angeheftet
+  one_time_code:
+    en: One-time code
+    de: Einmalcode
+  sap_client:
+    en: SAP client
+    de: Mandant
+  system_number:
+    en: System number
+    de: Systemnummer
+  earlier_versions:
+    en: Earlier versions
+    de: Frühere Versionen
+  trash:
+    en: Trash
+    de: Papierkorb
+  # An SAP system's role, written out.
+  role:
+    production_system:
+      en: Production system
+      de: Produktivsystem
+    quality_system:
+      en: Quality system
+      de: Qualitätssystem
+    development_system:
+      en: Development system
+      de: Entwicklungssystem
+    sandbox_system:
+      en: Sandbox system
+      de: Sandbox-System
+  # The same roles at the end of a row, where the row says that it is a system.
+  role_in_a_list:
+    production:
+      en: Production
+      de: Produktion
+    quality:
+      en: Quality
+      de: Qualität
+    development:
+      en: Development
+      de: Entwicklung
+    sandbox:
+      en: Sandbox
+      de: Sandbox

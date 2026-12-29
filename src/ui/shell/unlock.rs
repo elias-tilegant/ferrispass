@@ -1,0 +1,352 @@
+//! Unlocking with a password or Touch ID, confirming the KDF cost, and
+//! secure event input for the master password field.
+
+use super::*;
+use crate::app::unlock::failure::UnlockFailure;
+use crate::app::unlock::password::{self, KeyFile};
+use crate::app::unlock::touch_id::{self, Answer};
+use gpui::App;
+
+impl AppShell {
+    pub fn password_input(&self) -> &Entity<InputState> {
+        &self.password_input
+    }
+
+    pub(super) fn clear_unlock_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clear_typed_password(window, cx);
+        self.password_to_enroll = None;
+    }
+
+    /// Empties the master password field, which shows dots again.
+    pub(super) fn clear_typed_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        SecretInput::empty(&self.password_input, window, cx);
+    }
+
+    pub(crate) fn unlock_form_paused(&self, cx: &App) -> bool {
+        // Switching to an already open vault can leave a request in flight.
+        // Escape must still clear that vault's search.
+        let state = self.state.read(cx);
+        matches!(
+            state.vault_status(),
+            crate::app::VaultStatus::AwaitingPassword { .. }
+        ) && matches!(
+            state.biometric_attempt(),
+            crate::app::BiometricAttempt::InFlight { .. }
+        )
+    }
+
+    /// The main window can keep keyboard focus behind the macOS password
+    /// dialog. Disable the field before the next paint, including when Quick
+    /// Access started the request. Leave what was typed in place for a retry,
+    /// but never put the cursor back without a user action.
+    pub(super) fn sync_unlock_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paused = self.unlock_form_paused(cx);
+        let field = &self.password_input;
+        if paused && field.read(cx).focus_handle(cx).is_focused(window) {
+            window.focus(&self.focus_handle, cx);
+        }
+        let editable = !paused;
+        if field.read(cx).is_editable() != editable {
+            field.update(cx, |input, cx| {
+                input.set_disabled(paused, cx);
+                if paused {
+                    input.set_masked(true, window, cx);
+                }
+            });
+        }
+        if paused {
+            self.secure_input = None;
+        }
+    }
+
+    /// Turns secure event input on for the master password field, which has
+    /// focus. A refusal is shown, not swallowed: the field still works, but
+    /// one that only looks protected is worse than one that says it isn't.
+    pub(super) fn hold_secure_input(&mut self, cx: &mut Context<Self>) {
+        if self.unlock_form_paused(cx) {
+            return;
+        }
+        match secure_input::hold(cx) {
+            Ok(guard) => {
+                self.secure_input = Some(guard);
+                self.visit.shield_refused = false;
+            }
+            // There is nothing to turn on on this platform. The log said so
+            // once at launch; a notice at every focus would only be noise.
+            Err(HoldError::Unsupported) => self.secure_input = None,
+            // `hold` has already logged the OSStatus.
+            Err(_) => {
+                self.secure_input = None;
+                // Under the field, for as long as it is so.
+                self.visit.shield_refused = true;
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn submit_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.unlock_form_paused(cx) {
+            return;
+        }
+        let Some(path) = self.state.read(cx).pending_unlock_path() else {
+            return;
+        };
+        // The one the screen names.
+        let keyfile = self.key_file(cx);
+
+        // `Zeroizing` wipes this copy on drop. `VaultDocument` keeps only
+        // the derived key, so once the unlock consumes this buffer the
+        // password is gone unless Touch ID enrolment stored it.
+        let password = Zeroizing::new(self.password_input.read(cx).value().to_string());
+        if password.is_empty() && keyfile.is_none() {
+            self.state.update(cx, |state, cx| {
+                state.set_unlock_error(UnlockFailure::NothingEntered, cx)
+            });
+            self.password_input
+                .update(cx, |input, cx| input.focus(window, cx));
+            return;
+        }
+        // The password stays in the field, and the question on the screen.
+        if !self.answers_cost_question(window, cx) {
+            return;
+        }
+
+        // Snapshot the "Enable Touch ID" checkbox state *before* we
+        // clear the password input - by the time the open task
+        // completes the input has been wiped, and the password we
+        // need to enrol with is gone. The shell keeps it until then, so
+        // that a lock can take it away.
+        //
+        // Without the checkbox there is no second copy of it.
+        let password_for_enroll = self
+            .state
+            .read(cx)
+            .pending_biometric_enrollment()
+            .then(|| password.clone());
+
+        let look_for_key_file = keyfile.is_none() && self.key_file_is_unknown(cx);
+        password::allow_pending_cost(&self.state, cx);
+        self.clear_unlock_form(window, cx);
+        self.note_password_sent(cx);
+        let attempt = self.state.update(cx, |state, cx| {
+            state.begin_open(path.clone(), cx);
+            state.open_attempt()
+        });
+        self.password_to_enroll = password_for_enroll.map(|password| (attempt, password));
+
+        let keyfile = if look_for_key_file {
+            KeyFile::LookForIt
+        } else {
+            KeyFile::Chosen(keyfile)
+        };
+        let state = self.state.downgrade();
+        let opening = password::open(&self.state, path, password, keyfile, cx);
+
+        cx.spawn(async move |this, cx| {
+            let opened = opening.await;
+            // Before the state changes: the form is cleared once it has.
+            let password_for_enroll = this
+                .update(cx, |shell, _| {
+                    let kept = &mut shell.password_to_enroll;
+                    kept.take_if(|(of, _)| *of == attempt)
+                })
+                .ok()
+                .flatten();
+            let (path, keyfile) = (opened.path.clone(), opened.keyfile.clone());
+            // Touch ID gets the password only if the vault actually opened,
+            // and not when the user has cancelled or gone to another vault
+            // while the key was made.
+            let answer = state
+                .update(cx, |state, cx| opened.show_in(state, attempt, cx))
+                .unwrap_or_default();
+            if answer.wrong_password {
+                let _ = this.update(cx, |shell, cx| shell.note_wrong_password(cx));
+            }
+            if answer.did_open
+                && let Some((_, password)) = password_for_enroll
+            {
+                // Vault is `Open` now, so `set_unlock_error` would be a
+                // silent no-op; the head of the list says that the
+                // enrolment failed instead.
+                let enroll_result = state.update(cx, |state, cx| {
+                    state.complete_biometric_enrollment(path, keyfile, &password, cx)
+                });
+                if let Ok(Err(error)) = enroll_result {
+                    crate::biometric::note_failure(
+                        "the password was not stored for Touch ID",
+                        &error,
+                    );
+                    let _ = this.update(cx, |shell, cx| {
+                        shell.tell(crate::tr!("lock.touch_id.enable_failed"), cx);
+                    });
+                }
+            }
+            // `password_for_enroll` (Zeroizing) is wiped here at the latest.
+        })
+        .detach();
+    }
+
+    /// Off-thread Touch ID unlock. Mirrors `submit_password` but:
+    /// (1) gets the password from the OS Keychain rather than the
+    /// text input, and (2) maps a `BiometricError` back to a state
+    /// transition the Unlock screen can render
+    /// (`BiometricAttempt::Error`).
+    ///
+    /// Note on the cleartext password: it is held in a `Zeroizing` buffer
+    /// from the keychain read on and fed straight into
+    /// `KeePassRepository::open`. It does not round-trip through `AppState`
+    /// as a bare value, and the opened `VaultDocument` keeps only the derived
+    /// key, so nothing retains the password for the life of the session.
+    pub fn submit_biometric_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.unlock_form_paused(cx) || !self.answers_cost_question(window, cx) {
+            return;
+        }
+        // The button is the user's answer to a cost notice, like "Allow and
+        // unlock" is, and so is Return, which presses it.
+        password::allow_pending_cost(&self.state, cx);
+        self.start_biometric_unlock(false, cx);
+    }
+
+    /// The Touch ID prompt the unlock screen raises on its own. Never an
+    /// answer to a cost notice: if one is up, or the header check has not
+    /// come back yet, it stays quiet and leaves the decision to the user.
+    /// Nor does it start while an unlock is under way, such as one the quick
+    /// access panel started after this prompt was scheduled: a second
+    /// attempt would make that one stale. It is not scheduled again.
+    fn start_automatic_biometric_unlock(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        // A menu choice or panel opening can intervene between scheduling
+        // and this deferred turn. Check the current visit again.
+        if self.is_covered(cx)
+            || state
+                .automatic_biometric_unlock_path(
+                    self.settings(cx).biometric_allow_passcode_fallback,
+                )
+                .as_deref()
+                != Some(path)
+            || !state.kdf_check_settled_for_pending()
+            || state.kdf_confirmation_for_pending().is_some()
+            || touch_id::unlock_under_way(state)
+        {
+            return;
+        }
+        self.start_biometric_unlock(true, cx);
+    }
+
+    /// `automatic`: raised by the unlock screen itself rather than by a
+    /// click. Only such an attempt is re-run when macOS withdraws it; a
+    /// withdrawn click is left for the user to click again.
+    ///
+    /// The prompt, the keychain read and the open are the shared flow in
+    /// `app::unlock::touch_id`, the same one the quick access panel uses.
+    fn start_biometric_unlock(&mut self, automatic: bool, cx: &mut Context<Self>) {
+        self.visit.asked_by_itself = automatic;
+        let shell = cx.entity().downgrade();
+        let on_done = Box::new(move |answer: Answer, cx: &mut App| {
+            if automatic && answer == Answer::Interrupted {
+                let _ = shell.update_in(cx, |shell, window, cx| {
+                    shell.note_automatic_biometric_interruption(window, cx);
+                });
+            }
+        });
+        touch_id::unlock_from_lock_screen(
+            self.state.clone(),
+            self.settings(cx).biometric_allow_passcode_fallback,
+            on_done,
+            cx,
+        );
+    }
+
+    /// macOS withdrew the automatic prompt. With the window in the
+    /// background, the next activation re-runs it. With the window already
+    /// back in front, that activation has come and gone before this report,
+    /// so re-run it now, once.
+    fn note_automatic_biometric_interruption(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !window.is_window_active() {
+            self.automatic_biometric_interrupted = true;
+            return;
+        }
+        if std::mem::replace(&mut self.automatic_biometric_rearmed, true) {
+            return;
+        }
+        self.automatic_biometric_attempted_for = None;
+        self.schedule_automatic_biometric_unlock(window, cx);
+    }
+
+    pub(super) fn schedule_automatic_biometric_unlock(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (path, overlay_active, awaiting_password) = {
+            let state = self.state.read(cx);
+            // Hold the automatic Touch ID prompt until the header check is
+            // in, and skip it while a cost is waiting for confirmation: the
+            // user has to read that first, and a fingerprint prompt on top
+            // of it would both hide it and decide it for them.
+            let kdf_ready = state.kdf_check_settled_for_pending()
+                && state.kdf_confirmation_for_pending().is_none();
+            (
+                state
+                    .automatic_biometric_unlock_path(
+                        self.settings(cx).biometric_allow_passcode_fallback,
+                    )
+                    .filter(|_| kdf_ready),
+                self.is_covered(cx),
+                state.pending_unlock_path().is_some(),
+            )
+        };
+
+        match path {
+            // Only with the window in front. From the background macOS
+            // either refuses the prompt or shows it over whatever the user
+            // is doing; both used to spend the one automatic attempt, so
+            // after an auto-lock Touch ID never came up on its own.
+            Some(path)
+                if !overlay_active
+                    && window.is_window_active()
+                    && self.automatic_biometric_attempted_for.as_ref() != Some(&path) =>
+            {
+                self.automatic_biometric_attempted_for = Some(path.clone());
+                // Never mutate AppState while rendering. Defer the launch to
+                // the next foreground turn, where begin_biometric_unlock
+                // revalidates every eligibility condition before prompting.
+                // Not the SubmitBiometricUnlock action: that one is the
+                // user's click and counts as allowing a cost notice.
+                let shell = cx.entity();
+                window.defer(cx, move |_window, cx| {
+                    shell.update(cx, |shell, cx| {
+                        shell.start_automatic_biometric_unlock(&path, cx)
+                    });
+                });
+            }
+            None if !awaiting_password => {
+                self.automatic_biometric_attempted_for = None;
+                self.automatic_biometric_interrupted = false;
+                self.automatic_biometric_rearmed = false;
+            }
+            _ => {}
+        }
+    }
+
+    /// Read the pending vault's header off the foreground thread and record
+    /// whether its Argon2 cost needs the user's confirmation, once per visit
+    /// to the unlock screen. The file may be an iCloud placeholder that
+    /// downloads on first read, so this never runs on the UI thread.
+    pub(super) fn sync_kdf_check(&mut self, cx: &mut Context<Self>) {
+        let pending = self.state.read(cx).pending_unlock_path();
+        let Some(path) = pending else {
+            self.kdf_check_started_for = None;
+            return;
+        };
+        if self.kdf_check_started_for.as_ref() == Some(&path) {
+            return;
+        }
+        self.kdf_check_started_for = Some(path.clone());
+        password::check_cost(&self.state, path, cx);
+    }
+}

@@ -6,10 +6,12 @@
 //! `sync::http`, metadata and vault transfers alike, on separate timeout
 //! budgets. Throttling is handled here: a 429 or a 503 with `Retry-After`
 //! becomes `GraphError::Throttled`, and the caller backs off rather than
-//! retrying. Resumable uploads are out of scope; the simple content endpoint
-//! supports vaults up to 250 MB.
+//! retrying. A file that is there is replaced through the simple content
+//! endpoint, which supports vaults up to 250 MB. A new one goes through an
+//! upload session, see [`new_file`].
 
 use serde::Deserialize;
+use serde_json::Value;
 #[cfg(test)]
 use std::io;
 use std::sync::Arc;
@@ -17,7 +19,12 @@ use std::time::Duration;
 use thiserror::Error;
 
 use crate::sync::auth::AccessToken;
+use crate::sync::config::AccountId;
 use crate::sync::http;
+use crate::sync::link::FileLink;
+
+pub mod new_file;
+pub mod who_else;
 
 const GRAPH_BASE: &str = "https://graph.microsoft.com/v1.0";
 
@@ -30,9 +37,8 @@ const GRAPH_BASE: &str = "https://graph.microsoft.com/v1.0";
 /// <https://learn.microsoft.com/graph/api/driveitem-put-content>
 const MAX_VAULT_CONTENT_BYTES: usize = 250_000_000;
 
-/// Error responses are surfaced in toasts. A small prefix is enough to keep
-/// Graph's diagnostic code/request ID without retaining an arbitrary server
-/// body in UI state.
+/// Of an error response only the code is kept, see [`refused`]. Graph's are a few
+/// hundred bytes.
 const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
 const MAX_ITEM_RESPONSE_BYTES: usize = 1024 * 1024;
 const READ_CHUNK_BYTES: usize = 64 * 1024;
@@ -55,8 +61,9 @@ pub enum GraphError {
         kind: crate::sync::http::NetworkErrorKind,
         detail: String,
     },
-    #[error("graph returned HTTP {status}: {body}")]
-    Status { status: u16, body: String },
+    /// `code` is what Graph calls it, if it does. See [`name_of`].
+    #[error("graph returned HTTP {status}{}", match .code { Some(code) => format!(" ({code})"), None => String::new() })]
+    Status { status: u16, code: Option<String> },
     /// Graph asked us to slow down (429, or 503 with a `Retry-After`).
     /// Distinct from `Status` because the recovery is "wait", not "report":
     /// the auto-sync tick used to re-upload the whole vault on every tick
@@ -75,6 +82,39 @@ pub enum GraphError {
     MissingField(&'static str),
     #[error("no drive on this site matches library name '{0}'")]
     DriveNotFound(String),
+}
+
+/// From the list of errors that Microsoft keeps for OneDrive and SharePoint.
+/// "The caller doesn't have permission to perform the action", and "Access
+/// restricted to the item's owner".
+const NO_PERMISSION: [&str; 2] = ["accessDenied", "accessRestricted"];
+const NO_ROOM: &str = "quotaLimitReached";
+/// "Resource is temporarily read-only." It says nothing about the account.
+const READ_ONLY_FOR_NOW: &str = "serviceReadOnly";
+
+impl GraphError {
+    /// The storage is full.
+    pub fn is_no_room(&self) -> bool {
+        match self {
+            Self::Status { status: 507, .. } => true,
+            Self::Status { code, .. } => code.as_deref() == Some(NO_ROOM),
+            _ => false,
+        }
+    }
+
+    /// The account lacks the permission for what was asked, and nothing in the
+    /// answer says anything else. A 403 alone does not say that: a rule about the
+    /// device or the network has one as well, and so has a file with a virus.
+    pub fn is_no_permission(&self) -> bool {
+        let Self::Status {
+            status: 403,
+            code: Some(code),
+        } = self
+        else {
+            return false;
+        };
+        NO_PERMISSION.contains(&code.as_str())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -100,12 +140,15 @@ pub struct DriveItem {
     /// RFC3339 string from the server. We don't parse to chrono here - UI
     /// layer can do that on demand.
     pub last_modified: String,
+    /// It was shared. Not everything that somebody else gets to says so, see
+    /// [`who_else`].
+    pub is_shared: bool,
 }
 
 /// One `.kdbx` file the search endpoint returned. Carries everything the
 /// picker UI needs to display, plus the durable identifiers we need to wire
 /// up sync without re-resolving by URL.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DriveItemHit {
     pub item_id: String,
     pub site_id: String,
@@ -123,13 +166,18 @@ pub enum UploadOutcome {
     /// Upload succeeded; carry the freshly-issued etag for the next save.
     Ok { new_etag: String, item: DriveItem },
     /// Server etag doesn't match `If-Match` - conflict. Caller should
-    /// download the remote and surface the Conflict overlay.
+    /// download the remote and merge it.
     Conflict,
 }
 
 #[derive(Debug, Clone)]
 pub struct User {
+    /// Somebody who was invited to an organization has another one there than
+    /// at home. `None` if it cannot be the name of an entry in the keychain.
+    pub id: Option<AccountId>,
     pub email: String,
+    /// Invited from outside to the organization the token is for.
+    pub is_guest: bool,
 }
 
 // ---------- public API ----------
@@ -167,19 +215,86 @@ pub fn search_kdbx_files(token: &AccessToken) -> Result<Vec<DriveItemHit>, Graph
     Ok(parsed.flatten_hits())
 }
 
-/// `GET /me` - used after sign-in to learn the user's email for the
-/// keychain key + sync-config display.
+/// `GET /me` - whose sign-in this is.
 pub fn me(token: &AccessToken) -> Result<User, GraphError> {
-    let url = format!("{GRAPH_BASE}/me?$select=mail,userPrincipalName");
+    let url = format!("{GRAPH_BASE}/me?$select=id,mail,userPrincipalName");
     let body = http_get(&url, token)?;
     let resp: MeResponse = parse_json(&body)?;
+    // The name of a guest is made from the address at home:
+    // `anna_example.com#EXT#@contoso.onmicrosoft.com`.
+    let is_guest = (resp.user_principal_name.as_deref()).is_some_and(|name| name.contains("#EXT#"));
     // `mail` can be null for some accounts (especially personal MS accounts);
     // userPrincipalName is the always-present fallback.
-    let email = resp
-        .mail
-        .or(resp.user_principal_name)
+    let email = [resp.mail, resp.user_principal_name]
+        .into_iter()
+        .flatten()
+        .find(|address| !address.is_empty())
         .ok_or(GraphError::MissingField("mail or userPrincipalName"))?;
-    Ok(User { email })
+    let id = resp.id.as_deref().and_then(AccountId::new);
+    Ok(User {
+        id,
+        email,
+        is_guest,
+    })
+}
+
+/// The address of the OneDrive of the account, which names its organization:
+/// `https://contoso-my.sharepoint.com/personal/anna_contoso_com/Documents`.
+///
+/// The permission for files covers it. If the account has a license for a
+/// OneDrive and nobody has opened it yet, Microsoft sets it up with this.
+pub fn my_drive_address(token: &AccessToken) -> Result<String, GraphError> {
+    let url = format!("{GRAPH_BASE}/me/drive?$select=webUrl");
+    let drive: MyDriveResponse = parse_json(&http_get(&url, token)?)?;
+    Ok(drive.web_url)
+}
+
+/// The file behind a link that somebody shared, or behind its address in the
+/// browser. `None` for a folder.
+///
+/// Built URL: `/shares/{link}/driveItem?$select=...`
+///
+/// As in the browser, whoever follows a sharing link has access to the file
+/// from then on. Without that only the link would open it, and the next sync
+/// asks for the file by its id.
+pub fn item_behind_link(
+    link: &FileLink,
+    token: &AccessToken,
+) -> Result<Option<DriveItemHit>, GraphError> {
+    let url = format!(
+        "{GRAPH_BASE}/shares/{link}/driveItem\
+         ?$select=id,name,webUrl,lastModifiedDateTime,parentReference,file",
+        link = link.sharing_token(),
+    );
+    let body = send_metadata(
+        http::metadata_client()
+            .map_err(network_error)?
+            .get(&url)
+            .bearer_auth(&token.access_token)
+            .header("Prefer", "redeemSharingLink")
+            .header(reqwest::header::ACCEPT, "application/json"),
+    )?;
+    file_in(&body)
+}
+
+/// The file that Microsoft describes in `body`. `None` for a folder.
+fn file_in(body: &str) -> Result<Option<DriveItemHit>, GraphError> {
+    let item: SharedItemResponse = parse_json(body)?;
+    if item.file.is_none() {
+        return Ok(None);
+    }
+    let parent = item
+        .parent_reference
+        .ok_or(GraphError::MissingField("parentReference"))?;
+    Ok(Some(DriveItemHit {
+        item_id: item.id,
+        site_id: parent.site_id.unwrap_or_default(),
+        drive_id: parent.drive_id.ok_or(GraphError::MissingField("driveId"))?,
+        name: item.name.unwrap_or_default(),
+        web_url: item.web_url.unwrap_or_default(),
+        path: parent.path.unwrap_or_default(),
+        last_modified: item.last_modified_date_time.unwrap_or_default(),
+    }))
 }
 
 /// Resolve a SharePoint site by its hostname + server-relative site path.
@@ -268,7 +383,8 @@ pub fn get_item_metadata(
     token: &AccessToken,
 ) -> Result<DriveItem, GraphError> {
     let url = format!(
-        "{GRAPH_BASE}/drives/{drive_id}/items/{item_id}?$select=id,eTag,name,lastModifiedDateTime",
+        "{GRAPH_BASE}/drives/{drive_id}/items/{item_id}\
+         ?$select=id,eTag,name,lastModifiedDateTime,shared",
     );
     let body = http_get(&url, token)?;
     let resp: ItemResponse = parse_json(&body)?;
@@ -287,6 +403,17 @@ pub fn download_content(
         .map_err(network_error)?
         .get(&url)
         .bearer_auth(&token.access_token);
+    #[cfg(test)]
+    let request = match http::fake::answer(request) {
+        Ok(answer) if answer.status == 200 => {
+            let file = http::fake::take_file();
+            return Ok(file.unwrap_or_else(|| (answer.body.into(), "1".into())));
+        }
+        Ok(http::MetadataResponse { status, body, .. }) => {
+            return Err(refused(status, &body));
+        }
+        Err(request) => *request,
+    };
     http::run_transfer(async move {
         let response = request.send().await.map_err(map_reqwest_error)?;
         let response = reqwest_success(response).await?;
@@ -333,6 +460,18 @@ pub fn upload_content(
     request = request
         .header(reqwest::header::CONTENT_LENGTH, body.len())
         .body(body);
+    #[cfg(test)]
+    let request = match http::fake::answer(request) {
+        Ok(http::MetadataResponse { status, body, .. }) => {
+            return match status {
+                200 | 201 => uploaded(&body),
+                412 => Ok(UploadOutcome::Conflict),
+                _ if is_throttle_status(status) => Err(GraphError::Throttled { retry_after: None }),
+                _ => Err(refused(status, &body)),
+            };
+        }
+        Err(request) => *request,
+    };
 
     http::run_transfer(async move {
         let response = request.send().await.map_err(map_reqwest_error)?;
@@ -341,25 +480,28 @@ pub fn upload_content(
         }
         let response = reqwest_success(response).await?;
         let body = read_reqwest_text_limited(response, MAX_ITEM_RESPONSE_BYTES).await?;
-        let item_resp: ItemResponse = parse_json(&body)?;
-        let item = item_from_response(item_resp);
-        // Callers persist `new_etag` as the optimistic-concurrency
-        // revision for every future push, so an empty one must never
-        // escape. Do NOT patch it up with a metadata GET: between our
-        // PUT and that GET a concurrent client may have uploaded, and
-        // adopting *its* eTag would let our next push overwrite that
-        // change without ever seeing a conflict. Failing keeps the
-        // caller's previous eTag - the retry then gets a 412 and heals
-        // through the normal conflict/merge path.
-        if item.etag.trim().is_empty() {
-            return Err(GraphError::MissingField("eTag"));
-        }
-        Ok(UploadOutcome::Ok {
-            new_etag: item.etag.clone(),
-            item,
-        })
+        uploaded(&body)
     })
     .map_err(network_error)?
+}
+
+fn uploaded(answer: &str) -> Result<UploadOutcome, GraphError> {
+    let item_resp: ItemResponse = parse_json(answer)?;
+    let item = item_from_response(item_resp);
+    // Callers persist `new_etag` as the optimistic-concurrency revision for
+    // every future push, so an empty one must never escape. Do NOT patch it up
+    // with a metadata GET: between our PUT and that GET a concurrent client may
+    // have uploaded, and adopting *its* eTag would let our next push overwrite
+    // that change without ever seeing a conflict. Failing keeps the caller's
+    // previous eTag - the retry then gets a 412 and heals through the normal
+    // conflict/merge path.
+    if item.etag.trim().is_empty() {
+        return Err(GraphError::MissingField("eTag"));
+    }
+    Ok(UploadOutcome::Ok {
+        new_etag: item.etag.clone(),
+        item,
+    })
 }
 
 // ---------- internals ----------
@@ -378,10 +520,36 @@ async fn reqwest_success(response: reqwest::Response) -> Result<reqwest::Respons
     if is_throttle_status(status) {
         return Err(GraphError::Throttled { retry_after });
     }
-    let body = read_reqwest_text_truncated(response, MAX_ERROR_BODY_BYTES)
-        .await
-        .unwrap_or_else(|error| format!("could not read error response: {error}"));
-    Err(GraphError::Status { status, body })
+    // Without a text there is no code, and the status has to do.
+    let body = read_reqwest_text_limited(response, MAX_ERROR_BODY_BYTES).await;
+    Err(refused(status, &body.unwrap_or_default()))
+}
+
+/// The error for an answer that says no. Only its code stays: the text can quote
+/// an address that opens a file without a sign-in. A download is answered by a
+/// storage behind such an address, and an upload session is one.
+fn refused(status: u16, body: &str) -> GraphError {
+    let said: Value = serde_json::from_str(body).unwrap_or_default();
+    let code = name_of(&said["error"]).map(str::to_owned);
+    GraphError::Status { status, code }
+}
+
+/// Errors lie in each other, and the inner ones say more. Microsoft asks for the
+/// innermost that an app knows. Without one it is the outermost that is about
+/// something else than a permission. So one about a permission is left only if
+/// every code is about that.
+fn name_of(error: &Value) -> Option<&str> {
+    fn inner<'a>(error: &&'a Value) -> Option<&'a Value> {
+        error.get("innererror").or(error.get("innerError"))
+    }
+    let errors = std::iter::successors(Some(error), inner);
+    let codes = errors.filter_map(|error| error["code"].as_str());
+    let codes: Vec<&str> = codes.filter(|code| !code.is_empty()).collect();
+    let is_known = |code: &&&str| [NO_ROOM, READ_ONLY_FOR_NOW].contains(*code);
+    let is_another = |code: &&&str| !NO_PERMISSION.contains(*code);
+    let innermost = codes.iter().rev().find(is_known);
+    let code = innermost.or(codes.iter().find(is_another));
+    http::name_of_error(code.or(codes.first())?)
 }
 
 fn map_reqwest_error(error: reqwest::Error) -> GraphError {
@@ -471,32 +639,6 @@ async fn read_reqwest_text_limited(
     String::from_utf8(bytes).map_err(|error| GraphError::Parse(error.to_string()))
 }
 
-async fn read_reqwest_text_truncated(
-    mut response: reqwest::Response,
-    limit: usize,
-) -> Result<String, reqwest::Error> {
-    let mut bytes = Vec::with_capacity(limit.min(1024));
-    let mut truncated = false;
-    while let Some(chunk) = response.chunk().await? {
-        let remaining = limit.saturating_sub(bytes.len());
-        let accepted = chunk.len().min(remaining);
-        bytes.extend_from_slice(&chunk[..accepted]);
-        if accepted < chunk.len() {
-            truncated = true;
-            break;
-        }
-    }
-    let display_bytes = match std::str::from_utf8(&bytes) {
-        Err(error) if truncated && error.error_len().is_none() => &bytes[..error.valid_up_to()],
-        _ => &bytes,
-    };
-    let mut text = String::from_utf8_lossy(display_bytes).into_owned();
-    if truncated {
-        text.push_str("\n[truncated]");
-    }
-    Ok(text)
-}
-
 fn http_get(url: &str, token: &AccessToken) -> Result<String, GraphError> {
     send_metadata(
         http::metadata_client()
@@ -520,23 +662,15 @@ fn send_metadata(request: reqwest::RequestBuilder) -> Result<String, GraphError>
             retry_after: response.retry_after,
         });
     }
-    Err(GraphError::Status {
-        status: response.status,
-        body: truncate_text(&response.body, MAX_ERROR_BODY_BYTES),
-    })
+    Err(refused(response.status, &response.body))
 }
 
 fn parse_json<T: for<'de> Deserialize<'de>>(body: &str) -> Result<T, GraphError> {
-    serde_json::from_str(body).map_err(|e| {
-        GraphError::Parse(format!(
-            "{e}\nbody: {}",
-            truncate_text(body, MAX_ERROR_BODY_BYTES)
-        ))
-    })
+    serde_json::from_str(body).map_err(|error| GraphError::Parse(http::unreadable(&error)))
 }
 
-/// 429 is always a throttle. 503 is only one when the server says how long to
-/// wait; without that header it is an ordinary outage and belongs in `Status`.
+/// Too many requests, or a service that is overloaded or down for a moment. Both
+/// mean later, and without a `Retry-After` our own backoff says when.
 fn is_throttle_status(status: u16) -> bool {
     status == 429 || status == 503
 }
@@ -629,23 +763,13 @@ fn read_vault_body(
     }
 }
 
-fn truncate_text(text: &str, limit: usize) -> String {
-    if text.len() <= limit {
-        return text.to_string();
-    }
-    let mut end = limit;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}\n[truncated]", &text[..end])
-}
-
 fn item_from_response(resp: ItemResponse) -> DriveItem {
     DriveItem {
         id: resp.id,
         etag: resp.e_tag.unwrap_or_default(),
         name: resp.name.unwrap_or_default(),
         last_modified: resp.last_modified_date_time.unwrap_or_default(),
+        is_shared: resp.shared.is_some(),
     }
 }
 
@@ -683,9 +807,36 @@ fn percent_encode_segment(seg: &str) -> String {
 
 #[derive(Deserialize)]
 struct MeResponse {
+    id: Option<String>,
     mail: Option<String>,
     #[serde(rename = "userPrincipalName")]
     user_principal_name: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MyDriveResponse {
+    web_url: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SharedItemResponse {
+    id: String,
+    name: Option<String>,
+    web_url: Option<String>,
+    last_modified_date_time: Option<String>,
+    parent_reference: Option<SharedItemParent>,
+    /// Only a file has this one.
+    file: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SharedItemParent {
+    drive_id: Option<String>,
+    site_id: Option<String>,
+    path: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -716,6 +867,7 @@ struct ItemResponse {
     name: Option<String>,
     #[serde(rename = "lastModifiedDateTime")]
     last_modified_date_time: Option<String>,
+    shared: Option<Value>,
 }
 
 // ---------- search response models ----------
@@ -890,14 +1042,103 @@ mod tests {
     }
 
     #[test]
-    fn short_status_body_is_preserved() {
-        assert_eq!(truncate_text("graph error", 64), "graph error");
+    fn of_a_refusal_only_the_code_stays() {
+        let said = |code: &str| {
+            let body = format!(
+                r#"{{"error": {{"code": "{code}", "message": "GET https://down.example"}}}}"#
+            );
+            refused(403, &body).to_string()
+        };
+        assert_eq!(
+            said("accessDenied"),
+            "graph returned HTTP 403 (accessDenied)"
+        );
+        let without = "graph returned HTTP 403";
+        for odd in ["", "https://down.example", "two words", &"a".repeat(65)] {
+            assert_eq!(said(odd), without);
+        }
+        for odd in [
+            "",
+            "<Error>https://down.example</Error>",
+            "{",
+            "[]",
+            r#"{"error": 5}"#,
+        ] {
+            assert_eq!(refused(403, odd).to_string(), without, "{odd}");
+        }
     }
 
+    /// The body of an error with the codes of [`refused`], from the outside in.
+    fn nested(spelling: &str, codes: &[&str]) -> String {
+        let nest = |inner, code: &&str| serde_json::json!({"code": code, spelling: inner});
+        let error = codes.iter().rev().fold(Value::Null, nest);
+        serde_json::json!({ "error": error }).to_string()
+    }
+
+    /// "Apps should loop through all the nested error codes that are available
+    /// and use the most detailed one that they understand."
     #[test]
-    fn parse_error_body_is_utf8_safely_truncated() {
-        let body = "ééé";
-        assert_eq!(truncate_text(body, 5), "éé\n[truncated]");
+    fn the_innermost_code_that_is_known_counts() {
+        for spelling in ["innererror", "innerError"] {
+            let code = |codes: &[&str]| match refused(403, &nested(spelling, codes)) {
+                GraphError::Status { code, .. } => code.unwrap_or_default(),
+                _ => panic!("another error"),
+            };
+            assert_eq!(code(&["accessDenied"]), "accessDenied");
+            assert_eq!(code(&["accessDenied", "accessRestricted"]), "accessDenied");
+            assert_eq!(code(&["notAllowed", "newInTheService"]), "notAllowed");
+            assert_eq!(code(&["notAllowed", "quotaLimitReached"]), NO_ROOM);
+            let read_only = ["accessDenied", "somethingElse", "serviceReadOnly"];
+            assert_eq!(code(&read_only), READ_ONLY_FOR_NOW);
+            assert_eq!(code(&["", "accessDenied"]), "accessDenied");
+            assert_eq!(
+                code(&["accessDenied", "malwareDetected"]),
+                "malwareDetected"
+            );
+            assert_eq!(code(&["accessDenied", "no name"]), "");
+        }
+    }
+
+    /// Another permission helps only if that is all there is to it. FerrisPass
+    /// does not have to know the other code for that.
+    #[test]
+    fn a_permission_is_missing_only_if_every_code_says_so() {
+        let is_missing = |status, codes: &[&str]| {
+            let error = refused(status, &nested("innerError", codes));
+            error.is_no_permission()
+        };
+        let (denied, restricted) = ("accessDenied", "accessRestricted");
+        for codes in [
+            &[denied][..],
+            &[restricted],
+            &[denied, restricted],
+            &[denied, "", restricted],
+        ] {
+            assert!(is_missing(403, codes), "{codes:?}");
+            assert!(!is_missing(401, codes), "{codes:?}");
+        }
+        for other in [
+            "malwareDetected",
+            "virusSuspicious",
+            "provisioningNotAllowed",
+            "serviceReadOnly",
+            "quotaLimitReached",
+            "no name",
+        ] {
+            for codes in [
+                &[denied, other][..],
+                &[other, denied],
+                &[denied, other, restricted],
+                &[denied, restricted, other],
+            ] {
+                assert!(!is_missing(403, codes), "{codes:?}");
+            }
+        }
+        assert!(!is_missing(403, &[]));
+        // What the service adds to every error is no code.
+        let more = r#"{"error": {"code": "accessDenied", "message": "Access denied",
+            "innerError": {"date": "2026-12-25T10:00:00", "request-id": "1"}}}"#;
+        assert!(refused(403, more).is_no_permission());
     }
 
     #[test]

@@ -10,10 +10,11 @@
 //! [`crate::app::settings`]: temp file in the same directory, fsync,
 //! rename over the target.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
@@ -41,11 +42,17 @@ pub struct BiometricEnrollment {
 struct OnDisk {
     #[serde(default)]
     vaults: HashMap<PathBuf, BiometricEnrollment>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    outdated: BTreeSet<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct BiometricRegistry {
     entries: HashMap<PathBuf, BiometricEnrollment>,
+    /// The vaults whose password in the keychain is from before their master
+    /// password was changed, because macOS did not let go of it. It opens
+    /// nothing any more. Known until it is renewed or deleted.
+    outdated: BTreeSet<PathBuf>,
 }
 
 #[derive(Debug, Error)]
@@ -58,6 +65,21 @@ pub enum RegistryError {
 
     #[error("could not serialise biometric registry: {0}")]
     Serialize(#[source] serde_json::Error),
+}
+
+impl RegistryError {
+    /// What went wrong, without the path the error is about, which names the
+    /// user's folder.
+    pub fn cause(&self) -> String {
+        match self {
+            Self::NoSupportDir(_) => "no application support folder".to_string(),
+            Self::Io(_, error) => match error.raw_os_error() {
+                Some(code) => format!("os error {code}"),
+                None => error.kind().to_string(),
+            },
+            Self::Serialize(_) => "could not be serialised".to_string(),
+        }
+    }
 }
 
 impl BiometricRegistry {
@@ -76,13 +98,29 @@ impl BiometricRegistry {
     /// the *old* id first, otherwise the previous keychain entry is
     /// orphaned).
     pub fn upsert(&mut self, path: PathBuf, enrollment: BiometricEnrollment) {
+        self.outdated.remove(&path);
         self.entries.insert(path, enrollment);
     }
 
     /// Returns the removed enrolment, if any, so the caller can use
     /// its `id` to also delete the matching keychain item.
     pub fn remove(&mut self, path: &Path) -> Option<BiometricEnrollment> {
+        self.outdated.remove(path);
         self.entries.remove(path)
+    }
+
+    pub fn is_outdated(&self, path: &Path) -> bool {
+        self.outdated.contains(path)
+    }
+
+    /// Whether the password in the keychain for `path` still fits, for a vault
+    /// that has one there. Returns whether that is news.
+    pub fn note_outdated(&mut self, path: &Path, outdated: bool) -> bool {
+        if outdated && self.entries.contains_key(path) {
+            self.outdated.insert(path.to_path_buf())
+        } else {
+            self.outdated.remove(path)
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -122,6 +160,7 @@ pub(crate) fn load_in(dir: &Path) -> Result<BiometricRegistry, RegistryError> {
         Ok(text) => match serde_json::from_str::<OnDisk>(&text) {
             Ok(disk) => Ok(BiometricRegistry {
                 entries: disk.vaults,
+                outdated: disk.outdated,
             }),
             // Corrupt file: don't brick the app. Treat as empty;
             // the next enrol overwrites it.
@@ -133,6 +172,9 @@ pub(crate) fn load_in(dir: &Path) -> Result<BiometricRegistry, RegistryError> {
 }
 
 pub(crate) fn save_in(dir: &Path, registry: &BiometricRegistry) -> Result<(), RegistryError> {
+    // One at a time: the temporary file always has the same name.
+    static SAVING: Mutex<()> = Mutex::new(());
+    let _saving = SAVING.lock().unwrap_or_else(PoisonError::into_inner);
     fs::create_dir_all(dir).map_err(|e| RegistryError::Io(dir.to_path_buf(), e))?;
     let target = dir.join(FILE_NAME);
     let tmp = {
@@ -143,6 +185,7 @@ pub(crate) fn save_in(dir: &Path, registry: &BiometricRegistry) -> Result<(), Re
 
     let disk = OnDisk {
         vaults: registry.entries.clone(),
+        outdated: registry.outdated.clone(),
     };
     let text = serde_json::to_string_pretty(&disk).map_err(RegistryError::Serialize)?;
 
@@ -162,6 +205,27 @@ pub(crate) fn save_in(dir: &Path, registry: &BiometricRegistry) -> Result<(), Re
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    /// The cause goes to the log, which names no folder.
+    #[test]
+    fn the_cause_of_an_error_names_no_path() {
+        const PLACE: &str = "/Users/someone/team.kdbx";
+        let denied = io::Error::from_raw_os_error(13);
+        for (error, cause) in [
+            (RegistryError::Io(PLACE.into(), denied), "os error 13"),
+            (
+                RegistryError::Io(PLACE.into(), io::ErrorKind::TimedOut.into()),
+                "timed out",
+            ),
+            (
+                RegistryError::NoSupportDir(PLACE.into()),
+                "no application support folder",
+            ),
+        ] {
+            assert!(error.to_string().contains(PLACE));
+            assert_eq!(error.cause(), cause);
+        }
+    }
 
     fn sample(path: &str) -> (PathBuf, BiometricEnrollment) {
         (
@@ -184,6 +248,22 @@ mod tests {
 
         let loaded = load_in(dir.path()).unwrap();
         assert_eq!(loaded.get(&path), Some(&enrol));
+    }
+
+    /// Two threads that save at once must not take the temporary file away
+    /// from each other, as the tests of one process did.
+    #[test]
+    fn it_is_saved_from_several_threads() {
+        let dir = TempDir::new().unwrap();
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..25 {
+                        save_in(dir.path(), &BiometricRegistry::new()).unwrap();
+                    }
+                });
+            }
+        });
     }
 
     #[test]
@@ -252,6 +332,32 @@ mod tests {
                  review whether it leaks anything secret before adding it. Got: {keys:?}"
             );
         }
+    }
+
+    /// It outlives a restart, and goes with the password it is about.
+    #[test]
+    fn a_password_that_opens_nothing_any_more_stays_known() {
+        let dir = TempDir::new().unwrap();
+        let (one, two) = (Path::new("/tmp/one.kdbx"), Path::new("/tmp/two.kdbx"));
+        let enrolled = || BiometricEnrollment {
+            id: EnrollmentId::new_random(),
+            keyfile: None,
+            enrolled_at: Local::now(),
+        };
+        let mut registry = BiometricRegistry::new();
+        registry.upsert(one.into(), enrolled());
+        assert!(registry.note_outdated(one, true));
+        assert!(!registry.note_outdated(one, true), "that is no news");
+        assert!(!registry.note_outdated(two, true), "it has none there");
+        save_in(dir.path(), &registry).unwrap();
+        let loaded = load_in(dir.path()).unwrap();
+        assert!(loaded.is_outdated(one) && !loaded.is_outdated(two));
+
+        registry.upsert(one.into(), enrolled());
+        assert!(!registry.is_outdated(one), "it is a new one");
+        registry.note_outdated(one, true);
+        registry.remove(one);
+        assert!(!registry.is_outdated(one), "it is gone");
     }
 
     #[test]

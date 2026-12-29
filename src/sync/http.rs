@@ -63,16 +63,6 @@ impl NetworkErrorKind {
             Self::Other
         }
     }
-
-    /// The one sentence worth showing a user for this kind. Kept here so
-    /// every surface that reports a network failure says the same thing.
-    pub fn hint(self) -> &'static str {
-        match self {
-            Self::Connect => "Could not reach the server. Check your network, VPN or proxy.",
-            Self::Timeout => "The server did not answer in time. Check your network, then retry.",
-            Self::Other => "The request did not go through. Check your network, then retry.",
-        }
-    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -95,10 +85,14 @@ pub enum TransferError {
 impl TransferError {
     /// Classify a raw reqwest failure. Public so callers that drive reqwest
     /// directly, like the vault download, classify it the same way.
+    ///
+    /// Without the address. Microsoft sends a download or an upload on to one
+    /// that works for whoever has it, and this text ends up on the screen and in
+    /// reports.
     pub fn transport(error: reqwest::Error) -> Self {
         Self::Transport {
             kind: NetworkErrorKind::of(&error),
-            detail: error.to_string(),
+            detail: error.without_url().to_string(),
         }
     }
 
@@ -111,6 +105,22 @@ impl TransferError {
             Self::Setup(_) | Self::Status { .. } | Self::TooLarge { .. } => None,
         }
     }
+}
+
+/// What an error keeps of an answer that cannot be read: what is wrong with it,
+/// and where. serde quotes values, and an answer can have a token in it or an
+/// address that opens a file.
+pub(super) fn unreadable(error: &serde_json::Error) -> String {
+    let (kind, line, column) = (error.classify(), error.line(), error.column());
+    format!("{kind:?} error at line {line}, column {column}")
+}
+
+/// What a server calls an error, if that is one short word. Whoever answers, also
+/// a proxy on the way, can put anything there, such as what it was sent.
+pub(super) fn name_of_error(said: &str) -> Option<&str> {
+    let is_word = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-');
+    let is_one = (1..=64).contains(&said.len()) && said.bytes().all(is_word);
+    is_one.then_some(said)
 }
 
 /// Bodies larger than this from a metadata endpoint are a bug or an attack,
@@ -165,6 +175,11 @@ pub fn fetch_metadata_bytes(
 /// Transport failures and an oversized body are errors; HTTP status codes
 /// are not.
 pub fn send_metadata(request: reqwest::RequestBuilder) -> Result<MetadataResponse, TransferError> {
+    #[cfg(test)]
+    let request = match fake::answer(request) {
+        Ok(answer) => return Ok(answer),
+        Err(request) => *request,
+    };
     runtime()?.block_on(async move {
         let response = request.send().await.map_err(TransferError::transport)?;
         let status = response.status().as_u16();
@@ -233,13 +248,14 @@ fn shared_client(
     timeout: Duration,
 ) -> Result<&'static reqwest::Client, TransferError> {
     match slot.get_or_init(|| {
-        reqwest::Client::builder()
+        let client = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(TRANSFER_IDLE_TIMEOUT)
             .timeout(timeout)
-            .https_only(true)
-            .build()
-            .map_err(|error| error.to_string())
+            .https_only(true);
+        #[cfg(test)]
+        let client = client.proxy(fake::dead_end());
+        client.build().map_err(|error| error.to_string())
     }) {
         Ok(client) => Ok(client),
         Err(error) => Err(TransferError::Setup(error.clone())),
@@ -298,9 +314,147 @@ async fn wall_clock_deadline(budget: Duration) {
     }
 }
 
+/// A server for the tests of what goes through [`send_metadata`]. It sees
+/// each request as it would leave, with its real address, and nothing leaves.
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::cell::RefCell;
+    use std::marker::PhantomData;
+
+    use super::MetadataResponse;
+
+    pub struct Asked {
+        pub method: String,
+        pub url: String,
+        pub headers: reqwest::header::HeaderMap,
+        pub body: String,
+        /// The same for a file, which is no text.
+        pub bytes: Vec<u8>,
+    }
+
+    type Server = Box<dyn FnMut(&Asked) -> (u16, String)>;
+
+    thread_local! {
+        static SERVER: RefCell<Option<Server>> = const { RefCell::new(None) };
+        static FILE: RefCell<Option<(Vec<u8>, String)>> = const { RefCell::new(None) };
+    }
+
+    /// The server answers the download it is asked for with this file and its eTag.
+    pub fn send_file(bytes: Vec<u8>, etag: &str) {
+        FILE.set(Some((bytes, etag.to_owned())));
+    }
+
+    pub fn take_file() -> Option<(Vec<u8>, String)> {
+        FILE.take()
+    }
+
+    /// The server answers as long as its test keeps this. A thread runs one
+    /// test after another, and the next one starts without it.
+    #[must_use = "the server goes with it"]
+    pub struct Serving(PhantomData<*const ()>);
+
+    impl Drop for Serving {
+        fn drop(&mut self) {
+            SERVER.set(None);
+        }
+    }
+
+    /// Answers every request of this test's thread from now on. Status 0 is no
+    /// answer at all.
+    pub fn serve(server: impl FnMut(&Asked) -> (u16, String) + 'static) -> Serving {
+        SERVER.set(Some(Box::new(server)));
+        Serving(PhantomData)
+    }
+
+    /// Where the real clients lead in a test, whatever the address: a port of
+    /// this Mac that nobody listens on. It stops what doesn't pass [`answer`],
+    /// the large transfers.
+    pub fn dead_end() -> reqwest::Proxy {
+        reqwest::Proxy::all("http://127.0.0.1:1").expect("a proxy")
+    }
+
+    /// Gives the request back if it is for a server of the test on this Mac.
+    pub fn answer(
+        request: reqwest::RequestBuilder,
+    ) -> Result<MetadataResponse, Box<reqwest::RequestBuilder>> {
+        let (client, request) = request.build_split();
+        let request = request.expect("a request that can be sent");
+        if request.url().host_str() == Some("127.0.0.1") {
+            let request = reqwest::RequestBuilder::from_parts(client, request);
+            return Err(Box::new(request));
+        }
+        let body = request.body().and_then(reqwest::Body::as_bytes);
+        let asked = Asked {
+            method: request.method().to_string(),
+            url: request.url().to_string(),
+            headers: request.headers().clone(),
+            body: String::from_utf8_lossy(body.unwrap_or_default()).into_owned(),
+            bytes: body.unwrap_or_default().to_vec(),
+        };
+        let (status, body) = SERVER.with_borrow_mut(|server| {
+            let server = server.as_mut().expect("a test must not reach the network");
+            server(&asked)
+        });
+        if status == 0 {
+            // It ends at the dead end of the real client.
+            let request = reqwest::RequestBuilder::from_parts(client, request);
+            return Err(Box::new(request));
+        }
+        Ok(MetadataResponse {
+            status,
+            body,
+            retry_after: None,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Not even to this Mac: the clients of the app go nowhere in a test.
+    #[test]
+    fn no_test_reaches_the_network() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = format!("https://{}", listener.local_addr().unwrap());
+        for client in [metadata_client().unwrap(), transfer_client().unwrap()] {
+            let request = client.get(&address);
+            let answer = run_transfer(async move { request.send().await });
+            assert!(answer.unwrap().is_err());
+        }
+        let nobody = listener.accept().unwrap_err();
+        assert_eq!(nobody.kind(), std::io::ErrorKind::WouldBlock);
+    }
+
+    /// The server of a test sees what would have left, and its answer comes
+    /// back as if it came from there.
+    #[test]
+    fn a_test_answers_in_place_of_the_network() {
+        let _server = fake::serve(|asked| {
+            assert_eq!(asked.method, "GET");
+            assert_eq!(asked.url, "https://example.com/me");
+            assert_eq!(asked.headers["accept"], "text/plain");
+            (404, "nobody".into())
+        });
+        let request = metadata_client().unwrap().get("https://example.com/me");
+        let answer = send_metadata(request.header("accept", "text/plain")).unwrap();
+        assert_eq!((answer.status, answer.body.as_str()), (404, "nobody"));
+    }
+
+    /// With one thread for all tests, the next one that asks something and
+    /// brings no server has to fail.
+    #[test]
+    fn the_server_goes_with_its_test() {
+        let ask = || {
+            let request = metadata_client().unwrap().get("https://example.com/me");
+            send_metadata(request).unwrap().status
+        };
+        let server = fake::serve(|_| (200, String::new()));
+        assert_eq!(ask(), 200);
+        drop(server);
+        assert!(std::panic::catch_unwind(ask).is_err());
+    }
 
     /// Every HTTP path in the app goes through these two clients, and both are
     /// built by `shared_client`. That is the whole point of the migration off

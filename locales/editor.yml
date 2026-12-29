@@ -1,0 +1,403 @@
+_version: 2
+# The entry editor: what it says about a value while it is typed, and when the
+# entry was changed elsewhere while the editor was open.
+editor:
+  # Instead of the editor, for an entry with very much in it.
+  too_much:
+    en: There is too much in this entry to edit it here.
+    de: Der Eintrag ist zu voll, um ihn hier zu bearbeiten.
+  # Instead of a copy of the entry.
+  files_too_large:
+    en: The files of this entry are too large together to be copied.
+    de: Die Dateien dieses Eintrags sind zusammen zu groß, um sie zu kopieren.
+  # The same field was changed here and elsewhere. One sentence, and two
+  # buttons that say which value stays.
+  changed:
+    title:
+      en: The name was changed elsewhere too.
+      de: Der Name wurde inzwischen auch woanders geändert.
+    username:
+      en: The user name was changed elsewhere too.
+      de: Der Benutzer wurde inzwischen auch woanders geändert.
+    password:
+      en: The password was changed elsewhere too.
+      de: Das Passwort wurde inzwischen auch woanders geändert.
+    url:
+      en: The address was changed elsewhere too.
+      de: Die Adresse wurde inzwischen auch woanders geändert.
+    notes:
+      en: The notes were changed elsewhere too.
+      de: Die Notizen wurden inzwischen auch woanders geändert.
+    one_time_code:
+      en: The one-time code was changed elsewhere too.
+      de: Der Einmalcode wurde inzwischen auch woanders geändert.
+    expires:
+      en: The date under “Valid until” was changed elsewhere too.
+      de: Das Datum unter „Gültig bis“ wurde inzwischen auch woanders geändert.
+    folder:
+      en: The folder was changed elsewhere too.
+      de: Der Ordner wurde inzwischen auch woanders geändert.
+    # An extra field, by its name.
+    extra:
+      en: The field “%{field}” was changed elsewhere too.
+      de: Das Feld „%{field}“ wurde inzwischen auch woanders geändert.
+    extra_gone:
+      en: Elsewhere the field “%{field}” was removed. You changed it.
+      de: Woanders wurde das Feld „%{field}“ entfernt. Du hast es geändert.
+    extra_removed_here:
+      en: You removed the field “%{field}”. Elsewhere it was changed.
+      de: Du hast das Feld „%{field}“ entfernt. Woanders wurde es geändert.
+    # In front of the other value.
+    there:
+      en: Elsewhere
+      de: Woanders
+    there_empty:
+      en: It is empty there now.
+      de: Dort ist es jetzt leer.
+    take_other:
+      en: Take the other version
+      de: Andere Fassung übernehmen
+    # Instead of one of the two, where that side has removed the field.
+    remove_field:
+      en: Remove the field
+      de: Feld entfernen
+  # In front of the fields, and in the line that offers what can be added.
+  label:
+    website:
+      en: Website
+      de: Website
+    address:
+      en: Address
+      de: Adresse
+    # The app that opens a server: SSH, RDP or VNC.
+    connect_with:
+      en: Connect with
+      de: Verbinden mit
+    port:
+      en: Port
+      de: Port
+    # The app for remote access.
+    app:
+      en: App
+      de: Programm
+    portal:
+      en: Portal
+      de: Portal
+    user:
+      en: User name
+      de: Benutzer
+    password:
+      en: Password
+      de: Passwort
+    sid:
+      en: SID
+      de: SID
+    role:
+      en: Role
+      de: Rolle
+    system_line:
+      en: System line
+      de: Systemlinie
+    server:
+      en: Server
+      de: Server
+    notes:
+      en: Notes
+      de: Notizen
+    # An entry that is nothing but a note, and its only field.
+    note:
+      en: Note
+      de: Notiz
+    valid_until:
+      en: Valid until
+      de: Gültig bis
+    tags:
+      en: Tags
+      de: Schlagwörter
+    own_field:
+      en: Custom field
+      de: Eigenes Feld
+    file:
+      en: File
+      de: Datei
+    # What one-time codes are made from. The entry shows the code itself, which
+    # is a one-time code (glossary.one_time_code).
+    key_for_codes:
+      en: Key for one-time codes
+      de: Schlüssel für Einmalcodes
+    # The name of a Wi-Fi network.
+    network:
+      en: Network
+      de: Netzwerk
+    # The next four are for a card with a number, to pay with or to show who
+    # is a member.
+    card_number:
+      en: Card number
+      de: Kartennummer
+    security_code:
+      en: Security code
+      de: Prüfnummer
+    pin:
+      en: PIN
+      de: PIN
+    holder:
+      en: Name on card
+      # In two lines "Karte" would stand alone.
+      de: "Name auf der\u00a0Karte"
+  # Under a field that was changed, and in the line above all fields.
+  check:
+    system_number:
+      en: Two digits, for example 00, or the whole port, for example 3200.
+      de: Zwei Ziffern, zum Beispiel 00, oder der ganze Port, zum Beispiel 3200.
+    code_not_key:
+      en: This is a code, not the key. The key is on the website next to the QR code, and it is longer.
+      de: Das ist ein Code, nicht der Schlüssel. Der steht auf der Website beim QR-Code und ist länger.
+    no_key:
+      en: That is not a key. It is on the website next to the QR code, as a long run of letters and digits or as a link.
+      de: Das ist kein Schlüssel. Er steht auf der Website beim QR-Code, als lange Folge aus Buchstaben und Ziffern oder als Link.
+    key_recognized:
+      en: Key recognized. Once saved, you can copy the code.
+      de: Schlüssel erkannt. Nach dem Sichern kannst du den Code kopieren.
+    launch_file:
+      en: FerrisPass can’t hand a password with & or = to SAP GUI. When you sign in, it copies the password for you to paste.
+      de: Ein Passwort mit & oder = kann FerrisPass nicht an SAP GUI übergeben. Beim Anmelden kopiert es dir das Passwort zum Einsetzen.
+    # The same in the server, the user and the like.
+    launch_value:
+      en: With & or = in it, SAP GUI can’t be opened from here.
+      de: Mit & oder = darin lässt sich SAP GUI von hier nicht öffnen.
+    # The month a card is valid until.
+    month:
+      en: Month and year, for example 11/29.
+      de: Monat und Jahr, zum Beispiel 11/29.
+    network_password:
+      en: Most Wi-Fi networks take 8 to 63 characters.
+      de: Die meisten WLANs nehmen 8 bis 63 Zeichen.
+    # What an SAP system lacks. The fields are named by the words below, and
+    # each of them is a button.
+    missing:
+      en: "To sign in, you still need: %{fields}."
+      de: Zum Anmelden fehlen noch %{fields}.
+    and:
+      en: "%{before} and %{last}"
+      de: "%{before} und %{last}"
+    # One that is missing alone. For the system number there is a standard
+    # message.
+    missing_one:
+      en: To sign in, you still need the %{field}.
+      de: Nur %{field} fehlt noch zum Anmelden.
+    alone:
+      server:
+        en: server
+        de: der Server
+      password:
+        en: password
+        de: das Passwort
+    name:
+      system_number:
+        en: system number
+        de: Systemnummer
+      server:
+        en: server
+        de: Server
+      password:
+        en: password
+        de: Passwort
+    all_there:
+      en: You have everything you need to sign in.
+      de: Alles da zum Anmelden.
+  # An entry that has expired got a new password. The date is still the old
+  # one, and two buttons offer to change that.
+  expired:
+    text:
+      en: Still counts as expired
+      de: Gilt noch als abgelaufen
+    new_date:
+      en: New date
+      de: Neues Datum
+    no_expiry:
+      en: Remove date
+      de: Datum entfernen
+  # A new password was made for an entry that had one. It is new only in
+  # FerrisPass: the website or the system still has the old one. The order is the
+  # one that locks nobody out: copy it, change it there, and save it here last.
+  # The page about security says it in the same words, see `security.step`.
+  step:
+    # Under the first password of an entry with a website. Whether there is an
+    # account there already, nobody here can know.
+    new:
+      en: Do you already have an account there? Then copy the password and change it on the website. Save it here after that.
+      de: Hast du dort schon ein Konto? Dann kopiere das Passwort und ändere es auf der Website. Sichere es erst dann hier.
+    # Under the password, before saving.
+    before:
+      en: Copy the new one and change it %{place}. Save it here after that.
+      de: Kopiere das neue und ändere es %{place}. Sichere es erst dann hier.
+    place:
+      website:
+        en: on the website
+        de: auf der Website
+      # For a Wi-Fi network.
+      router:
+        en: in the router
+        de: im Router
+      # A server, by its name.
+      host:
+        en: on %{name}
+        de: auf %{name}
+      # An SAP system, such as NHP 100.
+      system:
+        en: in %{name}
+        de: in %{name}
+      # One without a name.
+      system_unnamed:
+        en: in the SAP system
+        de: im SAP-System
+      unknown:
+        en: where you sign in with it
+        de: dort, wo du dich damit anmeldest
+    kept:
+      en: The old one stays under “Earlier versions”.
+      de: Das bisherige bleibt unter „Frühere Versionen“.
+    kept_short:
+      en: The old one is kept.
+      de: Das bisherige bleibt erhalten.
+    lost:
+      en: Copy the new password and change it %{place}. Save it here after that, because this vault does not keep the old one.
+      de: Kopiere das neue Passwort und ändere es %{place}. Sichere es erst dann hier, denn dieser Tresor hebt das bisherige nicht auf.
+    # Next to the entry, after saving, until somebody marks it as done. Whether
+    # it was changed there before, nobody here can know.
+    after:
+      en: The new password is saved. Did you change it %{place} too?
+      de: Das neue Passwort ist gesichert. Hast du es auch %{place} geändert?
+    after_unknown:
+      en: The new password is saved. Did you change it where you sign in with it too?
+      de: Das neue Passwort ist gesichert. Hast du es dort auch geändert, wo du dich damit anmeldest?
+    after_system:
+      en: "%{system} needs the new password too. Did you change it there? Otherwise signing in fails."
+      de: "%{system} braucht das neue Passwort auch. Hast du es dort geändert? Sonst scheitert das Anmelden."
+    after_system_unnamed:
+      en: The SAP system needs the new password too. Did you change it there? Otherwise signing in fails.
+      de: Das SAP-System braucht das neue Passwort auch. Hast du es dort geändert? Sonst scheitert das Anmelden.
+    # Why the button that signs in to an SAP system has to wait.
+    signing_in:
+      en: Uses the new password. It has to be valid there already.
+      de: Nimmt das neue Passwort. Es muss dort schon gelten.
+  file:
+    # After files were removed, before saving. Earlier versions is the name of
+    # the place where they are then.
+    kept:
+      one:
+        en: The removed file stays under “Earlier versions”.
+        de: Die entfernte Datei bleibt unter „Frühere Versionen“.
+      other:
+        en: The removed files stay under “Earlier versions”.
+        de: Die entfernten Dateien bleiben unter „Frühere Versionen“.
+    # Why a chosen file is not added to the entry.
+    too_large:
+      en: “%{name}” is too large. A file in an entry can be up to %{limit}.
+      de: „%{name}“ ist zu groß. Eine Datei in einem Eintrag darf höchstens %{limit} groß sein.
+    not_a_file:
+      en: “%{name}” is a folder. Compress it first, then add the file.
+      de: „%{name}“ ist ein Ordner. Komprimiere ihn zuerst und füge dann die Datei hinzu.
+    unreadable:
+      en: FerrisPass can’t read “%{name}”. It may be gone, or you may not be allowed to open it.
+      de: FerrisPass kann „%{name}“ nicht lesen. Vielleicht ist die Datei weg, oder du darfst sie nicht öffnen.
+  # The entry was deleted while the editor was open. Nothing comes back
+  # without a click.
+  deleted:
+    in_trash:
+      en: This entry was deleted in the meantime and is in the trash. What you typed is still here.
+      de: Dieser Eintrag wurde inzwischen gelöscht und liegt im Papierkorb. Deine Eingabe ist noch da.
+    put_back:
+      en: Restore and save
+      de: Wiederherstellen und sichern
+    for_good:
+      en: The entry no longer exists. It was deleted forever. What you typed is still here.
+      de: Dieser Eintrag wurde endgültig gelöscht. Deine Eingabe ist noch da.
+    save_as_new:
+      en: Save as a new entry
+      de: Als neuen Eintrag sichern
+  # Notices after a save.
+  saved:
+    moved_elsewhere:
+      en: Saved. The entry was moved in the meantime and is in “%{folder}” now.
+      de: Gesichert. Der Eintrag wurde inzwischen verschoben und liegt jetzt in „%{folder}“.
+    back:
+      en: Saved. The entry is out of the trash and in “%{folder}”.
+      de: Gesichert. Der Eintrag ist nicht mehr im Papierkorb und liegt in „%{folder}“.
+    as_new:
+      en: Saved as a new entry in “%{folder}”.
+      de: Als neuer Eintrag in „%{folder}“ gesichert.
+  # The name of an extra field, at the foot of the form.
+  field_name:
+    built_in:
+      en: Every entry already has a field called “%{field}”. Give the custom one another name.
+      de: Ein Feld namens „%{field}“ hat jeder Eintrag schon. Gib dem eigenen einen anderen Namen.
+    twice:
+      en: Two custom fields are called “%{field}”. Give one of them another name.
+      de: Zwei eigene Felder heißen „%{field}“. Gib einem davon einen anderen Namen.
+  # Under the password field: how strong it is, how long, and what it is made
+  # of. One that was typed or pasted is called weak or nothing, never strong.
+  password:
+    # In front of what the password is made of, and by itself on the page of
+    # an entry. The third one, "Easy to guess", is in security.yml.
+    could_be_harder:
+      en: Could be stronger
+      de: Könnte stärker sein
+    hard:
+      en: Hard to guess
+      de: Schwer zu erraten
+    mixed:
+      one:
+        en: "%{strength}, %{count} character, mixed."
+        de: "%{strength}, %{count} Zeichen, gemischt."
+      other:
+        en: "%{strength}, %{count} characters, mixed."
+        de: "%{strength}, %{count} Zeichen, gemischt."
+    easy:
+      one:
+        en: "%{strength}, %{count} character, easy to type."
+        de: "%{strength}, %{count} Zeichen, leicht zu tippen."
+      other:
+        en: "%{strength}, %{count} characters, easy to type."
+        de: "%{strength}, %{count} Zeichen, leicht zu tippen."
+    characters:
+      one:
+        en: "%{strength}, %{count} character."
+        de: "%{strength}, %{count} Zeichen."
+      other:
+        en: "%{strength}, %{count} characters."
+        de: "%{strength}, %{count} Zeichen."
+    words:
+      one:
+        en: "%{strength}, %{count} word."
+        de: "%{strength}, %{count} Wort."
+      other:
+        en: "%{strength}, %{count} words."
+        de: "%{strength}, %{count} Wörter."
+    digits:
+      one:
+        en: "%{strength}, %{count} digit."
+        de: "%{strength}, %{count} Ziffer."
+      other:
+        en: "%{strength}, %{count} digits."
+        de: "%{strength}, %{count} Ziffern."
+    # Behind "Easy to guess, 6 digits."
+    few_tries:
+      en: "%{what} Enough only where a few wrong tries lock the account."
+      de: "%{what} Das reicht nur, wo nach wenigen falschen Versuchen gesperrt wird."
+    # A PIN or a code that was typed or pasted: nobody says that it is short.
+    length:
+      one:
+        en: "%{count} character."
+        de: "%{count} Zeichen."
+      other:
+        en: "%{count} characters."
+        de: "%{count} Zeichen."
+  # After "Discard changes", when the entry could not go back into its folder.
+  discard:
+    folder_gone:
+      en: The entry stays in “%{folder}”, because the folder it was in is gone.
+      de: Der Eintrag bleibt in „%{folder}“, denn seinen früheren Ordner gibt es nicht mehr.
+    folder_gone_no_folder:
+      en: The entry is in no folder now, because the one it was in is gone.
+      de: Der Eintrag liegt jetzt in keinem Ordner, denn seinen früheren gibt es nicht mehr.

@@ -1,7 +1,8 @@
 //! Markers: the plugin data a newer version of this app keeps under
 //! `FerrisPass.` keys, on entries, on groups and on the database.
 //!
-//! This version writes none and reads none, so a difference there is never
+//! This version writes and reads one kind, on the database: what was known of
+//! an entry or a folder that was deleted for good. A difference there is never
 //! something its user did. It is never reported, and a merge keeps the
 //! markers of both copies whichever copy wins: a key only one copy holds
 //! stays, and two values under one key go by the later item time, or to the
@@ -10,7 +11,7 @@
 use std::{ops::Deref as _, sync::OnceLock};
 
 use chrono::{NaiveDateTime, TimeDelta};
-use ferrispass::keepass::merge::{self, ConflictReport, FieldDiff, Resolutions, Side};
+use ferrispass::keepass::merge::{self, ConflictReport, FieldDiff, FieldName, Resolutions, Side};
 use keepass::{
     Database,
     db::{CustomDataItem, CustomDataValue, EntryId, GroupId, Times, fields},
@@ -209,15 +210,15 @@ fn assert_nothing_reported(what: &str, a: &Database, b: &Database) {
 
 /// The labels of the rows a question shows, and whether any row, label or
 /// value, says anything about a marker.
-fn rows(fields: &[FieldDiff]) -> (Vec<&str>, bool) {
+fn rows(fields: &[FieldDiff]) -> (Vec<FieldName>, bool) {
     let labels = fields
         .iter()
         .filter(|field| field.differs)
-        .map(|field| field.label.as_ref())
+        .map(|field| field.label.clone())
         .collect();
     let mentions_markers = fields.iter().any(|field| {
         [
-            field.label.as_ref(),
+            field.label.in_english().as_ref(),
             field.local.as_str(),
             field.remote.as_str(),
         ]
@@ -259,16 +260,19 @@ fn markers_never_appear_in_the_report() {
         let [entry] = report.conflicts.as_slice() else {
             panic!("the tied username is asked: {report:?}");
         };
-        assert_eq!(rows(&entry.fields), (vec!["Username"], false));
+        assert_eq!(rows(&entry.fields), (vec![FieldName::Username], false));
         let [group] = report.group_conflicts.as_slice() else {
             panic!("the tied group name is asked: {report:?}");
         };
-        assert_eq!(rows(&group.fields), (vec!["Name"], false));
+        assert_eq!(rows(&group.fields), (vec![FieldName::Name], false));
         let settings = report
             .metadata_conflict
             .as_ref()
             .expect("the tied database name is asked");
-        assert_eq!(rows(&settings.fields), (vec!["Database name"], false));
+        assert_eq!(
+            rows(&settings.fields),
+            (vec![FieldName::DatabaseName], false)
+        );
     }
 }
 

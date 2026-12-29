@@ -1,33 +1,26 @@
 # Release notes
 
-The notes on a release page, and the "What's New" the app shows once after an
-update, come from two parts:
+This is about the notes on a release page on GitHub. What the app itself says about a version, on the page "New in version 1.0", is in [`news/`](../../news/README.md).
 
-1. a hand-written note, `docs/release-notes/<tag>.md`, if there is one for the
-   tag (`v0.9.4.md`, `v0.10.0-pre.1.md`), and
-2. the list git-cliff builds from the commit subjects since the previous tag
-   (see `cliff.toml` and the commit conventions in
-   [`docs/release-process.md`](../release-process.md)).
+The notes have two parts:
 
-The release workflow puts the note above the list. It reads the note from the
-tagged commit, so the file has to be committed before the tag, and its name
-has to match the tag exactly. Without a note the release gets the generated
-list alone, as it always did.
+1. a note written by hand, `docs/release-notes/<tag>.md`, if there is one for the tag (`v1.0.1.md`, `v1.1.0-pre.1.md`)
+2. the list that git-cliff makes of the commit subjects since the previous tag, see [commit messages](../release-process.md#commit-messages)
 
-Both parts end up in `update.json` and are signed with it, so a typo cannot be
-fixed after the tag without a new version. The app renders a small subset of
-Markdown: headings, bullet lists and links. The sign job refuses notes larger
-than 128 KiB; a note should be a fraction of that.
+The release workflow puts the note above the list. It reads the note from the tagged commit, so commit the file before you tag. Its name has to match the tag exactly. Without a note the release gets only the list.
+
+A note with the line `<!-- without the list -->` replaces the list and gets a link to all changes at the end. That is for a release with a list so long that nobody would read it, such as 1.0.0 with more than a thousand commits. `scripts/release-notes.sh` puts the parts together. It stops at any other comment in a note, because that could be a typo in this line.
+
+The notes are also in `update.json` and are signed with it, so a typo cannot be fixed after the tag without a new version. FerrisPass 0.9 shows them before an update and knows only simple Markdown: headings, bullet lists, links, bold, italic and code. The signing job refuses notes larger than 128 KiB, and a note should be a small fraction of that.
 
 ## A release
 
-Written for the people who use the app, not for developers, in English only.
-Three parts, then the generated list:
+Write in English, for the people who use the app and not for developers. The note has three parts:
 
 ```markdown
 ## What you will notice
 
-- At most five points. Every action with the word on the button and its
+- At most five points. For every action, the name of its button and its
   shortcut.
 
 ## What stays the same
@@ -37,22 +30,20 @@ Three parts, then the generated list:
 
 ## What changes
 
-- Shortcuts and behaviour that are different now, and anything the app did
+- Shortcuts and behavior that are different now, and anything the app did
   before and no longer does, one sentence each.
 ```
 
-The technical list follows on its own and needs nothing from the note.
+The technical list is added automatically, unless the note replaces it.
 
 ## A test build
 
-Tags with a suffix (`v0.10.0-pre.N`) go to a small test group, never to
-everyone. Their note is short and written in German, the test group's
-language, even while the app itself is in English:
+Tags with a suffix (`vX.Y.Z-pre.N`) are for a small test group. Everybody can see them on GitHub, but no installed app offers them as an update. Their note is short and in German, the language of the test group:
 
 ```markdown
-## What is new
+## Was neu ist
 
-## What to try
+## Was du ausprobieren kannst
 
-## What is known to be broken
+## Was noch nicht geht
 ```

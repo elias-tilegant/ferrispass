@@ -1,0 +1,75 @@
+_version: 2
+# Accessible names for controls that show no text of their own, such as icon
+# buttons, and the states VoiceOver reads after a name. Nobody sees them.
+a11y:
+  copy_password:
+    en: Copy password
+    de: Passwort kopieren
+  reveal_password:
+    en: Show password
+    de: Passwort zeigen
+  # The description of a secret while it is hidden.
+  hidden:
+    en: hidden
+    de: verborgen
+  # After the name of a field whose value cannot be saved like this. What is
+  # wrong stands under it.
+  wrong:
+    en: not right yet
+    de: noch nicht richtig
+  # After the name of the one that is taken, such as the folder an entry is in.
+  chosen:
+    en: selected
+    de: ausgewählt
+  # The name of the ring next to a one-time code. The seconds are rounded
+  # up to a multiple of five, so the name changes at most every five seconds.
+  one_time_code_expires:
+    en: One-time code, expires in %{seconds} seconds
+    de: Einmalcode, läuft in %{seconds} Sekunden ab
+  # The thread that shows how long a copy has left. Pressing it clears the
+  # copy.
+  copy_thread:
+    one:
+      en: The clipboard is cleared in %{count} second. Press to clear it now.
+      de: Zwischenablage wird in %{count} Sekunde geleert. Drücken leert sofort.
+    other:
+      en: The clipboard is cleared in %{count} seconds. Press to clear it now.
+      de: Zwischenablage wird in %{count} Sekunden geleert. Drücken leert sofort.
+  # The description of a disabled control. GPUI has no disabled flag for
+  # assistive technology yet.
+  not_available:
+    en: not available
+    de: nicht verfügbar
+  # What VoiceOver reads before a sentence that has the warning sign: something
+  # is gone afterwards.
+  attention:
+    en: Attention
+    de: Achtung
+  # The description of a button whose action is running.
+  in_progress:
+    en: in progress
+    de: läuft
+  # The quick access panel: the panel itself, the group around its search
+  # field and result list, and the list.
+  quick_access:
+    en: Quick Access
+    de: Schnellzugriff
+  search:
+    en: Search
+    de: Suche
+  results:
+    en: Results
+    de: Treffer
+  # The main window. The time a one-time code or a copy has left, after its
+  # name. The seconds of a code are rounded up to a multiple of five.
+  seconds_left:
+    one:
+      en: "%{count} second left"
+      de: noch %{count} Sekunde
+    other:
+      en: "%{count} seconds left"
+      de: noch %{count} Sekunden
+  # The system of a system line whose entry shows, after its name and role.
+  opened:
+    en: open
+    de: geöffnet

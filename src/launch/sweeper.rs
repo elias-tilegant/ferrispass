@@ -4,10 +4,12 @@
 //! - `sweep_stale(max_age)` - deletes any payload from a previous run
 //!   that crashed before its TTL timer fired. Anything younger than
 //!   `max_age` is left alone in case another instance is mid-launch.
-//!   Called from `AppShell::new` (immediately and again after a 120 s
-//!   timer, for orphans the immediate pass was too early to age out)
+//!   Called from `app::services::launches::install` (immediately and
+//!   again after a 120 s timer, for orphans the immediate pass was too
+//!   early to age out)
 //!   and from `AppState::finish_open_attempt` on every unlock.
-//! - `purge_all()` - called from lock/quit hooks. Removes the whole
+//! - `purge_all()` - called at lock and quit, by
+//!   `app::services::launches::delete_all` alone. Removes the whole
 //!   subdir; `launch_dir()` will recreate it lazily on next launch.
 
 use std::path::Path;
@@ -44,7 +46,7 @@ pub(crate) fn sweep_stale_in(dir: &Path, max_age: Duration) {
     }
 }
 
-/// Wipe the whole launch tempdir. Called on `lock_vault` and on app
+/// Wipe the whole launch tempdir. Called on a lock and on app
 /// quit so we don't sit on cleartext payload files while the vault
 /// is closed.
 pub fn purge_all() {

@@ -4,13 +4,19 @@
 //! Only stores plain numbers - no secrets - so JSON is fine. Same atomic
 //! write pattern as `sync/config.rs` and `app/recents.rs` (temp file +
 //! fsync + rename).
+//!
+//! This is the file. The settings the app goes by while it runs, and the
+//! one place that changes them, are in `services::settings`.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+use crate::app::editor::PasswordRules;
 
 const FILE_NAME: &str = "settings.json";
 
@@ -23,9 +29,27 @@ const FILE_NAME: &str = "settings.json";
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AppSettings {
     pub auto_lock_secs: Option<u64>,
+    /// Lock after the Mac itself has had no input for this many seconds,
+    /// instead of going by input in FerrisPass. `None` means off, and then
+    /// `auto_lock_secs` alone applies, as before. While this is set,
+    /// `auto_lock_secs` is not used: when macOS cannot report its idle
+    /// time, FerrisPass's own idle clock counts against this threshold
+    /// instead (`activity::lock_is_due_with`).
+    ///
+    /// `#[serde(default)]` so a settings.json without the field reads it as
+    /// off. Older builds ignore it.
+    #[serde(default)]
+    pub mac_idle_lock_secs: Option<u64>,
+    /// Whether closing the main window locks. Off, the window goes and the
+    /// vaults stay open for quick access and the menu bar.
+    ///
+    /// A settings.json without the field reads it as on: closing always locked
+    /// before. Older builds ignore it and lock.
+    #[serde(default = "default_true")]
+    pub lock_on_close: bool,
     pub clipboard_clear_secs: Option<u64>,
     /// When `true`, FerrisPass quietly checks GitHub Releases on app start
-    /// (rate-limited to ~1×/24h) and surfaces a banner if a newer build
+    /// (rate-limited to ~1×/24h) and says so in the sidebar if a newer build
     /// is available. Off-by-default would be more privacy-conservative,
     /// but the security upside of fast patch propagation in a password
     /// manager is significant - net better default is on.
@@ -57,6 +81,29 @@ pub struct AppSettings {
     /// a bad combo leaves the feature off with a Settings-tab error.
     #[serde(default = "default_auto_type_hotkey")]
     pub auto_type_hotkey: String,
+    /// Whether `quick_access_hotkey` opens the quick access panel from any
+    /// app. On by default: the panel is the quick way to a password, and the
+    /// shortcut does nothing until it is pressed.
+    ///
+    /// `#[serde(default = "default_true")]` so a settings.json written
+    /// before the switch existed reads it as on. Older builds ignore it.
+    #[serde(default = "default_true")]
+    pub quick_access_hotkey_enabled: bool,
+    /// The shortcut itself, in the format of `auto_type_hotkey`. It stays in
+    /// the file while the shortcut is switched off. A settings.json without
+    /// the field means ⌃⌥⌘P, the only one there was.
+    #[serde(default = "default_quick_access_hotkey")]
+    pub quick_access_hotkey: String,
+    /// Whether FerrisPass has its item in the menu bar.
+    #[serde(default = "default_true")]
+    pub menu_bar_item: bool,
+    /// The shortcut hint has been painted on a display with a camera cutout.
+    #[serde(default)]
+    pub notch_hint_shown: bool,
+    /// The user has made an entry a favorite in the main window. The starfish
+    /// that wobbles for the very first one does not come again.
+    #[serde(default)]
+    pub first_star_given: bool,
     /// Auto-type sequence template (KeePass placeholder grammar). The
     /// default mirrors `{USERNAME}{TAB}{PASSWORD}{ENTER}` - the
     /// canonical login-form sequence used by ~every browser-form on
@@ -113,6 +160,17 @@ pub struct AppSettings {
     /// meant "read it once at startup".
     #[serde(default)]
     pub theme: ThemeChoice,
+    /// The base text size: standard or large. The new screens are laid out
+    /// in units of it, so spacing and controls grow with the text.
+    ///
+    /// `#[serde(default)]` so a settings.json without the field reads it as
+    /// standard. Older builds ignore it.
+    #[serde(default)]
+    pub text_size: TextSize,
+    /// How much room an entry gets in the list. A value this build does not
+    /// know reads as the default and leaves the rest of the file readable.
+    #[serde(default, deserialize_with = "known_or_default")]
+    pub list_density: ListDensity,
     /// Last window geometry, restored on the next launch. Every start used to
     /// centre a fixed 1120x760 window, which is a poor fit for anyone with a
     /// large display or a tiling habit.
@@ -124,6 +182,11 @@ pub struct AppSettings {
     /// cost costs the same. A header that asks for more asks again.
     #[serde(default)]
     pub confirmed_kdf_costs: Vec<crate::keepass::limits::KdfCost>,
+    /// How a new password is made, for each kind of entry where somebody
+    /// chose something else than what it starts with. The rule only, never a
+    /// password.
+    #[serde(default)]
+    pub password_rules: PasswordRules,
 }
 
 /// Which appearance the app uses.
@@ -146,14 +209,37 @@ impl ThemeChoice {
             ThemeChoice::Dark => ThemeChoice::System,
         }
     }
+}
 
-    pub fn label(self) -> &'static str {
-        match self {
-            ThemeChoice::System => "System",
-            ThemeChoice::Light => "Light",
-            ThemeChoice::Dark => "Dark",
-        }
-    }
+/// The text size the app is set in. The points for each are design tokens.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum TextSize {
+    #[default]
+    Standard,
+    Large,
+}
+
+/// How much room an entry gets in the list.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ListDensity {
+    /// The title and a second line below it.
+    #[default]
+    TwoLines,
+    /// One line, so that more entries fit.
+    Compact,
+}
+
+/// Reads a value this build knows, and the default for any other. One field a
+/// newer build wrote must not cost the user the rest of the settings.
+fn known_or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 /// Window geometry in logical pixels. Stored flat so a hand-edited or
@@ -178,6 +264,18 @@ impl WindowBoundsSetting {
             && self.y.is_finite()
             && self.width.is_finite()
             && self.height.is_finite()
+    }
+
+    /// Where a window that was saved here opens again, or nothing when nobody
+    /// could use it there. `least` is the smallest size the window has now. It
+    /// may be larger than the one it was saved at, and then the window grows
+    /// to it and keeps its place.
+    pub fn reopens_at(self, least: (f32, f32), displays: &[Self]) -> Option<Self> {
+        (self.is_usable() && self.is_reachable_on(displays)).then(|| Self {
+            width: self.width.max(least.0),
+            height: self.height.max(least.1),
+            ..self
+        })
     }
 
     /// True when the window's title bar would land on one of `displays`, so
@@ -215,28 +313,6 @@ const MIN_VISIBLE_EDGE: f32 = 80.0;
 /// the display, or there is nothing to drag it by.
 const TITLE_BAR_HEIGHT: f32 = 28.0;
 
-/// Store the window geometry, unless it is already what is on disk.
-///
-/// Written once, on the way out, rather than on every resize event: a drag
-/// fires continuously and this is a preference nobody reads until the next
-/// launch.
-pub fn persist_window_bounds(bounds: WindowBoundsSetting) {
-    if !bounds.is_usable() {
-        return;
-    }
-    let mut settings = load();
-    if settings.window == Some(bounds) {
-        return;
-    }
-    settings.window = Some(bounds);
-    // Best effort, and the only such write here that says nothing to anybody:
-    // this runs on every window move and resize, so a toast would fire in a
-    // stream, and the cost of losing it is that the window opens where it did
-    // last time rather than where it was left. Every setting the user changes
-    // deliberately reports its failure instead.
-    let _ = save(&settings);
-}
-
 fn default_true() -> bool {
     true
 }
@@ -251,6 +327,10 @@ fn default_auto_sync_secs() -> Option<u64> {
 
 fn default_auto_type_hotkey() -> String {
     crate::autotype::hotkey::DEFAULT_HOTKEY.to_string()
+}
+
+fn default_quick_access_hotkey() -> String {
+    crate::app::shortcuts::QUICK_ACCESS_DEFAULT.to_string()
 }
 
 fn default_auto_type_sequence() -> String {
@@ -281,6 +361,15 @@ impl AppSettings {
         )
     }
 
+    /// How long a copied password stays that SAP GUI asks for: as long as the
+    /// launch file would be there that carries the others, since SAP GUI takes
+    /// a while to start, and no shorter than any other copy.
+    pub fn sign_in_copy_lasts(&self) -> Option<std::time::Duration> {
+        let copies = self.clipboard_clear_secs?;
+        let secs = copies.max(self.launch_cleanup_secs_clamped().into());
+        Some(std::time::Duration::from_secs(secs))
+    }
+
     /// Auto-sync interval with the 60 s floor applied. `None` is passed
     /// through unchanged - it means the feature is off, not "every 0 s".
     /// Single choke-point so the timer task and any UI both agree on the
@@ -297,17 +386,27 @@ impl Default for AppSettings {
         // from a build without a settings file see no behavior change.
         Self {
             auto_lock_secs: Some(240),
+            mac_idle_lock_secs: None,
+            lock_on_close: true,
             clipboard_clear_secs: Some(10),
             auto_update_check_enabled: true,
             launch_cleanup_secs: DEFAULT_LAUNCH_CLEANUP_SECS,
             auto_type_enabled: false,
             auto_type_hotkey: default_auto_type_hotkey(),
+            quick_access_hotkey_enabled: true,
+            quick_access_hotkey: default_quick_access_hotkey(),
+            menu_bar_item: true,
+            notch_hint_shown: false,
+            first_star_given: false,
             auto_type_sequence: default_auto_type_sequence(),
             biometric_allow_passcode_fallback: true,
             auto_sync_secs: default_auto_sync_secs(),
             theme: ThemeChoice::System,
+            text_size: TextSize::Standard,
+            list_density: ListDensity::TwoLines,
             window: None,
             confirmed_kdf_costs: Vec::new(),
+            password_rules: PasswordRules::default(),
         }
     }
 }
@@ -330,19 +429,137 @@ pub enum SettingsError {
 /// failure. Real I/O errors still propagate so genuinely broken disks
 /// surface.
 pub fn load() -> AppSettings {
-    let dir = match crate::sync::config::app_support_dir() {
-        Ok(d) => d,
-        Err(_) => return AppSettings::default(),
-    };
-    load_in(&dir).unwrap_or_default()
+    read().unwrap_or_default()
 }
 
-pub fn save(settings: &AppSettings) -> Result<(), SettingsError> {
-    let dir = match crate::sync::config::app_support_dir() {
-        Ok(d) => d,
-        Err(e) => return Err(SettingsError::NoSupportDir(e.to_string())),
+/// The same, but says so when the file is there and cannot be read. What is
+/// in it then has to stay, see [`write_settings`].
+pub(crate) fn read() -> Result<AppSettings, SettingsError> {
+    match crate::sync::config::app_support_dir() {
+        Ok(dir) => load_in(&dir),
+        Err(_) => Ok(AppSettings::default()),
+    }
+}
+
+// Every write of the file holds this lock, from the first read through the
+// rename. All of them use the same temporary file.
+static WRITE: Mutex<()> = Mutex::new(());
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Writes the settings waiting in `unwritten`, if there are any.
+///
+/// The value is taken once this write has the lock, not when it was queued,
+/// so a write that had to wait writes the newest settings and never puts an
+/// older value back. A write that finds nothing has been overtaken by one
+/// that took its change along. After a failure the settings wait again.
+pub(crate) fn write_newest(unwritten: &Mutex<Option<AppSettings>>) -> Result<(), SettingsError> {
+    let dir = crate::sync::config::app_support_dir()
+        .map_err(|e| SettingsError::NoSupportDir(e.to_string()))?;
+    write_newest_in(&dir, unwritten)
+}
+
+fn write_newest_in(
+    dir: &Path,
+    unwritten: &Mutex<Option<AppSettings>>,
+) -> Result<(), SettingsError> {
+    let _guard = lock(&WRITE);
+    let Some(settings) = lock(unwritten).take() else {
+        return Ok(());
     };
-    save_in(&dir, settings)
+    let written = write_settings(dir, &settings);
+    if written.is_err() {
+        lock(unwritten).get_or_insert(settings);
+    }
+    written
+}
+
+/// What happens once on a Mac and never again. The settings keep a flag for
+/// each, which the app sets by itself and no switch shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Once {
+    /// The hint about the shortcut on a display with a camera cutout.
+    NotchHint,
+    /// The starfish that wobbles for the first favorite.
+    FirstStar,
+}
+
+impl Once {
+    const ALL: [Self; 2] = [Self::NotchHint, Self::FirstStar];
+
+    fn field(self) -> &'static str {
+        match self {
+            Self::NotchHint => "notch_hint_shown",
+            Self::FirstStar => "first_star_given",
+        }
+    }
+
+    pub(crate) fn has_been(self, settings: &AppSettings) -> bool {
+        match self {
+            Self::NotchHint => settings.notch_hint_shown,
+            Self::FirstStar => settings.first_star_given,
+        }
+    }
+
+    pub(crate) fn note(self, settings: &mut AppSettings) {
+        match self {
+            Self::NotchHint => settings.notch_hint_shown = true,
+            Self::FirstStar => settings.first_star_given = true,
+        }
+    }
+}
+
+/// Change just the flag of `once` in the latest document. What the user did
+/// not set must not replace unknown fields, a more recent edit or a broken
+/// file.
+pub(crate) fn remember_once(once: Once) -> Result<(), SettingsError> {
+    let dir = crate::sync::config::app_support_dir()
+        .map_err(|e| SettingsError::NoSupportDir(e.to_string()))?;
+    remember_once_in(&dir, once)
+}
+
+fn remember_once_in(dir: &Path, once: Once) -> Result<(), SettingsError> {
+    remember_field(dir, once.field(), &true)
+}
+
+/// Change just the window's place, for an app that runs on the defaults
+/// because it could not read the file when it started.
+pub(crate) fn remember_window(bounds: WindowBoundsSetting) -> Result<(), SettingsError> {
+    let dir = crate::sync::config::app_support_dir()
+        .map_err(|e| SettingsError::NoSupportDir(e.to_string()))?;
+    remember_field(&dir, "window", &bounds)
+}
+
+/// Puts one field into the latest document and leaves the rest of it, and a
+/// broken file, as they are.
+fn remember_field(dir: &Path, name: &str, value: &impl Serialize) -> Result<(), SettingsError> {
+    let _guard = lock(&WRITE);
+    let path = dir.join(FILE_NAME);
+    let mut document = match fs::read(&path) {
+        Ok(bytes) => match serde_json::from_slice::<serde_json::Value>(&bytes) {
+            Ok(value) if value.is_object() => value,
+            _ => return Ok(()),
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            serde_json::to_value(AppSettings::default()).map_err(SettingsError::Serialize)?
+        }
+        Err(e) => return Err(SettingsError::Io(path, e)),
+    };
+    document[name] = serde_json::to_value(value).map_err(SettingsError::Serialize)?;
+    write_document(dir, &document)
+}
+
+/// Puts `settings` into the file, as an earlier run of the app would have.
+#[cfg(test)]
+pub(crate) fn save(settings: &AppSettings) -> Result<(), SettingsError> {
+    write_newest(&Mutex::new(Some(settings.clone())))
+}
+
+#[cfg(test)]
+fn save_in(dir: &Path, settings: &AppSettings) -> Result<(), SettingsError> {
+    write_newest_in(dir, &Mutex::new(Some(settings.clone())))
 }
 
 pub(crate) fn load_in(dir: &Path) -> Result<AppSettings, SettingsError> {
@@ -358,7 +575,22 @@ pub(crate) fn load_in(dir: &Path) -> Result<AppSettings, SettingsError> {
     }
 }
 
-pub(crate) fn save_in(dir: &Path, settings: &AppSettings) -> Result<(), SettingsError> {
+/// Fails if the file is there and cannot be read: nobody could say what the
+/// write would replace.
+fn write_settings(dir: &Path, settings: &AppSettings) -> Result<(), SettingsError> {
+    let on_disk = load_in(dir)?;
+    // These flags go to disk by themselves, and this value can be from before
+    // that.
+    let mut current = settings.clone();
+    for once in Once::ALL {
+        if once.has_been(&on_disk) {
+            once.note(&mut current);
+        }
+    }
+    write_document(dir, &current)
+}
+
+fn write_document(dir: &Path, settings: &impl Serialize) -> Result<(), SettingsError> {
     fs::create_dir_all(dir).map_err(|e| SettingsError::Io(dir.to_path_buf(), e))?;
     let target = dir.join(FILE_NAME);
     let tmp = {
@@ -385,6 +617,69 @@ pub(crate) fn save_in(dir: &Path, settings: &AppSettings) -> Result<(), Settings
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn what_happened_once_survives_an_earlier_snapshot_and_leaves_invalid_settings_intact() {
+        for once in Once::ALL {
+            let dir = TempDir::new().unwrap();
+            let snapshot = AppSettings {
+                auto_lock_secs: Some(73),
+                ..Default::default()
+            };
+            assert!(!once.has_been(&snapshot));
+            remember_once_in(dir.path(), once).unwrap();
+            save_in(dir.path(), &snapshot).unwrap();
+            let saved = load_in(dir.path()).unwrap();
+            assert_eq!(saved.auto_lock_secs, Some(73));
+            for other in Once::ALL {
+                assert_eq!(other.has_been(&saved), other == once, "{other:?}");
+            }
+
+            let file = dir.path().join(FILE_NAME);
+            for damaged in ["{ damaged", "[]"] {
+                fs::write(&file, damaged).unwrap();
+                remember_once_in(dir.path(), once).unwrap();
+                assert_eq!(fs::read_to_string(&file).unwrap(), damaged);
+            }
+        }
+    }
+
+    /// A write that waits for the file writes what the settings are when its
+    /// turn comes, not what they were when it started to wait.
+    #[test]
+    fn a_write_that_had_to_wait_writes_the_newest_settings() {
+        let dir = TempDir::new().unwrap();
+        let unwritten = Mutex::new(Some(with_launch_cleanup(20)));
+        std::thread::scope(|scope| {
+            let file = lock(&WRITE);
+            let waiting = scope.spawn(|| write_newest_in(dir.path(), &unwritten));
+            // Taking the settings comes after the lock on the file, so they
+            // are still there however long the other thread has run.
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let queued = lock(&unwritten).replace(with_launch_cleanup(40));
+            assert!(queued.is_some(), "taken before the file was free");
+            drop(file);
+            waiting.join().unwrap().unwrap();
+        });
+        assert_eq!(load_in(dir.path()).unwrap().launch_cleanup_secs, 40);
+        assert!(lock(&unwritten).is_none());
+    }
+
+    /// A write under way has taken the settings, so nothing is left to write.
+    /// The one at the end of the app waits for it all the same.
+    #[test]
+    fn a_write_with_nothing_left_waits_for_the_one_under_way() {
+        let dir = TempDir::new().unwrap();
+        let unwritten = Mutex::new(None);
+        std::thread::scope(|scope| {
+            let file = lock(&WRITE);
+            let last = scope.spawn(|| write_newest_in(dir.path(), &unwritten));
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            assert!(!last.is_finished(), "the app would end during the write");
+            drop(file);
+            last.join().unwrap().unwrap();
+        });
+    }
 
     #[test]
     fn save_then_load_roundtrips() {
@@ -425,6 +720,53 @@ mod tests {
             launch_cleanup_secs: secs,
             ..AppSettings::default()
         }
+    }
+
+    #[test]
+    fn mac_idle_lock_secs_is_off_by_default_and_round_trips() {
+        let defaults = AppSettings::default();
+        assert_eq!(defaults.mac_idle_lock_secs, None);
+        assert_eq!(defaults.auto_lock_secs, Some(240));
+        let json = serde_json::to_string(&defaults).unwrap();
+        assert!(json.contains("\"mac_idle_lock_secs\":null"), "{json}");
+
+        let dir = TempDir::new().unwrap();
+        for value in [Some(900), Some(300), None] {
+            let settings = AppSettings {
+                mac_idle_lock_secs: value,
+                ..AppSettings::default()
+            };
+            save_in(dir.path(), &settings).unwrap();
+            assert_eq!(load_in(dir.path()).unwrap(), settings);
+        }
+    }
+
+    /// A settings.json from before the Mac idle setting has to parse, not
+    /// fall back to the defaults, and leave the setting off.
+    #[test]
+    fn an_older_settings_file_reads_the_field_as_off() {
+        let older = r#"{"auto_lock_secs":240,"clipboard_clear_secs":10}"#;
+        let parsed: AppSettings = serde_json::from_str(older).expect("older file parses");
+        assert_eq!(parsed.mac_idle_lock_secs, None);
+        assert_eq!(parsed.auto_lock_secs, Some(240));
+    }
+
+    /// Closing the window has always locked, so it goes on for whoever has
+    /// said nothing about it.
+    #[test]
+    fn an_older_settings_file_locks_when_the_window_closes() {
+        assert!(AppSettings::default().lock_on_close);
+        let older = r#"{"auto_lock_secs":240,"clipboard_clear_secs":10}"#;
+        let parsed: AppSettings = serde_json::from_str(older).expect("older file parses");
+        assert!(parsed.lock_on_close);
+
+        let dir = TempDir::new().unwrap();
+        let settings = AppSettings {
+            lock_on_close: false,
+            ..AppSettings::default()
+        };
+        save_in(dir.path(), &settings).unwrap();
+        assert_eq!(load_in(dir.path()).unwrap(), settings);
     }
 
     /// Settings files written before these fields existed have to keep
@@ -479,6 +821,29 @@ mod tests {
             .is_usable(),
             "a non-finite coordinate is not a position"
         );
+    }
+
+    /// The window of 0.9.6 could be smaller than this one can. One that was
+    /// saved smaller opens at its smallest size, where it stood.
+    #[test]
+    fn a_window_saved_smaller_grows_to_the_least_size() {
+        let saved = |width, height| WindowBoundsSetting {
+            x: 100.0,
+            y: 80.0,
+            width,
+            height,
+        };
+        let least = crate::ui::windows::main::LEAST_SIZE;
+        for (was, is) in [
+            ((MIN_WINDOW_WIDTH, MIN_WINDOW_HEIGHT), least),
+            ((MIN_WINDOW_WIDTH, 800.0), (least.0, 800.0)),
+            ((1200.0, MIN_WINDOW_HEIGHT), (1200.0, least.1)),
+            ((1200.0, 800.0), (1200.0, 800.0)),
+        ] {
+            let opens = saved(was.0, was.1).reopens_at(least, &[]);
+            assert_eq!(opens, Some(saved(is.0, is.1)), "saved at {was:?}");
+        }
+        assert_eq!(saved(200.0, 100.0).reopens_at(least, &[]), None);
     }
 
     /// Undocking a laptop leaves the saved position on a screen that is no

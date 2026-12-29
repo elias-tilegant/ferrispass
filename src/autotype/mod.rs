@@ -14,7 +14,8 @@
 //! - `target` - decide which process gets the keystrokes, and check it before
 //!   every step.
 //! - `permissions` - probe / request the macOS Accessibility TCC bit.
-//! - `hotkey` - register the global hotkey and poll the event channel.
+//! - `hotkey` - register the global shortcuts through one manager and drain
+//!   the event channel.
 //! - `typer` - drive enigo to execute the rendered `TypeOp` stream.
 //! - `mod.rs` (this file) - the `AutoTypeService` orchestrator that
 //!   AppShell instantiates, and the `Outcome` enum that the UI uses
@@ -44,7 +45,7 @@ use std::{
 
 use crate::domain::VaultSnapshot;
 
-pub use hotkey::HotkeyListener;
+pub use hotkey::HotkeyRegistry;
 pub use matcher::MatchedEntry;
 pub use sequence::{DEFAULT_SEQUENCE, ParseError, RenderContext, TypeOp};
 pub use window::ForegroundInfo;
@@ -106,18 +107,15 @@ impl fmt::Debug for CancellationToken {
 }
 
 /// What happened on an auto-type attempt. Each variant maps to one
-/// user-visible outcome (toast, notification, or silent action). The
-/// caller (AppShell) picks the wording - we keep this enum free of
-/// UI strings so it's easy to translate or restyle later.
+/// user-visible outcome, or to none. The caller (AppShell) picks the wording,
+/// so there are no texts for people in here.
 #[derive(Debug)]
 pub enum Outcome {
     /// The vault context that authorized this attempt was locked or replaced.
     /// This is intentionally silent in the UI.
     Cancelled,
-    /// Successfully typed credentials for `entry_title`. The caller
-    /// may want to surface a toast confirming the action so the user
-    /// has feedback even when the typing happened into a backgrounded
-    /// window.
+    /// Successfully typed credentials for `entry_title`. The caller can
+    /// confirm it to somebody who did not see it happen.
     Typed { entry_title: String },
     /// No window is in front: the app that has the focus has none open, or
     /// the OS is in an unusual state (lock screen, screensaver).
@@ -148,8 +146,7 @@ pub enum Outcome {
     /// any KeePass client) explicitly excluded it from auto-typing, which
     /// binds the forced in-app route too.
     AutoTypeDisabled { entry_title: String },
-    /// The user's sequence template is broken. Carries the parse
-    /// error so the toast can name what's wrong.
+    /// The user's sequence template is broken. The parse error says where.
     BadSequence(ParseError),
     /// enigo or the OS rejected the keystroke dispatch.
     TypingFailed(String),
@@ -227,6 +224,26 @@ pub fn prepare(input: PerformInput<'_>) -> Result<TypePlan, Outcome> {
     plan(input)
 }
 
+/// What keeps the chosen entry from being typed, whichever window is in front
+/// and whatever macOS allows. `prepare` finds the same again when it is time
+/// to type. This is for whoever wants to know before, so that nobody waits for
+/// a countdown or answers macOS for nothing.
+pub fn stands_in_the_way(
+    entry_id: &str,
+    snapshot: &VaultSnapshot,
+    sequence_template: &str,
+) -> Option<Outcome> {
+    if let Err(outcome) = chosen(entry_id, snapshot) {
+        return Some(outcome);
+    }
+    let entry = snapshot.find_entry(entry_id);
+    if !entry.is_some_and(|entry| entry.has_password) {
+        return Some(Outcome::NoPassword);
+    }
+    let order = sequence::parse(sequence_template);
+    order.err().map(Outcome::BadSequence)
+}
+
 /// The part of `prepare` that needs no permission.
 fn plan(input: PerformInput<'_>) -> Result<TypePlan, Outcome> {
     let (entry_id, entry_title) = pick_entry(
@@ -276,20 +293,8 @@ fn pick_entry(
     snapshot: &VaultSnapshot,
     foreground: &ForegroundInfo,
 ) -> Result<(String, String), Outcome> {
-    // When forced, we still want to confirm the id exists in the snapshot -
-    // otherwise a deleted-but-still-cached id from the UI's last-known-good
-    // state could try to type stale credentials.
     if let Some(forced) = forced {
-        return match snapshot.find_entry(forced) {
-            // The KeePass per-entry Enabled flag is a deliberate opt-out
-            // (set in any client); it binds the explicit route too.
-            Some(entry) if !entry.auto_type_enabled => Err(Outcome::AutoTypeDisabled {
-                entry_title: entry.title.clone(),
-            }),
-            // In a browser as well: the user chose the entry and the window.
-            Some(entry) if !entry.in_recycle_bin => Ok((entry.id.clone(), entry.title.clone())),
-            _ => Err(Outcome::EntryGone),
-        };
+        return chosen(forced, snapshot);
     }
     // Not for a chosen entry: the user may have opened a panel that leaves
     // FerrisPass in front. `target` refuses FerrisPass itself.
@@ -304,6 +309,22 @@ fn pick_entry(
         }
         None if ranked.len() > 1 => Err(Outcome::SeveralMatches),
         None => Err(Outcome::NoMatch),
+    }
+}
+
+/// The id and the title of the entry somebody chose, if it may be typed.
+fn chosen(entry_id: &str, snapshot: &VaultSnapshot) -> Result<(String, String), Outcome> {
+    // The id has to be in the snapshot: one of an entry that is deleted by now
+    // must not type what it had.
+    match snapshot.find_entry(entry_id) {
+        // The KeePass per-entry Enabled flag is a deliberate opt-out
+        // (set in any client); it binds the explicit route too.
+        Some(entry) if !entry.auto_type_enabled => Err(Outcome::AutoTypeDisabled {
+            entry_title: entry.title.clone(),
+        }),
+        // In a browser as well: the user chose the entry and the window.
+        Some(entry) if !entry.in_recycle_bin => Ok((entry.id.clone(), entry.title.clone())),
+        _ => Err(Outcome::EntryGone),
     }
 }
 

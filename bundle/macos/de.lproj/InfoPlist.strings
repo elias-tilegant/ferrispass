@@ -1,0 +1,4 @@
+/* Texts macOS shows for FerrisPass from the bundle. Each one comes from a
+   key in locales/bundle.yml, and a test keeps the two the same. */
+"NSFaceIDUsageDescription" = "Mit Touch ID entsperrst du deine KeePass-Tresore, ohne das Master-Passwort einzutippen.";
+"KeePass vault" = "KeePass-Tresor";

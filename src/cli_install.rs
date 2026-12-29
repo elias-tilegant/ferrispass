@@ -1,10 +1,10 @@
 //! Registration of the CLI shipped inside the FerrisPass macOS app bundle.
 
-use std::{env, fs, io, path::PathBuf, process::Command};
+use std::{env, fs, io, path::PathBuf};
 
 use thiserror::Error;
 
-const CLI_NAME: &str = "ferrispass-cli";
+pub const CLI_NAME: &str = "ferrispass-cli";
 #[cfg(target_os = "macos")]
 const MACOS_LINK: &str = "/usr/local/bin/ferrispass-cli";
 
@@ -28,6 +28,14 @@ pub enum InstallError {
     Authorization(String),
     #[error("CLI registration is not supported on {0}")]
     Unsupported(&'static str),
+}
+
+impl InstallError {
+    /// Whether somebody pressed Cancel when macOS asked for the password.
+    /// `osascript` says that in the language of the Mac, with this number.
+    pub fn is_cancelled(&self) -> bool {
+        matches!(self, Self::Authorization(detail) if detail.contains("(-128)"))
+    }
 }
 
 pub fn status() -> InstallStatus {
@@ -156,9 +164,7 @@ fn run_as_administrator(shell_script: &str) -> Result<(), InstallError> {
         "do shell script \"{}\" with administrator privileges",
         apple_string(shell_script)
     );
-    let output = Command::new("/usr/bin/osascript")
-        .args(["-e", &apple_script])
-        .output()
+    let output = run_apple_script(&apple_script)
         .map_err(|error| InstallError::Authorization(error.to_string()))?;
     if output.status.success() {
         Ok(())
@@ -170,6 +176,19 @@ fn run_as_administrator(shell_script: &str) -> Result<(), InstallError> {
             detail
         }))
     }
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+fn run_apple_script(script: &str) -> io::Result<std::process::Output> {
+    std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", script])
+        .output()
+}
+
+/// Unit tests ask nobody for the password of an administrator.
+#[cfg(all(target_os = "macos", test))]
+fn run_apple_script(_: &str) -> io::Result<std::process::Output> {
+    Err(io::Error::other("a unit test starts no other program"))
 }
 
 #[cfg(target_os = "macos")]
@@ -222,6 +241,19 @@ mod tests {
             inspect(source, target).unwrap(),
             InstallStatus::Conflict { .. }
         ));
+    }
+
+    #[test]
+    fn only_the_cancel_button_counts_as_cancelled() {
+        let answer = |detail: &str| InstallError::Authorization(detail.into()).is_cancelled();
+        assert!(answer("0:94: execution error: User canceled. (-128)"));
+        assert!(answer(
+            "0:94: execution error: Der Benutzer hat abgebrochen. (-128)"
+        ));
+        assert!(!answer(
+            "ln: /usr/local/bin/ferrispass-cli: Permission denied (1)"
+        ));
+        assert!(!InstallError::Conflict("(-128)".into()).is_cancelled());
     }
 
     #[cfg(target_os = "macos")]
