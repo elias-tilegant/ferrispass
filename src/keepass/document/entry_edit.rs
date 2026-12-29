@@ -1053,6 +1053,7 @@ impl VaultDocument {
         let current = self
             .fields_and_files(entry_id)
             .ok_or(MutationError::EntryNotFound)?;
+        let mine = &mine.as_in_a_file(opened.fields());
         check_names(
             &mine.custom_fields,
             &[&opened.fields.custom_fields, &current.custom_fields],
@@ -1108,6 +1109,7 @@ impl VaultDocument {
             .ok_or(MutationError::EntryNotFound)?;
         let mut changed = current.clone();
         change(&mut changed);
+        let changed = changed.as_in_a_file(&current);
         check_names(&changed.custom_fields, &[&current.custom_fields])?;
         let merge = merge_edit(&current, &changed, &current);
         if !merge.is_empty() {

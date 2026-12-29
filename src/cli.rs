@@ -23,7 +23,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     biometric::{BiometricRegistry, BiometricStore, RetrieveOptions},
-    domain::{CustomField, VaultEntry, VaultGroup},
+    domain::{CustomField, VaultEntry, VaultGroup, as_in_a_file},
     keepass::{
         DecodedDatabase, EntryDraft, KeePassRepository, VaultDocument,
         merge::has_something_new_for,
@@ -1715,7 +1715,7 @@ fn secret_value(
 
 impl EntryInput {
     fn into_draft(self) -> Result<EntryDraft, CliError> {
-        if self.title.trim().is_empty() {
+        if as_in_a_file(&self.title).trim().is_empty() {
             return Err(CliError::new("invalid_input", 6, "title must not be empty"));
         }
         Ok(EntryDraft {
@@ -1735,7 +1735,9 @@ impl EntryInput {
 }
 fn convert_custom(input: Vec<CustomFieldInput>) -> Result<Vec<CustomField>, CliError> {
     let mut out = Vec::new();
-    for f in input {
+    for mut f in input {
+        // The two checks are about the name the vault will have.
+        f.key = as_in_a_file(&f.key).into_owned();
         if f.key.trim().is_empty() {
             return Err(CliError::new(
                 "invalid_input",
@@ -1772,7 +1774,7 @@ impl CheckedPatch {
         let no_title = match &fields.title {
             Patch::Missing => false,
             Patch::Clear => true,
-            Patch::Set(title) => title.trim().is_empty(),
+            Patch::Set(title) => as_in_a_file(title).trim().is_empty(),
         };
         if no_title {
             return Err(CliError::new("invalid_input", 6, "title must not be empty"));
@@ -1955,6 +1957,24 @@ mod tests {
         assert!(result.is_err());
     }
 
+    /// Without the characters a vault file cannot hold, a name can be empty or
+    /// the same as another. Then a value would be lost without a word.
+    #[test]
+    fn a_field_name_is_looked_at_as_the_file_will_have_it() {
+        let named = |names: &[&str]| {
+            let field = |key: &&str| CustomFieldInput {
+                key: (*key).into(),
+                value: "x".into(),
+                protected: false,
+            };
+            convert_custom(names.iter().map(field).collect())
+        };
+        assert!(named(&["\u{1}"]).is_err());
+        assert!(named(&["Host", "Host\u{1}"]).is_err());
+        let fields = named(&["Host\u{1}", "Port"]).expect("two names");
+        assert_eq!(fields[0].key, "Host");
+    }
+
     /// `entry update` names some fields. The others stay as the vault has
     /// them, down to a missing title, blanks around a key or a value, and
     /// what KeePass keeps protected.
@@ -1967,7 +1987,7 @@ mod tests {
             let mut entry = root.add_entry();
             entry.set_protected(fields::USERNAME, "alice");
             entry.set_unprotected(fields::PASSWORD, "first");
-            entry.set_unprotected(fields::NOTES, "one\r\ntwo");
+            entry.set_unprotected(fields::NOTES, " one\n\n\ttwo \n");
             entry.set_protected("PIN", "1234");
             entry.set_unprotected(" Code ", "42");
             entry.set_protected(fields::OTP, "JBSWY3DPEHPK3PXP ");
@@ -1996,7 +2016,12 @@ mod tests {
             .map_or(0, |it| it.get_entries().len());
         assert_eq!(history, 1, "one change is one earlier version");
 
-        for no_title in [r#"{"title":" "}"#, r#"{"title":null}"#] {
+        for no_title in [
+            r#"{"title":" "}"#,
+            r#"{"title":null}"#,
+            // The vault file cannot hold this one.
+            r#"{"title":"\u0001"}"#,
+        ] {
             let patch = serde_json::from_str(no_title).expect("a patch");
             assert!(CheckedPatch::new(patch).is_err(), "{no_title}");
         }

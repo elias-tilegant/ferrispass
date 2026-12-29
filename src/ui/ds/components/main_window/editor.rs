@@ -710,7 +710,7 @@ impl RenderOnce for EditField {
                 // The Kit pads several lines by itself, whatever it is told.
                 let (x, y) = (Size::default().input_px(), Size::default().input_py());
                 let input = div()
-                    .edit_keys_end_here()
+                    .keys_of_lines(&state, self.holds)
                     .ml(-x)
                     .mr(-x - px(AFTER_LINES))
                     .my(-y)

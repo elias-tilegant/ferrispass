@@ -199,6 +199,7 @@ impl VaultDocument {
     ) -> Result<String, MutationError> {
         let folder = find_group_id(&self.database, folder).ok_or(MutationError::GroupNotFound)?;
         let copied = copy.fields();
+        let mine = &mine.as_in_a_file(&copied);
         check_names(&mine.custom_fields, &[&copied.custom_fields])?;
         let changed = EditMerge {
             // The form has all of them. They are written once, below.

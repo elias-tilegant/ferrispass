@@ -38,7 +38,7 @@ async-channel = "2"
 # a panic, and what a file unpacks to is measured before it is read or saved.
 # Re-evaluate the pin if those land upstream; bump it deliberately and re-run
 # the interop round trip against KeePassXC first.
-keepass = { git = "https://github.com/elias-tilegant/keepass-rs", rev = "eff485a", features = ["save_kdbx4", "totp", "_merge"] }
+keepass = { git = "https://github.com/elias-tilegant/keepass-rs", rev = "e29eeef", features = ["save_kdbx4", "totp", "_merge"] }
 # GPUI and GPUI Kit as their makers publish them. The Kit asks for exactly this
 # GPUI, and the crates of GPUI for exactly each other, so these pins have to
 # match or nothing resolves. gpui-component-macros is held by Cargo.lock alone,

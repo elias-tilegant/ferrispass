@@ -521,6 +521,11 @@ impl Form<'_> {
             ),
             Body::Area(state) => row.field(
                 EditField::area(("edit", place.id), label, state)
+                    .holds(if hides {
+                        OneLine::Secret
+                    } else {
+                        OneLine::Words
+                    })
                     .picks(menu)
                     .tool(removes)
                     .marked(at_value, self)

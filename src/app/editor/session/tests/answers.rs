@@ -106,7 +106,7 @@ fn the_other_value_keeps_its_line_breaks() {
     editor.set_text(EntryField::Notes, "typed here");
     editor.set_text(key("Portal"), "typed here");
     bench.elsewhere(|entry| {
-        entry.notes = "one\r\ntwo".into();
+        entry.notes = "one\ntwo\n".into();
         extra_in(entry, "Portal").value = "three\nfour\n".into();
     });
     let questions = bench.save(&mut editor);
@@ -116,7 +116,7 @@ fn the_other_value_keeps_its_line_breaks() {
     }
     assert_eq!(asked(&bench.save(&mut editor)), []);
     let mut now = bench.in_vault();
-    assert_eq!(now.notes, "one\r\ntwo");
+    assert_eq!(now.notes, "one\ntwo\n");
     assert_eq!(extra_in(&mut now, "Portal").value, "three\nfour\n");
 }
 

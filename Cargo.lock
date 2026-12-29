@@ -3827,7 +3827,7 @@ dependencies = [
 [[package]]
 name = "keepass"
 version = "0.0.0-placeholder-version"
-source = "git+https://github.com/elias-tilegant/keepass-rs?rev=eff485a#eff485a05a02447bfc7704c7b7bc6322b6d08569"
+source = "git+https://github.com/elias-tilegant/keepass-rs?rev=e29eeef#e29eeef649e8727ab1590e02c58fbcb6fa07a2aa"
 dependencies = [
  "aes",
  "base32",

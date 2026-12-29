@@ -11,15 +11,21 @@
 //! - A line break in a pasted text is never dropped in silence, nor one that
 //!   ends a copied line turned into a space. What becomes of it depends on what
 //!   the field holds ([`OneLine`]).
+//! - Pasted text is in the field the way the vault file will have it, without
+//!   the characters a file cannot hold ([`as_in_a_file`]). A secret is not
+//!   changed by this, because the file can hold every character of it.
 //!
-//! Every input of the Kit stands in an element with one of the two methods of
+//! Every input of the Kit stands in an element with one of the methods of
 //! [`InputKeys`]; `every_input_has_its_keys` below finds one that does not.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use gpui::{App, Entity, Global, InteractiveElement, Subscription, WeakEntity, Window};
-use gpui_component::input::{Copy, Cut, InputEvent, InputState, Paste, Redo, Undo};
+use gpui_component::input::{Copy, Cut, InputEvent, InputState, Paste, Redo, TextareaState, Undo};
 use zeroize::Zeroizing;
+
+use crate::domain::as_in_a_file;
 
 /// What a field of one line holds, and so what it makes of several lines.
 /// Breaks at the start and the end are never part of it: a line comes with one
@@ -58,6 +64,39 @@ pub trait InputKeys: InteractiveElement + Sized {
             .on_action(|_: &Redo, _, _| {})
     }
 
+    /// The same around a field of several lines, which also takes pasted text
+    /// without what a vault file cannot hold.
+    fn keys_of_lines(self, state: &Entity<TextareaState>, holds: OneLine) -> Self {
+        let state = state.clone();
+        self.edit_keys_end_here()
+            .capture_action(move |_: &Paste, window, cx| {
+                // A secret is taken as it is. And the Kit can give each of
+                // several cursors a line of its own: what the file cannot hold
+                // then goes when the entry is saved.
+                if holds == OneLine::Secret || state.read(cx).selections().len() > 1 {
+                    return;
+                }
+                // As below.
+                cx.stop_propagation();
+                let is_editable = state.read(cx).presentation().is_editable();
+                let Some(text) = pasted(is_editable, cx) else {
+                    return;
+                };
+                let text = Zeroizing::new(as_in_a_file(&text).into_owned());
+                // It must not delete what is selected.
+                if text.is_empty() {
+                    return;
+                }
+                state.update(cx, |state, cx| {
+                    state.replace(text.as_str(), window, cx);
+                    // The Kit brings the end of what it pastes into view, and
+                    // `replace` does not.
+                    let end = state.cursor_position();
+                    state.set_cursor_position(end, window, cx);
+                });
+            })
+    }
+
     /// The same around a field of one line, which also takes a pasted text as
     /// one line.
     fn keys_of_one_line(self, state: &Entity<InputState>, holds: OneLine) -> Self {
@@ -74,13 +113,18 @@ pub trait InputKeys: InteractiveElement + Sized {
 
 impl<T: InteractiveElement> InputKeys for T {}
 
+/// The text on the clipboard, for a field somebody can type in: `replace` would
+/// also change one that is only shown.
+fn pasted(is_editable: bool, cx: &mut App) -> Option<Zeroizing<String>> {
+    let text = is_editable.then(|| cx.read_from_clipboard()?.text())??;
+    (!text.is_empty()).then(|| Zeroizing::new(text))
+}
+
 fn paste(state: &Entity<InputState>, holds: OneLine, window: &mut Window, cx: &mut App) {
-    // `replace` would write into a field nobody can type in.
-    if !state.read(cx).presentation().is_editable() {
+    let is_editable = state.read(cx).presentation().is_editable();
+    let Some(text) = pasted(is_editable, cx) else {
         return;
-    }
-    let text = cx.read_from_clipboard().and_then(|item| item.text());
-    let text = Zeroizing::new(text.unwrap_or_default());
+    };
     match holds.takes(&text) {
         Ok(line) if line.is_empty() => {}
         Ok(line) => state.update(cx, |state, cx| state.replace(line.as_str(), window, cx)),
@@ -144,6 +188,17 @@ impl OneLine {
     }
 
     fn takes(self, text: &str) -> Result<Zeroizing<String>, MoreThanOne> {
+        let written = match self {
+            Self::Words | Self::Link => as_in_a_file(text),
+            // It is taken as it is, or not at all.
+            Self::Secret | Self::CodeKey => Cow::Borrowed(text),
+        };
+        // Somebody can paste a secret into the wrong field.
+        let written = match written {
+            Cow::Owned(written) => Some(Zeroizing::new(written)),
+            Cow::Borrowed(_) => None,
+        };
+        let text = written.as_ref().map_or(text, |written| written.as_str());
         let line = text.trim_matches(ends_a_part);
         if self == Self::Link
             && let Some(link) = unwrapped(text)
@@ -217,7 +272,7 @@ mod tests {
         Render, Styled as _, TestAppContext, VisualTestContext, div, px,
     };
     use gpui_component::Root;
-    use gpui_component::input::{Input, Textarea, TextareaState};
+    use gpui_component::input::{Input, Textarea};
 
     use super::super::probe;
     use super::*;
@@ -236,6 +291,7 @@ mod tests {
             ("Host\tClient\t\tUser\n", "Host Client User"),
             ("a\u{2028}b\u{2029}c\u{85}d\u{b}e\u{c}", "a b c d e"),
             ("\n \t\r\n", ""),
+            ("\0a\u{1}\u{1b}b\u{fffe}\u{1f}", "ab"),
         ] {
             let line = OneLine::Words.takes(copied).expect("words are taken");
             assert_eq!(*line, stands, "{copied:?}");
@@ -388,7 +444,7 @@ mod tests {
                 .on_action(cx.listener(|this, _: &Undo, _, _| this.heard.push("cmd-z")))
                 .on_action(cx.listener(|this, _: &Redo, _, _| this.heard.push("cmd-shift-z")))
                 .child(div().keys_of_one_line(&self.line, self.holds).child(line))
-                .child(div().edit_keys_end_here().child(lines))
+                .child(div().keys_of_lines(&self.lines, self.holds).child(lines))
         }
     }
 
@@ -565,6 +621,62 @@ mod tests {
         assert!(caret > px(100.) && caret <= px(200.), "{caret:?}");
     }
 
+    /// The same in a field of several lines, and nothing else is different from
+    /// a paste of the Kit.
+    #[gpui::test]
+    fn several_lines_come_as_the_vault_file_has_them(cx: &mut TestAppContext) {
+        let (around, cx) = window(cx, "ab");
+        let lines = around.read_with(cx, |around, _| around.lines.clone());
+        let text = |cx: &VisualTestContext| lines.read_with(cx, |it, _| it.value().to_string());
+        cx.update(|window, cx| {
+            lines.update(cx, |lines, cx| {
+                lines.focus(window, cx);
+                lines.set_selections(vec![(1..1, false)], cx);
+            });
+        });
+        paste("one\u{b}two\r\n\tthree\u{1}\n", cx);
+        assert_eq!(text(cx), "aone\ntwo\n\tthree\nb");
+        cx.simulate_keystrokes("cmd-z");
+        assert_eq!(text(cx), "ab", "one step");
+
+        cx.update(|_, cx| {
+            lines.update(cx, |lines, cx| {
+                lines.set_selections(vec![(0..2, true)], cx);
+            });
+        });
+        paste("\u{1}", cx);
+        assert_eq!(text(cx), "ab", "nothing is deleted");
+        paste("new\u{1}", cx);
+        assert_eq!(text(cx), "new", "it takes the place of what is selected");
+
+        cx.update(|window, cx| {
+            lines.update(cx, |lines, cx| {
+                lines.set_value("a\nb", window, cx);
+                lines.set_selections(vec![(1..1, false), (3..3, false)], cx);
+            });
+        });
+        paste("1\n2", cx);
+        assert_eq!(text(cx), "a1\nb2", "a line for each cursor");
+    }
+
+    #[gpui::test]
+    fn a_secret_keeps_every_character(cx: &mut TestAppContext) {
+        let (around, line, cx) = in_the_line(cx, "");
+        let lines = around.update(cx, |around, _| {
+            around.holds = OneLine::Secret;
+            around.lines.clone()
+        });
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        paste("a\u{1}b", cx);
+        assert_eq!(value(&line, cx), "a\u{1}b");
+
+        cx.update(|window, cx| lines.update(cx, |lines, cx| lines.focus(window, cx)));
+        paste("a\u{1}b\nc", cx);
+        let several = lines.read_with(cx, |lines, _| lines.value().to_string());
+        assert_eq!(several, "a\u{1}b\nc");
+    }
+
     /// An input without its keys would work until the Kit changes its mind.
     #[test]
     fn every_input_has_its_keys() {
@@ -586,10 +698,17 @@ mod tests {
             let here = calls(&code, "Input::new(") + calls(&code, "Textarea::new(");
             if here > 0 {
                 let keys = code.matches(".keys_of_one_line(").count()
+                    + code.matches(".keys_of_lines(").count()
                     + code.matches(".edit_keys_end_here()").count();
                 assert!(
                     keys >= here,
                     "an input without its keys: {}",
+                    file.display()
+                );
+                let areas = calls(&code, "Textarea::new(");
+                assert!(
+                    code.matches(".keys_of_lines(").count() >= areas,
+                    "a field of several lines without its keys: {}",
                     file.display()
                 );
                 inputs += here;
