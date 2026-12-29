@@ -25,9 +25,11 @@ macro_rules! at_home {
     };
 }
 
+mod after_unlock;
 mod back_again;
 mod in_the_window;
 mod last_exchange;
+mod no_network;
 mod only_mine;
 mod story;
 mod what_was_sent;
@@ -72,6 +74,10 @@ struct OneDrive {
     is_about_to_shut: Cell<bool>,
     is_there: Cell<bool>,
     is_offline: Cell<bool>,
+    /// What the sign-in answers instead of a token.
+    sign_in: RefCell<Option<(u16, &'static str)>>,
+    /// How often a sign-in was used, also without an answer.
+    sign_ins: Cell<usize>,
     /// It asks everybody to wait.
     is_busy: Cell<bool>,
     /// It has trouble of its own, and says no more than this number.
@@ -104,11 +110,17 @@ impl OneDrive {
     }
 
     fn answer(&self, asked: &Asked) -> (u16, String) {
+        let address = asked.url.split('?').next().unwrap();
+        let is_sign_in = address.ends_with("/token");
+        self.sign_ins
+            .set(self.sign_ins.get() + usize::from(is_sign_in));
         if self.is_offline.get() {
             return (0, String::new());
         }
-        let address = asked.url.split('?').next().unwrap();
-        if address.ends_with("/token") {
+        if is_sign_in {
+            if let Some((status, says)) = *self.sign_in.borrow() {
+                return (status, says.into());
+            }
             let mut all = [READER, WRITER, OTHER].into_iter();
             let is_it = |who: &&str| asked.body.contains(&format!("refresh_token={who}"));
             let who = all.find(is_it).expect("one of the accounts");
@@ -448,6 +460,8 @@ impl All {
             is_about_to_shut: Cell::new(false),
             is_there: Cell::new(true),
             is_offline: Cell::new(false),
+            sign_in: RefCell::default(),
+            sign_ins: Cell::new(0),
             is_busy: Cell::new(false),
             trouble: Cell::new(None),
             asks_who_first: Cell::new(true),

@@ -69,7 +69,7 @@ When somebody leaves, take away their access to the file, change the master pass
 ## From then on
 
 - What you save is uploaded to SharePoint or OneDrive right away. Without a network, it is uploaded automatically later.
-- FerrisPass checks for changes by others every 15 minutes, or as often as you choose in the settings of the vault. "Sync now" (⌘R) does it at once.
+- FerrisPass checks for changes by others when you unlock the vault and then every 15 minutes, or as often as you choose in the settings of the vault. "Sync now" (⌘R) does it at once.
 - If two people change different things at the same time, both changes are kept. If both have changed the same password, FerrisPass asks which one counts. It also asks about anything else that only you can decide. Otherwise the newer change counts. Either way, the other one is kept among the earlier versions of the entry. Where that is not possible, for a folder for example, FerrisPass says so before you choose.
 
   FerrisPass does not interrupt you with these questions. "Differences" appears in the sidebar, with the number of open questions. Click it, look at both passwords and choose: "From this Mac" or "From SharePoint". If you are not sure, copy one and sign in with it, or ask the others who changed it. Until you have decided, the vault does not sync on your Mac. Your answer applies to everybody who uses the vault.

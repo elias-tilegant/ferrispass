@@ -64,6 +64,7 @@ fn share_state(state: &Entity<AppState>, cx: &mut App) {
     cx.set_global(SharedAppState(state.clone()));
     services::lock::install(state, cx);
     services::save_retry::install(state, cx);
+    services::restore_retry::install(state, cx);
     services::launches::install(cx);
     actions::menus_follow_the_lock(state, cx);
 }

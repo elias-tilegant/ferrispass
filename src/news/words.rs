@@ -28,6 +28,7 @@ const INSIDE: &[(&str, &str)] = &[
     ("0.9.5", include_str!("../../news/0.9.5.json")),
     ("0.9.6", include_str!("../../news/0.9.6.json")),
     ("1.0.0", include_str!("../../news/1.0.0.json")),
+    ("1.0.1", include_str!("../../news/1.0.1.json")),
 ];
 
 /// So many versions are read of a manifest. An installed app never learns to

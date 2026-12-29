@@ -12,8 +12,15 @@ fn to_come() -> Vec<Release> {
     from_manifest(serde_json::from_str(TO_COME).expect("the versions of the gallery"))
 }
 
+/// The versions up to 1.0.0 and the made-up ones after it. The real ones after
+/// 1.0.0 have the same numbers and stay out.
 fn all() -> Vec<Release> {
-    inside().into_iter().chain(to_come()).collect()
+    let last = version("1.0.0");
+    inside()
+        .into_iter()
+        .filter(|release| release.version <= last)
+        .chain(to_come())
+        .collect()
 }
 
 fn version(text: &str) -> Version {

@@ -1,9 +1,9 @@
 //! The page about a version, and the line in the sidebar that leads to it.
 //!
 //! The page about 1.0 has the words that are in the app. The versions after it
-//! do not exist: `news_to_come.json` makes them up, so that a page with a
-//! security hole, with something that could be lost and with nothing but
-//! small things can be looked at before there is one.
+//! are made up in `news_to_come.json`, so that there is always a page with a
+//! security hole, one with something that could be lost and one with nothing
+//! but small things. The real versions after 1.0.0 are left out here.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -102,6 +102,7 @@ impl Samples {
 fn words() -> Vec<Release> {
     let to_come = serde_json::from_str(include_str!("news_to_come.json"));
     let mut words = news::inside();
+    words.retain(|release| release.version <= Version::new(1, 0, 0));
     words.extend(news::from_manifest(to_come.expect("words for the gallery")));
     words
 }

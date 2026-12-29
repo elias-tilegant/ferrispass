@@ -157,7 +157,7 @@ git push origin vX.Y.Z
 
 The `v` matters: `release.yml` starts for `tags: ['v*']`. Push the branch as well, or the release is built from a commit that is on no branch on GitHub.
 
-The tag starts the workflow, which publishes a pre-release. It usually takes 8 to 12 minutes, and `gh run watch` follows it.
+The tag starts the workflow, which publishes a pre-release. It takes between 10 and 25 minutes once GitHub has a free Mac for it, and `gh run watch` follows it.
 
 ## Going live
 
@@ -181,7 +181,7 @@ A release candidate has its final version number, without a suffix, and stays a 
 
 ### Test builds
 
-Test builds are made on the branch `rebuild`, and nothing else is tagged there.
+Make each test build on a branch of its own that starts from `master`, such as `test/1.1.0`. CI runs for every push to a branch with `test/` in front.
 
 1. Set the version in `Cargo.toml` to `X.Y.Z-pre.N` and run `cargo check`, which updates `Cargo.lock`.
 2. Write a short note, `docs/release-notes/vX.Y.Z-pre.N.md`. [The README there](release-notes/README.md#a-test-build) says what goes into it. A test build needs no file in `news/`.
@@ -192,7 +192,7 @@ Test builds are made on the branch `rebuild`, and nothing else is tagged there.
    git commit -m "release: vX.Y.Z-pre.N"
    ```
 
-4. Check that this commit has the current workflow. If this prints nothing, stop and merge `master` into `rebuild` first:
+4. Check that this commit has the current workflow. If this prints nothing, stop and merge `master` into the branch first:
 
    ```sh
    git show HEAD:.github/workflows/release.yml | grep -q 'prerelease: true' && echo ok
@@ -202,7 +202,7 @@ Test builds are made on the branch `rebuild`, and nothing else is tagged there.
 
    ```sh
    git tag -a vX.Y.Z-pre.N -m "FerrisPass X.Y.Z-pre.N"
-   git push origin rebuild
+   git push origin test/X.Y.Z
    git push origin vX.Y.Z-pre.N
    ```
 

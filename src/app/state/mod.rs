@@ -85,6 +85,7 @@ mod updates;
 mod vault_page;
 mod versions;
 
+pub(crate) use binding::UnrestoredSync;
 pub(crate) use copies::CopyOf;
 pub use copies::SavedCopy;
 pub(crate) use drafts::NeedsAKey;
@@ -546,8 +547,10 @@ pub struct AppState {
     /// interval would let the next tick spawn a *second* request for the
     /// same vault - competing token refreshes, duplicate downloads, and
     /// racy status writes. We insert before spawning and remove on
-    /// completion; the auto-sync tick skips any path already present.
-    auto_sync_in_flight: HashSet<PathBuf>,
+    /// completion; the auto-sync tick skips any path already present. A lock
+    /// forgets them, so the answer of a request from before it can find the one
+    /// of the next unlock here, and leaves that alone.
+    auto_sync_in_flight: HashMap<PathBuf, SyncSession>,
     /// The vaults whose last upload was refused because the account may not change
     /// the file there. See [`may_only_read`].
     may_only_read: HashMap<PathBuf, SyncSession>,
@@ -585,6 +588,12 @@ pub struct AppState {
     /// because a single slot let a second vault's queued push evict the
     /// first, and let an unrelated restore consume the survivor.
     pushes_awaiting_restore: HashMap<PathBuf, QueuedSyncRequest>,
+    /// The number of the last try to use the sign-in of a vault again, while it
+    /// is under way. Two can be: "Sync now" does not wait for one that hangs.
+    /// Whichever works first counts, but only the last one says that it failed.
+    restores_under_way: HashMap<PathBuf, u64>,
+    /// So many such tries have begun.
+    restores: u64,
     /// Per-vault backoff after the provider asked us to slow down. The
     /// failure-recovery branch of the auto-sync tick re-uploads the whole
     /// vault, so without this a throttled client hammered Graph on every
@@ -812,7 +821,7 @@ impl Default for AppState {
             biometric_generation: 0,
             biometric_answered: None,
             biometric_failure: None,
-            auto_sync_in_flight: HashSet::new(),
+            auto_sync_in_flight: HashMap::new(),
             may_only_read: HashMap::new(),
             who_gets_to_it: HashMap::new(),
             gone_once: HashMap::new(),
@@ -820,6 +829,8 @@ impl Default for AppState {
             saves_in_flight: HashMap::new(),
             syncs_in_flight: HashMap::new(),
             pushes_awaiting_restore: HashMap::new(),
+            restores_under_way: HashMap::new(),
+            restores: 0,
             sync_backoff: HashMap::new(),
             health: health::Health::default(),
             decisions: differences::Decisions::default(),

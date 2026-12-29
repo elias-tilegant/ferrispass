@@ -2,13 +2,11 @@ name: CodeQL
 
 on:
   push:
-    # rebuild is a long-lived branch that ends in one large merge into
-    # master; scanning it on the way finds problems while they are small.
     # Pull requests are not scanned: the Rust scan holds a macOS runner for
     # an hour or more, and the checks in ci.yml need those runners. What a
     # pull request brings is scanned as soon as it is merged. A branch of this
     # repository can be scanned earlier by starting this workflow by hand.
-    branches: [master, main, rebuild]
+    branches: [master, main]
   schedule:
     # Pick up newly published queries even when the repository is unchanged.
     - cron: '0 6 * * 1'

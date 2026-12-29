@@ -74,11 +74,10 @@ impl AppState {
         let Some((config, token)) = self.snapshot_sync_inputs_for_session(target, session.vault)
         else {
             // No live binding. This usually means the unlock-time binding
-            // restore failed (network blip), so retry it and hold this push
-            // until it lands: `try_restore_sync_binding` is idempotent, and
-            // auto-sync is pull-only unless the status is `Failed`, so a
-            // dropped push here was never retried by anything. A parked vault
-            // gets the same: the restore finds its slot by session.
+            // restore has not landed yet or failed. So try it now, whatever
+            // pause `services::restore_retry` has, and hold this push until one
+            // lands. A parked vault gets the same: the restore finds its slot by
+            // session.
             self.queue_push_awaiting_restore(
                 target,
                 QueuedSyncRequest {
@@ -288,7 +287,8 @@ impl AppState {
         }
     }
 
-    /// Background auto-sync *pull* for a single vault. Unlike
+    /// Background auto-sync *pull* for a single vault, once its binding is
+    /// restored after an unlock and then at every tick of the timer. Unlike
     /// `sync_now_for_path` (which always re-uploads the local bytes), this
     /// only ever writes to the server when there's genuinely something to
     /// pull: it does a cheap metadata check (`refresh_check`) and only
@@ -329,7 +329,7 @@ impl AppState {
         // must not let the next tick start a competing one.
         // Nor while a remote from an earlier sync is still being decrypted:
         // two long KDF runs for one vault would only compete for the CPU.
-        if self.auto_sync_in_flight.contains(target)
+        if self.auto_sync_in_flight.contains_key(target)
             || self.remote_merges_in_flight.contains_key(target)
         {
             return;
@@ -379,12 +379,13 @@ impl AppState {
         else {
             return;
         };
-        if self.auto_sync_in_flight.contains(target) {
+        if self.auto_sync_in_flight.contains_key(target) {
             return;
         }
         let questioned = self.questioned_revision(target).map(ToOwned::to_owned);
         self.looks_at_the_copy(target, session.vault);
-        self.auto_sync_in_flight.insert(target.to_path_buf());
+        self.auto_sync_in_flight
+            .insert(target.to_path_buf(), session);
         let task_config = config;
         let sign_ins = self.sign_ins;
         // The check below already names the revision of the remote, so
@@ -417,7 +418,9 @@ impl AppState {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |state, cx| {
-                state.auto_sync_in_flight.remove(&callback_path);
+                if state.auto_sync_in_flight.get(&callback_path) == Some(&session) {
+                    state.auto_sync_in_flight.remove(&callback_path);
+                }
 
                 // Revalidate: while this pull was in flight the user may have
                 // started a manual sync, hit a conflict, disconnected, or

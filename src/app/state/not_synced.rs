@@ -13,6 +13,10 @@ pub struct NotSynced {
     /// The error in its own words, which are English. Only for
     /// [`SyncFailure::Other`]: the settings of the vault quote them then.
     exactly: Option<String>,
+    /// So many tries in a row could not use the sign-in since somebody asked for
+    /// one. Only if the reason passes by itself, see
+    /// [`ServiceError::passes_by_itself`]: `services::restore_retry` goes on then.
+    pub(super) restores: Option<u32>,
 }
 
 impl NotSynced {
@@ -23,7 +27,11 @@ impl NotSynced {
 
 impl From<SyncFailure> for NotSynced {
     fn from(why: SyncFailure) -> Self {
-        Self { why, exactly: None }
+        Self {
+            why,
+            exactly: None,
+            restores: None,
+        }
     }
 }
 
@@ -33,6 +41,7 @@ impl From<&ServiceError> for NotSynced {
         Self {
             why,
             exactly: (why == SyncFailure::Other).then(|| error.to_quote()),
+            restores: None,
         }
     }
 }

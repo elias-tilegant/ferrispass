@@ -980,6 +980,14 @@ impl ServiceError {
         self.network_kind().is_some()
     }
 
+    /// The sign-in could not be used because nobody answered, or because the
+    /// server has trouble of its own. That passes without anybody doing something
+    /// about it. Not a throttle, which has a time of its own, see
+    /// [`Self::throttle_retry_after`].
+    pub fn passes_by_itself(&self) -> bool {
+        self.is_network() || matches!(self, ServiceError::Auth(AuthError::Unavailable { .. }))
+    }
+
     /// How the wire failed, when it was the wire. The variant is carried
     /// through from the transport rather than recovered from message text,
     /// so the message the user reads can name the actual failure.

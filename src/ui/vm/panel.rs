@@ -903,7 +903,8 @@ pub struct PanelVm {
     /// The action list, while it is open.
     actions: Option<Actions>,
     /// The query was there before the vault it is searched in: the vault was
-    /// unlocked from the panel for it, or somebody went on to it.
+    /// unlocked from the panel for it, or somebody went on to it. Or a sync has
+    /// put another entry under Return since it was typed.
     vault_came_after_query: bool,
 }
 
@@ -1058,7 +1059,8 @@ impl PanelVm {
         // A question is about the entry as it was. Any change of the vault
         // may be one of the entry.
         let read_from = Arc::downgrade(&document.snapshot_rc());
-        if !read_from.ptr_eq(&self.read_from) {
+        let has_changed = !read_from.ptr_eq(&self.read_from);
+        if has_changed {
             self.question = None;
         }
         self.read_from = read_from;
@@ -1081,7 +1083,12 @@ impl PanelVm {
             .collect();
         tell_apart(&mut hits);
         self.vault_name = Some(name);
+        let entry = |vm: &Self| vm.selected().map(|hit| hit.entry_id.clone());
+        let before = entry(self);
         self.set_results(hits);
+        if has_changed && !self.query.is_empty() && entry(self) != before {
+            self.vault_came_after_query = true;
+        }
         // Return would mean another row than the one somebody has seen.
         if others_changed && self.results.is_empty() {
             self.drawn.clear();

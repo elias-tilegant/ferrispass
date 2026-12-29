@@ -77,6 +77,11 @@ pub enum AuthError {
     #[error("authorization server returned an error: {0}")]
     Server(String),
 
+    /// The sign-in server has trouble of its own (5xx) and says nothing about
+    /// the sign-in.
+    #[error("sign-in server returned HTTP {status}")]
+    Unavailable { status: u16 },
+
     #[error("user declined the sign-in request")]
     Declined,
 
@@ -190,7 +195,7 @@ pub fn request_device_code(tenant: Option<&str>) -> Result<DeviceCodeChallenge, 
 
 fn device_code_at(tenant: Option<&str>) -> Result<DeviceCodeChallenge, AuthError> {
     let url = format!("{}/devicecode", authority(tenant));
-    let body = post_form(&url, &[("client_id", client_id()), ("scope", SCOPE)])?;
+    let body = post_form(&url, &[("client_id", client_id()), ("scope", SCOPE)])?.body;
 
     let resp: DeviceCodeResponse = serde_json::from_str(&body).map_err(|e| {
         match serde_json::from_str::<ErrorResponse>(&body) {
@@ -223,7 +228,7 @@ pub fn poll_token(challenge: &DeviceCodeChallenge) -> PollOutcome {
     );
 
     let body = match result {
-        Ok(b) => b,
+        Ok(answer) => answer.body,
         Err(e) => return PollOutcome::Failed(e),
     };
 
@@ -238,7 +243,7 @@ pub fn poll_token(challenge: &DeviceCodeChallenge) -> PollOutcome {
 /// one that is stored for an account serves all its vaults.
 pub fn refresh(refresh_token: &str, tenant: Option<&str>) -> Result<AccessToken, AuthError> {
     let url = format!("{}/token", authority(tenant));
-    let body = post_form(
+    let answer = post_form(
         &url,
         &[
             ("grant_type", "refresh_token"),
@@ -248,7 +253,14 @@ pub fn refresh(refresh_token: &str, tenant: Option<&str>) -> Result<AccessToken,
         ],
     )?;
 
-    parse_refresh_response(&body)
+    match parse_refresh_response(&answer.body) {
+        Err(AuthError::Server(_) | AuthError::Parse(_)) if answer.status >= 500 => {
+            Err(AuthError::Unavailable {
+                status: answer.status,
+            })
+        }
+        token => token,
+    }
 }
 
 fn parse_refresh_response(body: &str) -> Result<AccessToken, AuthError> {
@@ -282,19 +294,18 @@ fn network_error(error: http::TransferError) -> AuthError {
     }
 }
 
-fn post_form(url: &str, params: &[(&str, &str)]) -> Result<String, AuthError> {
+fn post_form(url: &str, params: &[(&str, &str)]) -> Result<http::MetadataResponse, AuthError> {
     let client = http::metadata_client().map_err(network_error)?;
-    // The body is returned for every status. The device-code poll reads its
+    // The answer is returned for every status. The device-code poll reads its
     // "authorization_pending" signal out of the JSON envelope of an HTTP 400,
     // so a non-2xx response here is data, not a failure.
-    let response = http::send_metadata(
+    http::send_metadata(
         client
             .post(url)
             .header(reqwest::header::ACCEPT, "application/json")
             .form(params),
     )
-    .map_err(network_error)?;
-    Ok(response.body)
+    .map_err(network_error)
 }
 
 /// Map a token-endpoint response body to a `PollOutcome`. Public for tests.

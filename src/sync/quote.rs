@@ -93,6 +93,7 @@ fn of_the_sign_in(error: &AuthError) -> Vec<Cut> {
         AuthError::InvalidGrant(Some(sentence)) => vec![only_the_number(sentence)],
         AuthError::Network { .. }
         | AuthError::Parse(_)
+        | AuthError::Unavailable { .. }
         | AuthError::Declined
         | AuthError::Expired
         | AuthError::InvalidGrant(None) => Vec::new(),

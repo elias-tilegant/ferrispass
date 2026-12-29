@@ -69,7 +69,7 @@ FerrisPass keeps no backup of the vault file, so make your own.
 
 ## Syncing
 
-After each save FerrisPass uploads the encrypted file. Opening or closing a folder in the sidebar is saved too, but is uploaded only with the next real change. While a synced vault is unlocked, FerrisPass checks the cloud for changes every 15 minutes. You can change that or turn it off, and ⌘R syncs at once. Unlocking alone does not compare the two files.
+After each save FerrisPass uploads the encrypted file. Opening or closing a folder in the sidebar is saved too, but is uploaded only with the next real change. FerrisPass checks the cloud for changes when you unlock a synced vault, and every 15 minutes while it is unlocked. You can choose another interval. With "never" it does not check when you unlock either. ⌘R syncs at once.
 
 Every upload names the version of the cloud copy that it replaces. If there is a newer one, FerrisPass downloads and merges it, saves the result on your Mac and then uploads that. Without a network, your changes are uploaded with a later sync.
 
@@ -83,7 +83,7 @@ FerrisPass recognizes a version by the SHA-256 of its content, and still finds t
 
 FerrisPass addresses the file by its id in Microsoft Graph, so you can rename it or move it within its library. It recognizes a version by its ETag, and Microsoft refuses an upload that names an old one. When your sign-in runs out, your changes stay on the Mac until you sign in again.
 
-If Microsoft cannot be reached when you unlock the vault, the check every 15 minutes does not start. It runs once a save or ⌘R has reached Microsoft.
+If Microsoft cannot be reached when you unlock the vault, for example because your Mac has just woken up and is not online yet, FerrisPass tries again by itself: first after 5 seconds, then after longer and longer pauses of up to 5 minutes. It does not if you have turned the check off, or if you have to do something first, such as sign in again. A save or ⌘R always tries at once.
 
 ### What holds up a sync
 
@@ -106,5 +106,5 @@ A file FerrisPass cannot read stays as it is. Small faults, such as an impossibl
 - Merging: `src/keepass/merge.rs`, `src/keepass/merge/` (tests in `rules/` and `random.rs`)
 - Questions: `src/app/state/differences.rs`
 - Earlier versions: `src/keepass/history.rs`, `src/keepass/document/versions.rs`
-- Syncing: `src/app/state/sync.rs`, `src/sync/service.rs`, `src/sync/icloud.rs`, `src/sync/graph.rs`
+- Syncing: `src/app/state/sync.rs`, `src/app/state/binding.rs`, `src/app/services/restore_retry.rs`, `src/sync/service.rs`, `src/sync/icloud.rs`, `src/sync/graph.rs`
 - Limits and damaged files: `src/keepass/limits.rs`, `src/keepass/damaged_files.rs`

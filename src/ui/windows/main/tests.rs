@@ -1,6 +1,7 @@
 //! The main window as the app shows it: the shell with a test vault and the
 //! view in it, driven by keys and by the mouse.
 
+mod a_sync;
 mod add_vault;
 mod after_an_update;
 mod asked;
